@@ -777,7 +777,47 @@ fn desmos_brackets(latex: &str) -> String {
     ] {
         out = out.replace(from, to);
     }
-    desmos_hats(&desmos_binom(&out))
+    desmos_hats(&desmos_binom(&desmos_complex(&out)))
+}
+
+/// Re, Im, Arg, ℜ, ℑ and z̄ as Desmos writes them: real, imag, arg, conj.
+fn desmos_complex(latex: &str) -> String {
+    let mut out = latex.to_owned();
+    for (from, to) in [
+        ("\\operatorname{Re}", "\\operatorname{real}"),
+        ("\\operatorname{Im}", "\\operatorname{imag}"),
+        ("\\operatorname{Arg}", "\\operatorname{arg}"),
+        ("\\Re ", "\\operatorname{real}"),
+        ("\\Im ", "\\operatorname{imag}"),
+    ] {
+        out = out.replace(from, to);
+    }
+    // \overline{…} → conj(…), the braces matched.
+    while let Some(at) = out.find("\\overline{") {
+        let open = at + "\\overline".len();
+        let mut depth = 0;
+        let close = out[open..].char_indices().find_map(|(k, c)| {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(open + k);
+                    }
+                }
+                _ => {}
+            }
+            None
+        });
+        let Some(close) = close else { break };
+        out = format!(
+            "{}\\operatorname{{conj}}\\left({}\\right){}",
+            &out[..at],
+            &out[open + 1..close],
+            &out[close + 1..]
+        );
+    }
+    out
 }
 
 /// Desmos has no hats, so `\hat{k}` goes as the name `k_{hat}`, and
@@ -1467,6 +1507,14 @@ mod tests {
         assert_eq!(
             desmos_brackets("y=\\hat{k}x+\\hat{\\theta }_{1}+\\hat j_2"),
             "y=k_{hat}x+\\theta_{hat1}+j_{hat2}"
+        );
+    }
+
+    #[test]
+    fn complex_names_export_as_desmos_writes_them() {
+        assert_eq!(
+            desmos_brackets("y=\\operatorname{Re}\\left(z\\right)+\\Im \\left(z\\right)+\\overline{\\frac{1}{z}}"),
+            "y=\\operatorname{real}\\left(z\\right)+\\operatorname{imag}\\left(z\\right)+\\operatorname{conj}\\left(\\frac{1}{z}\\right)"
         );
     }
 

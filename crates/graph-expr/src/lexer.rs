@@ -361,6 +361,51 @@ pub fn tokenize(src: &str) -> Result<Vec<Tok>, String> {
     Ok(toks)
 }
 
+/// Re, Im and Arg are other names for real, imag and arg.
+fn complex_alias(name: &str) -> &str {
+    match name {
+        "Re" => "real",
+        "Im" => "imag",
+        "Arg" => "arg",
+        other => other,
+    }
+}
+
+/// What is inside `{…}` (braces inside it kept) or the single character
+/// or command after `\overline`, and the index after it.
+fn braced(chars: &[char], mut i: usize) -> Result<(String, usize), String> {
+    while chars.get(i) == Some(&' ') {
+        i += 1;
+    }
+    match chars.get(i) {
+        Some('{') => {
+            let mut depth = 0;
+            for j in i..chars.len() {
+                match chars[j] {
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Ok((chars[i + 1..j].iter().collect(), j + 1));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Err("Unfinished braces after \\overline".into())
+        }
+        Some('\\') => {
+            let mut j = i + 1;
+            while chars.get(j).is_some_and(|c| c.is_ascii_alphabetic()) {
+                j += 1;
+            }
+            Ok((chars[i..j].iter().collect(), j))
+        }
+        Some(c) => Ok((c.to_string(), i + 1)),
+        None => Err("\\overline needs something under it".into()),
+    }
+}
+
 /// The text in `{…}` after `\text`, with MathQuill's escapes undone, and
 /// the index after the closing brace.
 fn text_block(chars: &[char], mut i: usize) -> Result<(String, usize), String> {
@@ -543,7 +588,7 @@ fn command(name: &str, chars: &[char], mut i: usize, toks: &mut Vec<Tok>) -> Res
             }
             let op: String = chars[start..j].iter().collect();
             i = j + 1;
-            Tok::OpName(op)
+            Tok::OpName(complex_alias(&op).to_owned())
         }
         "begin" | "end" => {
             // Only matrices: `\begin{bmatrix}` (or pmatrix, or plain matrix).
@@ -561,6 +606,17 @@ fn command(name: &str, chars: &[char], mut i: usize, toks: &mut Vec<Tok>) -> Res
         "frac" | "dfrac" | "tfrac" => Tok::Frac,
         "binom" | "dbinom" | "tbinom" => Tok::Binom,
         "sqrt" => Tok::Sqrt,
+        // ℜ and ℑ, as MathQuill writes them: real and imaginary parts.
+        "Re" | "Im" => Tok::OpName(complex_alias(name).to_owned()),
+        "overline" | "bar" => {
+            // z̄: the conjugate, conj(z).
+            let (inner, end) = braced(chars, i)?;
+            toks.push(Tok::OpName("conj".into()));
+            toks.push(Tok::LParen);
+            toks.extend(tokenize(&inner)?);
+            toks.push(Tok::RParen);
+            return Ok(end);
+        }
         "cdot" | "times" | "ast" => Tok::Mul,
         "div" => Tok::Div,
         "le" | "leq" => Tok::Le,

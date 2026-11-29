@@ -242,6 +242,75 @@ pub fn take_notes() -> Vec<(String, String)> {
     NOTES.with(|n| std::mem::take(&mut *n.borrow_mut()))
 }
 
+/// (Re z, Im z) with every variable taken as real, written as a step when
+/// `z` has i in it.
+fn split_complex(z: &Sym) -> Result<(Sym, Sym), String> {
+    let (re, im) = super::complex::parts(z)
+        .ok_or("Solve can only split this into real and imaginary parts for sums, products, powers and e^, sin, cos, sinh, cosh of them")?;
+    let (re, im) = (super::nice(&re), super::nice(&im));
+    if z.has("i") {
+        note(
+            "Split into real and imaginary parts, with the variables real: multiply out, use $e^{a+bi}=e^{a}(\\cos b+i\\sin b)$ and multiply by the conjugate to clear $i$ from the bottom".into(),
+            format!(
+                "\\operatorname{{Re}}={},\\quad \\operatorname{{Im}}={}",
+                super::latex::latex(&re),
+                super::latex::latex(&im)
+            ),
+        );
+    } else if !z.is_constant() {
+        note(
+            "Solve takes every letter as real, so the imaginary part is 0".into(),
+            format!(
+                "\\operatorname{{Im}}\\left({}\\right)=0",
+                super::latex::latex(z)
+            ),
+        );
+    }
+    Ok((re, im))
+}
+
+/// arg z for a number z = a + bi: the angle from the positive real axis,
+/// in (−π, π].
+fn argument(z: &Sym, re: Sym, im: Sym) -> Result<Sym, String> {
+    if !re.is_constant() || !im.is_constant() {
+        return Err("Solve can find arg only of a number, since the quadrant depends on the signs of the parts".into());
+    }
+    let (a, b) = (re.value(), im.value());
+    if a == 0.0 && b == 0.0 {
+        return Err("arg 0 is undefined".into());
+    }
+    let base = func(Func::Atan, div(im.clone(), re.clone()));
+    let (out, why) = if a.abs() < 1e-300 {
+        let half = mul2(pi(), frac(if b > 0.0 { 1 } else { -1 }, 2));
+        (
+            half,
+            "It is on the imaginary axis, so $\\arg z=\\pm\\frac{\\pi}{2}$",
+        )
+    } else if a > 0.0 {
+        (
+            base,
+            "The real part is positive, so $\\arg(a+bi)=\\arctan\\frac{b}{a}$",
+        )
+    } else if b >= 0.0 {
+        (add2(base, pi()), "The real part is negative and the imaginary part is not, so $\\arg(a+bi)=\\arctan\\frac{b}{a}+\\pi$")
+    } else {
+        (
+            sub(base, pi()),
+            "Both parts are negative, so $\\arg(a+bi)=\\arctan\\frac{b}{a}-\\pi$",
+        )
+    };
+    let out = super::nice(&out);
+    note(
+        why.into(),
+        format!(
+            "\\arg\\left({}\\right)={}",
+            super::latex::latex(z),
+            super::latex::latex(&out)
+        ),
+    );
+    Ok(out)
+}
+
 fn note(text: String, latex: String) {
     NOTES.with(|n| {
         let mut n = n.borrow_mut();
@@ -315,6 +384,24 @@ fn convert(e: &Expr, defs: &Defs, depth: usize) -> Result<Sym, String> {
         Expr::Mul(a, b) => mul2(c(a)?, c(b)?),
         Expr::Div(a, b) => div(c(a)?, c(b)?),
         Expr::Pow(a, b) => pow(c(a)?, c(b)?),
+        Expr::Call(Builtin::Abs, args)
+            if args.len() == 1 && c(&args[0]).is_ok_and(|z| z.has("i")) =>
+        {
+            let z = c(&args[0])?;
+            let (re, im) = split_complex(&z)?;
+            let out = super::nice(&sqrt(add2(powi(re.clone(), 2), powi(im.clone(), 2))));
+            note(
+                "The modulus is the distance from 0: $|a+bi|=\\sqrt{a^2+b^2}$".into(),
+                format!(
+                    "\\left|{}\\right|=\\sqrt{{\\left({}\\right)^2+\\left({}\\right)^2}}={}",
+                    super::latex::latex(&z),
+                    super::latex::latex(&re),
+                    super::latex::latex(&im),
+                    super::latex::latex(&out)
+                ),
+            );
+            out
+        }
         Expr::Call(f, args) => {
             let args: Vec<Sym> = args.iter().map(c).collect::<Result<_, _>>()?;
             call(*f, args)?
@@ -322,29 +409,32 @@ fn convert(e: &Expr, defs: &Defs, depth: usize) -> Result<Sym, String> {
         Expr::Shape(
             which @ (crate::ast::ShapeFn::Real
             | crate::ast::ShapeFn::Imag
-            | crate::ast::ShapeFn::Conj),
+            | crate::ast::ShapeFn::Conj
+            | crate::ast::ShapeFn::Arg),
             args,
         ) if args.len() == 1 => {
             use crate::ast::ShapeFn;
             let z = c(&args[0])?;
-            let (re, im) = super::complex::parts(&z)
-                .ok_or("Solve can only split this into real and imaginary parts for sums, products, powers and e^, sin, cos, sinh, cosh of them")?;
-            let (re, im) = (super::nice(&re), super::nice(&im));
-            let (what, out) = match which {
-                ShapeFn::Real => ("real part", re.clone()),
-                ShapeFn::Imag => ("imaginary part", im.clone()),
-                _ => ("conjugate", sub(re.clone(), mul2(var("i"), im.clone()))),
-            };
-            note(
-                format!("Take the {what}, with the variables real: multiply out, use $e^{{a+bi}}=e^{{a}}(\\cos b+i\\sin b)$ and multiply by the conjugate to clear $i$ from the bottom"),
-                format!(
-                    "{}={}+i\\left({}\\right)",
-                    super::latex::latex(&z),
-                    super::latex::latex(&re),
-                    super::latex::latex(&im)
-                ),
-            );
-            out
+            let (re, im) = split_complex(&z)?;
+            match which {
+                ShapeFn::Real => re,
+                ShapeFn::Imag => im,
+                ShapeFn::Conj => {
+                    let out = super::nice(&sub(re, mul2(var("i"), im)));
+                    if z.has("i") {
+                        note(
+                            "Change the sign of the imaginary part: $\\overline{a+bi}=a-bi$".into(),
+                            format!(
+                                "\\overline{{{}}}={}",
+                                super::latex::latex(&z),
+                                super::latex::latex(&out)
+                            ),
+                        );
+                    }
+                    out
+                }
+                _ => argument(&z, re, im)?,
+            }
         }
         Expr::Apply(name, args) => {
             let args: Vec<Sym> = args.iter().map(c).collect::<Result<_, _>>()?;

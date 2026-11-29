@@ -99,12 +99,13 @@
     // matrix for a matrix in place.
     // Typing abs makes |x| bars, as in Desmos, and floor and ceil make ⌊x⌋
     // and ⌈x⌉; partial gives ∂ and nabla ∇; hat puts a hat over the
-    // letter typed next, as in k̂.
-    autoCommands: 'sqrt sum prod int nthroot infinity infty pi tau matrix abs floor ceil partial nabla hat ' + GREEK_LETTERS,
+    // letter typed next, as in k̂; bar puts a bar over what is typed next,
+    // the conjugate z̄.
+    autoCommands: 'sqrt sum prod int nthroot infinity infty pi tau matrix abs floor ceil partial nabla hat bar ' + GREEK_LETTERS,
     autoOperatorNames: 'sin cos tan sec csc cot arcsin arccos arctan arcsec arccsc arccot ' +
       'sinh cosh tanh sech csch coth arcsinh arccosh arctanh ' +
       'ln log exp min max round sign mod mean median total length ' +
-      'gcd lcm nCr nPr for polygon join sort unique distance midpoint real imag conj arg ' +
+      'gcd lcm nCr nPr for polygon join sort unique distance midpoint real imag conj arg Re Im Arg ' +
       'det inv transpose rref trace rank eigenvalues eigenvectors identity ' +
       'mandelbrot julia cobweb bifurcation lim ' +
       // Statistics, as in Desmos, and the tests and distributions beyond it.
@@ -2995,9 +2996,10 @@
       ['\\operatorname{polygon}\\left(\\left(0,0\\right),\\left(4,0\\right),\\left(2,3\\right)\\right)', 'Filled polygon']]],
     ['COMPLEX NUMBERS', [
       ['3+2i,\\ e^{i\\pi}', 'i is the imaginary unit'],
-      ['\\operatorname{real}\\left(z\\right)', 'Also imag'],
-      ['\\operatorname{conj}\\left(z\\right)', 'Conjugate'],
-      ['\\operatorname{arg}\\left(z\\right)', 'Angle; |z| is the size'],
+      ['\\operatorname{Re}\\left(z\\right),\\ \\operatorname{Im}\\left(z\\right)', 'Real and imaginary parts (also real, imag)'],
+      ['\\operatorname{conj}\\left(z\\right),\\ \\overline{z}', 'Conjugate (type bar for the bar)'],
+      ['\\operatorname{arg}\\left(z\\right)', 'Angle in (\u2212\u03c0, \u03c0] (also Arg)'],
+      ['\\left|z\\right|', 'Modulus, the size'],
       ['z^2+1', 'A row in z colors the plane by its value (hold the circle for Grid)'],
       ['\\sin z,\\ \\ln z', 'Also cos, tan, sinh, cosh, tanh, log, exp, sqrt']]],
     ['MATRICES (+ THEN MATRIX, OR TYPE matrix)', [

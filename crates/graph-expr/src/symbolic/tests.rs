@@ -704,7 +704,10 @@ fn real_and_imaginary_parts() {
         r,
         "2e\\cos\\left(1\\right)-\\frac{e\\sin\\left(1\\right)}{2}\\approx 1.79371023624"
     );
-    assert!(notes.iter().any(|n| n.contains("real part")), "{notes:?}");
+    assert!(
+        notes.iter().any(|n| n.contains("imaginary parts")),
+        "{notes:?}"
+    );
     assert_eq!(
         with_rows("\\operatorname{imag}\\left((2+3i)^{2}\\right)", &[]).0,
         "12"
@@ -712,6 +715,42 @@ fn real_and_imaginary_parts() {
     assert_eq!(
         with_rows("\\operatorname{real}\\left(\\frac{1}{x+i}\\right)", &[]).0,
         "\\frac{x}{x^{2}+1}"
+    );
+}
+
+#[test]
+fn modulus_argument_and_conjugate() {
+    let (r, notes) = with_rows("\\left|\\frac{3+4i}{1-i}\\right|", &[]);
+    assert!(r.starts_with("\\frac{5\\sqrt{2}}{2}"), "{r}");
+    assert!(notes.iter().any(|n| n.contains("modulus")), "{notes:?}");
+    assert_eq!(
+        with_rows("\\left|x+iy\\right|", &[]).0,
+        "\\sqrt{x^{2}+y^{2}}"
+    );
+    for (z, want) in [
+        ("1+i", "\\frac{\\pi }{4}"),
+        ("-1-\\sqrt{3}i", "-\\frac{2\\pi }{3}"),
+        ("-2", "\\pi "),
+        ("-3i", "-\\frac{\\pi }{2}"),
+    ] {
+        let (r, notes) = with_rows(&format!("\\arg\\left({z}\\right)"), &[]);
+        assert!(r.starts_with(want), "arg({z}) = {r}");
+        assert!(notes.iter().any(|n| n.contains("arg")), "{notes:?}");
+    }
+    // The quadrant of x + i depends on the sign of x.
+    let r = run("\\operatorname{Arg}\\left(x+i\\right)", &[], None);
+    assert!(r.error.is_some_and(|e| e.contains("quadrant")));
+    assert_eq!(
+        with_rows("\\overline{e^{i\\theta}}", &[]).0,
+        "\\cos\\left(\\theta \\right)-i\\sin\\left(\\theta \\right)"
+    );
+    assert_eq!(
+        with_rows(
+            "\\operatorname{Re}\\left(\\frac{1}{x+i}\\right)+\\Im \\left(2+i\\right)",
+            &[]
+        )
+        .0,
+        "\\frac{x}{x^{2}+1}+1"
     );
 }
 
