@@ -162,7 +162,101 @@ pub fn split(
             add(vars, &set, row.trim().to_owned())?;
         }
     }
-    Ok((parts.join(","), found))
+    let mut joined = parts.join(",");
+    // A restriction in braces at the end, as the graph takes one:
+    // `f'(x)=0\{\frac{\pi}{2}\le x\le\pi\}` keeps x in [π/2, π].
+    if let Some((rest, d)) = braced_interval(&joined, defs) {
+        if !found.iter().any(|f| f.var == d.var) {
+            found.push(d);
+        }
+        joined = rest;
+    }
+    Ok((joined, found))
+}
+
+/// `…\left\{a\le x\le b\right\}` (or one bound, with < or ≤) at the end
+/// of a row with an `=`: the row without it and the interval.
+fn braced_interval(source: &str, defs: &Defs) -> Option<(String, VarDomain)> {
+    let t = source.trim_end();
+    let body = t.strip_suffix("\\right\\}")?;
+    let open = body.rfind("\\left\\{")?;
+    let (row, inner) = (&body[..open], &body[open + "\\left\\{".len()..]);
+    if !row.contains('=') || inner.contains('{') && inner.contains(':') {
+        return None;
+    }
+    // Pieces between comparison signs, and the signs (true when strict).
+    let mut pieces: Vec<String> = Vec::new();
+    let mut signs: Vec<(bool, bool)> = Vec::new(); // (strict, less)
+    let mut cur = String::new();
+    let mut rest = inner;
+    'scan: while !rest.is_empty() {
+        for (tok, strict, less) in [
+            ("\\leq", false, true),
+            ("\\geq", false, false),
+            ("\\le", false, true),
+            ("\\ge", false, false),
+            ("<", true, true),
+            (">", true, false),
+        ] {
+            if let Some(r) = rest.strip_prefix(tok) {
+                pieces.push(std::mem::take(&mut cur));
+                signs.push((strict, less));
+                rest = r;
+                continue 'scan;
+            }
+        }
+        let c = rest.chars().next()?;
+        cur.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    pieces.push(cur);
+    let value = |l: &str| -> Option<f64> {
+        match crate::parse(l.trim()) {
+            Ok(crate::ast::Statement::Expr(e)) => {
+                let v = to_sym(&e, defs).ok()?;
+                v.is_constant().then(|| v.value())
+            }
+            _ => None,
+        }
+    };
+    let var_of = |l: &str| match crate::parse(l.trim()) {
+        Ok(crate::ast::Statement::Expr(Expr::Var(v))) => Some(v),
+        _ => None,
+    };
+    let (v, lo, hi) = match (pieces.as_slice(), signs.as_slice()) {
+        // a < x < b
+        ([a, x, b], [(sa, true), (sb, true)]) => {
+            (var_of(x)?, Some((value(a)?, !sa)), Some((value(b)?, !sb)))
+        }
+        // b > x > a
+        ([b, x, a], [(sb, false), (sa, false)]) => {
+            (var_of(x)?, Some((value(a)?, !sa)), Some((value(b)?, !sb)))
+        }
+        ([x, a], [(st, less)]) if var_of(x).is_some() => {
+            let b = Some((value(a)?, !st));
+            if *less {
+                (var_of(x)?, None, b)
+            } else {
+                (var_of(x)?, b, None)
+            }
+        }
+        _ => return None,
+    };
+    let (lo, lo_closed) = lo.unwrap_or((f64::NEG_INFINITY, false));
+    let (hi, hi_closed) = hi.unwrap_or((f64::INFINITY, false));
+    Some((
+        row.trim_end().to_owned(),
+        VarDomain {
+            var: v,
+            domain: Domain::Interval {
+                lo,
+                hi,
+                lo_closed,
+                hi_closed,
+            },
+            latex: inner.trim().to_owned(),
+        },
+    ))
 }
 
 /// Keeps the roots in `v`'s set, saying which go. Roots in terms of an

@@ -1852,7 +1852,8 @@ fn simplified(shown: &str, others: &[String]) -> Option<(String, Vec<Step>)> {
     };
     let defs = crate::symbolic::convert::Defs::from_rows(others);
     let s = crate::symbolic::convert::to_sym(&e, &defs).ok()?;
-    if !s.is_constant() {
+    let names = s.names();
+    if names.len() > 1 || s.has("i") {
         return None;
     }
     let mut st = crate::symbolic::Steps::new();
@@ -1864,10 +1865,30 @@ fn simplified(shown: &str, others: &[String]) -> Option<(String, Vec<Step>)> {
     }
     let best = crate::symbolic::tidy::final_form(&nice, &mut st);
     let out = crate::symbolic::latex::latex(&best);
-    let (a, b) = (best.value(), number_of(shown, others)?);
     let (o, w) = (tidy_note(&out), tidy_note(shown));
-    if o == w || o.len() > w.len() || !close((a, 0.0), (b, 0.0), 1e-9) {
+    if o == w || o.len() > w.len() {
         return None;
+    }
+    if let Some(v) = names.first() {
+        // The same function: compare at a few points.
+        let mut same = 0;
+        for t in [0.37, 1.3, 2.2, 3.1] {
+            let (a, b) = (best.at(v, t), s.at(v, t));
+            if a.is_finite() && b.is_finite() {
+                if (a - b).abs() > 1e-9 * b.abs().max(1.0) {
+                    return None;
+                }
+                same += 1;
+            }
+        }
+        if same < 2 {
+            return None;
+        }
+    } else {
+        let (a, b) = (best.value(), number_of(shown, others)?);
+        if !close((a, 0.0), (b, 0.0), 1e-9) {
+            return None;
+        }
     }
     Some((out, st.into_steps()))
 }
@@ -1922,6 +1943,11 @@ pub fn finish(plan: &Plan, answer: Result<(String, String), String>) -> Report {
                 note: "Giac integrates it".into(),
                 latex: format!("{q}={shown}+C"),
             });
+            let mut shown = shown.clone();
+            if let Some((tidier, steps)) = simplified(&shown, others) {
+                report.steps.extend(steps);
+                shown = tidier;
+            }
             report.result = Some(format!("{shown}+C"));
             if readable {
                 report.answer = Some(shown.clone());
@@ -2188,6 +2214,15 @@ pub fn finish(plan: &Plan, answer: Result<(String, String), String>) -> Report {
                 }
                 _ => vec![shown.clone()],
             };
+            // Giac says it failed in words, or with an empty list.
+            let failed = text.contains("Unable to solve")
+                || items.iter().all(|s| s.trim().is_empty() || s.contains("Unable"));
+            if failed {
+                report.error = Some(
+                    "Neither Solve nor Giac could solve this differential equation exactly".into(),
+                );
+                return report;
+            }
             let joined = items
                 .iter()
                 .map(|s| format!("{d}={s}"))

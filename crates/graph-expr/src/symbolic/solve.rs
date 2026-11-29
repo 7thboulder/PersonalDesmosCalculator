@@ -170,7 +170,63 @@ fn zero(f: Sym, v: &str, st: &mut Steps, depth: usize) -> Outcome {
     if let Some(out) = radical(&f, v, st, depth) {
         return out;
     }
+    if let Some(out) = double_angles(&f, v, st, depth) {
+        return out;
+    }
     numeric(&f, v, st)
+}
+
+/// sin 2u = 2 sin u cos u and cos 2u = 1 − 2 sin²u, so that a common factor
+/// can come out: cos x − 2 sin 2x = cos x (1 − 4 sin x).
+fn double_angles(f: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Outcome> {
+    fn halve(s: &Sym, v: &str) -> Sym {
+        let inner = match s {
+            Sym::Add(xs) => add(xs.iter().map(|x| halve(x, v)).collect()),
+            Sym::Mul(xs) => mul(xs.iter().map(|x| halve(x, v)).collect()),
+            Sym::Pow(a, b) => pow(halve(a, v), halve(b, v)),
+            Sym::Fn(g, a) => func(*g, halve(a, v)),
+            other => other.clone(),
+        };
+        match &inner {
+            Sym::Fn(g @ (Func::Sin | Func::Cos), a) if a.has(v) => {
+                let (c, rest) = split_coef(a);
+                if !c.is_int(2) {
+                    return inner;
+                }
+                let (s1, c1) = (func(Func::Sin, rest.clone()), func(Func::Cos, rest));
+                if *g == Func::Sin {
+                    mul(vec![n(2), s1, c1])
+                } else {
+                    sub(n(1), mul2(n(2), powi(s1, 2)))
+                }
+            }
+            _ => inner,
+        }
+    }
+    let g = expand(&halve(f, v));
+    if g == *f {
+        return None;
+    }
+    let common = common_factor(&g);
+    let Sym::Mul(fs) = &common else { return None };
+    if fs.iter().filter(|h| h.has(v)).count() < 2 {
+        return None;
+    }
+    let mark = st.mark();
+    st.push(
+        "Use the double-angle formulas $\\sin 2u=2\\sin u\\cos u$ and $\\cos 2u=1-2\\sin^2 u$",
+        eq(&g, &n(0)),
+    );
+    st.push("Take out the common factor", eq(&common, &n(0)));
+    let varying = fs.iter().filter(|h| h.has(v)).cloned().collect();
+    let out = product(varying, v, st, depth + 1);
+    match &out {
+        Outcome::Roots(r) if r.iter().all(|x| !matches!(x, Sym::Real(_))) => Some(out),
+        _ => {
+            st.undo(mark);
+            None
+        }
+    }
 }
 
 /// A product is zero where one of its factors is.
@@ -1135,7 +1191,15 @@ fn numeric(f: &Sym, v: &str, st: &mut Steps) -> Outcome {
     }
     let g = |x: f64| f.at(v, x);
     let mut roots: Vec<f64> = Vec::new();
-    let (lo, hi, steps) = (-100.0, 100.0, 40000);
+    // Inside a restriction like {0 < x < π/2} when there is one.
+    let (lo, hi) = match super::sets::domain_of(v).and_then(|d| d.domain.bounds()) {
+        Some((a, b)) if a.is_finite() && b.is_finite() && a < b => {
+            let pad = 1e-9 * (b - a);
+            (a - pad, b + pad)
+        }
+        _ => (-100.0, 100.0),
+    };
+    let steps = 40000;
     let h = (hi - lo) / steps as f64;
     let mut prev = g(lo);
     for i in 1..=steps {
@@ -1173,10 +1237,38 @@ fn numeric(f: &Sym, v: &str, st: &mut Steps) -> Outcome {
         return Outcome::Roots(Vec::new());
     }
     st.push(
-        "There's no exact method for this one, so these solutions between -100 and 100 are found numerically",
+        if (lo, hi) == (-100.0, 100.0) {
+            "There's no exact method for this one, so these solutions between -100 and 100 are found numerically".to_owned()
+        } else {
+            "There's no exact method for this one, so the solutions in the restriction are found numerically".to_owned()
+        },
         "",
     );
-    Outcome::Roots(roots.into_iter().map(Sym::Real).collect())
+    // A root that is a simple fraction of π is likely that exactly: keep
+    // the exact form when f is zero there to full precision.
+    let mut exact = 0;
+    let out: Vec<Sym> = roots
+        .into_iter()
+        .map(|r| {
+            for d in 1..=12i128 {
+                let k = (r / std::f64::consts::PI * d as f64).round();
+                let c = frac(k as i128, d);
+                let t = mul2(c, pi());
+                if (t.value() - r).abs() < 1e-9 && g(t.value()).abs() < 1e-12 {
+                    exact += 1;
+                    return t;
+                }
+            }
+            Sym::Real(r)
+        })
+        .collect();
+    if exact > 0 {
+        st.push(
+            "The ones that are fractions of $\\pi$ to full precision are written exactly (and checked in the equation)",
+            "",
+        );
+    }
+    Outcome::Roots(out)
 }
 
 // ---- Inequalities ---------------------------------------------------------------

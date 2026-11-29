@@ -1854,6 +1854,47 @@ mod tests;
 /// Writes Solve's working for an equation typed in a Greek letter, as
 /// θ'' = -sin θ in t, which is read as one in y and x, back in the letters
 /// that were typed.
+/// When `latex` is a differential equation (ordinary or partial), its
+/// solution as a definition other rows can use, as `y(x) = …` or
+/// `u(x,t) = …`, so a row `y(2)` or `lim y(x)` means the solution there.
+/// `wanted` is the row that would use it: nothing is solved unless it
+/// calls the unknown.
+pub fn solution_definition(
+    latex: &str,
+    others: &[String],
+    initial: &Initial,
+    wanted: &str,
+) -> Option<(String, Vec<Step>)> {
+    let statement = crate::parse(latex).ok();
+    let ode = statement.as_ref().and_then(crate::analyze::ode_order).is_some();
+    let calls = |letter: &str| {
+        let compact: String = wanted.chars().filter(|c| !c.is_whitespace()).collect();
+        compact.contains(&format!("{letter}(")) || compact.contains(&format!("{letter}\\left("))
+    };
+    if ode {
+        if !calls("y") || initial.seeds.is_none() {
+            return None;
+        }
+        let r = run_row(latex, others, Some("ode"), initial);
+        let answer = r.answer.filter(|_| r.error.is_none())?;
+        let body = answer.strip_prefix("y=")?;
+        if body.contains("c_{") || body.contains('C') {
+            return None;
+        }
+        let v = crate::parser::greek_unknown_of(latex).map_or("x".to_owned(), |(_, v)| v);
+        let v = if v == "t" { "x" } else { v.as_str() }.to_owned();
+        return Some((format!("y\\left({v}\\right)={body}"), r.steps));
+    }
+    // u(x,t) = … from a partial differential equation and its conditions.
+    pde::read(latex, others)?.ok()?;
+    if !calls("u") {
+        return None;
+    }
+    let r = run(latex, others, None);
+    let answer = r.answer.filter(|_| r.error.is_none())?;
+    answer.contains("(x,t)=").then(|| (answer.replace("(x,t)", "\\left(x,t\\right)"), r.steps))
+}
+
 pub fn in_typed_letters(report: &mut Report, source: &str) {
     let Some((g, var)) = crate::parser::greek_unknown_of(source) else {
         return;
