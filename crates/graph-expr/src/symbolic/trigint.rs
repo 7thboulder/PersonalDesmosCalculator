@@ -683,7 +683,9 @@ pub fn tan_sub(e: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Sym> {
         return None;
     }
     // Bioche: f(−sin, −cos) = f(sin, cos).
-    let flipped = marked.subs(&ps, &neg(ps.clone())).subs(&pc, &neg(pc.clone()));
+    let flipped = marked
+        .subs(&ps, &neg(ps.clone()))
+        .subs(&pc, &neg(pc.clone()));
     for p in [0.3f64, 0.7, 1.1] {
         let env = |name: &str| match name {
             "\u{6}s" => Some(p.sin()),

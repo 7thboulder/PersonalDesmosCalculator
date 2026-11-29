@@ -255,7 +255,8 @@ fn note(text: String, latex: String) {
 /// with r free to depend on other variables): each is its first term over
 /// 1 − r, for |r| < 1.
 fn geometric_series(v: &str, lo: &Sym, body: &Sym) -> Result<Sym, String> {
-    let fail = || "Solve can only sum geometric series out to ∞ inside another expression".to_owned();
+    let fail =
+        || "Solve can only sum geometric series out to ∞ inside another expression".to_owned();
     let lo_q = lo.as_q().filter(|q| q.is_int()).ok_or_else(fail)?;
     let mut parts = Vec::new();
     let mut working = Vec::new();
@@ -319,7 +320,9 @@ fn convert(e: &Expr, defs: &Defs, depth: usize) -> Result<Sym, String> {
             call(*f, args)?
         }
         Expr::Shape(
-            which @ (crate::ast::ShapeFn::Real | crate::ast::ShapeFn::Imag | crate::ast::ShapeFn::Conj),
+            which @ (crate::ast::ShapeFn::Real
+            | crate::ast::ShapeFn::Imag
+            | crate::ast::ShapeFn::Conj),
             args,
         ) if args.len() == 1 => {
             use crate::ast::ShapeFn;
@@ -593,7 +596,11 @@ fn family_call(t: &str) -> Option<(String, String, String)> {
     };
     let inner = rest.strip_prefix('(')?;
     let close = inner.find(')')?;
-    Some((letter.to_string(), sub.to_owned(), inner[..close].to_owned()))
+    Some((
+        letter.to_string(),
+        sub.to_owned(),
+        inner[..close].to_owned(),
+    ))
 }
 
 fn family_call_len(t: &str) -> usize {

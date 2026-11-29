@@ -638,4 +638,95 @@ mod tests {
         let r = solve("x^{2}-1", &[], Some("giac:factor"), &none, true);
         assert!(r.error.is_none(), "{r:?}");
     }
+    /// Solves the last row of `rows` (with seeds on any row as (row, seeds)).
+    fn solve_rows(rows: &[&str], seeds: &[(usize, &str)]) -> Value {
+        let list: Vec<Value> = rows
+            .iter()
+            .enumerate()
+            .map(|(k, l)| {
+                let mut r = json!({"id": k + 1, "latex": l});
+                if let Some((_, s)) = seeds.iter().find(|(i, _)| *i == k + 1) {
+                    r["seeds"] = json!(s);
+                }
+                r
+            })
+            .collect();
+        let id = rows.len() as u64;
+        reply(&Value::Array(list), id, rows[rows.len() - 1], None)
+    }
+
+    fn notes(v: &Value) -> Vec<String> {
+        v["steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|s| s["note"].as_str().unwrap_or("").to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn giac_answers_are_simplified_with_steps() {
+        if !crate::giac::available() {
+            eprintln!("GRAPHCALC_GIAC isn't set; skipping");
+            return;
+        }
+        // (rows, simplified answer, before the ≈)
+        let cases: &[(&[&str], &str)] = &[
+            // Giac gives √(1/4) and e^(√(1/4)+1).
+            (
+                &["\\int_{0}^{\\frac{1}{4}}\\left(\\frac{e^{1+\\sqrt{x}}}{2\\sqrt{x}}-e^{1+\\sqrt{x}}\\right)dx"],
+                "2e^{\\frac{3}{2}}-3e",
+            ),
+            // Giac gives √(2/(2π²))(π/2+π/2)²π/8.
+            (
+                &["\\int_{-\\frac{\\pi}{2}}^{\\frac{\\pi}{2}}\\sqrt{\\frac{1}{4}-\\frac{u^{2}}{\\pi^{2}}}du"],
+                "\\frac{\\pi ^{2}}{8}",
+            ),
+        ];
+        for (rows, want) in cases {
+            let r = solve_rows(rows, &[]);
+            let result = r["result"].as_str().unwrap_or_default();
+            assert!(result.starts_with(want), "{rows:?}: {r:#}");
+            let n = notes(&r);
+            assert!(
+                n.iter().any(|s| s.starts_with("Checked numerically")),
+                "{n:?}"
+            );
+        }
+        // An antiderivative from Giac loses its x − −√3/2.
+        let r = solve_rows(&["\\int\\frac{x^{6}}{(1-x^{2}+x^{4})^{2}}dx"], &[]);
+        let result = r["result"].as_str().unwrap_or_default();
+        assert!(!result.contains("--"), "{r:#}");
+        assert!(
+            notes(&r).iter().any(|s| s == "Simplify Giac's answer"),
+            "{r:#}"
+        );
+    }
+
+    #[test]
+    fn differential_equation_rows_feed_other_rows() {
+        if !crate::giac::available() {
+            eprintln!("GRAPHCALC_GIAC isn't set; skipping");
+            return;
+        }
+        let r = solve_rows(&["y'+y-1=x", "y(2)"], &[(1, "(0,1)")]);
+        assert!(
+            r["result"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("\\frac{1}{e^{2}}+2"),
+            "{r:#}"
+        );
+        let r = solve_rows(
+            &["y'=\\frac{1+y}{1+x^2}", "\\lim_{x\\to\\infty}y(x)"],
+            &[(1, "(0,0)")],
+        );
+        assert_eq!(r["result"].as_str(), Some("e^{\\frac{\\pi}{2}}-1"), "{r:#}");
+        let r = solve_rows(&["y''+4y'+5y=0", "y(\\pi)"], &[(1, "(0,1)")]);
+        let n = notes(&r);
+        assert!(n[0].contains("on its row first"), "{n:?}");
+        // Giac's "Unable to solve" is a failure, not an answer.
+        let r = solve_rows(&["-y''+(x^6-7x^2)y=Ey"], &[]);
+        assert!(r["result"].is_null() && r["error"].is_string(), "{r:#}");
+    }
 }

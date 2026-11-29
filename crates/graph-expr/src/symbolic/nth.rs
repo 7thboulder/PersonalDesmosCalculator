@@ -154,8 +154,14 @@ fn pieces(s: &Sym, v: &str) -> Option<(Vec<Piece>, bool)> {
 fn piece_sym(p: &Piece, v: &str) -> Sym {
     let x = var(v);
     match p {
-        Piece::Sin(c, a, b) => mul2(c.clone(), func(Func::Sin, add2(mul2(a.clone(), x), b.clone()))),
-        Piece::Cos(c, a, b) => mul2(c.clone(), func(Func::Cos, add2(mul2(a.clone(), x), b.clone()))),
+        Piece::Sin(c, a, b) => mul2(
+            c.clone(),
+            func(Func::Sin, add2(mul2(a.clone(), x), b.clone())),
+        ),
+        Piece::Cos(c, a, b) => mul2(
+            c.clone(),
+            func(Func::Cos, add2(mul2(a.clone(), x), b.clone())),
+        ),
         Piece::Exp(c, a, b) => mul2(c.clone(), exp(add2(mul2(a.clone(), x), b.clone()))),
         Piece::Power(c, m) => mul2(c.clone(), powi(x, *m as i128)),
     }

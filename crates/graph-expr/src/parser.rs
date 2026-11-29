@@ -940,12 +940,15 @@ impl Parser {
             return None;
         }
         let rest = self.toks.get(self.pos..)?;
-        let whole = |v: &f64| (v.fract() == 0.0 && *v >= 1.0 && *v <= 100_000.0).then_some(*v as u32);
+        let whole =
+            |v: &f64| (v.fract() == 0.0 && *v >= 1.0 && *v <= 100_000.0).then_some(*v as u32);
         match rest {
             [Tok::Caret, Tok::LBrace, Tok::LParen, Tok::Num(v), Tok::RParen, Tok::RBrace, Tok::LParen, ..] => {
                 Some((whole(v)?, 6))
             }
-            [Tok::Caret, Tok::LParen, Tok::Num(v), Tok::RParen, Tok::LParen, ..] => Some((whole(v)?, 4)),
+            [Tok::Caret, Tok::LParen, Tok::Num(v), Tok::RParen, Tok::LParen, ..] => {
+                Some((whole(v)?, 4))
+            }
             _ => None,
         }
     }

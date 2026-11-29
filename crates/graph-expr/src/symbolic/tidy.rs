@@ -30,7 +30,7 @@ fn twelfths(s: &Sym) -> Option<Sym> {
     let r2 = sqrt(n(2));
     let low = div(sub(r6.clone(), r2.clone()), n(4)); // sin 15°
     let high = div(add2(r6, r2), n(4)); // sin 75°
-    // sin of t twelfths of π, t odd and not a multiple of 3.
+                                        // sin of t twelfths of π, t odd and not a multiple of 3.
     let sin_t = |t: i128| -> Sym {
         let (sign, t) = if t >= 12 { (-1, t - 12) } else { (1, t) };
         let t = if t > 6 { 12 - t } else { t };
@@ -63,7 +63,9 @@ pub fn final_form(value: &Sym, st: &mut Steps) -> Sym {
     super::trigint::walk(&best, &mut |t| has_twelfth |= twelfths(t).is_some());
     if has_twelfth {
         let exact = nice(&map(&best, &twelfths));
-        if len(&exact) < len(&best) && (exact.value() - best.value()).abs() < 1e-9 * best.value().abs().max(1.0) {
+        if len(&exact) < len(&best)
+            && (exact.value() - best.value()).abs() < 1e-9 * best.value().abs().max(1.0)
+        {
             st.push(
                 "Use the exact values $\\sin\\frac{\\pi}{12}=\\frac{\\sqrt{6}-\\sqrt{2}}{4}$ and $\\cos\\frac{\\pi}{12}=\\frac{\\sqrt{6}+\\sqrt{2}}{4}$ and simplify",
                 latex(&exact),

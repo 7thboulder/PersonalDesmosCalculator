@@ -2,8 +2,8 @@
 //! differentiate and integrate one row exactly, writing out each step.
 //! Nothing here runs while graphing; it only runs when asked.
 
-pub(crate) mod convert;
 pub mod complex;
+pub(crate) mod convert;
 pub mod diff;
 pub(crate) mod infinite;
 pub mod integrate;
@@ -11,13 +11,13 @@ pub mod latex;
 pub mod limits;
 mod nfold;
 mod nth;
-pub mod tidy;
 pub mod ode;
 pub mod pde;
 pub mod poly;
 pub mod sets;
 pub mod solve;
 pub mod sym;
+pub mod tidy;
 pub(crate) mod trigint;
 
 use std::cell::Cell;
@@ -1102,7 +1102,10 @@ fn derivative_at(f: &str, body: &Sym, v: &str, k: usize, at: &Sym, st: &mut Step
     };
     let fk = format!("{fl}{}", marks(k));
     st.push(
-        format!("Differentiate ${fl}$ first, then put in ${x}={}$", latex(at)),
+        format!(
+            "Differentiate ${fl}$ first, then put in ${x}={}$",
+            latex(at)
+        ),
         format!("{fl}\\left({x}\\right)={}", latex(body)),
     );
     let d = if k <= NTH_WRITE_OUT {
@@ -1305,7 +1308,9 @@ fn differential_op(s: &Sym, vars: &[String], st: &mut Steps) -> Done {
 fn symmetric(s: &Sym, v: &str, lo: &Bound, hi: &Bound, st: &mut Steps) -> Option<Done> {
     let top = match (lo, hi) {
         (Bound::Infinite(a), Bound::Infinite(b)) if *a < 0.0 && *b > 0.0 => Bound::Infinite(*b),
-        (Bound::At(a), Bound::At(b)) if a.is_constant() && b.value() > 0.0 && *a == neg(b.clone()) => {
+        (Bound::At(a), Bound::At(b))
+            if a.is_constant() && b.value() > 0.0 && *a == neg(b.clone()) =>
+        {
             Bound::At(b.clone())
         }
         _ => return None,
@@ -1866,7 +1871,10 @@ pub fn solution_definition(
     wanted: &str,
 ) -> Option<(String, Vec<Step>)> {
     let statement = crate::parse(latex).ok();
-    let ode = statement.as_ref().and_then(crate::analyze::ode_order).is_some();
+    let ode = statement
+        .as_ref()
+        .and_then(crate::analyze::ode_order)
+        .is_some();
     let calls = |letter: &str| {
         let compact: String = wanted.chars().filter(|c| !c.is_whitespace()).collect();
         compact.contains(&format!("{letter}(")) || compact.contains(&format!("{letter}\\left("))
@@ -1892,7 +1900,9 @@ pub fn solution_definition(
     }
     let r = run(latex, others, None);
     let answer = r.answer.filter(|_| r.error.is_none())?;
-    answer.contains("(x,t)=").then(|| (answer.replace("(x,t)", "\\left(x,t\\right)"), r.steps))
+    answer
+        .contains("(x,t)=")
+        .then(|| (answer.replace("(x,t)", "\\left(x,t\\right)"), r.steps))
 }
 
 pub fn in_typed_letters(report: &mut Report, source: &str) {

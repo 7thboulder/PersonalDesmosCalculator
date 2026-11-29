@@ -1858,7 +1858,11 @@ fn simplified(shown: &str, others: &[String]) -> Option<(String, Vec<Step>)> {
     }
     let mut st = crate::symbolic::Steps::new();
     let nice = crate::symbolic::nice(&s);
-    let tidy_note = |a: &str| a.replace(' ', "");
+    let tidy_note = |a: &str| {
+        a.replace("\\left", "")
+            .replace("\\right", "")
+            .replace(' ', "")
+    };
     let first = crate::symbolic::latex::latex(&nice);
     if tidy_note(&first) != tidy_note(shown) {
         st.push("Simplify Giac's answer", format!("={first}"));
@@ -1866,7 +1870,7 @@ fn simplified(shown: &str, others: &[String]) -> Option<(String, Vec<Step>)> {
     let best = crate::symbolic::tidy::final_form(&nice, &mut st);
     let out = crate::symbolic::latex::latex(&best);
     let (o, w) = (tidy_note(&out), tidy_note(shown));
-    if o == w || o.len() > w.len() {
+    if o == w || o.len() + usize::from(!names.is_empty()) * 2 > w.len() {
         return None;
     }
     if let Some(v) = names.first() {
@@ -2216,7 +2220,9 @@ pub fn finish(plan: &Plan, answer: Result<(String, String), String>) -> Report {
             };
             // Giac says it failed in words, or with an empty list.
             let failed = text.contains("Unable to solve")
-                || items.iter().all(|s| s.trim().is_empty() || s.contains("Unable"));
+                || items
+                    .iter()
+                    .all(|s| s.trim().is_empty() || s.contains("Unable"));
             if failed {
                 report.error = Some(
                     "Neither Solve nor Giac could solve this differential equation exactly".into(),

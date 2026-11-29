@@ -571,16 +571,213 @@ fn phase_axes_and_greek_unknowns() {
     );
 }
 
+// ---- Weekly daily-problem regressions (week of 2026-11-25) ----------------------
+
+/// Solves `row` with `others` in scope: the result, and the steps' notes.
+fn with_rows(row: &str, others: &[&str]) -> (String, Vec<String>) {
+    let others: Vec<String> = others.iter().map(|s| s.to_string()).collect();
+    let r = run(row, &others, None);
+    assert!(r.error.is_none(), "{row}: {:?}\n{:#?}", r.error, r.steps);
+    let notes = r.steps.iter().map(|s| s.note.clone()).collect();
+    (r.result.unwrap(), notes)
+}
+
+fn value_of(result: &str) -> f64 {
+    let exact = result.split("\\approx").next().unwrap().trim();
+    let Ok(crate::ast::Statement::Expr(e)) = crate::parse(exact) else {
+        panic!("{result}")
+    };
+    to_sym(&e, &convert::Defs::from_rows(&[])).unwrap().value()
+}
+
 #[test]
-fn zz_debug_fifth() {
-    let defs = convert::Defs::from_rows(&[]);
-    let Ok(crate::ast::Statement::Expr(e)) = crate::parse("\\frac{x^{\\pi-1}}{x^{2\\pi}+1}") else { panic!() };
-    let s = to_sym(&e, &defs).unwrap();
-    eprintln!("{:?}", s);
-    let u = pow(var("x"), pi());
-    let du = diff::derivative(&u, "x");
-    eprintln!("du {:?}", du);
-    let q = div(s.clone(), du);
-    eprintln!("q {:?}", q);
-    eprintln!("w {:?}", replace_power(&q, &u, &var("u")));
+fn derivative_at_a_number_differentiates_first() {
+    // f'(1) used to differentiate the constant f(1) and give 0.
+    let (r, notes) = with_rows("f''(1)", &["f(x)=\\frac{\\ln(5x-1)}{5x}"]);
+    assert_eq!(
+        r,
+        "\\frac{64\\ln\\left(2\\right)-65}{80}\\approx -0.257982255552"
+    );
+    assert!(
+        notes.iter().any(|n| n.contains("Differentiate $f$ first")),
+        "{notes:?}"
+    );
+    assert!(
+        notes.iter().any(|n| n == "Checked numerically"),
+        "{notes:?}"
+    );
+    // The site writes the bottom with \dots.
+    let (r, _) = with_rows("f'(1)", &["f(x)=\\frac{x^3+x^2+x+1}{x^9+x^8+\\dots+x+1}"]);
+    assert_eq!(r, "-\\frac{6}{5}\\approx -1.2");
+    let (r, _) = with_rows(
+        "f'\\left(\\frac{1+\\sqrt{5}}{2}\\right)",
+        &["f(x)=x^{2}-x-1"],
+    );
+    assert_eq!(r, "\\sqrt{5}\\approx 2.2360679775");
+    let (r, _) = with_rows(
+        "f'(e)",
+        &["f(x)=\\left(\\frac{(x\\ln(x))^{2}}{e^{x-e}}\\right)^{4}"],
+    );
+    let e = std::f64::consts::E;
+    assert!(
+        (value_of(&r) - 4.0 * (4.0 - e) * e.powi(7)).abs() < 1e-6,
+        "{r}"
+    );
+    // Similar ones.
+    assert_eq!(with_rows("g'(0)", &["g(x)=\\frac{e^{2x}}{1+x}"]).0, "1");
+    assert_eq!(
+        with_rows("h'''(\\pi)", &["h(x)=x\\sin x"]).0,
+        "\\pi \\approx 3.14159265359"
+    );
+}
+
+#[test]
+fn higher_derivatives_at_a_point() {
+    let f = "f(x)=e^{4(x-2)^{2}}\\ln(2x^{2}-7x+7)";
+    assert_eq!(with_rows("f^{(5)}(2)", &[f]).0, "424");
+    assert_eq!(with_rows("f'''''(2)", &[f]).0, "424");
+    // d⁵/dx⁵ written out must still be the fifth derivative at every x.
+    let (d5, _) = with_rows("\\frac{d^{5}}{dx^{5}}f(x)", &[f]);
+    let row = format!("g(x)={d5}");
+    assert_eq!(with_rows("g(2)", &[&row]).0, "424");
+    // Thousands of derivatives by the pattern for sin and cos.
+    let sc = "f(x)=\\sin(x)\\cos(x)";
+    let (r, _) = with_rows(
+        "\\frac{f^{(2027)}\\left(\\frac{\\pi}{12}\\right)}{2^{2025}}",
+        &[sc],
+    );
+    assert_eq!(r, "-\\sqrt{3}\\approx -1.73205080757");
+    let (r, notes) = with_rows("f^{(2027)}\\left(\\frac{\\pi}{12}\\right)", &[sc]);
+    assert_eq!(r, "-2^{2025}\\sqrt{3}");
+    assert!(
+        notes.iter().any(|n| n.contains("product-to-sum")),
+        "{notes:?}"
+    );
+    assert!(with_rows("g^{(100)}(0)", &["g(x)=e^{3x}+x^{5}"])
+        .0
+        .starts_with("3^{100}\\approx"));
+    let (r, notes) = with_rows("f'\\left(\\frac{\\pi}{12}\\right)", &[sc]);
+    assert_eq!(r, "\\frac{\\sqrt{3}}{2}\\approx 0.866025403784");
+    assert!(
+        notes.iter().any(|n| n.contains("exact values")),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn recursive_polynomial_families() {
+    let rows = ["P_0(x)=1", "P_1(x)=x", "P_{n+1}(x)=2xP_n(x)-P_{n-1}(x)"];
+    assert_eq!(with_rows("P_{17}''(1)", &rows).0, "27744");
+    assert_eq!(with_rows("P_{4}(x)", &rows).0, "8x^{4}-8x^{2}+1");
+    // Laguerre, with the index in the coefficients.
+    let laguerre = [
+        "L_0(x)=1",
+        "L_1(x)=1-x",
+        "L_{n}(x)=\\frac{(2n-1-x)L_{n-1}(x)-(n-1)L_{n-2}(x)}{n}",
+    ];
+    assert_eq!(
+        with_rows("L_{3}(x)", &laguerre).0,
+        "\\frac{-x^{3}+9x^{2}-18x+6}{6}"
+    );
+}
+
+#[test]
+fn geometric_series_inside_integrals() {
+    let (r, notes) = with_rows(
+        "\\int_{\\frac{\\pi}{6}}^{\\frac{\\pi}{3}}\\sum_{n=1}^{\\infty}\\left(\\sin^{4n-2}(x)+\\cos^{4n}(x)\\right)dx",
+        &[],
+    );
+    assert_eq!(r, "\\frac{4\\sqrt{3}-\\pi }{6}\\approx 0.631101762781");
+    assert!(notes.iter().any(|n| n.contains("geometric")), "{notes:?}");
+    assert!(notes.iter().any(|n| n.contains("\\tan x")), "{notes:?}");
+    assert!(notes.iter().any(|n| n.contains("arctangents")), "{notes:?}");
+    // Similar: Σ xⁿ = x/(1 − x) inside an integral.
+    let (r, _) = with_rows("\\int_{0}^{\\frac{1}{2}}\\sum_{n=1}^{\\infty}x^{n}dx", &[]);
+    assert!((value_of(&r) - (2f64.ln() - 0.5)).abs() < 1e-12, "{r}");
+}
+
+#[test]
+fn real_and_imaginary_parts() {
+    let g = "g(x)=\\operatorname{real}\\left(\\frac{e^{(1+i)x^{2}}}{x+i}\\right)";
+    let (r, notes) = with_rows("g'(1)", &[g]);
+    assert_eq!(
+        r,
+        "2e\\cos\\left(1\\right)-\\frac{e\\sin\\left(1\\right)}{2}\\approx 1.79371023624"
+    );
+    assert!(notes.iter().any(|n| n.contains("real part")), "{notes:?}");
+    assert_eq!(
+        with_rows("\\operatorname{imag}\\left((2+3i)^{2}\\right)", &[]).0,
+        "12"
+    );
+    assert_eq!(
+        with_rows("\\operatorname{real}\\left(\\frac{1}{x+i}\\right)", &[]).0,
+        "\\frac{x}{x^{2}+1}"
+    );
+}
+
+#[test]
+fn native_integrals_from_the_week() {
+    // u = x^π, then arctan.
+    let (r, notes) = with_rows("\\int_{0}^{1}\\frac{x^{\\pi-1}}{x^{2\\pi}+1}dx", &[]);
+    assert_eq!(r, "\\frac{1}{4}\\approx 0.25");
+    assert!(
+        notes.iter().any(|n| n.contains("u = x^{\\pi }")),
+        "{notes:?}"
+    );
+    // Even symmetry, then u = x².
+    let (r, notes) = with_rows(
+        "\\int_{-\\infty}^{\\infty}\\frac{\\sqrt{x^{2}}}{x^{4}+1}dx",
+        &[],
+    );
+    assert_eq!(r, "\\frac{\\pi }{2}\\approx 1.57079632679");
+    assert!(notes.iter().any(|n| n.contains("even")), "{notes:?}");
+    // Odd over symmetric bounds.
+    assert_eq!(with_rows("\\int_{-2}^{2}x^{3}\\cos(x)dx", &[]).0, "0");
+    // Final answers start with a positive term.
+    assert_eq!(
+        with_rows(
+            "\\int_{0}^{\\frac{\\pi}{2}}\\left(\\sin(x)-\\frac{2x}{\\pi}\\right)dx",
+            &[]
+        )
+        .0,
+        "1-\\frac{\\pi }{4}\\approx 0.214601836603"
+    );
+}
+
+#[test]
+fn restrictions_and_exact_trig_roots() {
+    let (r, notes) = with_rows(
+        "f'(x)=0\\left\\{\\frac{\\pi}{2}\\le x\\le\\pi\\right\\}",
+        &["f(x)=\\sin(x)+\\cos(2x)"],
+    );
+    assert_eq!(
+        r,
+        "x=\\frac{\\pi }{2}\\approx 1.57079632679\\quad\\text{or}\\quad x=\\pi -\\arcsin\\left(\\frac{1}{4}\\right)\\approx 2.88891239845"
+    );
+    assert!(
+        notes.iter().any(|n| n.contains("double-angle")),
+        "{notes:?}"
+    );
+    let (r, _) = with_rows(
+        "f'(x)=0\\left\\{0<x<\\frac{\\pi}{2}\\right\\}",
+        &["f(x)=\\frac{(\\cos(x)-\\sin(x))(\\sin(x)-\\cos(x+\\pi))}{\\sin(2x+6\\pi)}+\\tan(x)"],
+    );
+    assert_eq!(r, "x=\\frac{\\pi }{4}\\approx 0.785398163397");
+    let (r, _) = with_rows("\\sin(2x)=\\cos(x)\\left\\{0\\le x\\le\\pi\\right\\}", &[]);
+    assert_eq!(r.matches("x=").count(), 3, "{r}");
+}
+
+#[test]
+fn simpler_final_forms() {
+    assert_eq!(with_rows("\\frac{\\ln 4}{\\ln 2}", &[]).0, "2");
+    assert_eq!(
+        with_rows("\\sqrt{2}\\sqrt{6}", &[]).0,
+        "2\\sqrt{3}\\approx 3.46410161514"
+    );
+    assert_eq!(
+        with_rows("\\sqrt{\\frac{1}{\\pi^{2}}}", &[]).0,
+        "\\frac{1}{\\pi }\\approx 0.318309886184"
+    );
+    let (r, _) = with_rows("e^{-2\\ln(\\frac{1+\\sqrt{5}}{2})+2\\ln 2-1}-1", &[]);
+    assert!(!r.contains("\\ln"), "{r}");
 }

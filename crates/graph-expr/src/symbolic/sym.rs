@@ -661,7 +661,10 @@ pub fn mul(factors: Vec<Sym>) -> Sym {
         };
         match bases.iter_mut().find(|(x, _)| *x == b) {
             // x^(π−1)·x^(1−π) = 1: exponents that are sums cancel term by term.
-            Some(p) if matches!(p.1, Sym::Add(_) | Sym::Mul(_)) || matches!(e, Sym::Add(_) | Sym::Mul(_)) => {
+            Some(p)
+                if matches!(p.1, Sym::Add(_) | Sym::Mul(_))
+                    || matches!(e, Sym::Add(_) | Sym::Mul(_)) =>
+            {
                 p.1 = expand(&add2(p.1.clone(), e))
             }
             Some(p) => p.1 = add2(p.1.clone(), e),
@@ -675,8 +678,7 @@ pub fn mul(factors: Vec<Sym>) -> Sym {
     let mut k = 0;
     while k < bases.len() {
         let root = |b: &Sym, e: &Sym| {
-            b.as_q().is_some_and(|q| q.is_int() && q.n > 0)
-                && e.as_q().is_some_and(|q| !q.is_int())
+            b.as_q().is_some_and(|q| q.is_int() && q.n > 0) && e.as_q().is_some_and(|q| !q.is_int())
         };
         if root(&bases[k].0, &bases[k].1) {
             if let Some(j) = (k + 1..bases.len())
@@ -715,7 +717,9 @@ pub fn mul(factors: Vec<Sym>) -> Sym {
     if let Sym::Num(mut q) = coef {
         for f in out.iter_mut() {
             if let Sym::Pow(b, e) = f {
-                if let (Some(b), Some(mut k)) = (b.as_q().filter(|b| b.is_int() && b.n >= 2), e.as_q()) {
+                if let (Some(b), Some(mut k)) =
+                    (b.as_q().filter(|b| b.is_int() && b.n >= 2), e.as_q())
+                {
                     let before = (q, k);
                     while q.d % b.n == 0 && k.is_int() {
                         q = Q::new(q.n, q.d / b.n).unwrap_or(q);
@@ -850,6 +854,10 @@ pub fn pow(b: Sym, e: Sym) -> Sym {
             if e.as_q().is_some_and(Q::is_int) {
                 return pow(*inner, mul2(*e2, e));
             }
+            // (π^-2)^(1/2) = 1/π: powers of a positive constant combine.
+            if inner.is_constant() && inner.value() > 0.0 && e.is_constant() && e2.is_constant() {
+                return pow(*inner, mul2(*e2, e));
+            }
             // √(x²) = |x|.
             if let (Some(a), Some(c)) = (e2.as_q(), e.as_q()) {
                 if a.is_int() && a.n % 2 == 0 && a.mul(c) == Some(Q::ONE) {
@@ -886,7 +894,7 @@ pub fn pow(b: Sym, e: Sym) -> Sym {
 
 /// `(b, k)` with b^k = v and k ≥ 2 as large as it goes: 8 is 2³.
 fn perfect_power(v: i128) -> Option<(i128, i128)> {
-    if v < 4 || v > 1 << 62 {
+    if !(4..=1 << 62).contains(&v) {
         return None;
     }
     for k in (2..63).rev() {
