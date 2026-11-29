@@ -29,12 +29,15 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
         .flatten()
         .find(|r| r["id"].as_u64() == Some(id));
     let initial = symbolic::Initial {
-        seeds: row.and_then(|r| r["seeds"].as_str()).map(str::to_owned),
+        seeds: row.and_then(|r| seeds_latex(&r["seeds"])),
         derivs: row
             .and_then(|r| r["derivs"].as_array())
             .into_iter()
             .flatten()
-            .map(|d| d.as_str().unwrap_or("").to_owned())
+            .map(|d| match d.as_f64() {
+                Some(v) => graph_expr::format::value_latex(v),
+                None => d.as_str().unwrap_or("").to_owned(),
+            })
             .collect(),
         axes: row.and_then(|r| ode_axes(&r["axes"])),
         start: row.map_or_else(Default::default, |r| ode_start(&r["start"])),
@@ -57,6 +60,20 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
         "answer": report.answer,
         "error": report.error,
     })
+}
+
+/// The initial point as LaTeX: typed as `(0,1)`, or given as numbers
+/// `[[0, 1]]` (one point) by scripts.
+fn seeds_latex(v: &Value) -> Option<String> {
+    if let Some(s) = v.as_str() {
+        return Some(s.to_owned());
+    }
+    let point = v.as_array()?.first()?.as_array()?;
+    let [x, y] = point.as_slice() else {
+        return None;
+    };
+    let f = |c: &Value| c.as_f64().map(graph_expr::format::value_latex);
+    Some(format!("\\left({},{}\\right)", f(x)?, f(y)?))
 }
 
 /// A row as LaTeX: a matrix row's grid becomes `A = [matrix]`, so Solve

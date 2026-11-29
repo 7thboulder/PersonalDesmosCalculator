@@ -448,6 +448,16 @@ fn candidates(e: &Sym, v: &str, out: &mut Vec<Sym>) {
             if (**b == var("e") && x.has(v)) || (root && b.has(v)) {
                 push(e, out);
             }
+            // x⁴ = (x²)² and x^(2π) = (x^π)²: a power of a smaller power.
+            if b.has(v) && !x.has(v) && **b != var("e") {
+                for k in [2, 3] {
+                    let part = div((**x).clone(), n(k));
+                    let whole = part.as_q().is_some_and(|q| q.is_int() && q.n > 1);
+                    if whole || (part.as_q().is_none() && part.is_constant()) {
+                        push(&pow((**b).clone(), part), out);
+                    }
+                }
+            }
             candidates(b, v, out);
             candidates(x, v, out);
         }

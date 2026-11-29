@@ -574,17 +574,13 @@ fn phase_axes_and_greek_unknowns() {
 #[test]
 fn zz_debug_fifth() {
     let defs = convert::Defs::from_rows(&[]);
-    let Ok(crate::ast::Statement::Expr(e)) = crate::parse("e^{4(x-2)^{2}}\\ln(2x^{2}-7x+7)") else { panic!() };
-    let mut cur = to_sym(&e, &defs).unwrap();
-    for k in 0..4 {
-        let d = diff::derivative(&cur, "x");
-        let n = nice(&d);
-        eprintln!("k={} raw(2.3)={} nice(2.3)={}", k+1, d.at("x", 2.3), n.at("x", 2.3));
-        let x = expand(&d);
-        eprintln!("   expand(2.3)={}", x.at("x", 2.3));
-        if (x.at("x",2.3) - d.at("x",2.3)).abs() > 1e-6 * d.at("x",2.3).abs() {
-            for t in d.terms() { let xt = expand(&t); if (xt.at("x",2.3)-t.at("x",2.3)).abs() > 1e-6*t.at("x",2.3).abs().max(1.0) { eprintln!("BAD TERM {:?}\n  -> {:?}", t, xt); break; } }
-        }
-        cur = n;
-    }
+    let Ok(crate::ast::Statement::Expr(e)) = crate::parse("\\frac{x^{\\pi-1}}{x^{2\\pi}+1}") else { panic!() };
+    let s = to_sym(&e, &defs).unwrap();
+    eprintln!("{:?}", s);
+    let u = pow(var("x"), pi());
+    let du = diff::derivative(&u, "x");
+    eprintln!("du {:?}", du);
+    let q = div(s.clone(), du);
+    eprintln!("q {:?}", q);
+    eprintln!("w {:?}", replace_power(&q, &u, &var("u")));
 }

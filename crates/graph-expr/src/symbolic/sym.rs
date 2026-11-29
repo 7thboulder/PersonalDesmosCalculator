@@ -660,6 +660,10 @@ pub fn mul(factors: Vec<Sym>) -> Sym {
             other => (other, n(1)),
         };
         match bases.iter_mut().find(|(x, _)| *x == b) {
+            // x^(π−1)·x^(1−π) = 1: exponents that are sums cancel term by term.
+            Some(p) if matches!(p.1, Sym::Add(_) | Sym::Mul(_)) || matches!(e, Sym::Add(_) | Sym::Mul(_)) => {
+                p.1 = expand(&add2(p.1.clone(), e))
+            }
             Some(p) => p.1 = add2(p.1.clone(), e),
             None => bases.push((b, e)),
         }

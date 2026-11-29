@@ -1843,6 +1843,35 @@ fn numeric_only(
 
 /// The Report for `plan`, given Giac's answer: its own syntax and its
 /// LaTeX, or what went wrong.
+/// Giac's answer for a number, simplified by Solve's own algebra when that
+/// makes it shorter (2π/4 is π/2, √(1/4) is 1/2), with the working as steps.
+/// Checked against Giac's form numerically.
+fn simplified(shown: &str, others: &[String]) -> Option<(String, Vec<Step>)> {
+    let Ok(Statement::Expr(e)) = crate::parse(shown) else {
+        return None;
+    };
+    let defs = crate::symbolic::convert::Defs::from_rows(others);
+    let s = crate::symbolic::convert::to_sym(&e, &defs).ok()?;
+    if !s.is_constant() {
+        return None;
+    }
+    let mut st = crate::symbolic::Steps::new();
+    let nice = crate::symbolic::nice(&s);
+    let tidy_note = |a: &str| a.replace(' ', "");
+    let first = crate::symbolic::latex::latex(&nice);
+    if tidy_note(&first) != tidy_note(shown) {
+        st.push("Simplify Giac's answer", format!("={first}"));
+    }
+    let best = crate::symbolic::tidy::final_form(&nice, &mut st);
+    let out = crate::symbolic::latex::latex(&best);
+    let (a, b) = (best.value(), number_of(shown, others)?);
+    let (o, w) = (tidy_note(&out), tidy_note(shown));
+    if o == w || o.len() > w.len() || !close((a, 0.0), (b, 0.0), 1e-9) {
+        return None;
+    }
+    Some((out, st.into_steps()))
+}
+
 pub fn finish(plan: &Plan, answer: Result<(String, String), String>) -> Report {
     let mut report = Report {
         op: plan.op.clone(),
@@ -1904,17 +1933,27 @@ pub fn finish(plan: &Plan, answer: Result<(String, String), String>) -> Report {
                 // No closed form: the engine's own numeric value.
                 return numeric_only(report, q, question, others, "integral");
             }
+            report.steps.push(Step {
+                note: "Giac evaluates the integral".into(),
+                latex: format!("{q}={shown}"),
+            });
+            let mut shown = shown.clone();
+            if let Some((tidier, steps)) = simplified(&shown, others) {
+                report.steps.extend(steps);
+                shown = tidier;
+            }
             let mut result = shown.clone();
             if readable {
                 if let Some(d) = decimal(&shown, others) {
                     result = format!("{shown}\\approx {d}");
                 }
                 check = value_check(question, &shown, others, 1e-6);
+                // A wrong closed form is worse than none: give the number.
+                if matches!(check, Check::Failed) {
+                    report.steps.clear();
+                    return numeric_only(report, q, question, others, "integral");
+                }
             }
-            report.steps.push(Step {
-                note: "Giac evaluates the integral".into(),
-                latex: format!("{q}={shown}"),
-            });
             report.result = Some(result);
         }
         Kind::Sum {
@@ -1935,6 +1974,16 @@ pub fn finish(plan: &Plan, answer: Result<(String, String), String>) -> Report {
             return numeric_only(report, q, question, others, "sum");
         }
         Kind::Sum { question, .. } => {
+            let mut shown = shown.clone();
+            let mut tidy_steps = Vec::new();
+            if let Some((tidier, steps)) = simplified(&shown, others) {
+                report.steps.push(Step {
+                    note: "Giac finds the sum".into(),
+                    latex: format!("{q}={shown}"),
+                });
+                tidy_steps = steps;
+                shown = tidier;
+            }
             let mut result = shown.clone();
             if readable {
                 if let Some(d) = decimal(&shown, others) {
@@ -1946,10 +1995,13 @@ pub fn finish(plan: &Plan, answer: Result<(String, String), String>) -> Report {
                     value_check(question, &shown, others, 1e-9)
                 };
             }
-            report.steps.push(Step {
-                note: "Giac finds the sum".into(),
-                latex: format!("{q}={shown}"),
-            });
+            if tidy_steps.is_empty() {
+                report.steps.push(Step {
+                    note: "Giac finds the sum".into(),
+                    latex: format!("{q}={shown}"),
+                });
+            }
+            report.steps.extend(tidy_steps);
             report.result = Some(result);
         }
         Kind::Limit {
@@ -2036,6 +2088,11 @@ pub fn finish(plan: &Plan, answer: Result<(String, String), String>) -> Report {
                 note: note.clone(),
                 latex: format!("{q}={shown}"),
             });
+            let mut shown = shown.clone();
+            if let Some((tidier, steps)) = simplified(&shown, others) {
+                report.steps.extend(steps);
+                shown = tidier;
+            }
             report.result = Some(shown.clone());
             if readable {
                 check = limit_check(var, body, *point, *dir, &shown, others);

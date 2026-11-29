@@ -153,6 +153,11 @@ impl Steps {
         }
     }
 
+    /// The working written so far.
+    pub fn into_steps(self) -> Vec<Step> {
+        self.list
+    }
+
     /// Where the working is now, to go back to if an attempt fails.
     pub fn mark(&self) -> usize {
         self.list.len()
@@ -1295,7 +1300,70 @@ fn differential_op(s: &Sym, vars: &[String], st: &mut Steps) -> Done {
     Ok((result.clone(), Some(sum)))
 }
 
+/// Symmetric bounds: an odd integrand gives 0, and an even one twice the
+/// integral from 0, where |x| and √(x²) are just x.
+fn symmetric(s: &Sym, v: &str, lo: &Bound, hi: &Bound, st: &mut Steps) -> Option<Done> {
+    let top = match (lo, hi) {
+        (Bound::Infinite(a), Bound::Infinite(b)) if *a < 0.0 && *b > 0.0 => Bound::Infinite(*b),
+        (Bound::At(a), Bound::At(b)) if a.is_constant() && b.value() > 0.0 && *a == neg(b.clone()) => {
+            Bound::At(b.clone())
+        }
+        _ => return None,
+    };
+    if s.names().iter().any(|n| n != v) {
+        return None;
+    }
+    let mut even = true;
+    let mut odd = true;
+    for t in [0.3, 0.71, 1.37, 2.9] {
+        let (p, q) = (s.at(v, t), s.at(v, -t));
+        if !p.is_finite() || !q.is_finite() {
+            return None;
+        }
+        even &= (p - q).abs() <= 1e-12 * p.abs().max(1.0);
+        odd &= (p + q).abs() <= 1e-12 * p.abs().max(1.0);
+    }
+    let x = name(v);
+    let shown = |b: &Bound| match b {
+        Bound::At(a) => latex(a),
+        Bound::Infinite(_) => "\\infty".into(),
+    };
+    if odd && !even {
+        st.push(
+            format!("The integrand is odd (changing ${x}$ to $-{x}$ flips its sign) and the bounds are symmetric, so the two halves cancel"),
+            "0",
+        );
+        return Some(Ok(("0".into(), Some("0".into()))));
+    }
+    if !even {
+        return None;
+    }
+    let positive = tidy::map(s, &|t| match t {
+        Sym::Fn(Func::Abs, a) if **a == var(v) => Some(var(v)),
+        _ => None,
+    });
+    let doubled = mul2(n(2), positive.clone());
+    st.push(
+        format!(
+            "The integrand is even (the same at ${x}$ and $-{x}$) and the bounds are symmetric, so it is twice the integral from 0{}",
+            if positive != *s { format!(", where ${x}\\ge 0$ makes $\\left|{x}\\right|={x}$") } else { String::new() }
+        ),
+        format!("2\\int_{{0}}^{{{}}}{}\\ d{x}", shown(&top), diff::paren(&positive)),
+    );
+    Some(integral_op(&doubled, v, Some((Bound::At(n(0)), top)), st))
+}
+
 fn integral_op(s: &Sym, v: &str, bounds: Option<(Bound, Bound)>, st: &mut Steps) -> Done {
+    if let Some((lo, hi)) = &bounds {
+        let mut quiet = Steps::quiet();
+        if integrate::antiderivative(s, v, &mut quiet).is_none() {
+            if let Some(done) = symmetric(s, v, lo, hi, st) {
+                if done.is_ok() {
+                    return done;
+                }
+            }
+        }
+    }
     let f = integrate::antiderivative(s, v, st);
     let Some((lo, hi)) = bounds else {
         let f = f.ok_or(if trigint::non_elementary(s, v) {
