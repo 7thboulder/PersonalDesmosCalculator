@@ -136,8 +136,12 @@
     return latex
       .replace(/\\dots\b/g, '\\ldots')
       .replace(/\\displaystyle\s*/g, '')
-      .replace(/\\[,;:!](?![a-zA-Z])/g, ' ')
+      // Spacing commands MathQuill can't read (\,dx blanked the whole line).
+      // A \\ is skipped so its second backslash isn't read as one.
+      .replace(/\\(\\|[,;:!>])/g, function (all, c) { return c === '\\' ? all : ' '; })
       .replace(/\s+/g, ' ')
+      // A control space (\ ) at either end is only a gap between runs.
+      .replace(/^(?:\s|\\(?:\s|$))+|(?:\s|\\\s|\\$)+$/g, '')
       .trim();
   }
   function noQuads(latex) { return latex.replace(/\\q?quad\b\s*/g, '\\ ').trim(); }
@@ -200,7 +204,7 @@
             return;
           }
           var latex = tidyMath(r.math);
-          if (/^[\s.,;:]*$/.test(latex)) { text += escText(r.math.replace(/\s+/g, ' ')); return; }
+          if (/^[\s.,;:]*$/.test(latex)) { text += escText(r.math.replace(/\\(?=\s|$)/g, '').replace(/\s+/g, ' ')); return; }
           var lead = /^\s/.test(r.math) && text && !/\s$/.test(text) ? ' ' : '';
           var cs = chunks(latex);
           var bits = cs.map(function (c) {
@@ -279,8 +283,21 @@
 
   // ---- Drawing -------------------------------------------------------------
 
+  // MathQuill leaves the box empty when it can't read the LaTeX, so a
+  // problem with one unknown command showed nothing. Then the LaTeX is
+  // shown as written instead, so the problem can still be read.
   function staticMath(el, latex) {
-    try { MQ.StaticMath(el).latex(latex); } catch (e) { el.textContent = latex; }
+    var ok = false;
+    try {
+      var m = MQ.StaticMath(el);
+      m.latex(latex);
+      ok = !String(latex).trim() || !!m.latex();
+    } catch (e) { ok = false; }
+    if (!ok) {
+      el.className += ' daily-raw';
+      el.title = 'Shown as LaTeX: the math couldn\'t be typeset';
+      el.textContent = latex;
+    }
   }
 
   // Text with math between $ signs, as documents store it.
