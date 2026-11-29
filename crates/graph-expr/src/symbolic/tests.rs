@@ -781,3 +781,23 @@ fn simpler_final_forms() {
     let (r, _) = with_rows("e^{-2\\ln(\\frac{1+\\sqrt{5}}{2})+2\\ln 2-1}-1", &[]);
     assert!(!r.contains("\\ln"), "{r}");
 }
+
+#[test]
+fn logs_of_roots_are_tidied() {
+    let mut st = Steps::new();
+    let Ok(crate::ast::Statement::Expr(e)) = crate::parse(
+        "1-\\frac{2\\sqrt{2}-\\ln\\left(\\frac{\\sqrt{2}+1}{\\sqrt{2}-1}\\right)}{2\\sqrt{2}}",
+    ) else {
+        panic!()
+    };
+    let s = to_sym(&e, &convert::Defs::from_rows(&[])).unwrap();
+    let out = tidy::final_form(&nice(&s), &mut st);
+    assert_eq!(
+        latex(&out),
+        "\\frac{\\sqrt{2}\\ln\\left(\\sqrt{2}+1\\right)}{2}"
+    );
+    assert!(st
+        .into_steps()
+        .iter()
+        .any(|s| s.note.contains("as a square")));
+}

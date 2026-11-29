@@ -73,6 +73,20 @@ pub fn final_form(value: &Sym, st: &mut Steps) -> Sym {
             best = exact;
         }
     }
+    let mut logs = false;
+    super::trigint::walk(&best, &mut |t| logs |= log_root(t).is_some());
+    if logs {
+        let tidier = nice(&map(&best, &log_root));
+        if len(&tidier) < len(&best)
+            && (tidier.value() - best.value()).abs() < 1e-9 * best.value().abs().max(1.0)
+        {
+            st.push(
+                "Clear the root from the bottom of the log and write what is inside as a square: $\\frac{\\sqrt{2}+1}{\\sqrt{2}-1}=(\\sqrt{2}+1)^2$, so its log is $2\\ln(\\sqrt{2}+1)$",
+                latex(&tidier),
+            );
+            best = tidier;
+        }
+    }
     if let Some(paired) = arctan_pairs(&best) {
         let paired = nice(&paired);
         st.push(
@@ -132,4 +146,79 @@ fn arctan_pairs(s: &Sym) -> Option<Sym> {
         out.push(terms[i].clone());
     }
     any.then(|| div(add(out), bottom))
+}
+
+/// `p + q√d` as rationals p, q and whole d, when `s` is that.
+fn surd(s: &Sym) -> Option<(Q, Q, i128)> {
+    let mut p = Q::ZERO;
+    let mut q = Q::ZERO;
+    let mut d = 0;
+    for t in expand(s).terms() {
+        match &t {
+            Sym::Num(x) => p = p.add(*x)?,
+            _ => {
+                let (c, rest) = split_coef(&t);
+                let Sym::Pow(b, e) = &rest else { return None };
+                let (Some(b), true) = (b.as_q(), e.as_q() == Some(Q::new(1, 2)?)) else {
+                    return None;
+                };
+                if !b.is_int() || (d != 0 && d != b.n) {
+                    return None;
+                }
+                d = b.n;
+                q = q.add(c.as_q()?)?;
+            }
+        }
+    }
+    (d != 0).then_some((p, q, d))
+}
+
+/// ln of a number with a root in it, tidier: the bottom's root cleared
+/// with its conjugate, and a perfect square inside taken out as a factor 2.
+fn log_root(s: &Sym) -> Option<Sym> {
+    let Sym::Fn(Func::Ln, a) = s else { return None };
+    if !a.is_constant() || a.value() <= 0.0 {
+        return None;
+    }
+    let (top, bottom) = num_den(a);
+    let (p, q, d) = match (surd(&top), surd(&bottom)) {
+        (Some((p, q, d)), None) if bottom.as_q().is_some() => {
+            let b = bottom.as_q()?;
+            (p.div(b)?, q.div(b)?, d)
+        }
+        (t, Some((bp, bq, d))) => {
+            // (top)(bp − bq√d)/(bp² − d·bq²)
+            let (tp, tq) = match t {
+                Some((tp, tq, td)) if td == d => (tp, tq),
+                None => (top.as_q()?, Q::ZERO),
+                _ => return None,
+            };
+            let den = bp.mul(bp)?.sub(Q::int(d).mul(bq)?.mul(bq)?)?;
+            let np = tp.mul(bp)?.sub(Q::int(d).mul(tq)?.mul(bq)?)?;
+            let nq = tq.mul(bp)?.sub(tp.mul(bq)?)?;
+            (np.div(den)?, nq.div(den)?, d)
+        }
+        _ => return None,
+    };
+    let rebuilt = |p: Q, q: Q| add2(Sym::Num(p), mul2(Sym::Num(q), sqrt(n(d))));
+    // p + q√d = (a + b√d)² for small whole a, b.
+    for a in -20i128..=20 {
+        for b in 1i128..=20 {
+            let (a2, b2) = (Q::int(a * a + d * b * b), Q::int(2 * a * b));
+            if a2 == p && b2 == q {
+                let base = rebuilt(Q::int(a), Q::int(b));
+                if base.value() > 0.0 {
+                    return Some(mul2(n(2), func(Func::Ln, base)));
+                }
+            }
+        }
+    }
+    if q.is_zero() {
+        return Some(func(Func::Ln, Sym::Num(p)));
+    }
+    // Otherwise only clearing the bottom helps.
+    bottom
+        .as_q()
+        .is_none()
+        .then(|| func(Func::Ln, rebuilt(p, q)))
 }
