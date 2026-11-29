@@ -667,6 +667,27 @@ pub fn mul(factors: Vec<Sym>) -> Sym {
     if coef.is_zero() {
         return coef;
     }
+    // √2·√6 = √12: whole numbers under the same root go together.
+    let mut k = 0;
+    while k < bases.len() {
+        let root = |b: &Sym, e: &Sym| {
+            b.as_q().is_some_and(|q| q.is_int() && q.n > 0)
+                && e.as_q().is_some_and(|q| !q.is_int())
+        };
+        if root(&bases[k].0, &bases[k].1) {
+            if let Some(j) = (k + 1..bases.len())
+                .find(|&j| bases[j].1 == bases[k].1 && root(&bases[j].0, &bases[j].1))
+            {
+                let (a, b) = (bases[k].0.as_q().unwrap(), bases[j].0.as_q().unwrap());
+                if let Some(ab) = a.mul(b).filter(|ab| ab.n < 1 << 40) {
+                    bases[k].0 = Sym::Num(ab);
+                    bases.remove(j);
+                    continue;
+                }
+            }
+        }
+        k += 1;
+    }
     let mut out = Vec::new();
     let mut again = false;
     for (b, e) in bases {
@@ -684,6 +705,34 @@ pub fn mul(factors: Vec<Sym>) -> Sym {
     if again {
         out.push(coef);
         return mul(out);
+    }
+    // −2^2027/4 = −2^2025: move the number's factors of b into b^k when
+    // b^k is too big to write out.
+    if let Sym::Num(mut q) = coef {
+        for f in out.iter_mut() {
+            if let Sym::Pow(b, e) = f {
+                if let (Some(b), Some(mut k)) = (b.as_q().filter(|b| b.is_int() && b.n >= 2), e.as_q()) {
+                    let before = (q, k);
+                    while q.d % b.n == 0 && k.is_int() {
+                        q = Q::new(q.n, q.d / b.n).unwrap_or(q);
+                        k = k.sub(Q::ONE).unwrap_or(k);
+                    }
+                    while q.n % b.n == 0 && q.n != 0 && k.is_int() {
+                        q = Q::new(q.n / b.n, q.d).unwrap_or(q);
+                        k = k.add(Q::ONE).unwrap_or(k);
+                    }
+                    if (q, k) != before {
+                        *f = pow(Sym::Num(b), Sym::Num(k));
+                    }
+                }
+            }
+        }
+        coef = Sym::Num(q);
+        out.retain(|f| !f.is_one());
+        if out.iter().any(Sym::is_num) {
+            out.push(coef);
+            return mul(out);
+        }
     }
     out.sort_by(factor_order);
     if out.is_empty() {
@@ -758,6 +807,31 @@ pub fn pow(b: Sym, e: Sym) -> Sym {
         if let Sym::Fn(Func::Ln, u) = &e {
             return (**u).clone();
         }
+        // e^(2 ln 2 − 1) = 4/e: a rational multiple of the log of a
+        // positive number comes out as a power.
+        let log_part = |t: &Sym| -> Option<Sym> {
+            let (c, rest) = split_coef(t);
+            let q = c.as_q()?;
+            match &rest {
+                Sym::Fn(Func::Ln, u) if u.is_constant() && u.value() > 0.0 => {
+                    Some(pow((**u).clone(), Sym::Num(q)))
+                }
+                _ => None,
+            }
+        };
+        let terms = e.terms();
+        if terms.iter().any(|t| log_part(t).is_some()) {
+            let mut outside = Vec::new();
+            let mut rest = Vec::new();
+            for t in terms {
+                match log_part(&t) {
+                    Some(p) => outside.push(p),
+                    None => rest.push(t),
+                }
+            }
+            outside.push(pow(b, add(rest)));
+            return mul(outside);
+        }
     }
     // 10^(log u) = u.
     if b.is_int(10) {
@@ -806,6 +880,22 @@ pub fn pow(b: Sym, e: Sym) -> Sym {
     }
 }
 
+/// `(b, k)` with b^k = v and k ≥ 2 as large as it goes: 8 is 2³.
+fn perfect_power(v: i128) -> Option<(i128, i128)> {
+    if v < 4 || v > 1 << 62 {
+        return None;
+    }
+    for k in (2..63).rev() {
+        let b = (v as f64).powf(1.0 / k as f64).round() as i128;
+        for b in [b - 1, b, b + 1] {
+            if b >= 2 && b.checked_pow(k as u32) == Some(v) {
+                return Some((b, k));
+            }
+        }
+    }
+    None
+}
+
 /// The largest m with m^k dividing v, for small enough v.
 fn kth_power_part(v: i128, k: i128) -> (i128, i128) {
     if v.abs() > 1 << 62 || k > 64 {
@@ -836,6 +926,15 @@ fn pow_q(x: Q, e: Q) -> Sym {
         }
         return match x.pow(e.n as i64) {
             Some(q) => Sym::Num(q),
+            // 2^2025 is too big to write out, but stays exact.
+            None if x.is_int() && x.n.abs() >= 2 && e.n.abs() < 1 << 20 => {
+                let big = Sym::Pow(Box::new(Sym::Num(x.abs())), Box::new(Sym::Num(e)));
+                if x.n < 0 && e.n % 2 != 0 {
+                    neg(big)
+                } else {
+                    big
+                }
+            }
             None => real(),
         };
     }
@@ -995,6 +1094,20 @@ pub fn func(f: Func, a: Sym) -> Sym {
             if let Sym::Pow(b, e) = &a {
                 if **b == var("e") && !e.has("i") {
                     return (**e).clone();
+                }
+                // ln √2 = ln 2 / 2.
+                if b.as_q().is_some_and(|q| q.n > 0) && e.is_num() {
+                    return mul2((**e).clone(), func(Func::Ln, (**b).clone()));
+                }
+            }
+            // ln 8 = 3 ln 2 and ln(1/4) = −2 ln 2, so logs of the same base
+            // combine.
+            if let Some(q) = a.as_q().filter(|q| q.n > 0) {
+                if q.d != 1 {
+                    return sub(func(Func::Ln, n(q.n)), func(Func::Ln, n(q.d)));
+                }
+                if let Some((b, k)) = perfect_power(q.n) {
+                    return mul2(n(k), func(Func::Ln, n(b)));
                 }
             }
             raw(a)

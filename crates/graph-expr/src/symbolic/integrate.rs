@@ -163,6 +163,9 @@ pub(super) fn integ(e: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Sy
             }
             st.undo(mark);
         }
+        if let Some(r) = trigint::tan_sub(e, v, st, depth) {
+            return Some(r);
+        }
         if let Some(r) = trigint::weierstrass(e, v, st, depth) {
             return Some(r);
         }

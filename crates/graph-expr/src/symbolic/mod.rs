@@ -3,12 +3,15 @@
 //! Nothing here runs while graphing; it only runs when asked.
 
 pub(crate) mod convert;
+pub mod complex;
 pub mod diff;
 pub(crate) mod infinite;
 pub mod integrate;
 pub mod latex;
 pub mod limits;
 mod nfold;
+mod nth;
+pub mod tidy;
 pub mod ode;
 pub mod pde;
 pub mod poly;
@@ -194,12 +197,29 @@ pub fn nice(s: &Sym) -> Sym {
     };
     for c in forms {
         let l = latex(&c).len();
-        if l < best_len {
+        if l < best_len && well_conditioned(s, &c) {
             best = c;
             best_len = l;
         }
     }
     best
+}
+
+/// Whether `form` evaluates like `s`: multiplying out (x − 2)⁸-style
+/// factors gives huge coefficients that cancel, and a form whose value is
+/// lost to rounding is no simplification.
+fn well_conditioned(s: &Sym, form: &Sym) -> bool {
+    if s.names().is_empty() {
+        return true;
+    }
+    for t in [0.37, 1.93, 2.61, -1.27] {
+        let a = s.eval(&|_| Some(t));
+        let b = form.eval(&|_| Some(t));
+        if a.is_finite() && b.is_finite() && (a - b).abs() > 1e-8 * a.abs().max(1.0) {
+            return false;
+        }
+    }
+    true
 }
 
 fn normalized(latex: &str) -> String {
@@ -243,6 +263,15 @@ enum Form {
     /// `d/dx ...` as the whole row: `vars` in the order they are applied,
     /// so ∂²/∂x∂y gives y then x.
     Derivative { vars: Vec<String>, body: Sym },
+    /// `f'(a)` or `f^{(n)}(a)` with a number `a`: differentiate `body` in
+    /// `var` `order` times, then put in `at`.
+    DerivativeAt {
+        fname: String,
+        var: String,
+        order: usize,
+        body: Sym,
+        at: Sym,
+    },
     /// `∇f`: the partial derivatives of `body` in each of `vars`.
     Gradient { vars: Vec<String>, body: Sym },
     /// A differential equation `eq` = 0 in y(x).
@@ -366,6 +395,17 @@ fn read(latex: &str, defs: &Defs) -> Result<Form, String> {
             let p = params[0].clone();
             let body = to_sym(body, defs)?;
             let arg = to_sym(&args[0], defs)?;
+            // f'(2): differentiate f first, then put in the number (putting
+            // it in first would differentiate a constant).
+            if arg.names().is_empty() {
+                return Ok(Form::DerivativeAt {
+                    fname: f,
+                    var: p,
+                    order: k as usize,
+                    body,
+                    at: arg,
+                });
+            }
             let body = if arg == var(&p) {
                 body
             } else {
@@ -531,6 +571,7 @@ fn choices(form: &Form) -> Vec<Choice> {
             out.push(choice("ode:general", "General solution"));
         }
         Form::Derivative { .. } => out.push(choice("calc", "Differentiate")),
+        Form::DerivativeAt { .. } => out.push(choice("calc", "Differentiate, then evaluate")),
         Form::Gradient { .. } => out.push(choice("calc", "Find the gradient")),
         Form::Integral { .. } => out.push(choice("calc", "Integrate")),
     }
@@ -605,6 +646,7 @@ fn initial_values(initial: &Initial, defs: &Defs, quantities: usize) -> Option<V
 
 fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initial) -> Report {
     let defs = Defs::from_rows(others);
+    convert::take_notes();
     let mut report = Report::default();
     if source.trim().is_empty() {
         report.error = Some("Type an expression or equation first".into());
@@ -755,6 +797,9 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
         .unwrap_or(default);
     report.op = op.clone();
     let mut st = Steps::new();
+    for (text, latex) in convert::take_notes() {
+        st.push(text, latex);
+    }
     let (kind, v) = match op.split_once(':') {
         Some((k, v)) => (k.to_owned(), v.to_owned()),
         None => (op.clone(), String::new()),
@@ -832,6 +877,16 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
             ode::solve_system(f, g, start, &mut st)
         }
         (Form::Derivative { vars, body }, _) => derivative_op(body, vars, &mut st),
+        (
+            Form::DerivativeAt {
+                fname,
+                var: v,
+                order,
+                body,
+                at,
+            },
+            _,
+        ) => derivative_at(fname, body, v, *order, at, &mut st),
         (Form::Gradient { vars, body }, _) => gradient_op(body, vars, &mut st),
         (
             Form::Integral {
@@ -1029,6 +1084,85 @@ fn derivative_op(s: &Sym, vars: &[String], st: &mut Steps) -> Done {
     let d = partial_derivative(s, vars, st)?;
     Ok((latex(&d), Some(latex(&d))))
 }
+
+/// `f^{(k)}(a)`: the k-th derivative as a function first, then its value at
+/// a. Many derivatives (past what writing each one out allows) go through
+/// a pattern for the n-th derivative instead.
+fn derivative_at(f: &str, body: &Sym, v: &str, k: usize, at: &Sym, st: &mut Steps) -> Done {
+    let fl = name(f);
+    let x = name(v);
+    let marks = |k: usize| match k {
+        1..=3 => "'".repeat(k),
+        _ => format!("^{{\\left({k}\\right)}}"),
+    };
+    let fk = format!("{fl}{}", marks(k));
+    st.push(
+        format!("Differentiate ${fl}$ first, then put in ${x}={}$", latex(at)),
+        format!("{fl}\\left({x}\\right)={}", latex(body)),
+    );
+    let d = if k <= NTH_WRITE_OUT {
+        partial_derivative(body, &vec![v.to_owned(); k], st)?
+    } else {
+        nth::nth_derivative(body, v, k, st)
+            .ok_or("Solve can only take this many derivatives of sines, cosines, exponentials and polynomials")?
+    };
+    st.push(
+        format!("So ${fk}\\left({x}\\right)$ is"),
+        format!("{fk}\\left({x}\\right)={}", latex(&d)),
+    );
+    let raw = d.subs_var(v, at);
+    let value = nice(&raw);
+    st.push(
+        format!("Put in ${x}={}$", latex(at)),
+        format!("{fk}\\left({}\\right)={}", latex(at), latex(&raw)),
+    );
+    if value != raw {
+        st.push("Simplify", format!("={}", latex(&value)));
+    }
+    let value = tidy::final_form(&value, st);
+    if out_of_time() {
+        return Err("This took too long, so Solve stopped".into());
+    }
+    if let Some(ok) = derivative_check(body, v, k, at, &value) {
+        st.push(
+            if ok {
+                "Checked numerically"
+            } else {
+                "The numeric check doesn't agree with this answer, so treat it with care"
+            },
+            "",
+        );
+    }
+    Ok((with_approx(&value), Some(latex(&value))))
+}
+
+/// Compares a k-th derivative's value with a central difference of the
+/// function, for k up to 5. None when it can't be checked.
+fn derivative_check(body: &Sym, v: &str, k: usize, at: &Sym, value: &Sym) -> Option<bool> {
+    if k > 5 || !at.is_constant() || !value.is_constant() {
+        return None;
+    }
+    let a = at.value();
+    let want = value.value();
+    let h = 10f64.powf(-16.0 / (k as f64 + 2.0)) * a.abs().max(1.0);
+    let mut total = 0.0;
+    let mut binom = 1.0;
+    for j in 0..=k {
+        let x = a + (k as f64 / 2.0 - j as f64) * h;
+        let sign = if j % 2 == 0 { 1.0 } else { -1.0 };
+        total += sign * binom * body.at(v, x);
+        binom = binom * (k - j) as f64 / (j + 1) as f64;
+    }
+    let got = total / h.powi(k as i32);
+    if !got.is_finite() || !want.is_finite() {
+        return None;
+    }
+    let tol = if k <= 2 { 1e-4 } else { 1e-2 };
+    Some((got - want).abs() <= tol * want.abs().max(1.0))
+}
+
+/// Derivatives up to this many are written out one at a time.
+pub(crate) const NTH_WRITE_OUT: usize = 12;
 
 fn partial_derivative(s: &Sym, vars: &[String], st: &mut Steps) -> Result<Sym, String> {
     let mut others: Vec<String> = s.names();
@@ -1228,6 +1362,7 @@ fn integral_op(s: &Sym, v: &str, bounds: Option<(Bound, Bound)>, st: &mut Steps)
                     ));
                 }
             }
+            let value = tidy::final_form(&value, st);
             let result = with_approx(&value);
             st.push("So", result.clone());
             Ok((result, Some(latex(&value))))
