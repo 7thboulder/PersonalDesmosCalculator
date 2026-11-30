@@ -91,8 +91,21 @@ pub fn run(options: Options) -> Result<(), String> {
         state: None,
         result: Ok(()),
     };
+    // Read now: an update renames this exe while it runs.
+    let exe = crate::update::exe_path();
     event_loop.run_app(&mut app).map_err(|e| e.to_string())?;
-    app.result
+    let restart = app.state.as_ref().is_some_and(|s| s.restart);
+    // Close the window before the new build opens its own.
+    let result = std::mem::replace(&mut app.result, Ok(()));
+    drop(app);
+    if restart {
+        if let Some(exe) = exe {
+            std::process::Command::new(exe)
+                .spawn()
+                .map_err(|e| format!("Couldn't start the new build: {e}"))?;
+        }
+    }
+    result
 }
 
 struct App {
@@ -155,6 +168,8 @@ struct Running {
     daily_fetch: Option<DailyFetch>,
     /// Whether the archive's "fetch when the app opens" has had its turn.
     daily_opened: bool,
+    /// Set to close the window and start the exe again (after an update).
+    restart: bool,
 }
 
 /// A fetch of the day's problems: a hidden panel loads each of the site's
@@ -196,10 +211,16 @@ impl ApplicationHandler<UserEvent> for App {
         }
     }
 
-    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: UserEvent) {
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         let Some(state) = &mut self.state else { return };
         match event {
-            UserEvent::Ipc(message) => state.on_panel_message(&message),
+            UserEvent::Ipc(message) => {
+                state.on_panel_message(&message);
+                if state.restart {
+                    state.autosave();
+                    event_loop.exit();
+                }
+            }
             UserEvent::Fetched { url, reply } => state.fetched(&url, reply),
             UserEvent::PdfSaved { path, result, open } => state.pdf_saved(path, result, open),
             UserEvent::Script(script) => state.run_script(&script),
@@ -388,6 +409,7 @@ impl Running {
             daily: daily::read(),
             daily_fetch: None,
             daily_opened: false,
+            restart: false,
         };
         let area = state.graph_area();
         state.viewport = Viewport::new(area.width as f64, area.height as f64);
@@ -874,6 +896,45 @@ impl Running {
                     self.doc_error(format!("Could not save the shortcuts: {e}"));
                 }
             }
+            Some("updateInit") => self.update_reply("init", crate::update::status()),
+            Some("updateSettings") => {
+                let mut settings = crate::update::read_settings();
+                for key in ["autoCheck", "autoInstall", "intervalMinutes"] {
+                    if !value[key].is_null() {
+                        settings[key] = value[key].clone();
+                    }
+                }
+                if let Err(e) = crate::update::write_settings(&settings) {
+                    show_error(&format!("Couldn't save the update settings.\n\n{e}"));
+                }
+                self.update_reply("init", crate::update::status());
+            }
+            Some("updateCheck") if !self.smoke_test => {
+                let quiet = value["quiet"] == true;
+                self.in_background(move || {
+                    let mut found = crate::update::check();
+                    found["quiet"] = serde_json::json!(quiet);
+                    format!("window.updater && window.updater.checked({found})")
+                });
+            }
+            Some("updateInstall") if !self.smoke_test => {
+                let url = value["exe"].as_str().unwrap_or("").to_owned();
+                let label = value["label"]
+                    .as_str()
+                    .unwrap_or("the new build")
+                    .to_owned();
+                let then = value["then"].clone();
+                self.in_background(move || {
+                    let mut done = crate::update::install(&url, &label);
+                    done["then"] = then;
+                    format!("window.updater && window.updater.installed({done})")
+                });
+            }
+            Some("updateGoBack") => {
+                let done = crate::update::go_back();
+                self.update_reply("wentBack", done);
+            }
+            Some("updateRestart") => self.restart = true,
             Some("dailyInit") => self.daily_init(),
             Some("dailyFetch") => self.daily_start(),
             Some("dailySetting") => {
@@ -1286,6 +1347,12 @@ impl Running {
         std::thread::spawn(move || {
             let _ = proxy.send_event(UserEvent::Script(work()));
         });
+    }
+
+    fn update_reply(&self, function: &str, value: serde_json::Value) {
+        self.run_script(&format!(
+            "window.updater && window.updater.{function}({value})"
+        ));
     }
 
     fn doc_reply(&self, function: &str, value: serde_json::Value) {

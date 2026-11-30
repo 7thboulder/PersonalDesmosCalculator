@@ -2628,6 +2628,8 @@
 
   window.doc = {
     show: show,
+    // Saves typing that hasn't been saved yet, as before a restart.
+    flush: flush,
     graphRendered: graphRendered,
     graphEdited: graphEdited,
     init: function (info) {

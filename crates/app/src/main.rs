@@ -13,6 +13,7 @@ mod headless;
 mod interact;
 mod solve;
 mod ui;
+mod update;
 
 const USAGE: &str = "\
 graphcalc (Phase 1 preview)
