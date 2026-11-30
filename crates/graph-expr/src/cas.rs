@@ -240,6 +240,12 @@ fn exact(v: f64) -> String {
 
 impl Writer<'_> {
     fn expr(&mut self, e: &Expr) -> Result<String, String> {
+        // `x(12-2x)^2` with x not a function is x·(12-2x)^2.
+        if let Some(m) = e.product_power(&|n| {
+            self.funcs.contains(n) || crate::matrix::is_function(n) || builtins::letter_function(n)
+        }) {
+            return self.expr(&m);
+        }
         Ok(match e {
             Expr::Num(v) => exact(*v),
             Expr::Var(name) => {

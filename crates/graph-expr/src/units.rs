@@ -845,6 +845,10 @@ impl Checker<'_, '_> {
     }
 
     fn dim(&mut self, e: &Expr) -> Result<D, String> {
+        // `m(2s)^2` with m not a function is m·(2s)^2.
+        if let Some(m) = e.product_power(&|n| self.defs.funcs.contains_key(n)) {
+            return self.dim(&m);
+        }
         Ok(match e {
             Expr::Num(_) => Some(NONE),
             Expr::Unit(q) => Some(q.dim),

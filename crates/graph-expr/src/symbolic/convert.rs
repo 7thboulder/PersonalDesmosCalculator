@@ -363,6 +363,12 @@ pub fn to_sym(e: &Expr, defs: &Defs) -> Result<Sym, String> {
 }
 
 fn convert(e: &Expr, defs: &Defs, depth: usize) -> Result<Sym, String> {
+    // `x(12-2x)^2` with x not a function is x·(12-2x)^2.
+    if let Some(m) = e.product_power(&|n| {
+        defs.function(n).is_some() || (!defs.is_var(n) && crate::builtins::letter_function(n))
+    }) {
+        return convert(&m, defs, depth);
+    }
     if depth > 40 {
         return Err("Functions here call each other too deeply".into());
     }
