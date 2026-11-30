@@ -2,6 +2,7 @@
 //! differentiate and integrate one row exactly, writing out each step.
 //! Nothing here runs while graphing; it only runs when asked.
 
+pub mod complex;
 pub(crate) mod convert;
 pub mod diff;
 pub(crate) mod infinite;
@@ -9,12 +10,14 @@ pub mod integrate;
 pub mod latex;
 pub mod limits;
 mod nfold;
+mod nth;
 pub mod ode;
 pub mod pde;
 pub mod poly;
 pub mod sets;
 pub mod solve;
 pub mod sym;
+pub mod tidy;
 pub(crate) mod trigint;
 
 use std::cell::Cell;
@@ -150,6 +153,11 @@ impl Steps {
         }
     }
 
+    /// The working written so far.
+    pub fn into_steps(self) -> Vec<Step> {
+        self.list
+    }
+
     /// Where the working is now, to go back to if an attempt fails.
     pub fn mark(&self) -> usize {
         self.list.len()
@@ -194,12 +202,29 @@ pub fn nice(s: &Sym) -> Sym {
     };
     for c in forms {
         let l = latex(&c).len();
-        if l < best_len {
+        if l < best_len && well_conditioned(s, &c) {
             best = c;
             best_len = l;
         }
     }
     best
+}
+
+/// Whether `form` evaluates like `s`: multiplying out (x − 2)⁸-style
+/// factors gives huge coefficients that cancel, and a form whose value is
+/// lost to rounding is no simplification.
+fn well_conditioned(s: &Sym, form: &Sym) -> bool {
+    if s.names().is_empty() {
+        return true;
+    }
+    for t in [0.37, 1.93, 2.61, -1.27] {
+        let a = s.eval(&|_| Some(t));
+        let b = form.eval(&|_| Some(t));
+        if a.is_finite() && b.is_finite() && (a - b).abs() > 1e-8 * a.abs().max(1.0) {
+            return false;
+        }
+    }
+    true
 }
 
 fn normalized(latex: &str) -> String {
@@ -243,6 +268,15 @@ enum Form {
     /// `d/dx ...` as the whole row: `vars` in the order they are applied,
     /// so ∂²/∂x∂y gives y then x.
     Derivative { vars: Vec<String>, body: Sym },
+    /// `f'(a)` or `f^{(n)}(a)` with a number `a`: differentiate `body` in
+    /// `var` `order` times, then put in `at`.
+    DerivativeAt {
+        fname: String,
+        var: String,
+        order: usize,
+        body: Sym,
+        at: Sym,
+    },
     /// `∇f`: the partial derivatives of `body` in each of `vars`.
     Gradient { vars: Vec<String>, body: Sym },
     /// A differential equation `eq` = 0 in y(x).
@@ -366,6 +400,17 @@ fn read(latex: &str, defs: &Defs) -> Result<Form, String> {
             let p = params[0].clone();
             let body = to_sym(body, defs)?;
             let arg = to_sym(&args[0], defs)?;
+            // f'(2): differentiate f first, then put in the number (putting
+            // it in first would differentiate a constant).
+            if arg.names().is_empty() {
+                return Ok(Form::DerivativeAt {
+                    fname: f,
+                    var: p,
+                    order: k as usize,
+                    body,
+                    at: arg,
+                });
+            }
             let body = if arg == var(&p) {
                 body
             } else {
@@ -531,6 +576,7 @@ fn choices(form: &Form) -> Vec<Choice> {
             out.push(choice("ode:general", "General solution"));
         }
         Form::Derivative { .. } => out.push(choice("calc", "Differentiate")),
+        Form::DerivativeAt { .. } => out.push(choice("calc", "Differentiate, then evaluate")),
         Form::Gradient { .. } => out.push(choice("calc", "Find the gradient")),
         Form::Integral { .. } => out.push(choice("calc", "Integrate")),
     }
@@ -605,6 +651,7 @@ fn initial_values(initial: &Initial, defs: &Defs, quantities: usize) -> Option<V
 
 fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initial) -> Report {
     let defs = Defs::from_rows(others);
+    convert::take_notes();
     let mut report = Report::default();
     if source.trim().is_empty() {
         report.error = Some("Type an expression or equation first".into());
@@ -755,6 +802,9 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
         .unwrap_or(default);
     report.op = op.clone();
     let mut st = Steps::new();
+    for (text, latex) in convert::take_notes() {
+        st.push(text, latex);
+    }
     let (kind, v) = match op.split_once(':') {
         Some((k, v)) => (k.to_owned(), v.to_owned()),
         None => (op.clone(), String::new()),
@@ -832,6 +882,16 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
             ode::solve_system(f, g, start, &mut st)
         }
         (Form::Derivative { vars, body }, _) => derivative_op(body, vars, &mut st),
+        (
+            Form::DerivativeAt {
+                fname,
+                var: v,
+                order,
+                body,
+                at,
+            },
+            _,
+        ) => derivative_at(fname, body, v, *order, at, &mut st),
         (Form::Gradient { vars, body }, _) => gradient_op(body, vars, &mut st),
         (
             Form::Integral {
@@ -1030,6 +1090,88 @@ fn derivative_op(s: &Sym, vars: &[String], st: &mut Steps) -> Done {
     Ok((latex(&d), Some(latex(&d))))
 }
 
+/// `f^{(k)}(a)`: the k-th derivative as a function first, then its value at
+/// a. Many derivatives (past what writing each one out allows) go through
+/// a pattern for the n-th derivative instead.
+fn derivative_at(f: &str, body: &Sym, v: &str, k: usize, at: &Sym, st: &mut Steps) -> Done {
+    let fl = name(f);
+    let x = name(v);
+    let marks = |k: usize| match k {
+        1..=3 => "'".repeat(k),
+        _ => format!("^{{\\left({k}\\right)}}"),
+    };
+    let fk = format!("{fl}{}", marks(k));
+    st.push(
+        format!(
+            "Differentiate ${fl}$ first, then put in ${x}={}$",
+            latex(at)
+        ),
+        format!("{fl}\\left({x}\\right)={}", latex(body)),
+    );
+    let d = if k <= NTH_WRITE_OUT {
+        partial_derivative(body, &vec![v.to_owned(); k], st)?
+    } else {
+        nth::nth_derivative(body, v, k, st)
+            .ok_or("Solve can only take this many derivatives of sines, cosines, exponentials and polynomials")?
+    };
+    st.push(
+        format!("So ${fk}\\left({x}\\right)$ is"),
+        format!("{fk}\\left({x}\\right)={}", latex(&d)),
+    );
+    let raw = d.subs_var(v, at);
+    let value = nice(&raw);
+    st.push(
+        format!("Put in ${x}={}$", latex(at)),
+        format!("{fk}\\left({}\\right)={}", latex(at), latex(&raw)),
+    );
+    if value != raw {
+        st.push("Simplify", format!("={}", latex(&value)));
+    }
+    let value = tidy::final_form(&value, st);
+    if out_of_time() {
+        return Err("This took too long, so Solve stopped".into());
+    }
+    if let Some(ok) = derivative_check(body, v, k, at, &value) {
+        st.push(
+            if ok {
+                "Checked numerically"
+            } else {
+                "The numeric check doesn't agree with this answer, so treat it with care"
+            },
+            "",
+        );
+    }
+    Ok((with_approx(&value), Some(latex(&value))))
+}
+
+/// Compares a k-th derivative's value with a central difference of the
+/// function, for k up to 5. None when it can't be checked.
+fn derivative_check(body: &Sym, v: &str, k: usize, at: &Sym, value: &Sym) -> Option<bool> {
+    if k > 5 || !at.is_constant() || !value.is_constant() {
+        return None;
+    }
+    let a = at.value();
+    let want = value.value();
+    let h = 10f64.powf(-16.0 / (k as f64 + 2.0)) * a.abs().max(1.0);
+    let mut total = 0.0;
+    let mut binom = 1.0;
+    for j in 0..=k {
+        let x = a + (k as f64 / 2.0 - j as f64) * h;
+        let sign = if j % 2 == 0 { 1.0 } else { -1.0 };
+        total += sign * binom * body.at(v, x);
+        binom = binom * (k - j) as f64 / (j + 1) as f64;
+    }
+    let got = total / h.powi(k as i32);
+    if !got.is_finite() || !want.is_finite() {
+        return None;
+    }
+    let tol = if k <= 2 { 1e-4 } else { 1e-2 };
+    Some((got - want).abs() <= tol * want.abs().max(1.0))
+}
+
+/// Derivatives up to this many are written out one at a time.
+pub(crate) const NTH_WRITE_OUT: usize = 12;
+
 fn partial_derivative(s: &Sym, vars: &[String], st: &mut Steps) -> Result<Sym, String> {
     let mut others: Vec<String> = s.names();
     others.retain(|n| !vars.contains(n));
@@ -1161,7 +1303,72 @@ fn differential_op(s: &Sym, vars: &[String], st: &mut Steps) -> Done {
     Ok((result.clone(), Some(sum)))
 }
 
+/// Symmetric bounds: an odd integrand gives 0, and an even one twice the
+/// integral from 0, where |x| and √(x²) are just x.
+fn symmetric(s: &Sym, v: &str, lo: &Bound, hi: &Bound, st: &mut Steps) -> Option<Done> {
+    let top = match (lo, hi) {
+        (Bound::Infinite(a), Bound::Infinite(b)) if *a < 0.0 && *b > 0.0 => Bound::Infinite(*b),
+        (Bound::At(a), Bound::At(b))
+            if a.is_constant() && b.value() > 0.0 && *a == neg(b.clone()) =>
+        {
+            Bound::At(b.clone())
+        }
+        _ => return None,
+    };
+    if s.names().iter().any(|n| n != v) {
+        return None;
+    }
+    let mut even = true;
+    let mut odd = true;
+    for t in [0.3, 0.71, 1.37, 2.9] {
+        let (p, q) = (s.at(v, t), s.at(v, -t));
+        if !p.is_finite() || !q.is_finite() {
+            return None;
+        }
+        even &= (p - q).abs() <= 1e-12 * p.abs().max(1.0);
+        odd &= (p + q).abs() <= 1e-12 * p.abs().max(1.0);
+    }
+    let x = name(v);
+    let shown = |b: &Bound| match b {
+        Bound::At(a) => latex(a),
+        Bound::Infinite(_) => "\\infty".into(),
+    };
+    if odd && !even {
+        st.push(
+            format!("The integrand is odd (changing ${x}$ to $-{x}$ flips its sign) and the bounds are symmetric, so the two halves cancel"),
+            "0",
+        );
+        return Some(Ok(("0".into(), Some("0".into()))));
+    }
+    if !even {
+        return None;
+    }
+    let positive = tidy::map(s, &|t| match t {
+        Sym::Fn(Func::Abs, a) if **a == var(v) => Some(var(v)),
+        _ => None,
+    });
+    let doubled = mul2(n(2), positive.clone());
+    st.push(
+        format!(
+            "The integrand is even (the same at ${x}$ and $-{x}$) and the bounds are symmetric, so it is twice the integral from 0{}",
+            if positive != *s { format!(", where ${x}\\ge 0$ makes $\\left|{x}\\right|={x}$") } else { String::new() }
+        ),
+        format!("2\\int_{{0}}^{{{}}}{}\\ d{x}", shown(&top), diff::paren(&positive)),
+    );
+    Some(integral_op(&doubled, v, Some((Bound::At(n(0)), top)), st))
+}
+
 fn integral_op(s: &Sym, v: &str, bounds: Option<(Bound, Bound)>, st: &mut Steps) -> Done {
+    if let Some((lo, hi)) = &bounds {
+        let mut quiet = Steps::quiet();
+        if integrate::antiderivative(s, v, &mut quiet).is_none() {
+            if let Some(done) = symmetric(s, v, lo, hi, st) {
+                if done.is_ok() {
+                    return done;
+                }
+            }
+        }
+    }
     let f = integrate::antiderivative(s, v, st);
     let Some((lo, hi)) = bounds else {
         let f = f.ok_or(if trigint::non_elementary(s, v) {
@@ -1228,6 +1435,7 @@ fn integral_op(s: &Sym, v: &str, bounds: Option<(Bound, Bound)>, st: &mut Steps)
                     ));
                 }
             }
+            let value = tidy::final_form(&value, st);
             let result = with_approx(&value);
             st.push("So", result.clone());
             Ok((result, Some(latex(&value))))
@@ -1651,6 +1859,52 @@ mod tests;
 /// Writes Solve's working for an equation typed in a Greek letter, as
 /// θ'' = -sin θ in t, which is read as one in y and x, back in the letters
 /// that were typed.
+/// When `latex` is a differential equation (ordinary or partial), its
+/// solution as a definition other rows can use, as `y(x) = …` or
+/// `u(x,t) = …`, so a row `y(2)` or `lim y(x)` means the solution there.
+/// `wanted` is the row that would use it: nothing is solved unless it
+/// calls the unknown.
+pub fn solution_definition(
+    latex: &str,
+    others: &[String],
+    initial: &Initial,
+    wanted: &str,
+) -> Option<(String, Vec<Step>)> {
+    let statement = crate::parse(latex).ok();
+    let ode = statement
+        .as_ref()
+        .and_then(crate::analyze::ode_order)
+        .is_some();
+    let calls = |letter: &str| {
+        let compact: String = wanted.chars().filter(|c| !c.is_whitespace()).collect();
+        compact.contains(&format!("{letter}(")) || compact.contains(&format!("{letter}\\left("))
+    };
+    if ode {
+        if !calls("y") || initial.seeds.is_none() {
+            return None;
+        }
+        let r = run_row(latex, others, Some("ode"), initial);
+        let answer = r.answer.filter(|_| r.error.is_none())?;
+        let body = answer.strip_prefix("y=")?;
+        if body.contains("c_{") || body.contains('C') {
+            return None;
+        }
+        let v = crate::parser::greek_unknown_of(latex).map_or("x".to_owned(), |(_, v)| v);
+        let v = if v == "t" { "x" } else { v.as_str() }.to_owned();
+        return Some((format!("y\\left({v}\\right)={body}"), r.steps));
+    }
+    // u(x,t) = … from a partial differential equation and its conditions.
+    pde::read(latex, others)?.ok()?;
+    if !calls("u") {
+        return None;
+    }
+    let r = run(latex, others, None);
+    let answer = r.answer.filter(|_| r.error.is_none())?;
+    answer
+        .contains("(x,t)=")
+        .then(|| (answer.replace("(x,t)", "\\left(x,t\\right)"), r.steps))
+}
+
 pub fn in_typed_letters(report: &mut Report, source: &str) {
     let Some((g, var)) = crate::parser::greek_unknown_of(source) else {
         return;

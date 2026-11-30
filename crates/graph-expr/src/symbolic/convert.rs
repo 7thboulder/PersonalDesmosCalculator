@@ -47,7 +47,102 @@ impl Defs {
         for (name, (param, body)) in indexed {
             defs.funcs.entry(name).or_insert((vec![param], body));
         }
+        for latex in rows {
+            defs.unroll(latex);
+        }
         defs
+    }
+
+    /// A family of functions defined by a recurrence, as in
+    /// `P_{n+1}(x) = 2xP_n(x) - P_{n-1}(x)` with `P_0(x) = 1` and
+    /// `P_1(x) = x` on other rows: each `P_k` worked out in turn, multiplied
+    /// out, as a function of its own (up to `P_40`).
+    fn unroll(&mut self, latex: &str) {
+        let flat: String = latex
+            .replace("\\left", "")
+            .replace("\\right", "")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        let Some((lhs, rhs)) = flat.split_once('=') else {
+            return;
+        };
+        // L_{m+k}(v) or L_m(v) on the left.
+        let Some((letter, sub, v)) = family_call(lhs).filter(|(_, _, v)| v.len() == 1) else {
+            return;
+        };
+        if lhs.len() != family_call_len(lhs) {
+            return;
+        }
+        let (m, shift) = match sub.split_once('+') {
+            Some((m, k)) => match k.parse::<i128>() {
+                Ok(k) => (m.to_owned(), k),
+                Err(_) => return,
+            },
+            None => (sub.clone(), 0),
+        };
+        if m.len() != 1 || !m.chars().all(|c| c.is_ascii_lowercase()) || m == v {
+            return;
+        }
+        let key = |k: i128| format!("{letter}_{k}");
+        let Some(first) = (0..10).find(|&k| self.funcs.contains_key(&key(k))) else {
+            return;
+        };
+        let mut known: HashMap<i128, Sym> = HashMap::new();
+        let mut last = first - 1;
+        for k in first..first + 10 {
+            let Some((params, body)) = self.funcs.get(&key(k)).cloned() else {
+                break;
+            };
+            if params.len() != 1 {
+                return;
+            }
+            let Ok(b) = to_sym(&body, self) else { return };
+            known.insert(k, b.subs_var(&params[0], &var(&v)));
+            last = k;
+        }
+        if known.is_empty() {
+            return;
+        }
+        for target in last + 1..=40 {
+            let index = target - shift;
+            // Each L_{…}(v) on the right, with its index worked out.
+            let mut out = String::new();
+            let mut rest = rhs;
+            while let Some(at) = rest.find(&format!("{letter}_")) {
+                let Some((_, s2, w)) = family_call(&rest[at..]) else {
+                    return;
+                };
+                if w != v || (at > 0 && rest.as_bytes()[at - 1] == b'\\') {
+                    return;
+                }
+                let used = family_call_len(&rest[at..]);
+                let Some(k) = index_value(&s2, &m, index) else {
+                    return;
+                };
+                let Some(body) = known.get(&k) else {
+                    return;
+                };
+                out.push_str(&rest[..at]);
+                out.push_str(&format!("\\left({}\\right)", super::latex::latex(body)));
+                rest = &rest[at + used..];
+            }
+            out.push_str(rest);
+            let Ok(Statement::Expr(e)) = crate::parse(&out) else {
+                return;
+            };
+            let Ok(body) = to_sym(&e, self) else { return };
+            let body = expand(&body.subs_var(&m, &n(index)));
+            let text = super::latex::latex(&body);
+            if text.len() > 20_000 {
+                return;
+            }
+            let Ok(Statement::Expr(e)) = crate::parse(&text) else {
+                return;
+            };
+            self.funcs.insert(key(target), (vec![v.clone()], e));
+            known.insert(target, body);
+        }
     }
 
     pub fn function(&self, name: &str) -> Option<&(Vec<String>, Expr)> {
@@ -136,6 +231,133 @@ pub fn infinity(e: &Expr) -> Option<f64> {
     }
 }
 
+thread_local! {
+    /// Working done while reading a row (such as summing a series inside
+    /// an integral), for Solve to show before its own steps.
+    static NOTES: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Takes the working noted while reading rows since the last call.
+pub fn take_notes() -> Vec<(String, String)> {
+    NOTES.with(|n| std::mem::take(&mut *n.borrow_mut()))
+}
+
+/// (Re z, Im z) with every variable taken as real, written as a step when
+/// `z` has i in it.
+fn split_complex(z: &Sym) -> Result<(Sym, Sym), String> {
+    let (re, im) = super::complex::parts(z)
+        .ok_or("Solve can only split this into real and imaginary parts for sums, products, powers and e^, sin, cos, sinh, cosh of them")?;
+    let (re, im) = (super::nice(&re), super::nice(&im));
+    if z.has("i") {
+        note(
+            "Split into real and imaginary parts, with the variables real: multiply out, use $e^{a+bi}=e^{a}(\\cos b+i\\sin b)$ and multiply by the conjugate to clear $i$ from the bottom".into(),
+            format!(
+                "\\operatorname{{Re}}={},\\quad \\operatorname{{Im}}={}",
+                super::latex::latex(&re),
+                super::latex::latex(&im)
+            ),
+        );
+    } else if !z.is_constant() {
+        note(
+            "Solve takes every letter as real, so the imaginary part is 0".into(),
+            format!(
+                "\\operatorname{{Im}}\\left({}\\right)=0",
+                super::latex::latex(z)
+            ),
+        );
+    }
+    Ok((re, im))
+}
+
+/// arg z for a number z = a + bi: the angle from the positive real axis,
+/// in (−π, π].
+fn argument(z: &Sym, re: Sym, im: Sym) -> Result<Sym, String> {
+    if !re.is_constant() || !im.is_constant() {
+        return Err("Solve can find arg only of a number, since the quadrant depends on the signs of the parts".into());
+    }
+    let (a, b) = (re.value(), im.value());
+    if a == 0.0 && b == 0.0 {
+        return Err("arg 0 is undefined".into());
+    }
+    let base = func(Func::Atan, div(im.clone(), re.clone()));
+    let (out, why) = if a.abs() < 1e-300 {
+        let half = mul2(pi(), frac(if b > 0.0 { 1 } else { -1 }, 2));
+        (
+            half,
+            "It is on the imaginary axis, so $\\arg z=\\pm\\frac{\\pi}{2}$",
+        )
+    } else if a > 0.0 {
+        (
+            base,
+            "The real part is positive, so $\\arg(a+bi)=\\arctan\\frac{b}{a}$",
+        )
+    } else if b >= 0.0 {
+        (add2(base, pi()), "The real part is negative and the imaginary part is not, so $\\arg(a+bi)=\\arctan\\frac{b}{a}+\\pi$")
+    } else {
+        (
+            sub(base, pi()),
+            "Both parts are negative, so $\\arg(a+bi)=\\arctan\\frac{b}{a}-\\pi$",
+        )
+    };
+    let out = super::nice(&out);
+    note(
+        why.into(),
+        format!(
+            "\\arg\\left({}\\right)={}",
+            super::latex::latex(z),
+            super::latex::latex(&out)
+        ),
+    );
+    Ok(out)
+}
+
+fn note(text: String, latex: String) {
+    NOTES.with(|n| {
+        let mut n = n.borrow_mut();
+        if !n.iter().any(|(t, l)| *t == text && *l == latex) {
+            n.push((text, latex));
+        }
+    });
+}
+
+/// Σ_{v=lo}^{∞} of a sum of geometric terms (each a constant times r^v,
+/// with r free to depend on other variables): each is its first term over
+/// 1 − r, for |r| < 1.
+fn geometric_series(v: &str, lo: &Sym, body: &Sym) -> Result<Sym, String> {
+    let fail =
+        || "Solve can only sum geometric series out to ∞ inside another expression".to_owned();
+    let lo_q = lo.as_q().filter(|q| q.is_int()).ok_or_else(fail)?;
+    let mut parts = Vec::new();
+    let mut working = Vec::new();
+    for t in expand(body).terms() {
+        if !t.has(v) {
+            return Err("This sum never settles: a term doesn't shrink".into());
+        }
+        let next = t.subs_var(v, &add2(var(v), n(1)));
+        let r = super::nice(&div(next, t.clone()));
+        if r.has(v) {
+            return Err(fail());
+        }
+        let first = t.subs_var(v, &n(lo_q.n));
+        let total = div(first.clone(), sub(n(1), r.clone()));
+        working.push(format!(
+            "\\sum_{{{}={}}}^{{\\infty}}{}=\\frac{{{}}}{{1-{}}}",
+            super::latex::name(v),
+            lo_q.n,
+            super::latex::latex(&t),
+            super::latex::latex(&first),
+            super::diff::paren(&r)
+        ));
+        parts.push(total);
+    }
+    let total = add(parts);
+    note(
+        "Each term is geometric in the index: the sum is the first term over one minus the ratio (where the ratio is below 1 in size)".into(),
+        working.join(",\\quad "),
+    );
+    Ok(total)
+}
+
 pub fn to_sym(e: &Expr, defs: &Defs) -> Result<Sym, String> {
     convert(e, defs, 0)
 }
@@ -162,9 +384,57 @@ fn convert(e: &Expr, defs: &Defs, depth: usize) -> Result<Sym, String> {
         Expr::Mul(a, b) => mul2(c(a)?, c(b)?),
         Expr::Div(a, b) => div(c(a)?, c(b)?),
         Expr::Pow(a, b) => pow(c(a)?, c(b)?),
+        Expr::Call(Builtin::Abs, args)
+            if args.len() == 1 && c(&args[0]).is_ok_and(|z| z.has("i")) =>
+        {
+            let z = c(&args[0])?;
+            let (re, im) = split_complex(&z)?;
+            let out = super::nice(&sqrt(add2(powi(re.clone(), 2), powi(im.clone(), 2))));
+            note(
+                "The modulus is the distance from 0: $|a+bi|=\\sqrt{a^2+b^2}$".into(),
+                format!(
+                    "\\left|{}\\right|=\\sqrt{{\\left({}\\right)^2+\\left({}\\right)^2}}={}",
+                    super::latex::latex(&z),
+                    super::latex::latex(&re),
+                    super::latex::latex(&im),
+                    super::latex::latex(&out)
+                ),
+            );
+            out
+        }
         Expr::Call(f, args) => {
             let args: Vec<Sym> = args.iter().map(c).collect::<Result<_, _>>()?;
             call(*f, args)?
+        }
+        Expr::Shape(
+            which @ (crate::ast::ShapeFn::Real
+            | crate::ast::ShapeFn::Imag
+            | crate::ast::ShapeFn::Conj
+            | crate::ast::ShapeFn::Arg),
+            args,
+        ) if args.len() == 1 => {
+            use crate::ast::ShapeFn;
+            let z = c(&args[0])?;
+            let (re, im) = split_complex(&z)?;
+            match which {
+                ShapeFn::Real => re,
+                ShapeFn::Imag => im,
+                ShapeFn::Conj => {
+                    let out = super::nice(&sub(re, mul2(var("i"), im)));
+                    if z.has("i") {
+                        note(
+                            "Change the sign of the imaginary part: $\\overline{a+bi}=a-bi$".into(),
+                            format!(
+                                "\\overline{{{}}}={}",
+                                super::latex::latex(&z),
+                                super::latex::latex(&out)
+                            ),
+                        );
+                    }
+                    out
+                }
+                _ => argument(&z, re, im)?,
+            }
         }
         Expr::Apply(name, args) => {
             let args: Vec<Sym> = args.iter().map(c).collect::<Result<_, _>>()?;
@@ -206,7 +476,19 @@ fn convert(e: &Expr, defs: &Defs, depth: usize) -> Result<Sym, String> {
                 return Err("Primes work on functions of one variable".into());
             }
             let mut body = convert(body, defs, depth + 1)?;
-            for _ in 0..*k {
+            if *k as usize > super::NTH_WRITE_OUT {
+                body = super::nth::nth_derivative(
+                    &body,
+                    &params[0],
+                    *k as usize,
+                    &mut super::Steps::quiet(),
+                )
+                .ok_or("Solve can only take this many derivatives of sines, cosines, exponentials and polynomials")?;
+            }
+            for _ in 0..(*k).min(super::NTH_WRITE_OUT as u32 + 1) {
+                if *k as usize > super::NTH_WRITE_OUT {
+                    break;
+                }
                 body = super::diff::derivative(&body, &params[0]);
             }
             substitute(&body, params, &[c(&args[0])?])
@@ -235,6 +517,9 @@ fn convert(e: &Expr, defs: &Defs, depth: usize) -> Result<Sym, String> {
                 }
                 None => return Err("This integral has no antiderivative Solve can find".into()),
             }
+        }
+        Expr::Repeat(Repeat::Sum, v, lo, hi, body) if infinity(hi) == Some(f64::INFINITY) => {
+            geometric_series(v, &c(lo)?, &c(body)?)?
         }
         Expr::Repeat(kind, v, lo, hi, body) => {
             let (lo, hi) = (c(lo)?, c(hi)?);
@@ -381,4 +666,54 @@ fn is_special(f: Builtin) -> bool {
             | B::EllipticK
             | B::EllipticE
     )
+}
+
+/// `L_{sub}(v)` or `L_s(v)` at the start of flattened LaTeX: the letter,
+/// the subscript and the argument.
+fn family_call(t: &str) -> Option<(String, String, String)> {
+    let mut chars = t.char_indices();
+    let (_, letter) = chars.next()?;
+    if !letter.is_ascii_alphabetic() || !t[1..].starts_with('_') {
+        return None;
+    }
+    let after = &t[2..];
+    let (sub, rest) = if let Some(inner) = after.strip_prefix('{') {
+        let close = inner.find('}')?;
+        (&inner[..close], &inner[close + 1..])
+    } else {
+        let c = after.chars().next()?;
+        (&after[..c.len_utf8()], &after[c.len_utf8()..])
+    };
+    let inner = rest.strip_prefix('(')?;
+    let close = inner.find(')')?;
+    Some((
+        letter.to_string(),
+        sub.to_owned(),
+        inner[..close].to_owned(),
+    ))
+}
+
+fn family_call_len(t: &str) -> usize {
+    let after = &t[2..];
+    let sub_len = if let Some(inner) = after.strip_prefix('{') {
+        inner.find('}').map_or(0, |c| c + 2)
+    } else {
+        after.chars().next().map_or(0, char::len_utf8)
+    };
+    let rest = &after[sub_len..];
+    2 + sub_len + rest.find(')').map_or(0, |c| c + 1)
+}
+
+/// The subscript `m-1` (or `m`, `m+2`) with m set to `value`.
+fn index_value(sub: &str, m: &str, value: i128) -> Option<i128> {
+    if sub == m {
+        return Some(value);
+    }
+    let rest = sub.strip_prefix(m)?;
+    let (sign, k) = if let Some(k) = rest.strip_prefix('+') {
+        (1, k)
+    } else {
+        (-1, rest.strip_prefix('-')?)
+    };
+    Some(value + sign * k.parse::<i128>().ok()?)
 }

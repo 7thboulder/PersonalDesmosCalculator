@@ -667,6 +667,74 @@ pub fn same_derivative(big_f: &Sym, f: &Sym, v: &str) -> bool {
     passed >= 2
 }
 
+/// Rational in sin x and cos x and unchanged when both change sign (as
+/// sin²x/(1 − sin⁴x) is): t = tan x makes it a rational function of t of
+/// lower degree than t = tan(x/2) does.
+pub fn tan_sub(e: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Sym> {
+    if depth > 3 {
+        return None;
+    }
+    let w = to_sin_cos(e);
+    let (s, c) = sin_cos(v);
+    let ps = var("\u{6}s");
+    let pc = var("\u{6}c");
+    let marked = w.subs(&s, &ps).subs(&c, &pc);
+    if marked.has(v) || !(marked.has("\u{6}s") || marked.has("\u{6}c")) {
+        return None;
+    }
+    // Bioche: f(−sin, −cos) = f(sin, cos).
+    let flipped = marked
+        .subs(&ps, &neg(ps.clone()))
+        .subs(&pc, &neg(pc.clone()));
+    for p in [0.3f64, 0.7, 1.1] {
+        let env = |name: &str| match name {
+            "\u{6}s" => Some(p.sin()),
+            "\u{6}c" => Some(p.cos()),
+            _ => None,
+        };
+        let (a, b) = (marked.eval(&env), flipped.eval(&env));
+        if !(a.is_finite() && (a - b).abs() <= 1e-9 * a.abs().max(1.0)) {
+            return None;
+        }
+    }
+    let t = if e.has("t") { "s" } else { "t" };
+    let tv = var(t);
+    let den = add2(n(1), powi(tv.clone(), 2));
+    // sin x = t cos x, and cos²x = 1/(1 + t²).
+    let cos = sqrt(div(n(1), den.clone()));
+    let in_t = mul2(
+        marked
+            .subs(&ps, &mul2(tv.clone(), pc.clone()))
+            .subs(&pc, &cos),
+        div(n(1), den),
+    );
+    let in_t = together(&expand(&in_t));
+    let (top, bottom) = num_den(&in_t);
+    let in_t = div(expand(&top), expand(&bottom));
+    if !rational_in(&in_t, t) {
+        return None;
+    }
+    let mark = st.mark();
+    st.push(
+        format!(
+            "It is unchanged when $\\sin {x}$ and $\\cos {x}$ both change sign, so substitute ${t}=\\tan {x}$: $\\sin^2 {x}=\\frac{{{t}^2}}{{1+{t}^2}}$, $\\cos^2 {x}=\\frac{{1}}{{1+{t}^2}}$ and $d{x}=\\frac{{d{t}}}{{1+{t}^2}}$",
+            x = name(v)
+        ),
+        format!("{}={}", ii(e, v), ii(&in_t, t)),
+    );
+    let Some(r) = integ(&in_t, t, st, depth + 1) else {
+        st.undo(mark);
+        return None;
+    };
+    let back = func(Func::Tan, var(v));
+    let out = nice(&r.subs_var(t, &back));
+    st.push(
+        format!("Put ${t}=\\tan {}$ back", name(v)),
+        format!("{}={}", ii(e, v), latex(&out)),
+    );
+    Some(out)
+}
+
 /// Anything else rational in sin x and cos x: t = tan(x/2) makes it a
 /// rational function of t.
 pub fn weierstrass(e: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Sym> {

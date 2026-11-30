@@ -225,6 +225,23 @@ pub fn chain(toks: &[Tok], dots: usize) -> Result<Chain, String> {
     // The last term, after the dots, fills the changing places.
     let mut j = dots + 1 + usize::from(sep.is_some());
     let mut lasts: Vec<Vec<Tok>> = Vec::new();
+    // x^9 + x^8 + ... + x: a bare x ends a run of powers at x¹.
+    let power_of = match unit.as_slice() {
+        [Tok::Letter(v), Tok::Caret, Tok::Num(_)] => Some((v, 2)),
+        [Tok::Letter(v), Tok::Caret, Tok::LBrace, Tok::Num(_), Tok::RBrace] => Some((v, 3)),
+        _ => None,
+    };
+    if let Some((v, at)) = power_of {
+        let bare = toks.get(j) == Some(&Tok::Letter(v.clone()))
+            && toks.get(j + 1) != Some(&Tok::Caret)
+            && steps.len() == 1
+            && steps[0].0 == at;
+        if bare {
+            lasts.push(vec![Tok::Num(1.0)]);
+            j += 1;
+            return finish_chain(start, j, unit, sep, &steps, firsts, lasts);
+        }
+    }
     for (i, t) in unit.iter().enumerate() {
         if steps.iter().any(|&(h, _, _)| h == i) {
             let braced =
@@ -287,6 +304,18 @@ pub fn chain(toks: &[Tok], dots: usize) -> Result<Chain, String> {
             );
         }
     }
+    finish_chain(start, j, unit, sep, &steps, firsts, lasts)
+}
+
+fn finish_chain(
+    start: usize,
+    j: usize,
+    unit: Vec<Tok>,
+    sep: Option<Tok>,
+    steps: &[(usize, f64, f64)],
+    firsts: Vec<f64>,
+    lasts: Vec<Vec<Tok>>,
+) -> Result<Chain, String> {
     let holes = steps
         .iter()
         .zip(firsts)

@@ -94,6 +94,15 @@ fn write(s: &Sym) -> (String, Level) {
         Sym::Real(r) => real(*r),
         Sym::Var(v) => (name(v), Level::Atom),
         Sym::Add(xs) => {
+            // A number reads better starting with a positive term: 1 − π/4,
+            // not −π/4 + 1.
+            let mut xs = xs.clone();
+            if xs.iter().all(Sym::is_constant) && xs[0].is_negative() {
+                if let Some(k) = xs.iter().position(|t| !t.is_negative()) {
+                    let t = xs.remove(k);
+                    xs.insert(0, t);
+                }
+            }
             let mut out = String::new();
             for (i, t) in xs.iter().enumerate() {
                 if i == 0 {

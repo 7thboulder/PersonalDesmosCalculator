@@ -28,17 +28,28 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
         .into_iter()
         .flatten()
         .find(|r| r["id"].as_u64() == Some(id));
-    let initial = symbolic::Initial {
-        seeds: row.and_then(|r| r["seeds"].as_str()).map(str::to_owned),
-        derivs: row
-            .and_then(|r| r["derivs"].as_array())
-            .into_iter()
-            .flatten()
-            .map(|d| d.as_str().unwrap_or("").to_owned())
-            .collect(),
-        axes: row.and_then(|r| ode_axes(&r["axes"])),
-        start: row.map_or_else(Default::default, |r| ode_start(&r["start"])),
-    };
+    let initial = initial_of(row);
+    // A differential equation on another row: its solution, so y(2) or
+    // lim y(x) here means the solution there.
+    let mut others = others;
+    let mut solved_first = Vec::new();
+    for r in rows.as_array().into_iter().flatten() {
+        if r["id"].as_u64() == Some(id) {
+            continue;
+        }
+        let Some(l) = row_latex(r) else { continue };
+        let rest: Vec<String> = others.iter().filter(|o| **o != l).cloned().collect();
+        if let Some((def, _)) =
+            symbolic::solution_definition(&l, &rest, &initial_of(Some(r)), latex)
+        {
+            solved_first.push(symbolic::Step {
+                note: format!("Solve the differential equation ${l}$ on its row first"),
+                latex: def.clone(),
+            });
+            others.retain(|o| *o != l);
+            others.push(def);
+        }
+    }
     let mut report = solve_in(
         latex,
         &others,
@@ -47,6 +58,10 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
         crate::giac::available(),
         degrees,
     );
+    if !solved_first.is_empty() && report.error.is_none() {
+        solved_first.append(&mut report.steps);
+        report.steps = solved_first;
+    }
     symbolic::in_typed_letters(&mut report, latex);
     json!({
         "id": id,
@@ -57,6 +72,38 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
         "answer": report.answer,
         "error": report.error,
     })
+}
+
+/// A row's initial point and derivatives, for a differential equation.
+fn initial_of(row: Option<&Value>) -> symbolic::Initial {
+    symbolic::Initial {
+        seeds: row.and_then(|r| seeds_latex(&r["seeds"])),
+        derivs: row
+            .and_then(|r| r["derivs"].as_array())
+            .into_iter()
+            .flatten()
+            .map(|d| match d.as_f64() {
+                Some(v) => graph_expr::format::value_latex(v),
+                None => d.as_str().unwrap_or("").to_owned(),
+            })
+            .collect(),
+        axes: row.and_then(|r| ode_axes(&r["axes"])),
+        start: row.map_or_else(Default::default, |r| ode_start(&r["start"])),
+    }
+}
+
+/// The initial point as LaTeX: typed as `(0,1)`, or given as numbers
+/// `[[0, 1]]` (one point) by scripts.
+fn seeds_latex(v: &Value) -> Option<String> {
+    if let Some(s) = v.as_str() {
+        return Some(s.to_owned());
+    }
+    let point = v.as_array()?.first()?.as_array()?;
+    let [x, y] = point.as_slice() else {
+        return None;
+    };
+    let f = |c: &Value| c.as_f64().map(graph_expr::format::value_latex);
+    Some(format!("\\left({},{}\\right)", f(x)?, f(y)?))
 }
 
 /// A row as LaTeX: a matrix row's grid becomes `A = [matrix]`, so Solve
@@ -213,7 +260,10 @@ fn tidier(mut ours: symbolic::Report, latex: &str, others: &[String]) -> symboli
     let (Some(form), None) = (theirs.result, theirs.error) else {
         return ours;
     };
-    if form.len() + 2 < current.len() {
+    // Compare the exact forms: the result may end in ≈ and a decimal.
+    let exact = current.split("\\approx").next().unwrap_or(&current).trim();
+    let squash = |t: &str| t.replace([' ', '{', '}'], "");
+    if squash(&form) != squash(exact) && form.len() + 2 < exact.len() {
         ours.steps.push(symbolic::Step {
             note: "Giac finds a tidier form, checked numerically".into(),
             latex: format!("={form}"),
@@ -587,5 +637,96 @@ mod tests {
         let _ = started.join();
         let r = solve("x^{2}-1", &[], Some("giac:factor"), &none, true);
         assert!(r.error.is_none(), "{r:?}");
+    }
+    /// Solves the last row of `rows` (with seeds on any row as (row, seeds)).
+    fn solve_rows(rows: &[&str], seeds: &[(usize, &str)]) -> Value {
+        let list: Vec<Value> = rows
+            .iter()
+            .enumerate()
+            .map(|(k, l)| {
+                let mut r = json!({"id": k + 1, "latex": l});
+                if let Some((_, s)) = seeds.iter().find(|(i, _)| *i == k + 1) {
+                    r["seeds"] = json!(s);
+                }
+                r
+            })
+            .collect();
+        let id = rows.len() as u64;
+        reply(&Value::Array(list), id, rows[rows.len() - 1], None)
+    }
+
+    fn notes(v: &Value) -> Vec<String> {
+        v["steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|s| s["note"].as_str().unwrap_or("").to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn giac_answers_are_simplified_with_steps() {
+        if !crate::giac::available() {
+            eprintln!("GRAPHCALC_GIAC isn't set; skipping");
+            return;
+        }
+        // (rows, simplified answer, before the ≈)
+        let cases: &[(&[&str], &str)] = &[
+            // Giac gives √(1/4) and e^(√(1/4)+1).
+            (
+                &["\\int_{0}^{\\frac{1}{4}}\\left(\\frac{e^{1+\\sqrt{x}}}{2\\sqrt{x}}-e^{1+\\sqrt{x}}\\right)dx"],
+                "2e^{\\frac{3}{2}}-3e",
+            ),
+            // Giac gives √(2/(2π²))(π/2+π/2)²π/8.
+            (
+                &["\\int_{-\\frac{\\pi}{2}}^{\\frac{\\pi}{2}}\\sqrt{\\frac{1}{4}-\\frac{u^{2}}{\\pi^{2}}}du"],
+                "\\frac{\\pi ^{2}}{8}",
+            ),
+        ];
+        for (rows, want) in cases {
+            let r = solve_rows(rows, &[]);
+            let result = r["result"].as_str().unwrap_or_default();
+            assert!(result.starts_with(want), "{rows:?}: {r:#}");
+            let n = notes(&r);
+            assert!(
+                n.iter().any(|s| s.starts_with("Checked numerically")),
+                "{n:?}"
+            );
+        }
+        // An antiderivative from Giac loses its x − −√3/2.
+        let r = solve_rows(&["\\int\\frac{x^{6}}{(1-x^{2}+x^{4})^{2}}dx"], &[]);
+        let result = r["result"].as_str().unwrap_or_default();
+        assert!(!result.contains("--"), "{r:#}");
+        assert!(
+            notes(&r).iter().any(|s| s == "Simplify Giac's answer"),
+            "{r:#}"
+        );
+    }
+
+    #[test]
+    fn differential_equation_rows_feed_other_rows() {
+        if !crate::giac::available() {
+            eprintln!("GRAPHCALC_GIAC isn't set; skipping");
+            return;
+        }
+        let r = solve_rows(&["y'+y-1=x", "y(2)"], &[(1, "(0,1)")]);
+        assert!(
+            r["result"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("\\frac{1}{e^{2}}+2"),
+            "{r:#}"
+        );
+        let r = solve_rows(
+            &["y'=\\frac{1+y}{1+x^2}", "\\lim_{x\\to\\infty}y(x)"],
+            &[(1, "(0,0)")],
+        );
+        assert_eq!(r["result"].as_str(), Some("e^{\\frac{\\pi}{2}}-1"), "{r:#}");
+        let r = solve_rows(&["y''+4y'+5y=0", "y(\\pi)"], &[(1, "(0,1)")]);
+        let n = notes(&r);
+        assert!(n[0].contains("on its row first"), "{n:?}");
+        // Giac's "Unable to solve" is a failure, not an answer.
+        let r = solve_rows(&["-y''+(x^6-7x^2)y=Ey"], &[]);
+        assert!(r["result"].is_null() && r["error"].is_string(), "{r:#}");
     }
 }

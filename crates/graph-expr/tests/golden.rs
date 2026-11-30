@@ -927,6 +927,26 @@ fn long_sums_are_compiled_exactly() {
 }
 
 #[test]
+fn complex_part_names() {
+    // Re, Im, Arg, ℜ, ℑ and z̄ mean real, imag, arg and conj; |z| is the
+    // modulus.
+    let all = rows(&[
+        "\\operatorname{Re}\\left(3+4i\\right)",
+        "\\operatorname{Im}\\left(3+4i\\right)",
+        "\\Re \\left(\\frac{1}{1+i}\\right)",
+        "\\Im \\left(\\frac{1}{1+i}\\right)",
+        "\\operatorname{Arg}\\left(-1\\right)",
+        "\\left|3+4i\\right|",
+        "\\operatorname{imag}\\left(\\overline{2+5i}\\right)",
+        "\\operatorname{imag}\\left(\\bar{2+5i}\\right)",
+    ]);
+    let want = [3.0, 4.0, 0.5, -0.5, std::f64::consts::PI, 5.0, -5.0, -5.0];
+    for (row, w) in all.iter().zip(want) {
+        assert!(close(row.number().unwrap(), w), "{row:?} should be {w}");
+    }
+}
+
+#[test]
 fn long_list_arithmetic_is_compiled_exactly() {
     // Arithmetic on long lists takes a compiled path; a comprehension goes
     // the general way. The two must agree to the bit, and anything the

@@ -933,6 +933,26 @@ impl Parser {
         }
     }
 
+    /// `^{(n)}` then `(` after a function's name: the order n and the
+    /// tokens it takes, not counting the bracket.
+    fn derivative_order(&self, name: &str) -> Option<(u32, usize)> {
+        if matches!(name, "x" | "y" | "z" | "t" | "e") {
+            return None;
+        }
+        let rest = self.toks.get(self.pos..)?;
+        let whole =
+            |v: &f64| (v.fract() == 0.0 && *v >= 1.0 && *v <= 100_000.0).then_some(*v as u32);
+        match rest {
+            [Tok::Caret, Tok::LBrace, Tok::LParen, Tok::Num(v), Tok::RParen, Tok::RBrace, Tok::LParen, ..] => {
+                Some((whole(v)?, 6))
+            }
+            [Tok::Caret, Tok::LParen, Tok::Num(v), Tok::RParen, Tok::LParen, ..] => {
+                Some((whole(v)?, 4))
+            }
+            _ => None,
+        }
+    }
+
     fn primary(&mut self) -> Result<Expr, String> {
         let tok = self.next().ok_or("Incomplete expression")?;
         match tok {
@@ -964,6 +984,12 @@ impl Parser {
                     return Ok(Expr::Apply(name, vec![index]));
                 }
                 let name = self.subscripted(letter)?;
+                // f^{(5)}(2): the fifth derivative of f at 2.
+                if let Some((order, used)) = self.derivative_order(&name) {
+                    self.pos += used;
+                    let args = self.paren_args()?;
+                    return Ok(Expr::Prime(name, order, args));
+                }
                 let mut primes = 0;
                 while self.eat(&Tok::Prime) {
                     primes += 1;
