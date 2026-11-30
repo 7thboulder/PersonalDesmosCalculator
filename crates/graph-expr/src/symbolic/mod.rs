@@ -1743,6 +1743,28 @@ fn split_top(s: &str) -> Vec<String> {
 fn equation(l: Sym, r: Sym, v: &str, st: &mut Steps) -> Done {
     let x = var(v);
     let xs = name(v);
+    // sgn u = 1 holds wherever u > 0 and sgn u = −1 wherever u < 0: a
+    // whole side of a point, so these become inequalities.
+    let sign_of = |a: &Sym, b: &Sym| match a {
+        Sym::Fn(Func::Sign, u) if b.is_int(1) => Some(((**u).clone(), Relation::Gt)),
+        Sym::Fn(Func::Sign, u) if b.is_int(-1) => Some(((**u).clone(), Relation::Lt)),
+        _ => None,
+    };
+    if let Some((u, rel)) = sign_of(&l, &r).or_else(|| sign_of(&r, &l)) {
+        st.push(
+            format!(
+                "sgn is {} exactly where its inside is {}",
+                if rel == Relation::Gt { "1" } else { "−1" },
+                if rel == Relation::Gt {
+                    "positive"
+                } else {
+                    "negative"
+                }
+            ),
+            format!("{}{}0", latex(&u), solve::rel_latex(rel)),
+        );
+        return solve::inequality(u, rel, n(0), v, st);
+    }
     let outcome = solve::solve(l.clone(), r.clone(), v, st, 0);
     let found = match outcome {
         Outcome::All => return Ok((format!("\\text{{every }}{xs}"), None)),

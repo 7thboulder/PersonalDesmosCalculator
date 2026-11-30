@@ -159,6 +159,8 @@ pub enum Func {
     Ln,
     Log,
     Abs,
+    /// sgn(x): −1, 0 or 1.
+    Sign,
 }
 
 impl Func {
@@ -182,6 +184,8 @@ impl Func {
             Func::Ln => x.ln(),
             Func::Log => x.log10(),
             Func::Abs => x.abs(),
+            Func::Sign if x == 0.0 => 0.0,
+            Func::Sign => x.signum(),
         }
     }
 
@@ -189,7 +193,7 @@ impl Func {
         use Func::*;
         matches!(
             self,
-            Sin | Tan | Csc | Cot | Asin | Atan | Sinh | Tanh | Asinh | Atanh
+            Sin | Tan | Csc | Cot | Asin | Atan | Sinh | Tanh | Asinh | Atanh | Sign
         )
     }
 
@@ -1181,6 +1185,25 @@ pub fn func(f: Func, a: Sym) -> Sym {
         }
         Func::Sinh | Func::Tanh | Func::Asinh | Func::Atanh if a.is_zero() => n(0),
         Func::Cosh if a.is_zero() => n(1),
+        Func::Sign => {
+            // sgn of a number is −1, 0 or 1.
+            if a.is_constant() && a.value().is_finite() {
+                return n(Func::Sign.eval(a.value()) as i128);
+            }
+            match &a {
+                Sym::Fn(Func::Sign, _) => a,
+                // sgn(cu) = sgn u for a positive number c.
+                Sym::Mul(fs) if fs.iter().any(|f| f.is_constant() && f.value() > 0.0) => {
+                    let rest: Vec<Sym> = fs
+                        .iter()
+                        .filter(|f| !(f.is_constant() && f.value() > 0.0))
+                        .cloned()
+                        .collect();
+                    func(Func::Sign, mul(rest))
+                }
+                _ => raw(a),
+            }
+        }
         _ => raw(a),
     }
 }

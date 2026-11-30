@@ -104,7 +104,7 @@
     autoCommands: 'sqrt sum prod int nthroot infinity infty pi tau matrix abs floor ceil partial nabla hat bar ' + GREEK_LETTERS,
     autoOperatorNames: 'sin cos tan sec csc cot arcsin arccos arctan arcsec arccsc arccot ' +
       'sinh cosh tanh sech csch coth arcsinh arccosh arctanh ' +
-      'ln log exp min max round sign mod mean median total length ' +
+      'ln log exp min max round sign sgn mod mean median total length ' +
       'gcd lcm nCr nPr for polygon join sort unique distance midpoint real imag conj arg Re Im Arg ' +
       'det inv transpose rref trace rank eigenvalues eigenvectors identity ' +
       'mandelbrot julia cobweb bifurcation lim ' +

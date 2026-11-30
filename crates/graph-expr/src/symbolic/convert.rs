@@ -627,6 +627,7 @@ fn call(f: Builtin, mut args: Vec<Sym>) -> Result<Sym, String> {
             Ok(pow(x, div(n(1), k)))
         }
         B::Abs => unary(Func::Abs, &mut args),
+        B::Sign => unary(Func::Sign, &mut args),
         other => {
             // Whole-number functions of numbers still work: gcd(12, 18).
             if args.iter().all(Sym::is_constant) {
