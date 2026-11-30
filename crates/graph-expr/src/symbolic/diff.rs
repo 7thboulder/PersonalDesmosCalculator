@@ -72,6 +72,8 @@ pub fn outer(f: Func, u: &Sym) -> Sym {
         Func::Ln => div(n(1), u),
         Func::Log => div(n(1), mul2(u, func(Func::Ln, n(10)))),
         Func::Abs => div(u.clone(), func(Func::Abs, u)),
+        // Flat everywhere but 0, where it jumps.
+        Func::Sign => n(0),
     }
 }
 

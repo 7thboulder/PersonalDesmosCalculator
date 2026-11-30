@@ -77,6 +77,7 @@ pub fn func_name(f: Func) -> &'static str {
         Func::Ln => "\\ln",
         Func::Log => "\\log",
         Func::Abs => "",
+        Func::Sign => "\\operatorname{sgn}",
     }
 }
 

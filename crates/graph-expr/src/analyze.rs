@@ -4793,6 +4793,12 @@ impl Env {
                 self.lower_with($e, bindings, free, depth, problems, visiting)
             };
         }
+        // `x(12-2x)^2` with x not a function is x·(12-2x)^2.
+        if let Some(m) =
+            e.product_power(&|n| self.funcs.contains_key(n) && !bindings.contains_key(n))
+        {
+            return go!(&m);
+        }
         if bindings.is_empty() {
             if let Some(v) = self.fast_broadcast(e, free, depth, visiting) {
                 return v;
@@ -6644,6 +6650,11 @@ impl Env {
         if depth > TRACE_DEPTH {
             return None;
         }
+        if let Some(m) =
+            e.product_power(&|n| self.funcs.contains_key(n) && !scope.iter().any(|(s, _)| s == n))
+        {
+            return self.trace(&m, scope, depth);
+        }
         Some(match e {
             Expr::Num(v) => (*v, None),
             Expr::Var(name) => {
@@ -6774,6 +6785,9 @@ impl Env {
 /// the product f·a, as Desmos does.
 fn products(e: &Expr, is_product: &dyn Fn(&str) -> bool) -> Expr {
     let b = |x: &Expr| Box::new(products(x, is_product));
+    if let Some(m) = e.product_power(&|n| !is_product(n)) {
+        return products(&m, is_product);
+    }
     match e {
         Expr::Apply(name, args) if args.len() == 1 && is_product(name) => {
             Expr::Mul(Box::new(Expr::Var(name.clone())), b(&args[0]))

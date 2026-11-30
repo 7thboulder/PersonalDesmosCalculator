@@ -443,13 +443,23 @@ doesn't define that name itself.
 
 ## Trying it on Windows 10 or 11
 
-1. Open the latest successful run of the **Windows build** workflow under the
-   repository's Actions tab.
-2. Download the `graphcalc-windows` artifact and unzip it.
-3. Double-click `graphcalc.exe`. Nothing needs installing.
+1. Download `graphcalc.exe` from the newest release on the repository's
+   Releases page (each merge to main publishes one, named Build N).
+2. Double-click `graphcalc.exe`. Nothing needs installing.
 
-Windows may show "Windows protected your PC" because the file is not signed.
-Click **More info**, then **Run anyway**.
+Windows may show "Windows protected your PC" because the file is not signed
+and came from a browser. Click **More info**, then **Run anyway**, or
+right-click the file, choose **Properties** and tick **Unblock**.
+
+After that, the app updates itself. The circular arrow beside the reference
+and help buttons opens the **Updates** menu: this exe's build number, whether
+to check for new builds and how often (15 minutes to a day), whether to
+install them without asking (it still asks before restarting), **Install the
+newest PR build** for a pull request that isn't merged yet, and **Go back to
+the previous version**. Before installing it lists what changed. The new exe
+replaces the old one in the same folder and the old one is kept as
+`graphcalc.old.exe`; builds the app downloads itself open without the
+Windows warning.
 
 Things to check:
 

@@ -250,6 +250,10 @@ fn table(e: &Sym, v: &str) -> Option<(Sym, String)> {
                 func(Func::Ln, f(Func::Cosh)),
                 "The integral of tanh x is ln(cosh x)",
             ),
+            Func::Sign => out(
+                f(Func::Abs),
+                "The integral of sgn x is |x|: its slope is −1 left of 0 and 1 right of it",
+            ),
             _ => None,
         },
         Sym::Pow(b, k) => {

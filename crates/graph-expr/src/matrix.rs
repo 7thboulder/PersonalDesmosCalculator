@@ -1101,6 +1101,12 @@ impl Layer {
         if !self.mentions(e) {
             return Ok(Part::Expr(e.clone()));
         }
+        // `A(B)^2` with A a matrix is A·B², not (AB)².
+        if let Some(m) = e.product_power(&|n| {
+            is_function(n) || (self.funcs.contains_key(n) && !bound.iter().any(|b| b == n))
+        }) {
+            return self.part(&m, bound, s);
+        }
         let both = |layer: &mut Layer, a: &Expr, b: &Expr, s: &mut dyn Scalars| {
             let a = layer.part(a, bound, s)?;
             let b = layer.part(b, bound, s)?;

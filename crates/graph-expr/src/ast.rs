@@ -273,6 +273,39 @@ impl Expr {
         op(Box::new(a), Box::new(b))
     }
 
+    /// `a(b)^n` or `a(b)!` where `a` turns out not to be a function: the
+    /// power (or factorial) belongs to the bracket alone, so this is
+    /// a·(b)^n, as in Desmos. The parser reads `a(b)` as one call before it
+    /// sees the `^`, and only the rows decide whether `a` is a function, so
+    /// whatever reads the expression asks here with its own `is_function`.
+    /// None when the expression isn't a power or factorial of such a
+    /// product, or when `a` is a function.
+    pub fn product_power(&self, is_function: &dyn Fn(&str) -> bool) -> Option<Expr> {
+        fn split(e: &Expr, is_function: &dyn Fn(&str) -> bool) -> Option<(String, Expr)> {
+            match e {
+                Expr::Apply(name, args)
+                    if args.len() == 1 && !name.ends_with('_') && !is_function(name) =>
+                {
+                    Some((name.clone(), args[0].clone()))
+                }
+                Expr::Pow(base, p) => {
+                    let (name, rest) = split(base, is_function)?;
+                    Some((name, Expr::Pow(Box::new(rest), p.clone())))
+                }
+                Expr::Factorial(base) => {
+                    let (name, rest) = split(base, is_function)?;
+                    Some((name, Expr::Factorial(Box::new(rest))))
+                }
+                _ => None,
+            }
+        }
+        if !matches!(self, Expr::Pow(..) | Expr::Factorial(..)) {
+            return None;
+        }
+        let (name, rest) = split(self, is_function)?;
+        Some(Expr::Mul(Box::new(Expr::Var(name)), Box::new(rest)))
+    }
+
     /// Calls `f` on every name this expression reads, including the names
     /// of applied functions.
     pub fn visit_names(&self, f: &mut dyn FnMut(&str, bool)) {

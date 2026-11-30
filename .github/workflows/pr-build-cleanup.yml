@@ -1,0 +1,21 @@
+name: Remove a pull request's build
+
+# Once a pull request is merged or closed its pre-release (pr-N) is
+# removed, so the Update menu only offers open pull requests.
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: write
+
+jobs:
+  remove:
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - name: Delete the pre-release and its tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh release delete "pr-$PR" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true

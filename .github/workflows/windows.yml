@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Publishing the exe as a GitHub release, which the app's Update menu reads.
+permissions:
+  contents: write
+
 jobs:
   # The Giac worker, the computer algebra system behind Solve. It is built
   # with MSYS2's clang from GeoGebra's mirror of Giac, and kept in the cache
@@ -69,6 +73,10 @@ jobs:
     needs: giac
     env:
       GIAC_WORKER: ${{ github.workspace }}\giac-build\giac-worker.exe
+      # Baked into the exe for its Update menu: the run number orders every
+      # build, main and pull request alike.
+      GRAPHCALC_BUILD: ${{ github.run_number }}
+      GRAPHCALC_CHANNEL: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'main' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -180,6 +188,44 @@ jobs:
         with:
           name: graphcalc-windows
           path: target/release/graphcalc.exe
+
+      - name: Publish the build for the Update menu (main)
+        # Every push to main becomes release build-N, the newest one marked
+        # latest, with the pull requests merged since the last build as its
+        # notes. The first line tells the app the build number.
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ github.run_number }}
+        run: |
+          gh release create "build-$N" target/release/graphcalc.exe \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Build $N" --notes "<!-- build $N -->" --generate-notes --latest
+
+      - name: Publish the build for the Update menu (pull request)
+        # Each open pull request keeps one pre-release, pr-N, replaced by
+        # every push to it, so the app can install it before it merges.
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ github.run_number }}
+          PR: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          {
+            echo "<!-- build $N -->"
+            echo "$PR_TITLE"
+            echo
+            gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/commits?per_page=100" \
+              --jq '.[].commit.message | split("\n")[0] | "* " + .'
+          } > notes.md
+          gh release delete "pr-$PR" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          gh release create "pr-$PR" target/release/graphcalc.exe \
+            --repo "$GITHUB_REPOSITORY" --target "$HEAD_SHA" --prerelease --latest=false \
+            --title "PR #$PR: $PR_TITLE" --notes-file notes.md
 
       - name: Upload test images
         if: always()

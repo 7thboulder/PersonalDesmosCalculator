@@ -617,6 +617,17 @@ fn isolate(mut lhs: Sym, mut rs: Vec<Sym>, v: &str, st: &mut Steps) -> Option<Ou
                         out = rs.iter().map(|r| func(Func::Tanh, r.clone())).collect();
                         note = "Take tanh of both sides".into();
                     }
+                    Func::Sign => {
+                        // sgn u = ±1 holds on a whole side of 0, not at
+                        // points, so only sgn u = 0 is undone here.
+                        let unit = |r: &Sym| r.is_int(1) || r.is_int(-1);
+                        if rs.iter().any(|r| !r.is_constant() || unit(r)) {
+                            st.undo(before);
+                            return None;
+                        }
+                        out = rs.iter().filter(|r| r.is_zero()).map(|_| n(0)).collect();
+                        note = "sgn is 0 only where its inside is 0".into();
+                    }
                 }
                 if out.len() < rs.len()
                     && !matches!(f, Func::Abs | Func::Sin | Func::Cos | Func::Cosh)

@@ -363,6 +363,12 @@ pub fn to_sym(e: &Expr, defs: &Defs) -> Result<Sym, String> {
 }
 
 fn convert(e: &Expr, defs: &Defs, depth: usize) -> Result<Sym, String> {
+    // `x(12-2x)^2` with x not a function is x·(12-2x)^2.
+    if let Some(m) = e.product_power(&|n| {
+        defs.function(n).is_some() || (!defs.is_var(n) && crate::builtins::letter_function(n))
+    }) {
+        return convert(&m, defs, depth);
+    }
     if depth > 40 {
         return Err("Functions here call each other too deeply".into());
     }
@@ -621,6 +627,7 @@ fn call(f: Builtin, mut args: Vec<Sym>) -> Result<Sym, String> {
             Ok(pow(x, div(n(1), k)))
         }
         B::Abs => unary(Func::Abs, &mut args),
+        B::Sign => unary(Func::Sign, &mut args),
         other => {
             // Whole-number functions of numbers still work: gcd(12, 18).
             if args.iter().all(Sym::is_constant) {

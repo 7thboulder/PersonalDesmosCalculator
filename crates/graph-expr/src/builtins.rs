@@ -208,6 +208,16 @@ pub fn from_letter(name: &str, args: usize) -> Option<Builtin> {
     })
 }
 
+/// Whether `name(a)` with one argument calls a special function written
+/// with a letter: Γ(x), ψ(x), J_n(x) and the rest, when no row sets that
+/// letter.
+pub fn letter_function(name: &str) -> bool {
+    from_letter(name, 1).is_some()
+        || name
+            .split_once('_')
+            .is_some_and(|(letter, _)| bessel(letter).is_some())
+}
+
 /// The Bessel function a subscripted letter names: J, Y, I or K.
 pub fn bessel(letter: &str) -> Option<Builtin> {
     Some(match letter {
