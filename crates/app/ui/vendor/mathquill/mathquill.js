@@ -4749,8 +4749,10 @@ var Bracket = P(P(MathCommand, DelimsMixin), function(_, super_) {
         Fragment(cursor[side], cursor.parent.ends[side], -side) // me and ghost outside
           .disown().withDirAdopt(-side, brack.parent, brack, brack[side])
           .jQ.insDirOf(side, brack.jQ);
-        brack.bubble('reflow');
       }
+      // Always: closing [a, b with ) makes [a, b) and is an edit, even with
+      // nothing to move, so the field's edit handler (and a save) runs.
+      brack.bubble('reflow');
     }
     else {
       brack = this, side = brack.side;
