@@ -218,7 +218,10 @@ fn solve_in_a_set() {
     );
     // Half-open intervals keep their open end: 2π is left out of [0, 2π).
     let r = solve("\\sin x=0,x\\in\\left[0,2\\pi\\right)", &[]);
-    assert!(r.contains("x=0") && r.contains("\\pi") && !r.contains("2\\pi"), "{r}");
+    assert!(
+        r.contains("x=0") && r.contains("\\pi") && !r.contains("2\\pi"),
+        "{r}"
+    );
     let r = solve("\\sin x=0,x\\in\\left(0,2\\pi\\right]", &[]);
     assert!(!r.contains("x=0") && r.contains("2\\pi"), "{r}");
     assert_eq!(solve("x^2=4", &["x\\in\\left(-2,3\\right)"]), "x=2");
