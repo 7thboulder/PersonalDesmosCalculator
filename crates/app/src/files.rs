@@ -3,8 +3,8 @@
 //! also autosaved, so closing the window never loses work and the next
 //! launch picks up where the last one left off.
 
-// Only the Windows window saves and opens outside tests.
-#![cfg_attr(not(windows), allow(dead_code))]
+// Only the calculator window saves and opens outside tests.
+#![cfg_attr(not(gui), allow(dead_code))]
 
 use graph_core::{AxisText, GridSettings, NormalText, View3, Viewport};
 use serde_json::{json, Value};
@@ -1200,12 +1200,22 @@ pub fn to_desmos(rows: &Value, vp: &Viewport, space: &Space) -> (Value, Vec<Stri
     (state, warnings)
 }
 
-/// Where the session is autosaved: the user's app data folder on Windows.
+/// Where the session is autosaved: the user's app data folder on Windows,
+/// Application Support on a Mac.
 pub fn autosave_path() -> Option<PathBuf> {
+    Some(data_dir()?.join("autosave.json"))
+}
+
+/// The folder for the app's own data (autosave, settings, the archive).
+pub fn data_dir() -> Option<PathBuf> {
+    if cfg!(target_os = "macos") {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        return Some(home.join("Library/Application Support/graphcalc"));
+    }
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join("graphcalc").join("autosave.json"))
+    Some(base.join("graphcalc"))
 }
 
 /// The autosave: the graph as a file would hold it, plus which file it

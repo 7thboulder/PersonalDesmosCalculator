@@ -5,7 +5,7 @@
 //! problem it sees in `daily.json` beside the autosave, so old days stay
 //! after the site moves on (it charges for its archive).
 
-#![cfg_attr(not(windows), allow(dead_code))]
+#![cfg_attr(not(gui), allow(dead_code))]
 
 use serde_json::{json, Value};
 use std::path::PathBuf;

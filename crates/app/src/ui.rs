@@ -11,12 +11,18 @@ const REFERENCE_SCRIPT: &str = include_str!("../ui/reference.js");
 const DAILY_SCRIPT: &str = include_str!("../ui/daily.js");
 const DAILY_STYLE: &str = include_str!("../ui/daily.css");
 const UPDATE_SCRIPT: &str = include_str!("../ui/update.js");
+const MAC_SCRIPT: &str = include_str!("../ui/mac.js");
 const JQUERY: &str = include_str!("../ui/vendor/jquery.min.js");
 const MATHQUILL_JS: &str = include_str!("../ui/vendor/mathquill/mathquill.js");
 const MATHQUILL_CSS: &str = include_str!("../ui/vendor/mathquill/mathquill.css");
 const SYMBOLA_WOFF2: &[u8] = include_bytes!("../ui/vendor/mathquill/Symbola.woff2");
 
 pub fn panel_html() -> String {
+    panel_html_for(cfg!(target_os = "macos"))
+}
+
+/// The page as one platform shows it: on a Mac, `mac.js` runs first.
+pub fn panel_html_for(mac: bool) -> String {
     let font = format!("data:font/woff2;base64,{}", base64(SYMBOLA_WOFF2));
     INDEX
         .replace(
@@ -24,7 +30,14 @@ pub fn panel_html() -> String {
             &MATHQUILL_CSS.replace("__SYMBOLA_WOFF2__", &font),
         )
         .replace("{{STYLE}}", STYLE)
-        .replace("{{JQUERY}}", JQUERY)
+        .replace(
+            "<script>{{JQUERY}}</script>",
+            &if mac {
+                format!("<script>{MAC_SCRIPT}</script>\n<script>{JQUERY}</script>")
+            } else {
+                format!("<script>{JQUERY}</script>")
+            },
+        )
         .replace("{{MATHQUILL_JS}}", MATHQUILL_JS)
         .replace("{{DOC_STYLE}}", DOC_STYLE)
         .replace("{{DAILY_STYLE}}", DAILY_STYLE)

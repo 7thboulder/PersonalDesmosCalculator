@@ -1,6 +1,6 @@
 //! The Giac computer algebra system, run as a separate worker process so a
 //! long computation can be stopped by ending the process. The worker ships
-//! inside the .exe and is written out next to the app's other data the
+//! inside the app and is written out next to the app's other data the
 //! first time it is needed; it stays running between problems.
 //!
 //! The worker reads one Giac command per line and answers each with a line
@@ -157,11 +157,15 @@ fn embedded_path() -> Result<PathBuf, String> {
     for &b in EMBEDDED {
         hash = (hash ^ b as u64).wrapping_mul(0x0100_0000_01b3);
     }
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    let dir = base.join("graphcalc");
-    let path = dir.join(format!("giac-worker-{hash:016x}.exe"));
+    let dir = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA")
+            .map(|b| PathBuf::from(b).join("graphcalc"))
+            .unwrap_or_else(|| std::env::temp_dir().join("graphcalc"))
+    } else {
+        crate::files::data_dir().unwrap_or_else(|| std::env::temp_dir().join("graphcalc"))
+    };
+    let suffix = if cfg!(windows) { ".exe" } else { "" };
+    let path = dir.join(format!("giac-worker-{hash:016x}{suffix}"));
     let written = std::fs::metadata(&path).is_ok_and(|m| m.len() == EMBEDDED.len() as u64);
     if !written {
         std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't set up Giac: {e}"))?;
@@ -171,6 +175,11 @@ fn embedded_path() -> Result<PathBuf, String> {
             std::process::id()
         ));
         std::fs::write(&partial, EMBEDDED).map_err(|e| format!("Couldn't set up Giac: {e}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&partial, std::fs::Permissions::from_mode(0o755));
+        }
         if std::fs::rename(&partial, &path).is_err() {
             let _ = std::fs::remove_file(&partial);
         }

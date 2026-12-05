@@ -1,6 +1,6 @@
 # Personal Desmos Calculator
 
-A native Windows graphing calculator that looks and types like Desmos, but does
+A native Windows and Mac graphing calculator that looks and types like Desmos, but does
 its math and drawing with the machine's own CPU and GPU instead of a browser.
 Private, personal-use project. The full plan lives in the
 [plan doc](https://claude.ai/artifact/DZCzUyaNRYjCzz5fdBDS7n).
@@ -477,6 +477,36 @@ Things to check:
 If the panel is missing or drawn wrongly, try `graphcalc.exe --opaque-window`
 from a command prompt and note whether that looks better.
 
+## Trying it on a Mac
+
+The Mac app runs on Apple Silicon and Intel Macs with macOS 11 (Big Sur) or
+later. It has everything the Windows app has (Solve with Giac built in, the
+Daily view, documents and PDF export, the Updates menu), with Mac keys: ⌘
+wherever Windows uses Ctrl, and ⌥ (Option) for Alt, as in Desmos on a Mac.
+So ⌘Z undoes, ⌘⌥K shows the keypad and ⌘⌥D opens a document.
+
+1. Download `graphcalc-macos.zip` from the newest release on the
+   repository's Releases page and double-click it to unzip it.
+2. Drag **Graphing Calculator** into **Applications**. (It has to live
+   there, or in another folder of yours, for the Updates menu to replace it.)
+3. Open it once with a right-click (or Control-click) on it and **Open**.
+
+The app isn't signed with a paid Apple developer account, so the first time
+macOS says it "can't be checked for malicious software" (or, on macOS 15,
+that it was "not opened"). Then open **System Settings → Privacy & Security**,
+scroll down to the message about Graphing Calculator, click **Open Anyway**
+and confirm with your password or Touch ID. From then on it opens normally.
+If macOS ever says the app "is damaged", run
+`xattr -dr com.apple.quarantine "/Applications/Graphing Calculator.app"`
+in Terminal and open it again.
+
+The Updates menu works as on Windows, but only ever installs Mac builds
+(each release carries `graphcalc.exe` for Windows and `graphcalc-macos.zip`
+for the Mac, and each app takes only its own). The old version is kept
+beside the new one as `Graphing Calculator.old.app` for **Go back to the
+previous version**. Builds the app downloads itself open without the
+warning.
+
 ## Layout
 
 | Path | What it is |
@@ -484,10 +514,11 @@ from a command prompt and note whether that looks better.
 | `crates/graph-expr` | The expression engine: Desmos-rules LaTeX parser, cross-row analysis, compiled curve programs, interval arithmetic and WGSL generation. Golden tests in `tests/golden.rs`. |
 | `crates/graph-core` | Viewport, grid, curve sampling, the implicit quadtree tracer, line styles, axis labels and tessellation. Pure Rust, unit tested. |
 | `crates/graph-render` | Draws scenes with wgpu (DirectX 12 on Windows), on screen or offscreen, including per-pixel shading of relations. |
-| `crates/app` | The `graphcalc` executable: window, input, and the WebView2 expression panel. |
+| `crates/app` | The `graphcalc` executable: window, input, and the expression panel (WebView2 on Windows, WebKit on a Mac). Platform pieces (dialogs, PDF printing, menus) are in `src/gui/windows.rs` and `src/gui/macos.rs`. |
+| `macos/` | The Mac app's `Info.plist` and `package.sh`, which joins the Apple Silicon and Intel builds into one app and zips it. |
 | `crates/app/src/docs.rs` | Math document files (`.gcdoc`): checking, naming and listing them. The editor is `crates/app/ui/doc.js`. |
 | `crates/graph-expr/src/cas.rs` | Writes rows as Giac commands, reads Giac's answers back as LaTeX and checks them numerically. |
-| `giac/` | The Giac worker (`worker.cc`) and its CMake build. CI builds it from GeoGebra's Giac mirror with MSYS2 (clang64); Giac is GPL-3.0. |
+| `giac/` | The Giac worker (`worker.cc`) and its CMake build. CI builds it from GeoGebra's Giac mirror with MSYS2 (clang64) on Windows and Xcode's clang on a Mac; Giac is GPL-3.0. |
 | `crates/app/ui` | Panel HTML, CSS and JS, plus vendored MathQuill 0.10.1 (MPL-2.0) and jQuery 3.7.1 (MIT). Everything is embedded in the exe. |
 
 ## Developing
@@ -503,11 +534,12 @@ graphcalc --bench-suite-3d                      # time the 3D graphs in bench/3d
 echo '[{"id":1,"latex":"1+1"}]' | graphcalc --analyze   # the engine's reply to panel rows
 graphcalc --dump-panel-html panel.html          # the panel page, for testing in a browser
 cargo check -p app --target x86_64-pc-windows-msvc   # type-check the window code from Linux or macOS
+cargo check -p app --target aarch64-apple-darwin     # type-check the Mac window code (CC_aarch64_apple_darwin=clang on Linux)
 ```
 
 Builds include Giac when `GIAC_WORKER` names a built `giac-worker.exe`;
 without it Solve uses only its own algebra. `GRAPHCALC_GIAC` points a
 build at a worker at run time instead (the Windows CI tests use it).
 
-The window code is Windows-only. On other systems the binary supports the
-offscreen commands above.
+The window runs on Windows and macOS. On other systems the binary supports
+the offscreen commands above.
