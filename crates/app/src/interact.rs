@@ -2,8 +2,8 @@
 //! tested on every platform: points of interest on the selected curve,
 //! tracing along a curve, and dragging points whose coordinates are
 //! sliders. Positions are physical pixels within the graph area.
-// Only the Windows window drives this outside tests.
-#![cfg_attr(not(windows), allow(dead_code))]
+// Only the calculator window drives this outside tests.
+#![cfg_attr(not(gui), allow(dead_code))]
 
 use crate::engine::{Engine, GraphParametric, GraphPoints};
 use graph_core::poi::PARAMETRIC_SAMPLES;

@@ -27,6 +27,12 @@ html, body {
   border-bottom: 1px solid #ccc;
 }
 #topbar .spacer { flex: 1; }
+/* At the default panel width (380) every top-bar control fits: the icons
+   are a little narrower here, and when the panel is dragged narrower they
+   shrink first, so the 2D/3D switch and Doc are never cut off. */
+#topbar { gap: 2px; }
+#topbar button.icon { width: 28px; min-width: 22px; padding: 0; flex-shrink: 1; }
+#topbar #mode, #topbar #to-doc { flex-shrink: 0; }
 /* A document's graph block is open in the graph view. */
 #block-bar {
   display: flex;
@@ -51,7 +57,7 @@ html, body {
 }
 #mode {
   display: flex;
-  margin-left: 6px;
+  margin-left: 4px;
   border: 1px solid #c4c4c4;
   border-radius: 4px;
   overflow: hidden;

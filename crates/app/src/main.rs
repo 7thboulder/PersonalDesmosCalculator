@@ -7,7 +7,7 @@ mod docs;
 mod engine;
 mod files;
 mod giac;
-#[cfg(windows)]
+#[cfg(gui)]
 mod gui;
 mod headless;
 mod interact;
@@ -45,8 +45,9 @@ USAGE:
                                        graph both start, write the result to FILE
     graphcalc --opaque-window          open the window without transparency
                                        (try this if the editor panel looks wrong)
-    graphcalc --dump-panel-html FILE   save the expression panel page, for testing
-                                       it in a browser
+    graphcalc --dump-panel-html FILE [--mac]
+                                       save the expression panel page, for testing
+                                       it in a browser (--mac: as the Mac build has it)
     graphcalc --export-desmos FILE     print a graph as Desmos's Calc.setState
                                        takes it (warnings go to stderr)
     graphcalc --check                  check a document's steps, read as JSON on
@@ -240,13 +241,19 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         Some("--dump-panel-html") => {
             let path = args.get(1).ok_or("--dump-panel-html needs a file name")?;
-            std::fs::write(path, ui::panel_html()).map_err(|e| format!("{path}: {e}"))
+            // --mac: the page as the Mac build shows it.
+            let html = if args.get(2).is_some_and(|a| a == "--mac") {
+                ui::panel_html_for(true)
+            } else {
+                ui::panel_html()
+            };
+            std::fs::write(path, html).map_err(|e| format!("{path}: {e}"))
         }
         _ => run_gui(args),
     }
 }
 
-#[cfg(windows)]
+#[cfg(gui)]
 fn run_gui(args: &[String]) -> Result<(), String> {
     let mut options = gui::Options::default();
     let mut rest = args.iter();
@@ -267,10 +274,10 @@ fn run_gui(args: &[String]) -> Result<(), String> {
     gui::run(options)
 }
 
-#[cfg(not(windows))]
+#[cfg(not(gui))]
 fn run_gui(_args: &[String]) -> Result<(), String> {
     Err(format!(
-        "the calculator window is Windows-only for now\n\n{USAGE}"
+        "the calculator window runs on Windows and macOS only\n\n{USAGE}"
     ))
 }
 

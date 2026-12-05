@@ -19,9 +19,20 @@ use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState};
+#[cfg(windows)]
 use winit::platform::windows::WindowAttributesExtWindows;
 use winit::window::{CursorIcon, Window, WindowId};
 use wry::{Rect, WebView, WebViewBuilder};
+
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(windows)]
+mod windows;
+#[cfg(target_os = "macos")]
+use macos as platform;
+use platform::{dialogs, documents_dir, open_file, pdf, show_error};
+#[cfg(windows)]
+use windows as platform;
 
 /// Default width of the expression panel in logical pixels, close to
 /// Desmos's. Dragging the divider on its right edge changes it.
@@ -91,8 +102,10 @@ pub fn run(options: Options) -> Result<(), String> {
         state: None,
         result: Ok(()),
     };
-    // Read now: an update renames this exe while it runs.
-    let exe = crate::update::exe_path();
+    // Read now: an update renames this exe (or .app) while it runs.
+    let exe = crate::update::install_path();
+    // On a Mac, lets the next start run from where the app really is.
+    std::thread::spawn(crate::update::settle_in);
     event_loop.run_app(&mut app).map_err(|e| e.to_string())?;
     let restart = app.state.as_ref().is_some_and(|s| s.restart);
     // Close the window before the new build opens its own.
@@ -100,7 +113,15 @@ pub fn run(options: Options) -> Result<(), String> {
     drop(app);
     if restart {
         if let Some(exe) = exe {
-            std::process::Command::new(exe)
+            // A Mac app is started through Finder's `open`, as a click would.
+            let mut command = if exe.extension().is_some_and(|e| e == "app") {
+                let mut open = std::process::Command::new("/usr/bin/open");
+                open.arg("-n").arg(&exe);
+                open
+            } else {
+                std::process::Command::new(&exe)
+            };
+            command
                 .spawn()
                 .map_err(|e| format!("Couldn't start the new build: {e}"))?;
         }
@@ -245,7 +266,7 @@ impl ApplicationHandler<UserEvent> for App {
                         ..
                     },
                 ..
-            } if state.modifiers.control_key() => {
+            } if command_key(state.modifiers) => {
                 let shift = state.modifiers.shift_key();
                 let alt = state.modifiers.alt_key();
                 match c.to_lowercase().as_str() {
@@ -319,20 +340,28 @@ impl Running {
         options: &Options,
         proxy: EventLoopProxy<UserEvent>,
     ) -> Result<Self, String> {
+        #[cfg_attr(not(windows), allow(unused_mut))]
         let mut attributes = Window::default_attributes()
             .with_title("Graphing Calculator (prototype)")
             .with_inner_size(LogicalSize::new(1280.0, 800.0))
             .with_min_inner_size(LogicalSize::new(640.0, 400.0));
+        #[cfg(windows)]
         if !options.opaque_window {
             // Same setup as wry's wgpu example, so the panel composites over
             // the swap chain correctly.
             attributes = attributes.with_transparent(true).with_clip_children(false);
         }
+        // On a Mac the panel is a WKWebView laid over the graph's Metal
+        // layer, which needs no transparency.
+        #[cfg(target_os = "macos")]
+        let _ = options.opaque_window;
         let window = Arc::new(
             event_loop
                 .create_window(attributes)
                 .map_err(|e| e.to_string())?,
         );
+        #[cfg(target_os = "macos")]
+        macos::install_menu();
 
         let instance = new_instance();
         let surface = instance
@@ -362,12 +391,7 @@ impl Running {
         let webview = match webview {
             Ok(webview) => Some(webview),
             Err(e) => {
-                show_error(&format!(
-                    "The expression panel needs Microsoft Edge WebView2, which could not start ({e}).\n\n\
-                     It comes with Windows 11 and up-to-date Windows 10. You can install it from\n\
-                     https://developer.microsoft.com/microsoft-edge/webview2/\n\n\
-                     The graph will still open without the panel."
-                ));
+                show_error(&panel_failed(&e.to_string()));
                 None
             }
         };
@@ -1817,134 +1841,36 @@ fn list_width(window: &Window, panel_width: Option<f64>) -> f64 {
     clamp_list_width(panel_width.unwrap_or(PANEL_WIDTH), size.width)
 }
 
+/// The shortcut key: Ctrl on Windows, ⌘ on a Mac, as in Desmos.
+fn command_key(modifiers: ModifiersState) -> bool {
+    if cfg!(target_os = "macos") {
+        modifiers.super_key() || modifiers.control_key()
+    } else {
+        modifiers.control_key()
+    }
+}
+
+/// What to say when the panel's web view could not start.
+fn panel_failed(error: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!(
+            "The expression panel could not start ({error}).\n\n\
+             It uses the system's WebKit, which needs macOS 11 or later.\n\n\
+             The graph will still open without the panel."
+        )
+    } else {
+        format!(
+            "The expression panel needs Microsoft Edge WebView2, which could not start ({error}).\n\n\
+             It comes with Windows 11 and up-to-date Windows 10. You can install it from\n\
+             https://developer.microsoft.com/microsoft-edge/webview2/\n\n\
+             The graph will still open without the panel."
+        )
+    }
+}
+
 fn clamp_list_width(width: f64, window_width: f64) -> f64 {
     let max = (window_width - GRAPH_MIN_WIDTH).max(PANEL_MIN_WIDTH);
     width.round().clamp(PANEL_MIN_WIDTH, max)
-}
-
-/// Opens a file in its usual app, as double-clicking it would.
-fn open_file(path: &std::path::Path) {
-    use windows_sys::Win32::UI::Shell::ShellExecuteW;
-    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    let wide = |s: &std::ffi::OsStr| {
-        use std::os::windows::ffi::OsStrExt;
-        s.encode_wide()
-            .chain(std::iter::once(0))
-            .collect::<Vec<u16>>()
-    };
-    let (verb, file) = (wide("open".as_ref()), wide(path.as_os_str()));
-    // SAFETY: both strings are NUL-terminated UTF-16 that outlive the call.
-    unsafe {
-        ShellExecuteW(
-            std::ptr::null_mut(),
-            verb.as_ptr(),
-            file.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            SW_SHOWNORMAL,
-        );
-    }
-}
-
-/// Printing the panel's page to a PDF with WebView2's own printer.
-mod pdf {
-    use std::path::Path;
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2Environment6, ICoreWebView2_7, COREWEBVIEW2_PRINT_ORIENTATION_PORTRAIT,
-    };
-    use webview2_com::PrintToPdfCompletedHandler;
-    use windows_core::{Interface, HSTRING};
-    use wry::WebViewExtWindows;
-
-    pub struct Settings {
-        /// Page size in inches.
-        pub width: f64,
-        pub height: f64,
-        /// Chromium's header (date, title) and footer (page numbers).
-        pub header: bool,
-        pub title: String,
-    }
-
-    /// Starts writing the PDF; `done` runs on the UI thread when it is
-    /// written or has failed.
-    pub fn print(
-        webview: &wry::WebView,
-        path: &Path,
-        settings: &Settings,
-        done: impl FnOnce(Result<(), String>) + 'static,
-    ) -> Result<(), String> {
-        let too_old = |_| {
-            "this version of Microsoft Edge WebView2 cannot save PDFs; updating Windows updates it"
-                .to_string()
-        };
-        let core: ICoreWebView2_7 = webview.webview().cast().map_err(too_old)?;
-        let environment: ICoreWebView2Environment6 =
-            webview.environment().cast().map_err(too_old)?;
-        let failed = |e: windows_core::Error| e.message().to_string();
-        // SAFETY: plain COM calls on live WebView2 objects, on the UI
-        // thread that owns them; the strings outlive each call.
-        unsafe {
-            let print = environment.CreatePrintSettings().map_err(failed)?;
-            print
-                .SetOrientation(COREWEBVIEW2_PRINT_ORIENTATION_PORTRAIT)
-                .map_err(failed)?;
-            print.SetPageWidth(settings.width).map_err(failed)?;
-            print.SetPageHeight(settings.height).map_err(failed)?;
-            print.SetMarginTop(0.6).map_err(failed)?;
-            print.SetMarginBottom(0.6).map_err(failed)?;
-            print.SetMarginLeft(0.75).map_err(failed)?;
-            print.SetMarginRight(0.75).map_err(failed)?;
-            print.SetShouldPrintBackgrounds(true).map_err(failed)?;
-            print
-                .SetShouldPrintHeaderAndFooter(settings.header)
-                .map_err(failed)?;
-            if settings.header {
-                print
-                    .SetHeaderTitle(&HSTRING::from(settings.title.as_str()))
-                    .map_err(failed)?;
-                // No address in the footer, just the page numbers.
-                print.SetFooterUri(&HSTRING::new()).map_err(failed)?;
-            }
-            let handler = PrintToPdfCompletedHandler::create(Box::new(
-                move |status: windows_core::Result<()>, ok: bool| {
-                    done(match status {
-                        Ok(()) if ok => Ok(()),
-                        Ok(()) => Err("WebView2 could not write the file".into()),
-                        Err(e) => Err(e.message().to_string()),
-                    });
-                    Ok(())
-                },
-            ));
-            core.PrintToPdf(&HSTRING::from(path.as_os_str()), &print, &handler)
-                .map_err(failed)
-        }
-    }
-}
-
-/// The person's Documents folder, wherever Windows keeps it (OneDrive moves
-/// it, for one).
-fn documents_dir() -> PathBuf {
-    use windows_sys::Win32::System::Com::CoTaskMemFree;
-    use windows_sys::Win32::UI::Shell::{FOLDERID_Documents, SHGetKnownFolderPath};
-    let mut raw: *mut u16 = std::ptr::null_mut();
-    // SAFETY: the out pointer is valid; the string Windows returns is
-    // NUL-terminated and freed with CoTaskMemFree once copied.
-    let found = unsafe {
-        let ok = SHGetKnownFolderPath(&FOLDERID_Documents, 0, std::ptr::null_mut(), &mut raw) == 0;
-        let path = (ok && !raw.is_null()).then(|| {
-            let len = (0..).take_while(|&i| *raw.add(i) != 0).count();
-            String::from_utf16_lossy(std::slice::from_raw_parts(raw, len))
-        });
-        if !raw.is_null() {
-            CoTaskMemFree(raw as *const core::ffi::c_void);
-        }
-        path
-    };
-    found.map(PathBuf::from).unwrap_or_else(|| {
-        std::env::var_os("USERPROFILE")
-            .map(|h| PathBuf::from(h).join("Documents"))
-            .unwrap_or_else(|| PathBuf::from("."))
-    })
 }
 
 fn finish_smoke_test(state: Option<&Running>, path: &std::path::Path) -> Result<(), String> {
@@ -2005,179 +1931,6 @@ fn fetch_desmos(url: &str) -> Result<String, String> {
             e => e.to_string(),
         })?;
     reply.into_string().map_err(|e| e.to_string())
-}
-
-fn show_error(message: &str) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
-    let wide = |s: &str| {
-        s.encode_utf16()
-            .chain(std::iter::once(0))
-            .collect::<Vec<u16>>()
-    };
-    let (text, title) = (wide(message), wide("Graphing Calculator"));
-    // SAFETY: both strings are NUL-terminated UTF-16 that outlive the call.
-    unsafe {
-        MessageBoxW(
-            std::ptr::null_mut(),
-            text.as_ptr(),
-            title.as_ptr(),
-            MB_OK | MB_ICONERROR,
-        );
-    }
-}
-
-/// Windows' own file and question dialogs, owned by the calculator window.
-mod dialogs {
-    use super::files::EXTENSION;
-    use std::path::{Path, PathBuf};
-    use windows_sys::Win32::UI::Controls::Dialogs::{
-        GetOpenFileNameW, GetSaveFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR,
-        OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
-    };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        MessageBoxW, IDCANCEL, IDNO, MB_ICONWARNING, MB_YESNOCANCEL,
-    };
-    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use winit::window::Window;
-
-    fn wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(std::iter::once(0)).collect()
-    }
-
-    fn hwnd(window: &Window) -> *mut core::ffi::c_void {
-        match window.window_handle().map(|h| h.as_raw()) {
-            Ok(RawWindowHandle::Win32(h)) => h.hwnd.get() as *mut core::ffi::c_void,
-            _ => std::ptr::null_mut(),
-        }
-    }
-
-    /// Runs the open or save dialog, starting from `initial` when given.
-    fn file_dialog(window: &Window, save: bool, initial: Option<&Path>) -> Option<PathBuf> {
-        // Filters are pairs of NUL-terminated strings, ended by an extra NUL.
-        // Opening also takes Desmos graph states saved as JSON or text.
-        let desmos = if save {
-            ""
-        } else {
-            "Desmos graph states (*.json, *.txt)\0*.json;*.txt\0"
-        };
-        let filter =
-            format!("Graphs (*.{EXTENSION})\0*.{EXTENSION}\0{desmos}All files (*.*)\0*.*\0\0");
-        run_dialog(window, save, initial, None, &filter, EXTENSION)
-    }
-
-    fn run_dialog(
-        window: &Window,
-        save: bool,
-        initial: Option<&Path>,
-        folder: Option<&Path>,
-        filter: &str,
-        extension: &str,
-    ) -> Option<PathBuf> {
-        let filter: Vec<u16> = filter.encode_utf16().collect();
-        let ext = wide(extension);
-        let folder = folder.and_then(|f| f.to_str()).map(wide);
-        let mut buffer = vec![0u16; 4096];
-        if let Some(name) = initial.and_then(|p| p.to_str()) {
-            let name: Vec<u16> = name.encode_utf16().take(buffer.len() - 1).collect();
-            buffer[..name.len()].copy_from_slice(&name);
-        }
-        let mut ofn = OPENFILENAMEW {
-            lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
-            hwndOwner: hwnd(window),
-            lpstrFilter: filter.as_ptr(),
-            lpstrFile: buffer.as_mut_ptr(),
-            nMaxFile: buffer.len() as u32,
-            lpstrDefExt: ext.as_ptr(),
-            lpstrInitialDir: folder.as_ref().map_or(std::ptr::null(), |f| f.as_ptr()),
-            Flags: OFN_EXPLORER
-                | OFN_NOCHANGEDIR
-                | OFN_PATHMUSTEXIST
-                | if save {
-                    OFN_OVERWRITEPROMPT
-                } else {
-                    OFN_FILEMUSTEXIST
-                },
-            ..Default::default()
-        };
-        // SAFETY: every pointer in `ofn` refers to a buffer that outlives
-        // the call, and the file buffer's length is passed with it.
-        let ok = unsafe {
-            if save {
-                GetSaveFileNameW(&mut ofn)
-            } else {
-                GetOpenFileNameW(&mut ofn)
-            }
-        };
-        if ok == 0 {
-            return None;
-        }
-        let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
-        Some(PathBuf::from(String::from_utf16_lossy(&buffer[..len])))
-    }
-
-    pub fn open(window: &Window) -> Option<PathBuf> {
-        file_dialog(window, false, None)
-    }
-
-    pub fn save(window: &Window, current: Option<&Path>) -> Option<PathBuf> {
-        file_dialog(window, true, current)
-    }
-
-    const DOC_FILTER: &str = "Math documents (*.gcdoc)\0*.gcdoc\0All files (*.*)\0*.*\0\0";
-
-    /// Opens a math document, starting in the library folder.
-    pub fn open_doc(window: &Window, library: &Path) -> Option<PathBuf> {
-        let _ = std::fs::create_dir_all(library);
-        run_dialog(window, false, None, Some(library), DOC_FILTER, "gcdoc")
-    }
-
-    /// Where to save a PDF, suggesting `start`.
-    pub fn save_pdf(window: &Window, start: &Path) -> Option<PathBuf> {
-        if let Some(dir) = start.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let filter = "PDF documents (*.pdf)\0*.pdf\0All files (*.*)\0*.*\0\0";
-        run_dialog(window, true, Some(start), None, filter, "pdf")
-    }
-
-    /// Saves a math document somewhere new, suggesting `start`.
-    pub fn save_doc(window: &Window, start: &Path) -> Option<PathBuf> {
-        if let Some(dir) = start.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        run_dialog(window, true, Some(start), None, DOC_FILTER, "gcdoc")
-    }
-
-    pub enum Answer {
-        Save,
-        Discard,
-        Cancel,
-    }
-
-    /// "Save changes to this graph?" with Yes, No and Cancel.
-    pub fn ask_to_save(window: &Window, title: &str) -> Answer {
-        let name = title
-            .trim_start_matches('*')
-            .split(" - ")
-            .next()
-            .unwrap_or("this graph");
-        let text = wide(&format!("Save changes to {name}?"));
-        let caption = wide("Graphing Calculator");
-        // SAFETY: both strings are NUL-terminated UTF-16 that outlive the call.
-        let answer = unsafe {
-            MessageBoxW(
-                hwnd(window),
-                text.as_ptr(),
-                caption.as_ptr(),
-                MB_YESNOCANCEL | MB_ICONWARNING,
-            )
-        };
-        match answer {
-            IDCANCEL => Answer::Cancel,
-            IDNO => Answer::Discard,
-            _ => Answer::Save,
-        }
-    }
 }
 
 /// Now, as seconds since 1970, for the archive's "last fetched".

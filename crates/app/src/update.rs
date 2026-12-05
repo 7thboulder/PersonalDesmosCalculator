@@ -1,12 +1,14 @@
 //! Updating the app from GitHub. Every merge to main publishes a release
-//! named `build-N` holding the new graphcalc.exe, and every open pull
-//! request keeps a pre-release named `pr-N` with its latest build (see
-//! .github/workflows/windows.yml). The app reads the releases, downloads
-//! the exe it wants beside itself and swaps it in: Windows lets a running
-//! exe be renamed, so the old one becomes `<name>.old.exe` (kept to go
-//! back to) and the new one takes its name, ready for the next start.
+//! named `build-N` holding the new graphcalc.exe and graphcalc-macos.zip,
+//! and every open pull request keeps a pre-release named `pr-N` with its
+//! latest builds (see .github/workflows/windows.yml). The app reads the
+//! releases, downloads its own platform's file (Windows takes only the .exe,
+//! a Mac only the -macos.zip, so neither can install the other's) and swaps
+//! it in beside itself. A running program can be renamed on both, so the
+//! old one becomes `<name>.old.exe` or `<Name>.old.app` (kept to go back
+//! to) and the new one takes its name, ready for the next start.
 
-#![cfg_attr(not(windows), allow(dead_code))]
+#![cfg_attr(not(gui), allow(dead_code))]
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -38,6 +40,38 @@ fn describe(build: Option<u64>, channel: Option<&str>) -> String {
     }
 }
 
+/// Which kind of build a release file is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Platform {
+    Windows,
+    Mac,
+}
+
+/// The Mac build's file in each release: the zipped .app.
+pub const MAC_ASSET: &str = "graphcalc-macos.zip";
+
+impl Platform {
+    /// The platform this app was built for.
+    pub fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Platform::Mac
+        } else {
+            Platform::Windows
+        }
+    }
+
+    /// Whether a release file with this name is a build for this platform.
+    /// Windows builds have always taken only an .exe, so they never pick
+    /// up the Mac zip.
+    pub fn wants(self, name: &str) -> bool {
+        let name = name.to_ascii_lowercase();
+        match self {
+            Platform::Windows => name.ends_with(".exe"),
+            Platform::Mac => name.ends_with("-macos.zip"),
+        }
+    }
+}
+
 /// One downloadable build.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Release {
@@ -48,6 +82,7 @@ pub struct Release {
     /// What changed: merged pull requests for a main build, the pull
     /// request's commits for a PR build.
     pub changes: Vec<String>,
+    /// The download for this platform (an .exe, or the Mac's zipped app).
     pub exe: String,
     pub published: String,
 }
@@ -74,8 +109,12 @@ impl Release {
 }
 
 /// The builds in GitHub's list of releases, newest first. Releases with no
-/// exe or no build number are left out.
+/// file for this platform or no build number are left out.
 pub fn parse_releases(list: &Value) -> Vec<Release> {
+    parse_releases_for(list, Platform::current())
+}
+
+pub fn parse_releases_for(list: &Value, platform: Platform) -> Vec<Release> {
     let mut out: Vec<Release> = list
         .as_array()
         .into_iter()
@@ -87,11 +126,11 @@ pub fn parse_releases(list: &Value) -> Vec<Release> {
             let pr = tag.strip_prefix("pr-").and_then(|n| n.parse().ok());
             let build = marked_build(body)
                 .or_else(|| tag.strip_prefix("build-").and_then(|n| n.parse().ok()))?;
-            let exe = r["assets"].as_array()?.iter().find(|a| {
-                a["name"]
-                    .as_str()
-                    .is_some_and(|n| n.to_ascii_lowercase().ends_with(".exe"))
-            })?["browser_download_url"]
+            let exe = r["assets"]
+                .as_array()?
+                .iter()
+                .find(|a| a["name"].as_str().is_some_and(|n| platform.wants(n)))?
+                ["browser_download_url"]
                 .as_str()?
                 .to_owned();
             Some(Release {
@@ -211,7 +250,7 @@ pub fn pending(settings: &Value) -> bool {
 /// The settings and this exe's details, for the menu.
 pub fn status() -> Value {
     let settings = read_settings();
-    let old = exe_path().is_some_and(|e| old_path(&e).exists());
+    let old = install_path().is_some_and(|e| old_path(&e).exists());
     json!({
         "settings": settings,
         "label": label(),
@@ -241,7 +280,104 @@ pub fn exe_path() -> Option<PathBuf> {
     PATH.get_or_init(|| std::env::current_exe().ok()).clone()
 }
 
-/// `graphcalc.old.exe` beside `graphcalc.exe`: the build to go back to.
+/// What an update replaces: the exe on Windows, the whole .app on a Mac
+/// (or the bare program when it isn't in one, as in a local build).
+pub fn install_path() -> Option<PathBuf> {
+    let exe = exe_path()?;
+    let app = bundle_of(&exe).unwrap_or(exe);
+    Some(untranslocated(&app).unwrap_or(app))
+}
+
+/// Whether macOS is running this app from a hidden read-only copy (App
+/// Translocation). It does that for a downloaded app still marked as
+/// downloaded ("quarantined") that isn't signed by a paid Apple developer,
+/// wherever the person put it.
+pub fn translocated(path: &Path) -> bool {
+    path.to_string_lossy().contains("/AppTranslocation/")
+}
+
+/// Where a translocated app really is, such as /Applications/….app.
+#[cfg(target_os = "macos")]
+fn untranslocated(app: &Path) -> Option<PathBuf> {
+    if !translocated(app) {
+        return None;
+    }
+    mac::original_path(app)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn untranslocated(_app: &Path) -> Option<PathBuf> {
+    None
+}
+
+/// Takes the "downloaded" mark off the app the person opened (they have
+/// already allowed it), so macOS stops running it from a temporary copy
+/// and it can update itself. Run at start; does nothing elsewhere.
+pub fn settle_in() {
+    #[cfg(target_os = "macos")]
+    if let Some(app) = install_path().filter(|p| p.extension().is_some_and(|e| e == "app")) {
+        mac::clear_quarantine(&app);
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use objc2::rc::Retained;
+    use objc2_foundation::{NSString, NSURL};
+    use std::ffi::c_void;
+    use std::path::{Path, PathBuf};
+
+    #[link(name = "Security", kind = "framework")]
+    extern "C" {
+        // From <Security/SecTranslocate.h> (macOS 10.12+). Follows the
+        // Create rule: the caller owns the returned URL.
+        fn SecTranslocateCreateOriginalPathForURL(
+            translocated: *const c_void,
+            error: *mut *mut c_void,
+        ) -> *mut c_void;
+    }
+
+    pub fn original_path(app: &Path) -> Option<PathBuf> {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(&app.to_string_lossy()));
+        // SAFETY: NSURL is toll-free bridged with CFURL; the returned URL
+        // is owned by us and released when the Retained drops.
+        let original: Retained<NSURL> = unsafe {
+            let raw = SecTranslocateCreateOriginalPathForURL(
+                Retained::as_ptr(&url).cast(),
+                std::ptr::null_mut(),
+            );
+            Retained::from_raw(raw.cast())?
+        };
+        let path = PathBuf::from(original.path()?.to_string());
+        (path != app && path.exists()).then_some(path)
+    }
+
+    pub fn clear_quarantine(app: &Path) {
+        if super::translocated(app) {
+            return;
+        }
+        let _ = std::process::Command::new("/usr/bin/xattr")
+            .args(["-dr", "com.apple.quarantine"])
+            .arg(app)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+}
+
+/// `…/Graphcalc.app` for `…/Graphcalc.app/Contents/MacOS/graphcalc`.
+fn bundle_of(exe: &Path) -> Option<PathBuf> {
+    let macos = exe.parent()?;
+    let contents = macos.parent()?;
+    let app = contents.parent()?;
+    (macos.file_name()? == "MacOS"
+        && contents.file_name()? == "Contents"
+        && app.extension()? == "app")
+        .then(|| app.to_path_buf())
+}
+
+/// `graphcalc.old.exe` beside `graphcalc.exe` (or `Graphcalc.old.app`
+/// beside `Graphcalc.app`): the build to go back to.
 pub fn old_path(exe: &Path) -> PathBuf {
     sibling(exe, "old")
 }
@@ -251,7 +387,17 @@ fn sibling(exe: &Path, tag: &str) -> PathBuf {
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("graphcalc");
-    exe.with_file_name(format!("{stem}.{tag}.exe"))
+    let ext = exe.extension().and_then(|s| s.to_str()).unwrap_or("exe");
+    exe.with_file_name(format!("{stem}.{tag}.{ext}"))
+}
+
+/// Removes a file, or a folder such as an .app with everything in it.
+fn remove(path: &Path) -> std::io::Result<()> {
+    if path.is_dir() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
+    }
 }
 
 /// Puts the downloaded exe `new` in place of `exe`, keeping `exe` as the
@@ -261,13 +407,12 @@ fn sibling(exe: &Path, tag: &str) -> PathBuf {
 pub fn swap_in(exe: &Path, new: &Path, keep_old: bool) -> Result<(), String> {
     let old = old_path(exe);
     if keep_old && old.exists() {
-        std::fs::remove_file(exe)
-            .map_err(|e| format!("Couldn't replace the waiting build: {e}"))?;
+        remove(exe).map_err(|e| format!("Couldn't replace the waiting build: {e}"))?;
         return std::fs::rename(new, exe)
             .map_err(|e| format!("Couldn't put the new build in place: {e}"));
     }
     if old.exists() {
-        std::fs::remove_file(&old).map_err(|e| {
+        remove(&old).map_err(|e| {
             format!(
                 "Couldn't remove the previous build ({}): {e}. Close any other copy of the app and try again.",
                 old.display()
@@ -289,7 +434,7 @@ pub fn swap_back(exe: &Path) -> Result<(), String> {
         return Err("There is no previous build to go back to".into());
     }
     let spare = sibling(exe, "swap");
-    let _ = std::fs::remove_file(&spare);
+    let _ = remove(&spare);
     std::fs::rename(exe, &spare)
         .map_err(|e| format!("Couldn't move the running app aside: {e}"))?;
     if let Err(e) = std::fs::rename(&old, exe) {
@@ -304,9 +449,14 @@ pub fn is_exe(bytes: &[u8]) -> bool {
     bytes.len() > 1_000_000 && bytes.starts_with(b"MZ")
 }
 
+/// Whether `bytes` looks like a complete zip (the Mac build).
+pub fn is_zip(bytes: &[u8]) -> bool {
+    bytes.len() > 1_000_000 && bytes.starts_with(b"PK\x03\x04")
+}
+
 // ---- GitHub ----------------------------------------------------------------------
 
-#[cfg(windows)]
+#[cfg(gui)]
 fn agent(timeout: u64) -> Result<ureq::Agent, String> {
     let tls = native_tls::TlsConnector::new().map_err(|e| e.to_string())?;
     Ok(ureq::AgentBuilder::new()
@@ -318,7 +468,7 @@ fn agent(timeout: u64) -> Result<ureq::Agent, String> {
 
 /// Reads the releases and says what the menu should offer, as JSON for
 /// the panel.
-#[cfg(windows)]
+#[cfg(gui)]
 pub fn check() -> Value {
     let fetched = agent(20).and_then(|a| {
         a.get(&format!(
@@ -347,7 +497,7 @@ pub fn check() -> Value {
 
 /// Downloads the exe at `url`, swaps it in so the next start runs it, and
 /// remembers which build is where. `what` is the build's label.
-#[cfg(windows)]
+#[cfg(gui)]
 pub fn install(url: &str, what: &str) -> Value {
     let mut settings = read_settings();
     let waiting = pending(&settings);
@@ -367,7 +517,7 @@ pub fn install(url: &str, what: &str) -> Value {
 /// Swaps the exe with the previous build and remembers which is where.
 pub fn go_back() -> Value {
     let mut settings = read_settings();
-    let result = exe_path()
+    let result = install_path()
         .ok_or_else(|| "Couldn't tell where the app is".to_string())
         .and_then(|exe| swap_back(&exe));
     match result {
@@ -391,13 +541,13 @@ pub fn go_back() -> Value {
     }
 }
 
-#[cfg(windows)]
+#[cfg(gui)]
 fn download_and_swap(url: &str, keep_old: bool) -> Result<(), String> {
     use std::io::Read;
     if !url.starts_with(&format!("https://github.com/{REPO}/releases/download/")) {
         return Err("That download isn't one of this app's builds".into());
     }
-    let exe = exe_path().ok_or("Couldn't tell where the app is")?;
+    let exe = install_path().ok_or("Couldn't tell where the app is")?;
     let mut bytes = Vec::new();
     agent(300)?
         .get(url)
@@ -407,14 +557,78 @@ fn download_and_swap(url: &str, keep_old: bool) -> Result<(), String> {
         .take(500_000_000)
         .read_to_end(&mut bytes)
         .map_err(|e| format!("The download failed: {e}"))?;
-    if !is_exe(&bytes) {
-        return Err("The download wasn't a complete program".into());
-    }
     let new = sibling(&exe, "new");
-    std::fs::write(&new, &bytes).map_err(|e| format!("Couldn't save the download: {e}"))?;
+    if Platform::current() == Platform::Mac {
+        unpack_app(&exe, &bytes, &new)?;
+    } else {
+        if !is_exe(&bytes) {
+            return Err("The download wasn't a complete program".into());
+        }
+        std::fs::write(&new, &bytes).map_err(|e| format!("Couldn't save the download: {e}"))?;
+    }
     swap_in(&exe, &new, keep_old).inspect_err(|_| {
-        let _ = std::fs::remove_file(&new);
+        let _ = remove(&new);
     })
+}
+
+/// Unzips the Mac build beside the running app and leaves its .app at
+/// `new`. The zip is opened with the Mac's own `ditto`, which keeps the
+/// app's permissions and signature as they were packed.
+#[cfg(gui)]
+fn unpack_app(app: &Path, bytes: &[u8], new: &Path) -> Result<(), String> {
+    if app.extension().is_none_or(|e| e != "app") {
+        return Err("Only the packaged Mac app can update itself".into());
+    }
+    if translocated(app) {
+        return Err(format!(
+            "macOS is running the app from a temporary copy. Quit it, run \
+             xattr -dr com.apple.quarantine \"/Applications/{}\" in Terminal, \
+             open it again and try again",
+            app.file_name()
+                .map(|n| n.to_string_lossy())
+                .unwrap_or_default()
+        ));
+    }
+    if !is_zip(bytes) {
+        return Err("The download wasn't a complete app".into());
+    }
+    let dir = app.parent().ok_or("Couldn't tell where the app is")?;
+    let work = dir.join(format!(".graphcalc-update-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    let result = (|| {
+        std::fs::create_dir_all(&work).map_err(|e| {
+            format!(
+                "Couldn't write beside the app in {} ({e}). Move it to Applications and try again",
+                dir.display()
+            )
+        })?;
+        let zip = work.join(MAC_ASSET);
+        std::fs::write(&zip, bytes).map_err(|e| format!("Couldn't save the download: {e}"))?;
+        let out = work.join("unpacked");
+        let status = std::process::Command::new("/usr/bin/ditto")
+            .args(["-x", "-k"])
+            .arg(&zip)
+            .arg(&out)
+            .status()
+            .map_err(|e| format!("Couldn't unzip the download: {e}"))?;
+        if !status.success() {
+            return Err("Couldn't unzip the download".to_string());
+        }
+        let unpacked = std::fs::read_dir(&out)
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|e| e == "app"))
+            .ok_or("The download had no app in it")?;
+        if !unpacked.join("Contents/MacOS/graphcalc").is_file() {
+            return Err("The download wasn't a complete app".into());
+        }
+        let _ = remove(new);
+        std::fs::rename(&unpacked, new)
+            .map_err(|e| format!("Couldn't put the new build in place: {e}"))
+    })();
+    let _ = std::fs::remove_dir_all(&work);
+    result
 }
 
 #[cfg(test)]
@@ -436,8 +650,9 @@ mod tests {
         })
     }
 
+    /// Releases as a Windows build reads them (their assets are .exe).
     fn sample() -> Vec<Release> {
-        parse_releases(&json!([
+        parse_releases_for(&json!([
             release("pr-66", "<!-- build 415 -->\nRead x(12-2x)^2 right\n\n* Add sgn(x)\n* Bind powers to the bracket", true),
             release(
                 "build-414",
@@ -447,7 +662,7 @@ mod tests {
             release("build-410", "<!-- build 410 -->\n* Hat accents by @7thboulder in https://github.com/x/y/pull/61", false),
             release("build-400", "<!-- build 400 -->\n", false),
             json!({"tag_name": "notes-only", "body": "", "assets": []}),
-        ]))
+        ]), Platform::Windows)
     }
 
     #[test]
@@ -490,6 +705,86 @@ mod tests {
         assert!(changes
             .iter()
             .any(|c| c.as_str().unwrap().contains("no notes")));
+    }
+
+    #[test]
+    fn each_platform_takes_only_its_own_build() {
+        let both = json!([{
+            "tag_name": "build-500",
+            "name": "Build 500",
+            "body": "<!-- build 500 -->",
+            "assets": [
+                {"name": MAC_ASSET, "browser_download_url": "https://example.com/mac.zip"},
+                {"name": "graphcalc.exe", "browser_download_url": "https://example.com/win.exe"},
+            ],
+        }, {
+            "tag_name": "build-501",
+            "name": "Build 501 (Mac only)",
+            "body": "<!-- build 501 -->",
+            "assets": [{"name": MAC_ASSET, "browser_download_url": "https://example.com/mac2.zip"}],
+        }, {
+            "tag_name": "build-502",
+            "name": "Build 502 (Windows only)",
+            "body": "<!-- build 502 -->",
+            "assets": [{"name": "graphcalc.exe", "browser_download_url": "https://example.com/win2.exe"}],
+        }]);
+        let win = parse_releases_for(&both, Platform::Windows);
+        assert_eq!(win.iter().map(|r| r.build).collect::<Vec<_>>(), [502, 500]);
+        assert!(win.iter().all(|r| r.exe.ends_with(".exe")));
+        let mac = parse_releases_for(&both, Platform::Mac);
+        assert_eq!(mac.iter().map(|r| r.build).collect::<Vec<_>>(), [501, 500]);
+        assert!(mac.iter().all(|r| r.exe.ends_with(".zip")));
+        // The old Windows rule, an asset ending in .exe, never matches the zip.
+        assert!(!MAC_ASSET.ends_with(".exe"));
+    }
+
+    #[test]
+    fn finds_the_app_bundle() {
+        assert_eq!(
+            bundle_of(Path::new(
+                "/Applications/Graphcalc.app/Contents/MacOS/graphcalc"
+            )),
+            Some(PathBuf::from("/Applications/Graphcalc.app"))
+        );
+        assert_eq!(bundle_of(Path::new("/usr/local/bin/graphcalc")), None);
+        assert_eq!(
+            old_path(Path::new("/Applications/Graphcalc.app")),
+            PathBuf::from("/Applications/Graphcalc.old.app")
+        );
+        assert_eq!(
+            old_path(Path::new("/x/graphcalc.exe")).file_name().unwrap(),
+            "graphcalc.old.exe"
+        );
+    }
+
+    #[test]
+    fn swaps_whole_app_folders() {
+        let dir = std::env::temp_dir().join(format!("graphcalc-app-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let app = dir.join("Graphcalc.app");
+        let new = dir.join("Graphcalc.new.app");
+        std::fs::create_dir_all(app.join("Contents")).unwrap();
+        std::fs::create_dir_all(new.join("Contents")).unwrap();
+        std::fs::write(app.join("Contents/v"), "one").unwrap();
+        std::fs::write(new.join("Contents/v"), "two").unwrap();
+        swap_in(&app, &new, false).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(app.join("Contents/v")).unwrap(),
+            "two"
+        );
+        std::fs::create_dir_all(new.join("Contents")).unwrap();
+        std::fs::write(new.join("Contents/v"), "three").unwrap();
+        swap_in(&app, &new, false).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(old_path(&app).join("Contents/v")).unwrap(),
+            "two"
+        );
+        swap_back(&app).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(app.join("Contents/v")).unwrap(),
+            "two"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

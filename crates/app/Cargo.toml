@@ -18,14 +18,28 @@ wgpu.workspace = true
 png = "0.18"
 serde_json = "1"
 
-[target.'cfg(windows)'.dependencies]
+# The calculator window, on Windows and macOS.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 winit = "0.30"
 wry = "0.57"
+# Fetches a pasted desmos.com link and the app's updates; native-tls uses
+# the system's own TLS (SChannel on Windows, Secure Transport on a Mac), so
+# nothing extra ships or needs installing.
+ureq = { version = "2", default-features = false, features = ["native-tls"] }
+native-tls = "0.2"
+
+[target.'cfg(windows)'.dependencies]
 # WebView2's print-to-PDF, which wry doesn't wrap. Versions match wry's.
 webview2-com = "0.39"
 windows-core = "0.62"
-# Fetches a pasted desmos.com link; native-tls uses Windows's own TLS
-# (SChannel), so nothing extra ships or needs installing.
-ureq = { version = "2", default-features = false, features = ["native-tls"] }
-native-tls = "0.2"
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_UI_Controls_Dialogs", "Win32_UI_Shell", "Win32_System_Com"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# AppKit and WebKit, for the menu bar, file dialogs, alerts and saving a
+# document as a PDF. Versions match wry's.
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSString", "NSURL", "NSDictionary", "NSValue", "NSGeometry", "NSObject", "NSRunLoop", "NSDate"] }
+objc2-app-kit = { version = "0.3", features = ["NSAlert", "NSApplication", "NSButton", "NSControl", "NSMenu", "NSMenuItem", "NSPanel", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSOpenPanel", "NSView", "NSWindow", "NSWorkspace", "NSEvent", "NSGraphics", "objc2-uniform-type-identifiers"] }
+objc2-web-kit = { version = "0.3", features = ["WKWebView", "objc2-app-kit"] }
+objc2-uniform-type-identifiers = { version = "0.3", features = ["UTType"] }
