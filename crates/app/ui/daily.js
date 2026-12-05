@@ -48,17 +48,28 @@
     return { y: +m[1], m: +m[2], d: +m[3] };
   }
 
-  // "Wednesday 25 November 2026", as the site heads the day.
-  function longDate(date) {
+  // The site's days run on Sydney time, so a day's problems come out the
+  // evening before in the Americas. Each day is shown by the local date at
+  // the middle of the site's day (Sydney noon, about 01:30 UTC whether or
+  // not Sydney is on daylight time), which is the local day the problems
+  // are up for most of. The archive keeps the site's own date and number.
+  function localParts(date) {
     var p = dateParts(date);
-    if (!p) return date || '';
-    var wd = new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay();
-    return WEEKDAYS[wd] + ' ' + p.d + ' ' + MONTHS[p.m - 1] + ' ' + p.y;
+    if (!p) return null;
+    var t = new Date(Date.UTC(p.y, p.m - 1, p.d, 1, 30));
+    return { y: t.getFullYear(), m: t.getMonth() + 1, d: t.getDate(), wd: t.getDay() };
   }
 
-  // The document title for a day: "Daily Integrals 11-25" (month-day).
+  // "Wednesday 25 November 2026", by the local date.
+  function longDate(date) {
+    var p = localParts(date);
+    if (!p) return date || '';
+    return WEEKDAYS[p.wd] + ' ' + p.d + ' ' + MONTHS[p.m - 1] + ' ' + p.y;
+  }
+
+  // The document title for a day: "Daily Integrals 11-25" (local month-day).
   function docTitle(date) {
-    var p = dateParts(date);
+    var p = localParts(date);
     return 'Daily Integrals ' + (p ? p.m + '-' + p.d : date);
   }
 

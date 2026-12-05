@@ -159,7 +159,8 @@ pub fn parse_capture(message: &str) -> Option<Captured> {
     }
 }
 
-/// The site's day number as a date: day 1 was 16 September 2025 (Sydney).
+/// The site's day number as its own (Sydney) date: day 1 was 16 September
+/// 2025. The Daily view shows each day by the local date instead (daily.js).
 pub fn day_date(day: u64) -> String {
     // Days since 1970-01-01 for 2025-09-16, then back to a civil date.
     let start = days_from_civil(2025, 9, 16);
