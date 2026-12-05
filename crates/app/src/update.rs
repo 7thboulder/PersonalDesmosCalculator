@@ -569,8 +569,9 @@ mod tests {
         })
     }
 
+    /// Releases as a Windows build reads them (their assets are .exe).
     fn sample() -> Vec<Release> {
-        parse_releases(&json!([
+        parse_releases_for(&json!([
             release("pr-66", "<!-- build 415 -->\nRead x(12-2x)^2 right\n\n* Add sgn(x)\n* Bind powers to the bracket", true),
             release(
                 "build-414",
@@ -580,7 +581,7 @@ mod tests {
             release("build-410", "<!-- build 410 -->\n* Hat accents by @7thboulder in https://github.com/x/y/pull/61", false),
             release("build-400", "<!-- build 400 -->\n", false),
             json!({"tag_name": "notes-only", "body": "", "assets": []}),
-        ]))
+        ]), Platform::Windows)
     }
 
     #[test]
