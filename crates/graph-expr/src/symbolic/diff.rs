@@ -74,6 +74,44 @@ pub fn outer(f: Func, u: &Sym) -> Sym {
         Func::Abs => div(u.clone(), func(Func::Abs, u)),
         // Flat everywhere but 0, where it jumps.
         Func::Sign => n(0),
+        Func::Gamma => mul2(func(Func::Gamma, u.clone()), func(Func::Digamma, u)),
+        Func::Digamma => func(Func::Polygamma(1), u),
+        Func::Polygamma(m) => func(Func::Polygamma(m.saturating_add(1)), u),
+        Func::Erf => mul2(div(n(2), sqrt(pi())), exp(neg(powi(u, 2)))),
+        Func::Erfc => neg(mul2(div(n(2), sqrt(pi())), exp(neg(powi(u, 2))))),
+        Func::Erfi => mul2(div(n(2), sqrt(pi())), exp(powi(u, 2))),
+        Func::Si => div(func(Func::Sin, u.clone()), u),
+        Func::Ci => div(func(Func::Cos, u.clone()), u),
+        Func::Ei => div(exp(u.clone()), u),
+        Func::LogInt => div(n(1), func(Func::Ln, u)),
+        Func::LambertW => {
+            let w = func(Func::LambertW, u.clone());
+            div(w.clone(), mul2(u, add2(n(1), w)))
+        }
+        Func::EllipticK => {
+            let k = func(Func::EllipticK, u.clone());
+            let e = func(Func::EllipticE, u.clone());
+            let q = sub(n(1), powi(u.clone(), 2));
+            div(sub(e, mul2(q.clone(), k)), mul2(u, q))
+        }
+        Func::EllipticE => div(
+            sub(
+                func(Func::EllipticE, u.clone()),
+                func(Func::EllipticK, u.clone()),
+            ),
+            u,
+        ),
+        Func::Polylog(s) => div(func(Func::Polylog(s - 1), u.clone()), u),
+        Func::Bessel(kind, o) => {
+            let at = |k: i128| func(Func::Bessel(kind, o.shift(k)), u.clone());
+            match kind {
+                BesselKind::J | BesselKind::Y => div(sub(at(-1), at(1)), n(2)),
+                BesselKind::I => div(add2(at(-1), at(1)), n(2)),
+                BesselKind::K => neg(div(add2(at(-1), at(1)), n(2))),
+            }
+        }
+        // No closed form for the derivative in the functions Solve knows.
+        Func::Zeta | Func::AiryAi | Func::AiryBi => Sym::Real(f64::NAN),
     }
 }
 

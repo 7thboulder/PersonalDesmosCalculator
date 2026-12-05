@@ -385,7 +385,7 @@ pub fn trig_products(e: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<S
 }
 
 /// sin(kθ) and cos(kθ) for whole k as powers of sin θ and cos θ.
-fn expand_angles(s: &Sym, t: &str) -> Sym {
+pub(super) fn expand_angles(s: &Sym, t: &str) -> Sym {
     match s {
         Sym::Fn(f @ (Func::Sin | Func::Cos), a) => {
             let a = expand_angles(a, t);

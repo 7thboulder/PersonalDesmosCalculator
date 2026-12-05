@@ -628,6 +628,56 @@ fn call(f: Builtin, mut args: Vec<Sym>) -> Result<Sym, String> {
         }
         B::Abs => unary(Func::Abs, &mut args),
         B::Sign => unary(Func::Sign, &mut args),
+        B::Gamma => unary(Func::Gamma, &mut args),
+        B::Digamma => unary(Func::Digamma, &mut args),
+        B::Zeta => unary(Func::Zeta, &mut args),
+        B::Erf => unary(Func::Erf, &mut args),
+        B::Erfc => unary(Func::Erfc, &mut args),
+        B::Erfi => unary(Func::Erfi, &mut args),
+        B::Si => unary(Func::Si, &mut args),
+        B::Ci => unary(Func::Ci, &mut args),
+        B::Ei => unary(Func::Ei, &mut args),
+        B::Li => unary(Func::LogInt, &mut args),
+        B::LambertW => unary(Func::LambertW, &mut args),
+        B::EllipticK => unary(Func::EllipticK, &mut args),
+        B::EllipticE => unary(Func::EllipticE, &mut args),
+        B::AiryAi => unary(Func::AiryAi, &mut args),
+        B::AiryBi => unary(Func::AiryBi, &mut args),
+        // B(a, b) = Γ(a)Γ(b)/Γ(a + b).
+        B::Beta if args.len() == 2 => {
+            let b = args.pop().unwrap();
+            let a = args.pop().unwrap();
+            Ok(div(
+                mul2(func(Func::Gamma, a.clone()), func(Func::Gamma, b.clone())),
+                func(Func::Gamma, add2(a, b)),
+            ))
+        }
+        B::Polylog
+            if args.len() == 2
+                && args[0]
+                    .as_q()
+                    .is_some_and(|q| q.is_int() && (-20..=20).contains(&q.n)) =>
+        {
+            let x = args.pop().unwrap();
+            let s = args.pop().unwrap().as_q().unwrap().n as i8;
+            Ok(func(Func::Polylog(s), x))
+        }
+        B::BesselJ | B::BesselY | B::BesselI | B::BesselK
+            if args.len() == 2
+                && args[0]
+                    .as_q()
+                    .is_some_and(|q| q.n.abs() < 1000 && q.d < 1000) =>
+        {
+            let x = args.pop().unwrap();
+            let o = Order::of(args.pop().unwrap().as_q().unwrap()).unwrap();
+            let kind = match f {
+                B::BesselJ => BesselKind::J,
+                B::BesselY => BesselKind::Y,
+                B::BesselI => BesselKind::I,
+                _ => BesselKind::K,
+            };
+            Ok(func(Func::Bessel(kind, o), x))
+        }
         other => {
             // Whole-number functions of numbers still work: gcd(12, 18).
             if args.iter().all(Sym::is_constant) {
