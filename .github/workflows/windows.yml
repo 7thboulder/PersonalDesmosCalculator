@@ -416,6 +416,7 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           {
             echo "<!-- build $N -->"
@@ -425,7 +426,13 @@ jobs:
               --jq '.[].commit.message | split("\n")[0] | "* " + .'
           } > notes.md
           gh release delete "pr-$PR" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
-          gh release create "pr-$PR" dist/* \
-            --repo "$GITHUB_REPOSITORY" --target "$HEAD_SHA" --prerelease --latest=false \
-            --title "PR #$PR: $PR_TITLE" --notes-file notes.md
+          publish() {
+            gh release create "pr-$PR" dist/* \
+              --repo "$GITHUB_REPOSITORY" --target "$1" --prerelease --latest=false \
+              --title "PR #$PR: $PR_TITLE" --notes-file notes.md
+          }
+          # GitHub won't let this job's token tag a commit that changes a
+          # workflow file, so such a pull request's tag goes on its base
+          # branch instead. The app reads only the files and the notes.
+          publish "$HEAD_SHA" || publish "$BASE_REF"
 
