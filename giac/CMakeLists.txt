@@ -71,7 +71,11 @@ else()
         else()
             set(LIBS ${PREBUILT}/osx/aarch64)
         endif()
+        # As GeoGebra builds Giac for macOS (its build.gradle): no system
+        # LAPACK, no scandir.
+        target_compile_definitions(giac-worker PRIVATE APPLE_SMART NO_SCANDIR)
         target_link_options(giac-worker PRIVATE -Wl,-dead_strip)
+        target_link_libraries(giac-worker "-framework CoreFoundation")
     else()
         set(LIBS ${PREBUILT}/linux/x86-64)
         target_link_options(giac-worker PRIVATE -static-libgcc -static-libstdc++)
