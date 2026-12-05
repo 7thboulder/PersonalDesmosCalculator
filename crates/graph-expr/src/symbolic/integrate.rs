@@ -452,6 +452,12 @@ fn candidates(e: &Sym, v: &str, out: &mut Vec<Sym>) {
             if (**b == var("e") && x.has(v)) || (root && b.has(v)) {
                 push(e, out);
             }
+            // 1/√g: u = √g.
+            if let Some(q) = x.as_q().filter(|q| q.d > 1 && q.n == -1) {
+                if b.has(v) {
+                    push(&pow((**b).clone(), Sym::Num(Q::new(1, q.d).unwrap())), out);
+                }
+            }
             // x⁴ = (x²)² and x^(2π) = (x^π)²: a power of a smaller power.
             if b.has(v) && !x.has(v) && **b != var("e") {
                 for k in [2, 3] {
@@ -491,12 +497,21 @@ fn invert(u: &Sym, v: &str, w: &Sym) -> Option<Sym> {
         return Some(r);
     }
     match u {
-        // u = (ax + b)^(1/k): x = (uᵏ - b)/a.
+        // u = g^(1/k): g = uᵏ, then undo g.
         Sym::Pow(b, k) if **b != var("e") && k.as_q().is_some_and(|q| q.n == 1 && q.d > 1) => {
-            undo_linear(b, powi(w.clone(), k.as_q().unwrap().d))
+            invert(b, v, &powi(w.clone(), k.as_q().unwrap().d))
         }
-        Sym::Pow(b, p) if **b == var("e") => undo_linear(p, func(Func::Ln, w.clone())),
-        Sym::Fn(Func::Ln, a) => undo_linear(a, exp(w.clone())),
+        Sym::Pow(b, p) if **b == var("e") => invert(p, v, &func(Func::Ln, w.clone())),
+        Sym::Fn(Func::Ln, a) => invert(a, v, &exp(w.clone())),
+        // u = c + g or c·g with c constant.
+        Sym::Add(ts) if ts.iter().filter(|t| t.has(v)).count() == 1 => {
+            let (inner, rest): (Vec<Sym>, Vec<Sym>) = ts.iter().cloned().partition(|t| t.has(v));
+            invert(&inner[0], v, &sub(w.clone(), add(rest)))
+        }
+        Sym::Mul(fs) if fs.iter().filter(|f| f.has(v)).count() == 1 => {
+            let (inner, rest): (Vec<Sym>, Vec<Sym>) = fs.iter().cloned().partition(|f| f.has(v));
+            invert(&inner[0], v, &div(w.clone(), mul(rest)))
+        }
         _ => None,
     }
 }
@@ -521,6 +536,19 @@ fn substitution(e: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Sym> {
         }
         let q = div(e.clone(), du.clone());
         let mut w = replace_power(&q, &u, &u_var);
+        // sin 2x over 2 sin x cos x: write double angles out first.
+        let mut identity = "";
+        if w.has(v) && q.size() < 60 && trigint::has_trig(&q) {
+            let x = super::nice(&expand(&trigint::expand_angles(
+                &trigint::to_sin_cos(&q),
+                v,
+            )));
+            let tried = replace_power(&x, &u, &u_var);
+            if !tried.has(v) {
+                w = tried;
+                identity = " (using $\\sin 2x=2\\sin x\\cos x$)";
+            }
+        }
         if w.has(v) {
             // What x is in terms of u: (u - b)/a for u = ax + b, and so on.
             let Some(x_of_u) = invert(&u, v, &u_var) else {
@@ -537,7 +565,7 @@ fn substitution(e: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Sym> {
         let mark = st.mark();
         st.push(
             format!(
-                "Substitute ${} = {}$, so $d{} = {}\\ d{}$",
+                "Substitute ${} = {}$, so $d{} = {}\\ d{}${identity}",
                 name(u_name),
                 latex(&u),
                 name(u_name),

@@ -19,6 +19,7 @@ pub mod solve;
 pub mod sym;
 pub mod tidy;
 pub(crate) mod trigint;
+pub mod worked;
 
 use std::cell::Cell;
 use std::time::{Duration, Instant};
@@ -237,7 +238,11 @@ fn normalized(latex: &str) -> String {
 
 /// A decimal for a constant that is not already a plain number.
 fn approx(s: &Sym) -> Option<String> {
-    if !s.is_constant() || s.as_q().is_some_and(Q::is_int) {
+    // Whole numbers and short fractions are already exact and plain.
+    if !s.is_constant()
+        || s.as_q()
+            .is_some_and(|q| q.is_int() || (q.d <= 1000 && q.n.abs() < 1_000_000))
+    {
         return None;
     }
     let v = s.value();
@@ -926,7 +931,13 @@ type Done = Result<(String, Option<String>), String>;
 fn simplify(s: &Sym, original: &str, st: &mut Steps) -> Done {
     st.push("Start with", original.to_owned());
     let mut best = s.clone();
-    if normalized(&latex(&best)) != normalized(original) {
+    let sorted = |t: &str| {
+        let mut c: Vec<char> = normalized(t).chars().collect();
+        c.sort_unstable();
+        c
+    };
+    // Only when something changed, not just the order of the terms.
+    if sorted(&latex(&best)) != sorted(original) {
         st.push("Combine like terms and work out the numbers", latex(&best));
     }
     let x = expand(&best);
@@ -951,12 +962,160 @@ fn simplify(s: &Sym, original: &str, st: &mut Steps) -> Done {
             best = c;
         }
     }
+    best = tidy::final_form(&best, st);
     let result = with_approx(&best);
-    if result != latex(&best) {
-        st.push("As a decimal", result.clone());
-    }
     let answer = (!best.has("i")).then(|| latex(&best));
     Ok((result, answer))
+}
+
+/// `s` in its simplest form before Solve works on it, with the working
+/// under a heading: what is being simplified, then one line per rule.
+pub(crate) fn simplify_first(s: &Sym, what: &str, st: &mut Steps) -> Sym {
+    if !st.on() || s.size() > 200 {
+        return s.clone();
+    }
+    let mut quiet = Steps::new();
+    let out = tidy::final_form(s, &mut quiet);
+    if out == *s || latex(&out).len() >= latex(s).len() {
+        return s.clone();
+    }
+    st.push(format!("Simplify the {what} first"), latex(s));
+    for step in quiet.into_steps() {
+        st.push(step.note, step.latex);
+    }
+    out
+}
+
+/// The final answer of any Solve (Giac's included) in its simplest exact
+/// form: each answer `lhs = value` (or a bare value) run through the
+/// final-form rules, the working added as steps, and ≈ with a decimal
+/// after any answer that isn't a whole number or fraction.
+pub fn polish(report: &mut Report, others: &[String]) {
+    let Some(result) = report.result.clone() else {
+        return;
+    };
+    if report.error.is_some() || result.contains("\\text{every") {
+        return;
+    }
+    let defs = Defs::from_rows(others);
+    let parts: Vec<&str> = result.split("\\quad\\text{or}\\quad").collect();
+    let mut out = Vec::new();
+    let mut changed = false;
+    let mut steps = Steps::new();
+    for part in &parts {
+        let part = part.trim();
+        // A numeric-only answer stays as it is.
+        let exact_text = part.split("\\approx").next().unwrap_or(part).trim();
+        let (lhs, rhs) = match exact_text.rsplit_once('=') {
+            Some((l, r)) if !l.contains('<') && !l.contains('>') => (Some(l.trim()), r.trim()),
+            _ => (None, exact_text),
+        };
+        // x ≈ 0.5719 (a numeric root) and anything with decimals in it
+        // stays as found.
+        let has_decimal = rhs
+            .as_bytes()
+            .windows(2)
+            .any(|w| w[0] == b'.' && w[1].is_ascii_digit());
+        if has_decimal || (lhs.is_none() && part.contains("\\approx")) || rhs.is_empty() {
+            out.push(part.to_owned());
+            continue;
+        }
+        let plus_c = rhs.ends_with("+C") && lhs.is_none();
+        let rhs_body = if plus_c { &rhs[..rhs.len() - 2] } else { rhs };
+        let parsed = match crate::parse(rhs_body) {
+            Ok(Statement::Expr(e)) => to_sym(&e, &defs).ok(),
+            _ => None,
+        };
+        let Some(value) = parsed.filter(|v| !matches!(v, Sym::Real(_)) && v.size() < 300) else {
+            out.push(part.to_owned());
+            continue;
+        };
+        let mut quiet = Steps::new();
+        let best = tidy::final_form(&value, &mut quiet);
+        let shown_lhs = lhs.map(|l| format!("{l}=")).unwrap_or_default();
+        for step in quiet.into_steps() {
+            steps.push(step.note, format!("{shown_lhs}{}", step.latex));
+        }
+        let tail = if plus_c { "+C" } else { "" };
+        let rewritten = format!("{shown_lhs}{}{tail}", with_approx(&best));
+        if best != value || rewritten != part {
+            changed = true;
+        }
+        out.push(
+            if best == value && !part.contains("\\approx") && approx(&best).is_none() {
+                part.to_owned()
+            } else {
+                rewritten
+            },
+        );
+    }
+    if !changed {
+        return;
+    }
+    let new_result = out.join("\\quad\\text{or}\\quad ");
+    let mut added = steps.into_steps();
+    if added.is_empty() && new_result == result {
+        return;
+    }
+    // Before a closing numeric check, so it stays last.
+    let at = match report.steps.last() {
+        Some(s)
+            if s.note.starts_with("Checked numerically")
+                || s.note.contains("couldn't be checked") =>
+        {
+            report.steps.len() - 1
+        }
+        _ => report.steps.len(),
+    };
+    let tail = report.steps.split_off(at);
+    report.steps.append(&mut added);
+    report.steps.extend(tail);
+    // The row to add to the graph: one answer, in its new form.
+    if parts.len() == 1 {
+        if let Some(a) = &report.answer {
+            let exact = new_result
+                .split("\\approx")
+                .next()
+                .unwrap_or(&new_result)
+                .trim();
+            let exact = exact.strip_suffix("+C").unwrap_or(exact);
+            if !a.contains('=') || a.split_once('=').is_some_and(|(l, _)| exact.starts_with(l)) {
+                report.answer = Some(exact.to_owned());
+            }
+        }
+    }
+    report.result = Some(new_result);
+}
+
+/// One answer `x = root` in its simplest form, each rule a step.
+fn simplest_root(root: &Sym, xs: &str, st: &mut Steps) -> Sym {
+    if matches!(root, Sym::Real(_)) {
+        return root.clone();
+    }
+    let mut quiet = Steps::new();
+    let out = tidy::final_form(root, &mut quiet);
+    let steps = quiet.into_steps();
+    for (i, step) in steps.iter().enumerate() {
+        let note = if i == 0 {
+            format!(
+                "Simplify ${xs}={}$: {}",
+                latex(root),
+                lower_first(&step.note)
+            )
+        } else {
+            step.note.clone()
+        };
+        st.push(note, format!("{xs}={}", step.latex));
+    }
+    out
+}
+
+fn lower_first(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_lowercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
 }
 
 /// Cancels a polynomial factor shared by the top and bottom.
@@ -1086,7 +1245,13 @@ fn factor_op(s: &Sym, v: &str, st: &mut Steps) -> Done {
 /// about, these are partial derivatives: each of the others is held
 /// constant, and the working is written with ∂.
 fn derivative_op(s: &Sym, vars: &[String], st: &mut Steps) -> Done {
+    let s = &simplify_first(s, "function", st);
     let d = partial_derivative(s, vars, st)?;
+    let d = if d.size() < 150 {
+        tidy::final_form(&d, st)
+    } else {
+        d
+    };
     Ok((latex(&d), Some(latex(&d))))
 }
 
@@ -1108,6 +1273,7 @@ fn derivative_at(f: &str, body: &Sym, v: &str, k: usize, at: &Sym, st: &mut Step
         ),
         format!("{fl}\\left({x}\\right)={}", latex(body)),
     );
+    let body = &simplify_first(body, "function", st);
     let d = if k <= NTH_WRITE_OUT {
         partial_derivative(body, &vec![v.to_owned(); k], st)?
     } else {
@@ -1118,6 +1284,11 @@ fn derivative_at(f: &str, body: &Sym, v: &str, k: usize, at: &Sym, st: &mut Step
         format!("So ${fk}\\left({x}\\right)$ is"),
         format!("{fk}\\left({x}\\right)={}", latex(&d)),
     );
+    let d = if d.size() < 150 {
+        tidy::final_form(&d, st)
+    } else {
+        d
+    };
     let raw = d.subs_var(v, at);
     let value = nice(&raw);
     st.push(
@@ -1173,6 +1344,21 @@ fn derivative_check(body: &Sym, v: &str, k: usize, at: &Sym, value: &Sym) -> Opt
 pub(crate) const NTH_WRITE_OUT: usize = 12;
 
 fn partial_derivative(s: &Sym, vars: &[String], st: &mut Steps) -> Result<Sym, String> {
+    // ζ, Ai and Bi have no derivative among the functions Solve knows.
+    let mut stuck = None;
+    trigint::walk(s, &mut |t| {
+        if let Sym::Fn(f @ (Func::Zeta | Func::AiryAi | Func::AiryBi), a) = t {
+            if vars.iter().any(|v| a.has(v)) {
+                stuck = Some(*f);
+            }
+        }
+    });
+    if let Some(f) = stuck {
+        return Err(format!(
+            "Solve can't differentiate ${}$ exactly yet",
+            latex::func_name(f)
+        ));
+    }
     let mut others: Vec<String> = s.names();
     others.retain(|n| !vars.contains(n));
     let mut distinct: Vec<&String> = Vec::new();
@@ -1359,6 +1545,7 @@ fn symmetric(s: &Sym, v: &str, lo: &Bound, hi: &Bound, st: &mut Steps) -> Option
 }
 
 fn integral_op(s: &Sym, v: &str, bounds: Option<(Bound, Bound)>, st: &mut Steps) -> Done {
+    let s = &simplify_first(s, "integrand", st);
     if let Some((lo, hi)) = &bounds {
         let mut quiet = Steps::quiet();
         if integrate::antiderivative(s, v, &mut quiet).is_none() {
@@ -1370,13 +1557,25 @@ fn integral_op(s: &Sym, v: &str, bounds: Option<(Bound, Bound)>, st: &mut Steps)
         }
     }
     let f = integrate::antiderivative(s, v, st);
+    integral_with(s, v, bounds, f, st)
+}
+
+/// An integral finished from the antiderivative `f` (if there is one):
+/// + C, or the bounds put in, with limits where the integral is improper.
+fn integral_with(
+    s: &Sym,
+    v: &str,
+    bounds: Option<(Bound, Bound)>,
+    f: Option<Sym>,
+    st: &mut Steps,
+) -> Done {
     let Some((lo, hi)) = bounds else {
         let f = f.ok_or(if trigint::non_elementary(s, v) {
             "This has no antiderivative made of elementary functions; Solve can still find definite integrals of it numerically"
         } else {
             "Solve couldn't find an antiderivative for this"
         })?;
-        let f = nice(&f);
+        let f = tidy::final_form(&nice(&f), st);
         st.push(
             "So, adding the constant of integration",
             format!("{}={}+C", integrate::ii(s, v), latex(&f)),
@@ -1540,7 +1739,29 @@ fn improper(
                         limits::end_value(&f, v, Some(a), 0, side)
                     }
                 }
-                At::Point(a) => limits::end_value(&f, v, Some(a), 0, side),
+                At::Point(a) => {
+                    // An antiderivative that is continuous there (√x at 0)
+                    // has its value as the limit.
+                    let a = &match a {
+                        Sym::Real(r) => recognize(*r).unwrap_or_else(|| a.clone()),
+                        _ => a.clone(),
+                    };
+                    let val = nice(&f.subs_var(v, a));
+                    let at = a.value();
+                    let here = val.value();
+                    let gap = |h: f64| (f.at(v, at + side as f64 * h) - here).abs();
+                    let (far, near) = (gap(1e-6), gap(1e-12));
+                    if !has_decimal(&val)
+                        && here.is_finite()
+                        && near.is_finite()
+                        && near <= far
+                        && near < 1e-4 * here.abs().max(1.0)
+                    {
+                        limits::End::Exact(val)
+                    } else {
+                        limits::end_value(&f, v, Some(a), 0, side)
+                    }
+                }
                 At::Infinity(s) => limits::end_value(&f, v, None, *s, 0),
             };
             let limit_latex = match p {
@@ -1658,9 +1879,84 @@ fn finish_numeric(num: f64, st: &mut Steps) -> Done {
         st.push("So", result.clone());
         return Ok((result, Some(latex(&exact))));
     }
+    if let Some(exact) = identify(num) {
+        let result = with_approx(&exact);
+        st.push(
+            format!(
+                "The value matches ${}$ to 10 significant figures, so that is almost certainly its exact value (recognized from the number, not derived)",
+                latex(&exact)
+            ),
+            result.clone(),
+        );
+        return Ok((result, Some(latex(&exact))));
+    }
     let shown = crate::format::value_latex(num);
     st.push("So", format!("\\approx {shown}"));
     Ok((format!("\\approx {shown}"), Some(shown)))
+}
+
+/// An exact form for a value worked out numerically: a + c·K for a known
+/// constant K (π², √π, ζ(3), ln 2, π/√3, …), a whole or half number a, and
+/// a simple fraction c, when they agree to about 10 significant figures.
+pub(crate) fn identify(v: f64) -> Option<Sym> {
+    if !v.is_finite() || v == 0.0 || v.abs() > 1e6 {
+        return None;
+    }
+    let ln = |k: i128| func(Func::Ln, n(k));
+    let basis: Vec<Sym> = vec![
+        pi(),
+        powi(pi(), 2),
+        powi(pi(), 3),
+        powi(pi(), 4),
+        sqrt(pi()),
+        sqrt(n(2)),
+        sqrt(n(3)),
+        sqrt(n(5)),
+        mul2(pi(), sqrt(n(2))),
+        mul2(pi(), sqrt(n(3))),
+        sqrt(mul2(n(2), pi())),
+        ln(2),
+        ln(3),
+        powi(ln(2), 2),
+        mul2(pi(), ln(2)),
+        func(Func::Zeta, n(3)),
+        func(Func::Zeta, n(5)),
+        var("e"),
+        powi(var("e"), 2),
+        pow(var("e"), n(-1)),
+        var(EULER),
+        powi(func(Func::Gamma, frac(1, 4)), 2),
+        powi(func(Func::Gamma, frac(1, 3)), 3),
+    ];
+    let tol = 2e-10 * v.abs().max(1.0);
+    let mut best: Option<(i128, Sym)> = None;
+    for k in &basis {
+        let kv = k.value();
+        for a2 in -6i128..=6 {
+            let a = a2 as f64 / 2.0;
+            for d in 1..=48i128 {
+                let c = (v - a) * d as f64 / kv;
+                let p = c.round();
+                if p == 0.0 || p.abs() > 2000.0 || (c - p).abs() * kv / d as f64 > tol {
+                    continue;
+                }
+                // The simplest: smallest denominator and numerator.
+                let cost = d * 4 + p.abs() as i128 + a2.abs() * 8;
+                if best.as_ref().is_none_or(|(b, _)| cost < *b) {
+                    let s = add2(frac(a2, 2), mul2(frac(p as i128, d), k.clone()));
+                    best = Some((cost, s));
+                }
+                break;
+            }
+        }
+    }
+    best.map(|(_, s)| s)
+}
+
+fn has_decimal(s: &Sym) -> bool {
+    let mut found = false;
+    trigint::walk(s, &mut |t| found |= matches!(t, Sym::Real(_)));
+    found
 }
 
 /// p/q or p/q·π for small q, when `v` is within rounding of one.
@@ -1810,6 +2106,11 @@ fn equation(l: Sym, r: Sym, v: &str, st: &mut Steps) -> Done {
         }
         roots.push(root);
     }
+    // Each answer in its simplest form, with the working.
+    let mut roots: Vec<Sym> = roots
+        .into_iter()
+        .map(|root| simplest_root(&root, &xs, st))
+        .collect();
     if roots.iter().all(Sym::is_constant) {
         roots.sort_by(|a, b| a.value().total_cmp(&b.value()));
     }

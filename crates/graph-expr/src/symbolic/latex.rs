@@ -78,6 +78,51 @@ pub fn func_name(f: Func) -> &'static str {
         Func::Log => "\\log",
         Func::Abs => "",
         Func::Sign => "\\operatorname{sgn}",
+        Func::Gamma => "\\Gamma",
+        Func::Digamma => "\\psi",
+        Func::Polygamma(_) => "\\psi",
+        Func::Zeta => "\\zeta",
+        Func::Erf => "\\operatorname{erf}",
+        Func::Erfc => "\\operatorname{erfc}",
+        Func::Erfi => "\\operatorname{erfi}",
+        Func::Si => "\\operatorname{Si}",
+        Func::Ci => "\\operatorname{Ci}",
+        Func::Ei => "\\operatorname{Ei}",
+        Func::LogInt => "\\operatorname{li}",
+        Func::LambertW => "W",
+        Func::EllipticK => "K",
+        Func::EllipticE => "E",
+        Func::AiryAi => "\\operatorname{Ai}",
+        Func::AiryBi => "\\operatorname{Bi}",
+        Func::Polylog(_) => "\\operatorname{Li}",
+        Func::Bessel(..) => "J",
+    }
+}
+
+/// The LaTeX that starts a call of `f`: the name, with an order or
+/// subscript where the function has one (ψ⁽¹⁾, Li₂, J₀).
+pub fn func_head(f: Func) -> String {
+    let order = |o: super::sym::Order| {
+        if o.1 == 1 {
+            o.0.to_string()
+        } else {
+            let q = o.q();
+            number(q).0
+        }
+    };
+    match f {
+        Func::Polygamma(m) => format!("\\psi^{{({m})}}"),
+        Func::Polylog(s) => format!("\\operatorname{{Li}}_{{{s}}}"),
+        Func::Bessel(kind, o) => {
+            let letter = match kind {
+                super::sym::BesselKind::J => "J",
+                super::sym::BesselKind::Y => "Y",
+                super::sym::BesselKind::I => "I",
+                super::sym::BesselKind::K => "K",
+            };
+            format!("{letter}_{{{}}}", order(o))
+        }
+        f => func_name(f).to_owned(),
     }
 }
 
@@ -93,6 +138,7 @@ fn write(s: &Sym) -> (String, Level) {
     match s {
         Sym::Num(q) => number(*q),
         Sym::Real(r) => real(*r),
+        Sym::Var(v) if v == super::sym::EULER => ("\\gamma".to_owned(), Level::Atom),
         Sym::Var(v) => (name(v), Level::Atom),
         Sym::Add(xs) => {
             // A number reads better starting with a positive term: 1 − π/4,
@@ -141,7 +187,7 @@ fn write(s: &Sym) -> (String, Level) {
         Sym::Pow(b, e) => power(b, e),
         Sym::Fn(Func::Abs, a) => (format!("\\left|{}\\right|", write(a).0), Level::Atom),
         Sym::Fn(f, a) => (
-            format!("{}\\left({}\\right)", func_name(*f), write(a).0),
+            format!("{}\\left({}\\right)", func_head(*f), write(a).0),
             Level::Atom,
         ),
     }
@@ -162,7 +208,11 @@ fn split(xs: &[Sym]) -> (Vec<Sym>, Vec<Sym>) {
                 }
             }
             Sym::Pow(..) if x.is_negative_power() => {
-                let (_, d) = num_den(x);
+                // 1/(1 + e^{-t}) is e^{t}/(e^{t} + 1): both parts count.
+                let (t, d) = num_den(x);
+                if !t.is_one() {
+                    top.push(t);
+                }
                 bottom.push(d);
             }
             other => top.push(other.clone()),
@@ -217,7 +267,7 @@ fn power(b: &Sym, e: &Sym) -> (String, Level) {
         }
         // sin²x, as Desmos writes it.
         if let Sym::Fn(f, a) = b {
-            if q.is_int() && *f != Func::Abs {
+            if q.is_int() && *f != Func::Abs && !f.special() {
                 return (
                     format!("{}^{{{}}}\\left({}\\right)", func_name(*f), q.n, write(a).0),
                     Level::Atom,

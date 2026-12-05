@@ -437,6 +437,7 @@ pub fn solve_ode(
     } else {
         sol
     };
+    let sol = simplest_sol(sol, eq, dep, x, order, st);
     let general = match &sol {
         Sol::Explicit(fs) => fs
             .iter()
@@ -480,6 +481,7 @@ pub fn solve_ode(
     if let Some(cond) = conditions {
         if !consts.is_empty() {
             if let Some(p) = apply_conditions(&sol, &consts, cond, dep, x, st) {
+                let p = simplest_sol(p, eq, dep, x, order, st);
                 let shown = match &p {
                     Sol::Explicit(fs) => fs
                         .iter()
@@ -493,6 +495,30 @@ pub fn solve_ode(
         }
     }
     Ok((general, answer_of(&sol)))
+}
+
+/// An explicit solution with each y = f in its simplest form, the working
+/// shown, kept only if it still solves the equation.
+fn simplest_sol(sol: Sol, eq: &Sym, dep: &str, x: &str, order: usize, st: &mut Steps) -> Sol {
+    let Sol::Explicit(fs) = &sol else { return sol };
+    let mark = st.mark();
+    let yv = var(dep);
+    let mut out = Vec::new();
+    for f in fs {
+        let mut quiet = Steps::new();
+        let g = super::tidy::final_form(f, &mut quiet);
+        for step in quiet.into_steps() {
+            st.push(step.note, format!("{}={}", latex(&yv), step.latex));
+        }
+        out.push(g);
+    }
+    let tidied = Sol::Explicit(out);
+    if valid(&tidied, eq, dep, x, order) {
+        tidied
+    } else {
+        st.undo(mark);
+        sol
+    }
 }
 
 /// Whether a tidied solution still solves the equation.

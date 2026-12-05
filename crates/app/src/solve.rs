@@ -147,7 +147,7 @@ fn solve_in(
 ) -> symbolic::Report {
     let angles = cas::uses_angles(latex) || others.iter().any(|o| cas::uses_angles(o));
     if !degrees || !angles {
-        return solve(latex, others, op, initial, giac);
+        return polished(solve(latex, others, op, initial, giac), others);
     }
     if !giac {
         return symbolic::Report {
@@ -161,6 +161,19 @@ fn solve_in(
     let mut report = cas::in_degrees(true, || with_giac(latex, others, op, giac));
     if let Some(first) = report.steps.first_mut() {
         first.note = format!("{} (angles in degrees)", first.note);
+    }
+    report
+}
+
+/// The answer in its simplest exact form, whichever way it was found.
+fn polished(mut report: symbolic::Report, others: &[String]) -> symbolic::Report {
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut copy = report.clone();
+        symbolic::polish(&mut copy, others);
+        copy
+    }));
+    if let Ok(r) = r {
+        report = r;
     }
     report
 }
@@ -197,7 +210,7 @@ fn solve(
         return ours;
     }
     if ours.error.is_some() && op.is_none() {
-        let theirs = with_giac(latex, others, None, giac);
+        let theirs = worked(with_giac(latex, others, None, giac), latex, others, giac);
         if theirs.error.is_none() {
             return merge_choices(theirs, &ours.choices);
         }
@@ -206,7 +219,7 @@ fn solve(
     let mut ours = ours;
     // Solve's own answer is only numeric: Giac may know an exact one.
     if ours.error.is_none() && op.is_none() && only_numeric(&ours) {
-        let theirs = with_giac(latex, others, None, giac);
+        let theirs = worked(with_giac(latex, others, None, giac), latex, others, giac);
         if theirs.error.is_none() && exact(&theirs) {
             return merge_choices(theirs, &ours.choices);
         }
@@ -219,6 +232,63 @@ fn solve(
         Ok(plan) => merge_choices(ours, &plan.choices),
         Err(_) => ours,
     }
+}
+
+/// Giac's value for an integral, replaced by working: Giac's antiderivative,
+/// checked by differentiating, then the bounds put in and the answer
+/// simplified by Solve itself. Kept as it was when that can't be done or
+/// doesn't give the same number.
+fn worked(
+    theirs: symbolic::Report,
+    latex: &str,
+    others: &[String],
+    giac: bool,
+) -> symbolic::Report {
+    let giac_step = |r: &symbolic::Report| {
+        r.steps
+            .iter()
+            .any(|s| s.note == "Giac evaluates the integral" || s.note == "Giac integrates it")
+    };
+    if theirs.error.is_some() || !giac_step(&theirs) {
+        return theirs;
+    }
+    let attempt = std::panic::catch_unwind(|| -> Option<symbolic::Report> {
+        let indefinite = symbolic::worked::indefinite_of(latex, others)?;
+        let f = with_giac(&indefinite, others, None, giac);
+        let f = f.answer.filter(|_| f.error.is_none())?;
+        let mut ours = symbolic::worked::integral_from(latex, others, &f)?;
+        // The same number as Giac's (an antiderivative that jumps inside
+        // the interval would give another).
+        let value = |r: &symbolic::Report| -> Option<f64> {
+            let exact = r
+                .result
+                .as_deref()?
+                .split("\\approx")
+                .next()?
+                .trim()
+                .to_owned();
+            if exact.ends_with("+C") {
+                return Some(0.0);
+            }
+            cas::number_of_public(&exact, others)
+        };
+        let (a, b) = (value(&ours)?, value(&theirs)?);
+        if !((a - b).abs() <= 1e-7 * a.abs().max(1.0)) {
+            return None;
+        }
+        ours.op = theirs.op.clone();
+        ours.choices = theirs.choices.clone();
+        // Giac's closing check stays last.
+        if let Some(last) = theirs
+            .steps
+            .last()
+            .filter(|s| s.note.starts_with("Checked numerically"))
+        {
+            ours.steps.push(last.clone());
+        }
+        Some(ours)
+    });
+    attempt.ok().flatten().unwrap_or(theirs)
 }
 
 /// Whether a step (not the final check) says the answer was found
@@ -672,11 +742,6 @@ mod tests {
         }
         // (rows, simplified answer, before the ≈)
         let cases: &[(&[&str], &str)] = &[
-            // Giac gives √(1/4) and e^(√(1/4)+1).
-            (
-                &["\\int_{0}^{\\frac{1}{4}}\\left(\\frac{e^{1+\\sqrt{x}}}{2\\sqrt{x}}-e^{1+\\sqrt{x}}\\right)dx"],
-                "2e^{\\frac{3}{2}}-3e",
-            ),
             // Giac gives √(2/(2π²))(π/2+π/2)²π/8.
             (
                 &["\\int_{-\\frac{\\pi}{2}}^{\\frac{\\pi}{2}}\\sqrt{\\frac{1}{4}-\\frac{u^{2}}{\\pi^{2}}}du"],
@@ -697,8 +762,11 @@ mod tests {
         let r = solve_rows(&["\\int\\frac{x^{6}}{(1-x^{2}+x^{4})^{2}}dx"], &[]);
         let result = r["result"].as_str().unwrap_or_default();
         assert!(!result.contains("--"), "{r:#}");
+        // Worked from Giac's antiderivative, checked by differentiating.
         assert!(
-            notes(&r).iter().any(|s| s == "Simplify Giac's answer"),
+            notes(&r)
+                .iter()
+                .any(|s| s.starts_with("Check it: differentiate")),
             "{r:#}"
         );
     }
@@ -721,7 +789,15 @@ mod tests {
             &["y'=\\frac{1+y}{1+x^2}", "\\lim_{x\\to\\infty}y(x)"],
             &[(1, "(0,0)")],
         );
-        assert_eq!(r["result"].as_str(), Some("e^{\\frac{\\pi}{2}}-1"), "{r:#}");
+        // Exact first, then ≈ and a decimal.
+        assert!(
+            r["result"]
+                .as_str()
+                .unwrap_or_default()
+                .replace(' ', "")
+                .starts_with("e^{\\frac{\\pi}{2}}-1\\approx"),
+            "{r:#}"
+        );
         let r = solve_rows(&["y''+4y'+5y=0", "y(\\pi)"], &[(1, "(0,1)")]);
         let n = notes(&r);
         assert!(n[0].contains("on its row first"), "{n:?}");

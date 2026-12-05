@@ -628,6 +628,11 @@ fn isolate(mut lhs: Sym, mut rs: Vec<Sym>, v: &str, st: &mut Steps) -> Option<Ou
                         out = rs.iter().filter(|r| r.is_zero()).map(|_| n(0)).collect();
                         note = "sgn is 0 only where its inside is 0".into();
                     }
+                    // Special functions aren't undone here.
+                    _ => {
+                        st.undo(before);
+                        return None;
+                    }
                 }
                 if out.len() < rs.len()
                     && !matches!(f, Func::Abs | Func::Sin | Func::Cos | Func::Cosh)
