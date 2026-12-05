@@ -104,6 +104,8 @@ pub fn run(options: Options) -> Result<(), String> {
     };
     // Read now: an update renames this exe (or .app) while it runs.
     let exe = crate::update::install_path();
+    // On a Mac, lets the next start run from where the app really is.
+    std::thread::spawn(crate::update::settle_in);
     event_loop.run_app(&mut app).map_err(|e| e.to_string())?;
     let restart = app.state.as_ref().is_some_and(|s| s.restart);
     // Close the window before the new build opens its own.

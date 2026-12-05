@@ -284,7 +284,85 @@ pub fn exe_path() -> Option<PathBuf> {
 /// (or the bare program when it isn't in one, as in a local build).
 pub fn install_path() -> Option<PathBuf> {
     let exe = exe_path()?;
-    Some(bundle_of(&exe).unwrap_or(exe))
+    let app = bundle_of(&exe).unwrap_or(exe);
+    Some(untranslocated(&app).unwrap_or(app))
+}
+
+/// Whether macOS is running this app from a hidden read-only copy (App
+/// Translocation). It does that for a downloaded app still marked as
+/// downloaded ("quarantined") that isn't signed by a paid Apple developer,
+/// wherever the person put it.
+pub fn translocated(path: &Path) -> bool {
+    path.to_string_lossy().contains("/AppTranslocation/")
+}
+
+/// Where a translocated app really is, such as /Applications/….app.
+#[cfg(target_os = "macos")]
+fn untranslocated(app: &Path) -> Option<PathBuf> {
+    if !translocated(app) {
+        return None;
+    }
+    mac::original_path(app)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn untranslocated(_app: &Path) -> Option<PathBuf> {
+    None
+}
+
+/// Takes the "downloaded" mark off the app the person opened (they have
+/// already allowed it), so macOS stops running it from a temporary copy
+/// and it can update itself. Run at start; does nothing elsewhere.
+pub fn settle_in() {
+    #[cfg(target_os = "macos")]
+    if let Some(app) = install_path().filter(|p| p.extension().is_some_and(|e| e == "app")) {
+        mac::clear_quarantine(&app);
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use objc2::rc::Retained;
+    use objc2_foundation::{NSString, NSURL};
+    use std::ffi::c_void;
+    use std::path::{Path, PathBuf};
+
+    #[link(name = "Security", kind = "framework")]
+    extern "C" {
+        // From <Security/SecTranslocate.h> (macOS 10.12+). Follows the
+        // Create rule: the caller owns the returned URL.
+        fn SecTranslocateCreateOriginalPathForURL(
+            translocated: *const c_void,
+            error: *mut *mut c_void,
+        ) -> *mut c_void;
+    }
+
+    pub fn original_path(app: &Path) -> Option<PathBuf> {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(&app.to_string_lossy()));
+        // SAFETY: NSURL is toll-free bridged with CFURL; the returned URL
+        // is owned by us and released when the Retained drops.
+        let original: Retained<NSURL> = unsafe {
+            let raw = SecTranslocateCreateOriginalPathForURL(
+                Retained::as_ptr(&url).cast(),
+                std::ptr::null_mut(),
+            );
+            Retained::from_raw(raw.cast())?
+        };
+        let path = PathBuf::from(original.path()?.to_string());
+        (path != app && path.exists()).then_some(path)
+    }
+
+    pub fn clear_quarantine(app: &Path) {
+        if super::translocated(app) {
+            return;
+        }
+        let _ = std::process::Command::new("/usr/bin/xattr")
+            .args(["-dr", "com.apple.quarantine"])
+            .arg(app)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
 }
 
 /// `…/Graphcalc.app` for `…/Graphcalc.app/Contents/MacOS/graphcalc`.
@@ -501,12 +579,15 @@ fn unpack_app(app: &Path, bytes: &[u8], new: &Path) -> Result<(), String> {
     if app.extension().is_none_or(|e| e != "app") {
         return Err("Only the packaged Mac app can update itself".into());
     }
-    if app.to_string_lossy().contains("/AppTranslocation/") {
-        return Err(
-            "macOS is running the app from a temporary copy. Drag the app into \
-             Applications, open it from there, and try again"
-                .into(),
-        );
+    if translocated(app) {
+        return Err(format!(
+            "macOS is running the app from a temporary copy. Quit it, run \
+             xattr -dr com.apple.quarantine \"/Applications/{}\" in Terminal, \
+             open it again and try again",
+            app.file_name()
+                .map(|n| n.to_string_lossy())
+                .unwrap_or_default()
+        ));
     }
     if !is_zip(bytes) {
         return Err("The download wasn't a complete app".into());

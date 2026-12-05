@@ -496,7 +496,11 @@ macOS says it "can't be checked for malicious software" (or, on macOS 15,
 that it was "not opened"). Then open **System Settings → Privacy & Security**,
 scroll down to the message about Graphing Calculator, click **Open Anyway**
 and confirm with your password or Touch ID. From then on it opens normally.
-If macOS ever says the app "is damaged", run
+Until that "downloaded" mark is gone, macOS runs the app from a hidden
+temporary copy, where it can't update itself; the app takes the mark off
+its own copy when it starts, so from the second start on it runs from
+Applications. If macOS ever says the app "is damaged", or updating says it
+is running from a temporary copy, run
 `xattr -dr com.apple.quarantine "/Applications/Graphing Calculator.app"`
 in Terminal and open it again.
 
