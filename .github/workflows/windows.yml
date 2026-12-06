@@ -1,4 +1,4 @@
-name: Windows build
+name: Windows and Mac build
 
 on:
   push:
@@ -6,7 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
-# Publishing the exe as a GitHub release, which the app's Update menu reads.
+# Publishing the builds as a GitHub release, which the app's Update menu
+# reads. This file keeps its name (windows.yml) because the run number,
+# which orders every build for the Update menu, belongs to the file.
 permissions:
   contents: write
 
@@ -189,44 +191,6 @@ jobs:
           name: graphcalc-windows
           path: target/release/graphcalc.exe
 
-      - name: Publish the build for the Update menu (main)
-        # Every push to main becomes release build-N, the newest one marked
-        # latest, with the pull requests merged since the last build as its
-        # notes. The first line tells the app the build number.
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          N: ${{ github.run_number }}
-        run: |
-          gh release create "build-$N" target/release/graphcalc.exe \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Build $N" --notes "<!-- build $N -->" --generate-notes --latest
-
-      - name: Publish the build for the Update menu (pull request)
-        # Each open pull request keeps one pre-release, pr-N, replaced by
-        # every push to it, so the app can install it before it merges.
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          N: ${{ github.run_number }}
-          PR: ${{ github.event.pull_request.number }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          {
-            echo "<!-- build $N -->"
-            echo "$PR_TITLE"
-            echo
-            gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/commits?per_page=100" \
-              --jq '.[].commit.message | split("\n")[0] | "* " + .'
-          } > notes.md
-          gh release delete "pr-$PR" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
-          gh release create "pr-$PR" target/release/graphcalc.exe \
-            --repo "$GITHUB_REPOSITORY" --target "$HEAD_SHA" --prerelease --latest=false \
-            --title "PR #$PR: $PR_TITLE" --notes-file notes.md
-
       - name: Upload test images
         if: always()
         uses: actions/upload-artifact@v4
@@ -240,3 +204,235 @@ jobs:
             bench.txt
             bench-implicit.txt
           if-no-files-found: ignore
+
+  # The Giac worker for the Mac, once for Apple Silicon and once for Intel,
+  # with Xcode's clang and GeoGebra's prebuilt macOS GMP and MPFR.
+  giac-mac:
+    runs-on: macos-latest
+    env:
+      GIAC_COMMIT: 19a710aea9d528afa272ea582f3283f242e17af3
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache the Giac workers
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            giac-build-arm64/giac-worker
+            giac-build-x86_64/giac-worker
+          key: giac-worker-mac-${{ env.GIAC_COMMIT }}-${{ hashFiles('giac/CMakeLists.txt', 'giac/worker.cc') }}
+
+      - name: Check out Giac
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: geogebra/giac
+          ref: ${{ env.GIAC_COMMIT }}
+          path: giac-src
+
+      - name: Build the Giac workers
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          for arch in arm64 x86_64; do
+            cmake -S giac -B giac-build-$arch -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_OSX_ARCHITECTURES=$arch -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+              -DGIAC_SRC="$PWD/giac-src"
+            cmake --build giac-build-$arch -j 4 -- -k
+            strip giac-build-$arch/giac-worker
+          done
+
+      - name: Try the workers
+        run: |
+          for arch in arm64 x86_64; do
+            ls -l giac-build-$arch/giac-worker
+            lipo -info giac-build-$arch/giac-worker
+          done
+          ./giac-build-arm64/giac-worker < giac/smoke.txt
+          # The Intel one runs under Rosetta, when the runner has it.
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            arch -x86_64 ./giac-build-x86_64/giac-worker < giac/smoke.txt | head -3
+          fi
+
+      - name: Upload the workers
+        uses: actions/upload-artifact@v4
+        with:
+          name: giac-worker-mac
+          path: |
+            giac-build-arm64/giac-worker
+            giac-build-x86_64/giac-worker
+
+  # The Mac app: one program for Apple Silicon and Intel in
+  # "Graphing Calculator.app", zipped as graphcalc-macos.zip.
+  build-mac:
+    runs-on: macos-latest
+    needs: giac-mac
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+      GRAPHCALC_BUILD: ${{ github.run_number }}
+      GRAPHCALC_CHANNEL: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'main' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get the Giac workers
+        uses: actions/download-artifact@v4
+        with:
+          name: giac-worker-mac
+          path: .
+
+      - name: Set up Rust for both chips
+        run: |
+          chmod +x giac-build-*/giac-worker
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: macos-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: macos-cargo-
+
+      - name: Run tests
+        run: cargo test --workspace
+
+      - name: Solve with Giac
+        env:
+          GRAPHCALC_GIAC: ${{ github.workspace }}/giac-build-arm64/giac-worker
+        run: cargo test -p app giac_answers -- --nocapture
+
+      - name: Build release programs
+        run: |
+          GIAC_WORKER="$PWD/giac-build-arm64/giac-worker" \
+            cargo build --release -p app --target aarch64-apple-darwin
+          GIAC_WORKER="$PWD/giac-build-x86_64/giac-worker" \
+            cargo build --release -p app --target x86_64-apple-darwin
+
+      - name: Pack the app
+        run: |
+          mkdir -p dist
+          macos/package.sh target/aarch64-apple-darwin/release/graphcalc \
+            target/x86_64-apple-darwin/release/graphcalc "$GRAPHCALC_BUILD" dist
+
+      - name: Offscreen render check
+        run: |
+          "dist/Graphing Calculator.app/Contents/MacOS/graphcalc" --render-png render.png 1200x800 \
+            'a=2' 'y=a\sin\left(x\right)' 'x=y^2' 'y=\frac{1}{x}' 'x^2+y^2=25' 'y>x^2' 'r=\theta' \
+            '\left(5\cos t,3\sin t\right)' 'y=\int_{0}^{x}\sin\left(t^2\right)dt' --select=1 --hover=1.5708,2
+
+      - name: Solve inside the app (built-in Giac)
+        run: |
+          "dist/Graphing Calculator.app/Contents/MacOS/graphcalc" --solve '\int_{0}^{\infty}e^{-x^2}dx' | head -40
+
+      - name: Slider benchmark
+        run: '"dist/Graphing Calculator.app/Contents/MacOS/graphcalc" --bench 1600x1000 300'
+
+      - name: Window smoke test
+        # Opens the real window as a person would (through the .app), adds a
+        # slider through the panel and plays it, screenshots the screen,
+        # and fails unless the panel reached the engine and curves were drawn.
+        run: |
+          "dist/Graphing Calculator.app/Contents/MacOS/graphcalc" --smoke-test 20 "$PWD/smoke.txt" &
+          pid=$!
+          sleep 14
+          screencapture -x window.png || true
+          code=0
+          wait $pid || code=$?
+          cat smoke.txt || true
+          exit $code
+
+      - name: Report app size
+        run: du -sh "dist/Graphing Calculator.app" dist/graphcalc-macos.zip
+
+      - name: Upload the app
+        uses: actions/upload-artifact@v4
+        with:
+          name: graphcalc-macos
+          path: dist/graphcalc-macos.zip
+
+      - name: Upload test images
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-images-mac
+          path: |
+            render.png
+            window.png
+            smoke.txt
+          if-no-files-found: ignore
+
+  # Publishes the builds for the Update menu, once the Windows build has
+  # passed. The Mac zip is added when the Mac build passed too; Windows
+  # copies only ever take the .exe and Mac copies only the zip.
+  publish:
+    runs-on: ubuntu-latest
+    needs: [build, build-mac]
+    if: >-
+      always() && needs.build.result == 'success' &&
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' ||
+       github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    steps:
+      - name: Get the Windows build
+        uses: actions/download-artifact@v4
+        with:
+          name: graphcalc-windows
+          path: dist
+
+      - name: Get the Mac build
+        if: needs.build-mac.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: graphcalc-macos
+          path: dist
+
+      - name: List the files
+        run: ls -l dist
+
+      - name: Publish the build for the Update menu (main)
+        # Every push to main becomes release build-N, the newest one marked
+        # latest, with the pull requests merged since the last build as its
+        # notes. The first line tells the app the build number.
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ github.run_number }}
+        run: |
+          gh release create "build-$N" dist/* \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Build $N" --notes "<!-- build $N -->" --generate-notes --latest
+
+      - name: Publish the build for the Update menu (pull request)
+        # Each open pull request keeps one pre-release, pr-N, replaced by
+        # every push to it, so the app can install it before it merges.
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ github.run_number }}
+          PR: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          {
+            echo "<!-- build $N -->"
+            echo "$PR_TITLE"
+            echo
+            gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/commits?per_page=100" \
+              --jq '.[].commit.message | split("\n")[0] | "* " + .'
+          } > notes.md
+          gh release delete "pr-$PR" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          publish() {
+            gh release create "pr-$PR" dist/* \
+              --repo "$GITHUB_REPOSITORY" --target "$1" --prerelease --latest=false \
+              --title "PR #$PR: $PR_TITLE" --notes-file notes.md
+          }
+          # GitHub won't let this job's token tag a commit that changes a
+          # workflow file, so such a pull request's tag goes on its base
+          # branch instead. The app reads only the files and the notes.
+          publish "$HEAD_SHA" || publish "$BASE_REF"
+

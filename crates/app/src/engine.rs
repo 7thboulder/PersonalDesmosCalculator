@@ -926,7 +926,7 @@ impl Engine {
     }
 
     /// How many things are drawn, for the smoke test's report.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(gui), allow(dead_code))]
     pub fn drawn(&self) -> usize {
         self.curves.len()
             + self.parametrics.len()

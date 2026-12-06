@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 /// The panel's reply for row `id`, whose LaTeX is `latex`. The other rows
 /// supply functions the row may use.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(gui), allow(dead_code))]
 pub fn reply(rows: &Value, id: u64, latex: &str, op: Option<&str>) -> Value {
     reply_in(rows, id, latex, op, false)
 }
@@ -362,7 +362,7 @@ pub fn check_reply(request: &Value) -> Value {
 
 /// A document's live lines as rows for `reply`, numbered from 1 so the
 /// line being solved can be row 0.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(gui), allow(dead_code))]
 pub fn doc_rows(lines: &Value) -> Value {
     Value::Array(
         lines
