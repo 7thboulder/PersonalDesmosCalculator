@@ -16,6 +16,7 @@ pub mod ode;
 pub mod pde;
 pub mod poly;
 pub mod sets;
+mod stepfn;
 pub mod solve;
 pub mod sym;
 pub mod tidy;
@@ -269,7 +270,7 @@ fn approx(s: &Sym) -> Option<String> {
     Some(crate::format::value_latex(v))
 }
 
-fn with_approx(s: &Sym) -> String {
+pub(crate) fn with_approx(s: &Sym) -> String {
     match approx(s) {
         Some(a) => format!("{}\\approx {a}", latex(s)),
         None => latex(s),
@@ -799,6 +800,23 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
         report.steps = st.list;
         return report;
     }
+    // ∫ of ⌊x⌋ and ⌈x⌉: a sum over the unit pieces.
+    {
+        let mut st = Steps::new();
+        if let Some(done) = stepfn::integral(source, &defs, &mut st) {
+            report.op = "calc".into();
+            report.choices = vec![choice("calc", "Integrate")];
+            report.steps = st.list;
+            match done {
+                Ok((result, answer)) => {
+                    report.result = Some(result);
+                    report.answer = answer;
+                }
+                Err(e) => report.error = Some(e),
+            }
+            return report;
+        }
+    }
     let form = match read(source, &defs) {
         Ok(f) => f,
         Err(e) => {
@@ -957,7 +975,7 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
 
 // ---- Operations ------------------------------------------------------------------
 
-type Done = Result<(String, Option<String>), String>;
+pub(crate) type Done = Result<(String, Option<String>), String>;
 
 fn simplify(s: &Sym, original: &str, st: &mut Steps) -> Done {
     st.push("Start with", original.to_owned());
@@ -1918,7 +1936,7 @@ fn improper(
 
 /// A numerical value of an integral, recognized as a simple exact number
 /// when it is one, or reported as diverging when it runs away.
-fn finish_numeric(num: f64, st: &mut Steps) -> Done {
+pub(crate) fn finish_numeric(num: f64, st: &mut Steps) -> Done {
     if num.is_nan() {
         return Err("The area doesn't settle when added up numerically".into());
     }

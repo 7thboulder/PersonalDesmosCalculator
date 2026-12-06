@@ -815,13 +815,8 @@ mod tests {
 mod dbg {
     #[test]
     fn show() {
-        let defs = super::Defs::from_rows(&[]);
-        for l in ["\\frac{-27x^{2}e^{3x}+9x^{2}e^{x}-54xe^{3x}}{27e^{4x}}", "\\frac{x^{2}\\left(e^{x}-e^{-x}\\right)}{e^{2x}}"] {
-        let e = match crate::parse(l).unwrap() { crate::ast::Statement::Expr(e) => e, _ => unreachable!() };
-        let s = super::convert::to_sym(&e, &defs).unwrap();
-        let t = super::super::sym::expand(&s);
-        eprintln!("{}\n{}\n{}", super::latex(&t), super::latex(&super::nice(&t)), super::latex(&super::super::ode::tidy_exp(&t, false)));
-        for term in t.terms() { eprintln!("  {}", super::latex(&term)); }
+        for l in ["\\int_{0}^{100}\\left\\lceil x\\right\\rceil\\left\\lfloor x\\right\\rfloor dx", "\\int_{0}^{1}\\left(\\frac{1}{7}\\right)^{\\lfloor 1/x\\rfloor}dx"] {
+            eprintln!("{:?}", crate::parse(l));
         }
     }
 }
