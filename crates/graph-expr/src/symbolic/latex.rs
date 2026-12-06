@@ -256,8 +256,14 @@ fn juxtapose(fs: &[Sym]) -> String {
 fn power(b: &Sym, e: &Sym) -> (String, Level) {
     if let Some(q) = e.as_q() {
         if q.n < 0 {
-            let (_, d) = num_den(&Sym::Pow(Box::new(b.clone()), Box::new(e.clone())));
-            return (format!("\\frac{{1}}{{{}}}", write(&d).0), Level::Atom);
+            // (1 − 1/a)^(−1/2) is √a/√(a − 1): both parts count.
+            let (t, d) = num_den(&Sym::Pow(Box::new(b.clone()), Box::new(e.clone())));
+            let top = if t.is_one() {
+                "1".to_owned()
+            } else {
+                write(&t).0
+            };
+            return (format!("\\frac{{{top}}}{{{}}}", write(&d).0), Level::Atom);
         }
         if q.n == 1 && q.d == 2 {
             return (format!("\\sqrt{{{}}}", write(b).0), Level::Atom);

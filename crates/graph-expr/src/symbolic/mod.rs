@@ -417,8 +417,25 @@ fn read(latex: &str, defs: &Defs) -> Result<Form, String> {
                 return Err("Primes work on functions of one variable".into());
             }
             let p = params[0].clone();
-            let body = to_sym(body, defs)?;
-            let arg = to_sym(&args[0], defs)?;
+            let mut body = to_sym(body, defs)?;
+            let mut arg = to_sym(&args[0], defs)?;
+            // f'(1/C) with C = … on another row: C is that number, in f
+            // too, so f is differentiated in its own variable.
+            let set: Vec<(String, Sym)> = arg
+                .names()
+                .into_iter()
+                .filter_map(|nm| defs.constant_value(&nm).map(|v| (nm, v)))
+                .collect();
+            if !set.is_empty() && set.len() == arg.names().len() {
+                for (nm, v) in &set {
+                    convert::note(
+                        format!("Put in ${}$ from its row", name(nm)),
+                        format!("{}={}", name(nm), latex::latex(v)),
+                    );
+                    arg = nice(&arg.subs_var(nm, v));
+                    body = body.subs_var(nm, v);
+                }
+            }
             // f'(2): differentiate f first, then put in the number (putting
             // it in first would differentiate a constant).
             if arg.names().is_empty() {
@@ -987,6 +1004,27 @@ fn simplify(s: &Sym, original: &str, st: &mut Steps) -> Done {
 pub(crate) fn simplify_first(s: &Sym, what: &str, st: &mut Steps) -> Sym {
     if !st.on() || s.size() > 200 {
         return s.clone();
+    }
+    // x²(eˣ − e⁻ˣ)/e²ˣ is x²e⁻ˣ − x²e⁻³ˣ: terms of xᵏeᵃˣ (times sin or
+    // cos), each done by parts on its own.
+    let vars: Vec<String> = s.names().into_iter().filter(|n| !is_constant_name(n)).collect();
+    if let [v] = vars.as_slice() {
+        let mut has_exp = false;
+        trigint::walk(s, &mut |t| {
+            has_exp |= matches!(t, Sym::Pow(b, e) if **b == var("e") && e.has(v));
+        });
+        let e = expand(s);
+        let terms = e.terms();
+        if has_exp
+            && e != *s
+            && terms.len() <= 8
+            && terms.iter().all(|t| ode::uc_shape(t, v).is_some())
+            && !(matches!(s, Sym::Add(_)) && s.terms().iter().all(|t| ode::uc_shape(t, v).is_some()))
+        {
+            st.push(format!("Simplify the {what} first"), latex(s));
+            st.push("Multiply out and combine the powers of $e$", latex(&e));
+            return e;
+        }
     }
     let mut quiet = Steps::new();
     let out = tidy::final_form(s, &mut quiet);

@@ -223,6 +223,27 @@ fn at_point(body: &Sym, v: &str, a: &Sym, side: i8, st: &mut Steps) -> Option<An
 
 fn at_infinity(body: &Sym, v: &str, sign: i8, st: &mut Steps) -> Option<Answer> {
     let x = name(v);
+    // A sum of xᵏeᵃˣ terms: each with eᵃˣ shrinking (a < 0 going to +∞)
+    // goes to 0 whatever power of x it has, since eᵃˣ shrinks faster.
+    let spread = expand(body);
+    let terms = spread.terms();
+    if terms.iter().any(|t| t.has(v)) {
+        let shapes: Option<Vec<_>> = terms
+            .iter()
+            .map(|t| super::ode::uc_shape(t, v).filter(|(_, _, b)| b.is_zero()))
+            .collect();
+        if let Some(shapes) = shapes {
+            let shrinking = |a: &Sym| a.is_constant() && a.value() * f64::from(sign) < 0.0;
+            if shapes.iter().all(|(m, a, _)| shrinking(a) || (*m == 0 && a.is_zero())) {
+                let rest: Vec<Sym> = terms.iter().filter(|t| !t.has(v)).cloned().collect();
+                st.push(
+                    format!("Multiply out: every term with ${x}$ in it is a power of ${x}$ times an exponential that shrinks as ${x}\to {}$, and exponentials shrink faster than any power grows, so those terms go to $0$", if sign > 0 { "\\infty" } else { "-\\infty" }),
+                    latex(&spread),
+                );
+                return Some(Answer::Value(nice(&add(rest))));
+            }
+        }
+    }
     let (top, bottom) = num_den(body);
     let far = sign as f64 * 1e8;
     // A rational function: compare the highest powers.
@@ -352,6 +373,39 @@ pub(crate) fn end_value(f: &Sym, v: &str, at: Option<&Sym>, sign: i8, side: i8) 
     let exact = match at {
         Some(a) => at_point(f, v, a, side, &mut quiet),
         None => at_infinity(f, v, sign, &mut quiet),
+    };
+    // The engine's own number can overflow (e⁴ˣ at a huge x gives ∞/∞);
+    // then check the working's value against f at large x, closing in.
+    let numeric = if numeric.is_nan() && at.is_none() {
+        match &exact {
+            Some(Answer::Value(s)) => {
+                let target = s.value();
+                let gaps: Vec<f64> = [10.0, 20.0, 40.0, 80.0]
+                    .iter()
+                    .map(|x| (f.eval(&|n: &str| (n == v).then_some(f64::from(sign) * x)) - target).abs())
+                    .collect();
+                let closing = gaps.windows(2).all(|w| w[1] <= w[0] + 1e-12);
+                if gaps.iter().all(|g| g.is_finite()) && closing && gaps[3] < 1e-6 * (1.0 + target.abs()) {
+                    target
+                } else {
+                    numeric
+                }
+            }
+            // No working: settle it from f itself before ever saying it
+            // has no limit.
+            _ => {
+                let at_x = |x: f64| f.eval(&|n: &str| (n == v).then_some(f64::from(sign) * x));
+                let (a, b, c) = (at_x(100.0), at_x(200.0), at_x(400.0));
+                let tol = 1e-9 * (1.0 + c.abs());
+                if [a, b, c].iter().all(|t| t.is_finite()) && (c - b).abs() < tol && (b - a).abs() < 1e3 * tol {
+                    c
+                } else {
+                    numeric
+                }
+            }
+        }
+    } else {
+        numeric
     };
     match exact {
         Some(Answer::Value(s))

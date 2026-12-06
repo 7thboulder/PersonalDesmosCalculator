@@ -9,7 +9,7 @@
 use super::latex::latex;
 use super::ode::{self, Conditions, Sol};
 use super::sym::*;
-use super::{identify, initial_values, read, recognize, with_approx, Form, Initial, Step, Steps};
+use super::{identify, initial_values, nice, read, recognize, with_approx, Form, Initial, Step, Steps};
 use crate::ast::{Expr, Statement};
 use convert::Defs;
 
@@ -570,6 +570,156 @@ pub fn numeric_calls(wanted: &str, source: &str, others: &[String], initial: &In
     }
 }
 
+/// An equation in x and y on another row, as y⁵ + y = x, read as y
+/// defined implicitly: the calls y(a), y'(a), y''(a) in `wanted` are
+/// worked out by implicit differentiation, with the working.
+pub fn implicit_calls(wanted: &str, relation: &str, others: &[String]) -> Option<Result<(String, Vec<Step>), String>> {
+    let Ok(Statement::Relation(l, crate::ast::Relation::Eq, r)) = crate::parse(relation) else {
+        return None;
+    };
+    if is_ode(relation) {
+        return None;
+    }
+    let defs = Defs::from_rows(others);
+    let f = sub(convert::to_sym(&l, &defs).ok()?, convert::to_sym(&r, &defs).ok()?);
+    let names = f.names();
+    if !names.iter().any(|n| n == "x") || !names.iter().any(|n| n == "y") {
+        return None;
+    }
+    if names.iter().any(|n| !matches!(n.as_str(), "x" | "y") && !is_constant_name(n)) {
+        return None;
+    }
+    let statement = crate::parse(wanted).ok()?;
+    let mut found: Vec<(usize, Expr)> = Vec::new();
+    let mut collect = |e: &Expr| {
+        e.walk(&mut |e| match e {
+            Expr::Apply(g, args) if g == "y" && args.len() == 1 => found.push((0, args[0].clone())),
+            Expr::Prime(g, k, args) if g == "y" && args.len() == 1 => found.push((*k as usize, args[0].clone())),
+            _ => {}
+        })
+    };
+    match &statement {
+        Statement::Expr(e) => collect(e),
+        Statement::Relation(a, _, b) => {
+            collect(a);
+            collect(b);
+        }
+        _ => return None,
+    }
+    if found.is_empty() {
+        return None;
+    }
+    let top = found.iter().map(|(k, _)| *k).max().unwrap_or(0);
+    if top > 3 {
+        return Some(Err("Solve differentiates implicitly up to the third derivative".into()));
+    }
+    let result = super::with_budget(|| -> Result<(String, Vec<Step>), String> {
+        let mut st = Steps::new();
+        let fx = nice(&super::diff::derivative(&f, "x"));
+        let fy = nice(&super::diff::derivative(&f, "y"));
+        // y' as a function of x and y, then each higher derivative by the
+        // chain rule: d/dx g(x, y) = gₓ + g_y·y'.
+        let mut ds: Vec<Sym> = vec![var("y")];
+        if top >= 1 {
+            st.push(
+                format!(
+                    "Differentiate both sides of ${}$ in $x$, treating $y$ as a function of $x$ (chain rule on each $y$)",
+                    relation
+                ),
+                format!("{}+\\left({}\\right)y'=0", latex(&fx), latex(&fy)),
+            );
+            let d1 = super::tidy::final_form(&nice(&neg(div(fx.clone(), fy.clone()))), &mut Steps::quiet());
+            st.push("Solve for $y'$", format!("y'={}", latex(&d1)));
+            ds.push(d1);
+        }
+        for k in 2..=top {
+            let prev = ds[k - 1].clone();
+            let gx = super::diff::derivative(&prev, "x");
+            let gy = super::diff::derivative(&prev, "y");
+            let next = nice(&add2(gx, mul2(gy, ds[1].clone())));
+            let next = super::tidy::final_form(&next, &mut Steps::quiet());
+            st.push(
+                format!(
+                    "Differentiate $y{}$ again in $x$ (chain rule: $\\frac{{d}}{{dx}}g(x,y)=g_x+g_y\\,y'$), then put in $y'$",
+                    "'".repeat(k - 1)
+                ),
+                format!("y{}={}", "'".repeat(k), latex(&next)),
+            );
+            ds.push(next);
+        }
+        let mut out = wanted.to_owned();
+        let mut points: Vec<(Sym, Sym)> = Vec::new();
+        for (k, at) in &found {
+            let a = convert::to_sym(at, &defs).map_err(|e| e.to_string())?;
+            if !a.is_constant() {
+                return Err("Solve works out implicit derivatives at a number, like y''(2)".into());
+            }
+            let y0 = match points.iter().find(|(p, _)| *p == a) {
+                Some((_, y0)) => y0.clone(),
+                None => {
+                    let at_a = nice(&f.subs_var("x", &a));
+                    st.push(
+                        format!("At $x={}$, find $y$ from the equation", latex(&a)),
+                        format!("{}=0", latex(&at_a)),
+                    );
+                    let roots = match super::solve::solve(at_a.clone(), n(0), "y", &mut Steps::quiet(), 0) {
+                        super::solve::Outcome::Roots(rs) => rs,
+                        _ => Vec::new(),
+                    };
+                    // A numeric root that is really a simple number.
+                    let roots: Vec<Sym> = roots
+                        .into_iter()
+                        .filter(|r| !r.has("k") && !r.has("n") && !r.has("i"))
+                        .map(|r| match (&r, recognize(r.value())) {
+                            (Sym::Real(_), Some(e)) if nice(&at_a.subs_var("y", &e)).is_zero() => e,
+                            _ => r,
+                        })
+                        .collect();
+                    let [y0] = roots.as_slice() else {
+                        return Err(if roots.is_empty() {
+                            format!("Solve couldn't find $y$ at $x={}$", latex(&a))
+                        } else {
+                            format!(
+                                "$y$ has more than one value at $x={}$ ({}), so $y({})$ isn't one number",
+                                latex(&a),
+                                roots.iter().map(|r| format!("$y={}$", latex(r))).collect::<Vec<_>>().join(", "),
+                                latex(&a)
+                            )
+                        });
+                    };
+                    st.push("So", format!("y={}", latex(y0)));
+                    points.push((a.clone(), y0.clone()));
+                    y0.clone()
+                }
+            };
+            // y⁽ᵏ⁾ at the point, using the lower derivatives' values.
+            let mut env: Vec<(String, Sym)> = vec![("x".into(), a.clone()), ("y".into(), y0.clone())];
+            let mut value = y0.clone();
+            for j in 1..=*k {
+                let mut v = ds[j].clone();
+                for (nm, val) in &env {
+                    v = v.subs_var(nm, val);
+                }
+                value = super::tidy::final_form(&nice(&v), &mut Steps::quiet());
+                env.push((ode::dname("y", j), value.clone()));
+            }
+            if *k > 0 {
+                st.push(
+                    format!("Put in $x={}$, $y={}$", latex(&a), latex(&y0)),
+                    format!("{}\\left({}\\right)={}", ode::dname("y", *k), latex(&a), latex(&value)),
+                );
+            }
+            if !value.value().is_finite() {
+                return Err(format!("$y{}$ is undefined at that point", "'".repeat(*k)));
+            }
+            out = replace_call(&out, *k, at, &format!("\\left({}\\right)", latex(&value)))
+                .ok_or_else(|| "Solve couldn't put the values back into the row".to_owned())?;
+        }
+        Ok((out, st.into_steps()))
+    });
+    Some(result)
+}
+
 /// `latex` with the call y⁽ᵏ⁾(at) replaced by `value`.
 fn replace_call(latex: &str, k: usize, at: &Expr, value: &str) -> Option<String> {
     // Find each y, y', … followed by a bracket, and compare its argument.
@@ -659,5 +809,19 @@ mod tests {
             replace_call("2y\\left(\\frac{\\pi}{12}\\right)+1", 0, &at, "(3)").unwrap(),
             "2(3)+1"
         );
+    }
+}
+#[cfg(test)]
+mod dbg {
+    #[test]
+    fn show() {
+        let defs = super::Defs::from_rows(&[]);
+        for l in ["\\frac{-27x^{2}e^{3x}+9x^{2}e^{x}-54xe^{3x}}{27e^{4x}}", "\\frac{x^{2}\\left(e^{x}-e^{-x}\\right)}{e^{2x}}"] {
+        let e = match crate::parse(l).unwrap() { crate::ast::Statement::Expr(e) => e, _ => unreachable!() };
+        let s = super::convert::to_sym(&e, &defs).unwrap();
+        let t = super::super::sym::expand(&s);
+        eprintln!("{}\n{}\n{}", super::latex(&t), super::latex(&super::nice(&t)), super::latex(&super::super::ode::tidy_exp(&t, false)));
+        for term in t.terms() { eprintln!("  {}", super::latex(&term)); }
+        }
     }
 }

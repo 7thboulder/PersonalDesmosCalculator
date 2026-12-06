@@ -13,6 +13,8 @@ pub struct Defs {
     funcs: HashMap<String, (Vec<String>, Expr)>,
     /// Names other rows set, as `K = 3` does, so K(2) stays a product.
     vars: Vec<String>,
+    /// What each of those rows sets it to.
+    values: HashMap<String, Expr>,
 }
 
 impl Defs {
@@ -24,6 +26,7 @@ impl Defs {
                 crate::parse(latex)
             {
                 defs.vars.push(name.clone());
+                defs.values.insert(name.clone(), value.clone());
                 values.push((name, value));
                 continue;
             }
@@ -147,6 +150,13 @@ impl Defs {
 
     pub fn function(&self, name: &str) -> Option<&(Vec<String>, Expr)> {
         self.funcs.get(name)
+    }
+
+    /// The number another row sets `name` to, as C = √(1 − 1/e) does.
+    pub(crate) fn constant_value(&self, name: &str) -> Option<Sym> {
+        let e = self.values.get(name)?;
+        let v = to_sym(e, self).ok()?;
+        v.names().is_empty().then_some(v)
     }
 
     pub(crate) fn is_var(&self, name: &str) -> bool {
@@ -311,7 +321,7 @@ fn argument(z: &Sym, re: Sym, im: Sym) -> Result<Sym, String> {
     Ok(out)
 }
 
-fn note(text: String, latex: String) {
+pub(crate) fn note(text: String, latex: String) {
     NOTES.with(|n| {
         let mut n = n.borrow_mut();
         if !n.iter().any(|(t, l)| *t == text && *l == latex) {

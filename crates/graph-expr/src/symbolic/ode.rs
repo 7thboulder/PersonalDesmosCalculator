@@ -1896,7 +1896,7 @@ fn hyperbolic_to_exp(s: &Sym) -> Sym {
 }
 
 /// a term c·xᵐ·e^(αx)·[cos or sin](βx): (m, α, β).
-fn uc_shape(t: &Sym, x: &str) -> Option<(usize, Sym, Sym)> {
+pub(crate) fn uc_shape(t: &Sym, x: &str) -> Option<(usize, Sym, Sym)> {
     let mut m = 0usize;
     let mut alpha = n(0);
     let mut beta: Option<Sym> = None;

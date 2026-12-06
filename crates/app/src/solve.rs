@@ -89,7 +89,24 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
                     "result": null, "answer": null, "error": e,
                 });
             }
-            None => {}
+            None => {
+                // An equation in x and y defines y implicitly: y'(2) here
+                // is found by implicit differentiation.
+                match symbolic::feed::implicit_calls(&source, &l, &rest) {
+                    Some(Ok((row, mut steps))) => {
+                        solved_first.append(&mut steps);
+                        others.retain(|o| *o != l);
+                        source = row;
+                    }
+                    Some(Err(e)) => {
+                        return json!({
+                            "id": id, "op": "", "choices": [], "steps": [],
+                            "result": null, "answer": null, "error": e,
+                        });
+                    }
+                    None => {}
+                }
+            }
         }
     }
     let mut report = solve_in(&source, &others, op, &initial, giac, degrees);

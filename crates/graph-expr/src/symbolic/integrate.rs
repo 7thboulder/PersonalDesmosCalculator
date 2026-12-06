@@ -110,6 +110,15 @@ pub(super) fn integ(e: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Sy
     if let Some(r) = exp_trig(e, v, st) {
         return Some(r);
     }
+    // xᵏeᵃˣ: straight to parts, not a substitution u = eᵃˣ that only
+    // turns it into lnᵏu.
+    if let Some((m, _, b)) = super::ode::uc_shape(e, v) {
+        if m >= 1 && b.is_zero() {
+            if let Some(r) = parts(e, v, st, depth) {
+                return Some(r);
+            }
+        }
+    }
     if let Some(r) = trigint::trig_products(e, v, st, depth) {
         return Some(r);
     }
