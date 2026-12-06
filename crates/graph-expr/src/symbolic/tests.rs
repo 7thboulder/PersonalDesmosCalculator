@@ -62,10 +62,7 @@ fn rows_offer_the_right_operations() {
         r.answer.unwrap(),
         "\\left[\\left(-2,0\\right),\\left(2,0\\right)\\right]"
     );
-    assert_eq!(
-        result("\\frac{1}{2}+\\frac{1}{3}", None),
-        "\\frac{5}{6}\\approx 0.833333333333"
-    );
+    assert_eq!(result("\\frac{1}{2}+\\frac{1}{3}", None), "\\frac{5}{6}");
     assert_eq!(
         result("\\sqrt{12}", None),
         "2\\sqrt{3}\\approx 3.46410161514"
@@ -80,10 +77,7 @@ fn derivatives_and_integrals() {
     );
     assert_eq!(result("\\int x^{2}dx", None), "\\frac{x^{3}}{3}+C");
     assert_eq!(result("\\int_{ }^{ }x^2dx", None), "\\frac{x^{3}}{3}+C");
-    assert_eq!(
-        result("\\int_{0}^{1}x^{2}dx", None),
-        "\\frac{1}{3}\\approx 0.333333333333"
-    );
+    assert_eq!(result("\\int_{0}^{1}x^{2}dx", None), "\\frac{1}{3}");
     assert_eq!(result("\\int_{0}^{\\pi}\\sin x dx", None), "2");
 }
 
@@ -263,7 +257,14 @@ fn letter_special_functions_are_functions() {
         ("J_{0}\\left(1\\right)", 0.765_197_686_557_966_6),
     ] {
         let r = solved(latex, None).result.unwrap();
-        let got: f64 = r
+        // Exact forms (1 − γ, π²/6) come with ≈ and the decimal.
+        let shown = r.rsplit("\\approx").next().unwrap();
+        let shown = if shown == "\\frac{1}{12}" {
+            "0.08333333333333333"
+        } else {
+            shown
+        };
+        let got: f64 = shown
             .split('\\')
             .next()
             .unwrap()
@@ -608,7 +609,7 @@ fn derivative_at_a_number_differentiates_first() {
     );
     // The site writes the bottom with \dots.
     let (r, _) = with_rows("f'(1)", &["f(x)=\\frac{x^3+x^2+x+1}{x^9+x^8+\\dots+x+1}"]);
-    assert_eq!(r, "-\\frac{6}{5}\\approx -1.2");
+    assert_eq!(r, "-\\frac{6}{5}");
     let (r, _) = with_rows(
         "f'\\left(\\frac{1+\\sqrt{5}}{2}\\right)",
         &["f(x)=x^{2}-x-1"],
@@ -758,7 +759,7 @@ fn modulus_argument_and_conjugate() {
 fn native_integrals_from_the_week() {
     // u = x^π, then arctan.
     let (r, notes) = with_rows("\\int_{0}^{1}\\frac{x^{\\pi-1}}{x^{2\\pi}+1}dx", &[]);
-    assert_eq!(r, "\\frac{1}{4}\\approx 0.25");
+    assert_eq!(r, "\\frac{1}{4}");
     assert!(
         notes.iter().any(|n| n.contains("u = x^{\\pi }")),
         "{notes:?}"
@@ -839,4 +840,105 @@ fn logs_of_roots_are_tidied() {
         .into_steps()
         .iter()
         .any(|s| s.note.contains("as a square")));
+}
+
+// ---- Simplest form (thread "Simplify every Solve answer fully") ---------------
+
+/// The exact part of a result, without spaces.
+fn exact_part(result: &str) -> String {
+    result
+        .split("\\approx")
+        .next()
+        .unwrap()
+        .trim()
+        .replace(' ', "")
+}
+
+#[test]
+fn answers_come_out_in_simplest_form() {
+    let cases = [
+        // Logs combined into one.
+        ("\\int_{\\ln5}^{\\ln12}\\sqrt{e^x+4}dx", None, "2+2\\ln\\left(\\frac{5}{3}\\right)"),
+        ("\\int_{1}^{2}\\frac{1}{x\\left(x+1\\right)}dx", None, "\\ln\\left(\\frac{4}{3}\\right)"),
+        // A common factor cancelled, then the denominator rationalized.
+        (
+            "\\frac{2\\sqrt{2}e^{\\frac{\\sqrt{2}}{2}}+2e^{\\frac{\\sqrt{2}}{2}}}{2\\left(e^{\\frac{\\sqrt{2}}{2}}-\\sqrt{2}e^{\\frac{\\sqrt{2}}{2}}\\right)}",
+            Some("simplify"),
+            "-2\\sqrt{2}-3",
+        ),
+        // 1/tan(π/2) is cot(π/2) = 0.
+        ("e^{\\frac{\\pi}{2}-\\frac{1}{\\tan\\left(\\frac{\\pi}{2}\\right)}+1}", Some("simplify"), "e^{\\frac{\\pi}{2}+1}"),
+        // An inverse function of a function value.
+        ("\\operatorname{arccosh}\\left(\\frac{e}{2}+\\frac{1}{2e}\\right)", Some("simplify"), "1"),
+        // Γ kept exact, and paired by the reflection formula.
+        (
+            "\\Gamma\\left(\\frac{1}{4}\\right)\\Gamma\\left(\\frac{3}{4}\\right)",
+            Some("simplify"),
+            "\\sqrt{2}\\pi",
+        ),
+        ("\\Gamma\\left(\\frac{7}{2}\\right)", Some("simplify"), "\\frac{15\\sqrt{\\pi}}{8}"),
+        ("\\psi\\left(1\\right)", Some("simplify"), "-\\gamma"),
+        ("\\zeta\\left(4\\right)", Some("simplify"), "\\frac{\\pi^{4}}{90}"),
+        // Exponentials shared by the top and bottom.
+        ("\\frac{1+e^{t}+e^{2t}}{1+e^{-t}+e^{-2t}}", Some("simplify"), "e^{2t}"),
+        // A substitution that needs sin 2x = 2 sin x cos x.
+        ("\\int_0^{\\frac{\\pi}{2}}e^{\\sin^2x}\\sin2xdx", None, "e-1"),
+        // u = √(e^{2x} − 1).
+        ("\\int_0^{\\ln\\sqrt{2}}\\frac{1}{\\sqrt{e^{2x}-1}}dx", None, "\\frac{\\pi}{4}"),
+        // A continuous antiderivative at a bad point of the integrand.
+        (
+            "\\int_{0}^{\\frac{1}{4}}\\left(\\frac{e^{1+\\sqrt{x}}}{2\\sqrt{x}}-e^{1+\\sqrt{x}}\\right)dx",
+            None,
+            "2e^{\\frac{3}{2}}-3e",
+        ),
+        // A numeric value recognized as a known constant.
+        ("\\int_0^1\\frac{\\ln\\left(1+x\\right)^2}{x}dx", None, "\\frac{\\zeta\\left(3\\right)}{4}"),
+    ];
+    for (row, op, want) in cases {
+        let r = run(row, &[], op);
+        let got = exact_part(
+            r.result
+                .as_deref()
+                .unwrap_or_else(|| panic!("{row}: {:?}", r.error)),
+        );
+        assert_eq!(got, want.replace(' ', ""), "{row}\n{:#?}", r.steps);
+    }
+    // Fractions and whole numbers have no ≈; other exact answers do.
+    assert_eq!(
+        run("\\int_0^1x^2dx", &[], None).result.as_deref(),
+        Some("\\frac{1}{3}")
+    );
+    assert!(run("\\int_0^1e^xdx", &[], None)
+        .result
+        .unwrap()
+        .contains("\\approx"));
+}
+
+#[test]
+fn simplification_shows_each_rule() {
+    let r = run("\\int_{\\ln5}^{\\ln12}\\sqrt{e^x+4}dx", &[], None);
+    assert!(
+        r.steps
+            .iter()
+            .any(|s| s.note.starts_with("Combine the logs into one")),
+        "{:#?}",
+        r.steps
+    );
+    // The problem is simplified before it is worked on.
+    let r = run("\\int_0^\\infty\\frac{x^5-1}{x-1}e^{-x^2}dx", &[], None);
+    assert!(
+        r.steps[0].note.starts_with("Simplify the integrand first"),
+        "{:#?}",
+        r.steps
+    );
+    assert!(
+        r.steps[1]
+            .note
+            .starts_with("Cancel the common factor $x-1$"),
+        "{:#?}",
+        r.steps
+    );
+    // Exact answers never turn into decimals.
+    let r = run("\\frac{\\Gamma\\left(\\frac{1}{4}\\right)\\sqrt{\\pi}}{\\Gamma\\left(\\frac{3}{4}\\right)}", &[], Some("simplify"));
+    assert!(!exact_part(&r.result.unwrap()).contains('.'));
 }
