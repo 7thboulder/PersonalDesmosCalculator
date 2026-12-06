@@ -1210,8 +1210,11 @@ fn sin_exact(c: Q) -> Option<Sym> {
 
 /// The angle c·π whose function value is `v`, for the table's angles.
 fn angle_for(v: f64, f: impl Fn(f64) -> f64, lo: f64, hi: f64) -> Option<Sym> {
-    for d in [1i128, 2, 3, 4, 6] {
+    for d in [1i128, 2, 3, 4, 6, 8, 12] {
         for k in -2 * d..=2 * d {
+            if gcd(k.abs(), d) != 1 && k != 0 {
+                continue;
+            }
             let a = k as f64 / d as f64 * PI;
             if a < lo - 1e-12 || a > hi + 1e-12 {
                 continue;
@@ -1240,6 +1243,28 @@ pub fn func(f: Func, a: Sym) -> Sym {
     let raw = |a: Sym| Sym::Fn(f, Box::new(a));
     match f {
         Func::Sin | Func::Cos | Func::Tan | Func::Csc | Func::Sec | Func::Cot => {
+            // A trig function of an inverse trig function, from the right
+            // triangle: cos(arcsin u) = √(1 − u²), tan(arctan u) = u, …
+            if let Sym::Fn(g @ (Func::Asin | Func::Acos | Func::Atan), u) = &a {
+                let u = (**u).clone();
+                let one = |s: Sym| sqrt(add2(n(1), s));
+                let (sin_v, cos_v) = match g {
+                    Func::Asin => (u.clone(), one(neg(powi(u.clone(), 2)))),
+                    Func::Acos => (one(neg(powi(u.clone(), 2))), u.clone()),
+                    _ => {
+                        let r = one(powi(u.clone(), 2));
+                        (div(u.clone(), r.clone()), div(n(1), r))
+                    }
+                };
+                return match f {
+                    Func::Sin => sin_v,
+                    Func::Cos => cos_v,
+                    Func::Tan => div(sin_v, cos_v),
+                    Func::Cot => div(cos_v, sin_v),
+                    Func::Sec => div(n(1), cos_v),
+                    _ => div(n(1), sin_v),
+                };
+            }
             if let Some(c) = pi_multiple(&a) {
                 let half = Q::new(1, 2).unwrap();
                 let s = sin_exact(c);

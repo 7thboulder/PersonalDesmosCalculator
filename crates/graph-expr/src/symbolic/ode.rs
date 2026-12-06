@@ -480,7 +480,7 @@ pub fn solve_ode(
     };
     if let Some(cond) = conditions {
         if !consts.is_empty() {
-            if let Some(p) = apply_conditions(&sol, &consts, cond, dep, x, st) {
+            if let Some(p) = apply_conditions(&sol, &consts, cond, Some((eq, order)), dep, x, st) {
                 let p = simplest_sol(p, eq, dep, x, order, st);
                 let shown = match &p {
                     Sol::Explicit(fs) => fs
@@ -499,7 +499,14 @@ pub fn solve_ode(
 
 /// An explicit solution with each y = f in its simplest form, the working
 /// shown, kept only if it still solves the equation.
-fn simplest_sol(sol: Sol, eq: &Sym, dep: &str, x: &str, order: usize, st: &mut Steps) -> Sol {
+pub(crate) fn simplest_sol(
+    sol: Sol,
+    eq: &Sym,
+    dep: &str,
+    x: &str,
+    order: usize,
+    st: &mut Steps,
+) -> Sol {
     let Sol::Explicit(fs) = &sol else { return sol };
     let mark = st.mark();
     let yv = var(dep);
@@ -531,10 +538,11 @@ fn valid(sol: &Sol, eq: &Sym, dep: &str, x: &str, order: usize) -> bool {
 
 /// Finds the constants that make the solution pass through the initial
 /// point with the given initial derivatives.
-fn apply_conditions(
+pub(crate) fn apply_conditions(
     sol: &Sol,
     consts: &[String],
     cond: &Conditions,
+    eq: Option<(&Sym, usize)>,
     dep: &str,
     x: &str,
     st: &mut Steps,
@@ -615,13 +623,40 @@ fn apply_conditions(
                     .join(",\\ "),
             );
             let values = if n == 1 {
-                vec![pick_root(solve::solve(
+                // Squaring can bring in a constant whose solution passes
+                // through the point but solves the equation only on the
+                // other branch (√y = x² − 31 < 0 at x = 4): keep the one
+                // that solves it near the point.
+                let roots = all_roots(solve::solve(
                     eqs[0].0.clone(),
                     eqs[0].1.clone(),
                     &consts[0],
                     &mut Steps::quiet(),
                     0,
-                ))?]
+                ));
+                let first = roots.first().cloned()?;
+                let good = roots.iter().find(|c| {
+                    eq.is_none_or(|(eq, order)| {
+                        verify_near(eq, dep, x, order, &f.subs_var(&consts[0], c), x0)
+                    })
+                });
+                if let (Some(good), true) = (good, roots.len() > 1) {
+                    if *good != first {
+                        let bad: Vec<String> = roots
+                            .iter()
+                            .filter(|c| *c != good)
+                            .map(|c| format!("${}={}$", name(&consts[0]), latex(c)))
+                            .collect();
+                        st.push(
+                            format!(
+                                "Drop {}: that solution passes through the point but doesn't solve the equation there",
+                                bad.join(" and ")
+                            ),
+                            format!("{}={}", name(&consts[0]), latex(good)),
+                        );
+                    }
+                }
+                vec![good.cloned().unwrap_or(first)]
             } else {
                 // The constants appear linearly in a linear equation's solution.
                 let rows: Vec<Vec<Sym>> = eqs
@@ -700,6 +735,62 @@ fn finish_conditions(
     );
     let _ = x;
     Some(out)
+}
+
+fn all_roots(o: Outcome) -> Vec<Sym> {
+    match o {
+        Outcome::Roots(rs) => rs
+            .into_iter()
+            .filter(|r| !r.has("k") && !r.has("n"))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Whether y = f solves `eq` = 0 just beside x₀ (on both sides where it
+/// is defined), for a particular solution.
+pub(crate) fn verify_near(eq: &Sym, dep: &str, x: &str, order: usize, f: &Sym, x0: &Sym) -> bool {
+    let x0 = x0.value();
+    if !x0.is_finite() || f.has("i") {
+        return false;
+    }
+    let mut ds = vec![f.clone()];
+    for _ in 0..order {
+        if out_of_time() {
+            return true;
+        }
+        let d = derivative(ds.last().unwrap(), x);
+        ds.push(d);
+    }
+    let h = 1e-3 * x0.abs().max(1.0);
+    let mut passed = 0;
+    for at in [x0 + h, x0 - h, x0 + 3.0 * h, x0 - 3.0 * h] {
+        let dv: Vec<f64> = ds
+            .iter()
+            .map(|d| d.eval(&|n: &str| (n == x).then_some(at)))
+            .collect();
+        if dv.iter().any(|v| !v.is_finite()) {
+            continue;
+        }
+        let r = eq.eval(&|n: &str| {
+            if is_dep(dep, n) {
+                dv.get(n.len() - dep.len()).copied()
+            } else if n == x {
+                Some(at)
+            } else {
+                None
+            }
+        });
+        if !r.is_finite() {
+            continue;
+        }
+        let scale = dv.iter().fold(1.0f64, |m, v| m.max(v.abs()));
+        if r.abs() > 1e-6 * scale {
+            return false;
+        }
+        passed += 1;
+    }
+    passed >= 1
 }
 
 fn pick_root(o: Outcome) -> Option<Sym> {
@@ -1812,7 +1903,7 @@ fn hyperbolic_to_exp(s: &Sym) -> Sym {
 }
 
 /// a term c·xᵐ·e^(αx)·[cos or sin](βx): (m, α, β).
-fn uc_shape(t: &Sym, x: &str) -> Option<(usize, Sym, Sym)> {
+pub(crate) fn uc_shape(t: &Sym, x: &str) -> Option<(usize, Sym, Sym)> {
     let mut m = 0usize;
     let mut alpha = n(0);
     let mut beta: Option<Sym> = None;
@@ -2107,6 +2198,48 @@ fn cauchy_euler(
         format!("Each root gives a solution: {}. So", notes.join("; ")),
         format!("{}_{{h}}={}", name(dep), latex(&yh)),
     );
+    if !g.is_zero() {
+        // With x = eᵗ the equation has constant coefficients (the same
+        // characteristic polynomial), so a right side made of xᵃ lnᵏx
+        // terms becomes eᵃᵗtᵏ, ready for undetermined coefficients.
+        let t = ["t", "s", "u"]
+            .into_iter()
+            .find(|v| !ctx.avoid.iter().any(|n| n == v) && *v != x)?;
+        let tv = var(t);
+        let gt = nice(&expand(&g.subs_var(x, &exp(tv.clone()))));
+        let yp = attempt_sym(st, |st| {
+            st.push(
+                format!(
+                    "For a particular solution put ${x}=e^{{{t}}}$: each ${x}^k{d}^{{(k)}}$ becomes ${t}$-derivatives with the same characteristic polynomial, so the equation in ${t}$ has constant coefficients and right side",
+                    x = name(x),
+                    t = t,
+                    d = name(dep)
+                ),
+                latex(&gt),
+            );
+            let ypt = undetermined(&cc, &gt, &roots, dep, t, st)?;
+            let yp = nice(&tidy_exp(&ypt.subs_var(t, &func(Func::Ln, var(x))), false));
+            st.push(
+                format!("Put ${t}=\\ln {}$ back", name(x)),
+                format!("{}_{{p}}={}", name(dep), latex(&yp)),
+            );
+            Some(yp)
+        });
+        if let Some(yp) = yp {
+            let y = add2(yh.clone(), yp);
+            st.push(
+                "The general solution is the homogeneous part plus the particular one",
+                format!(
+                    "{}={}_{{h}}+{}_{{p}}={}",
+                    name(dep),
+                    name(dep),
+                    name(dep),
+                    latex(&y)
+                ),
+            );
+            return Some(Sol::Explicit(vec![y]));
+        }
+    }
     finish_linear(a, g, &roots, &ys, yh, true, dep, x, st)
 }
 
@@ -2218,6 +2351,170 @@ fn missing_x(
 // ---- Systems -----------------------------------------------------------------------
 
 /// x' = ax + by, y' = cx + dy, by the eigenvalues of [[a, b], [c, d]].
+/// x' = ax + by + p(t), y' = cx + dy + q(t) with constant a, b, c, d:
+/// y = (x' − ax − p)/b turns it into
+/// x'' − (a + d)x' + (ad − bc)x = p' − dp + bq, solved as a second order
+/// equation, then y comes from x.
+fn forced_system(
+    f: &Sym,
+    g: &Sym,
+    start: Option<&(Sym, Sym)>,
+    st: &mut Steps,
+) -> Option<(String, Option<String>)> {
+    // e = αx + βy + r(t).
+    let split = |e: &Sym| -> Option<(Sym, Sym, Sym)> {
+        let e = expand(e);
+        let alpha = nice(&derivative(&e, "x"));
+        let beta = nice(&derivative(&e, "y"));
+        let r = nice(&e.subs_var("x", &n(0)).subs_var("y", &n(0)));
+        let constant = |k: &Sym| !k.has("x") && !k.has("y") && !k.has("t");
+        (constant(&alpha) && constant(&beta) && !r.has("x") && !r.has("y"))
+            .then_some((alpha, beta, r))
+    };
+    let (a, b, p) = split(f)?;
+    let (c, d, q) = split(g)?;
+    if p.is_zero() && q.is_zero() {
+        return None;
+    }
+    // Eliminate the unknown whose partner appears: x needs b ≠ 0.
+    let swap = b.is_zero();
+    let (a, b, c, d, p, q) = if swap {
+        (d, c, b, a, q, p)
+    } else {
+        (a, b, c, d, p, q)
+    };
+    if b.is_zero() {
+        return None;
+    }
+    let (u, w) = if swap { ("y", "x") } else { ("x", "y") };
+    let tv = var("t");
+    let rhs = nice(&add(vec![
+        derivative(&p, "t"),
+        neg(mul2(d.clone(), p.clone())),
+        mul2(b.clone(), q.clone()),
+    ]));
+    let tr = nice(&add2(a.clone(), d.clone()));
+    let det = nice(&sub(mul2(a.clone(), d.clone()), mul2(b.clone(), c.clone())));
+    let w_of_u = nice(&div(
+        sub(
+            sub(var(&format!("{u}'")), mul2(a.clone(), var(u))),
+            p.clone(),
+        ),
+        b.clone(),
+    ));
+    st.push(
+        format!(
+            "There is a forcing term, so eliminate ${w}$: the first equation gives ${w}={}$; put that into the second",
+            latex(&w_of_u)
+        ),
+        format!(
+            "{}={}",
+            latex(&add(vec![
+                var(&format!("{u}''")),
+                neg(mul2(tr.clone(), var(&format!("{u}'")))),
+                mul2(det.clone(), var(u)),
+            ])),
+            latex(&rhs)
+        ),
+    );
+    // Solved as y(x): y stands for u, x for t.
+    let eq = add(vec![
+        var("y''"),
+        neg(mul2(tr, var("y'"))),
+        mul2(det, var("y")),
+        neg(rhs.subs_var("t", &var("x"))),
+    ]);
+    let cond = start.map(|(x0, y0)| {
+        let (u0, w0) = if swap {
+            (y0.clone(), x0.clone())
+        } else {
+            (x0.clone(), y0.clone())
+        };
+        let du0 = nice(&add(vec![
+            mul2(a.clone(), u0.clone()),
+            mul2(b.clone(), w0),
+            p.subs_var("t", &n(0)),
+        ]));
+        Conditions {
+            x0: n(0),
+            values: vec![u0, du0],
+        }
+    });
+    if let Some(cond) = &cond {
+        st.push(
+            format!("At $t=0$: ${u}(0)$ is given, and the first equation gives ${u}'(0)$"),
+            format!(
+                "{u}(0)={},\\ {u}'(0)={}",
+                latex(&cond.values[0]),
+                latex(&cond.values[1])
+            ),
+        );
+    }
+    let mut inner = Steps::new();
+    let (_, answer) = solve_ode(&eq, 2, cond.as_ref(), &mut inner).ok()?;
+    let rename = |l: &str| {
+        super::feed::map_letters(l, &|ch| match ch {
+            'y' => Some(u.to_owned()),
+            'x' => Some("t".to_owned()),
+            _ => None,
+        })
+    };
+    let rename_note = |s: &str| {
+        s.split('$')
+            .enumerate()
+            .map(|(i, part)| {
+                if i % 2 == 1 {
+                    rename(part)
+                } else {
+                    part.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("$")
+    };
+    for step in inner.into_steps() {
+        st.push(rename_note(&step.note), rename(&step.latex));
+    }
+    let body = answer?;
+    let body = body.strip_prefix("y=")?;
+    let Ok(crate::ast::Statement::Expr(e)) = crate::parse(body) else {
+        return None;
+    };
+    let us = to_sym_plain(&e)?.subs_var("x", &tv);
+    let ws = nice(&div(
+        sub(
+            sub(derivative(&us, "t"), mul2(a.clone(), us.clone())),
+            p.clone(),
+        ),
+        b.clone(),
+    ));
+    let ws = super::tidy::final_form(&ws, &mut Steps::quiet());
+    st.push(
+        format!("Then ${w}={}$", latex(&w_of_u)),
+        format!("{w}={}", latex(&ws)),
+    );
+    let (xs, ys) = if swap { (ws, us) } else { (us, ws) };
+    // Check both equations.
+    for (lhs, rhs) in [(derivative(&xs, "t"), f), (derivative(&ys, "t"), g)] {
+        let r = sub(
+            lhs,
+            rhs.subs_var("x", &var("\u{5}"))
+                .subs_var("y", &ys)
+                .subs_var("\u{5}", &xs),
+        );
+        if !zero_everywhere(&nice(&expand(&r))) {
+            return None;
+        }
+    }
+    let pair = format!("\\left({},{}\\right)", latex(&xs), latex(&ys));
+    st.push("So", format!("\\left(x,y\\right)={pair}"));
+    Some((format!("\\left(x,y\\right)={pair}"), Some(pair)))
+}
+
+fn to_sym_plain(e: &crate::ast::Expr) -> Option<Sym> {
+    super::convert::to_sym(e, &super::convert::Defs::from_rows(&[])).ok()
+}
+
 pub fn solve_system(
     f: &Sym,
     g: &Sym,
@@ -2244,8 +2541,16 @@ pub fn solve_system(
         }
         Some((nice(&a), nice(&b)))
     };
-    let (a, b) = lin(f).ok_or_else(fail)?;
-    let (c, d) = lin(g).ok_or_else(fail)?;
+    let (Some((a, b)), Some((c, d))) = (lin(f), lin(g)) else {
+        // With a forcing term in t: eliminate y and solve one second
+        // order equation for x.
+        let mark = st.mark();
+        if let Some(done) = forced_system(f, g, start.as_ref(), st) {
+            return Ok(done);
+        }
+        st.undo(mark);
+        return Err(fail());
+    };
     let t = var("t");
     st.push(
         "This is a linear system with constant coefficients: find the eigenvalues of its matrix",

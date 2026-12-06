@@ -124,8 +124,9 @@ fn shorter(old: &Sym, new: &Sym) -> bool {
 /// a step that names the rule it uses. Never trades an exact answer for a
 /// decimal.
 pub fn final_form(value: &Sym, st: &mut Steps) -> Sym {
-    let rules: [(Rewrite, Keep); 12] = [
+    let rules: [(Rewrite, Keep); 13] = [
         (cancel_poly, shorter),
+        (root_of_fraction, |old, new| len(new) <= len(old)),
         (exact_twelfths, shorter),
         (reciprocal_trig, shorter),
         (undo_inverse, shorter),
@@ -629,6 +630,40 @@ fn rationalize(s: &Sym) -> Option<(Sym, String)> {
             latex(&m)
         ),
     ))
+}
+
+/// A square root of a number written with fractions inside, as
+/// √(1 − 1/e), over one denominator and with the denominator out of the
+/// root: √(p/q) = √(pq)/q, which can then cancel (2e√(1 − 1/e) = 2√(e(e − 1))).
+fn root_of_fraction(s: &Sym) -> Option<(Sym, String)> {
+    if !s.is_constant() {
+        return None;
+    }
+    let mut found = false;
+    let out = map(s, &|t| {
+        let Sym::Pow(b, e) = t else { return None };
+        if e.as_q() != Q::new(1, 2) || !matches!(&**b, Sym::Add(_)) {
+            return None;
+        }
+        let (p, q) = num_den(&together(b));
+        if q.is_one() || q.value() <= 0.0 {
+            return None;
+        }
+        Some(div(sqrt(expand(&mul2(p, q.clone()))), q))
+    });
+    super::trigint::walk(s, &mut |t| {
+        if let Sym::Pow(b, e) = t {
+            found |= e.as_q() == Q::new(1, 2)
+                && matches!(&**b, Sym::Add(_))
+                && !num_den(&together(b)).1.is_one();
+        }
+    });
+    found.then(|| {
+        (
+            nice(&out),
+            "Write what is under the root over one denominator and take the denominator out: $\\sqrt{\\frac{p}{q}}=\\frac{\\sqrt{pq}}{q}$".into(),
+        )
+    })
 }
 
 /// Γ of fractions brought together: Γ(a + 1) = aΓ(a) takes each argument

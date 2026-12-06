@@ -1,0 +1,899 @@
+//! Differential equations on one row used by another: y(2), y'(2) or
+//! lim y(x) on a second row mean the solution through the first row's
+//! starting point. This covers what `solution_definition` can't do on its
+//! own: equations written in other letters (x'' = −9x in t, or
+//! 2f'(x) + f(x) = x²), a general solution from Giac whose constants still
+//! have to be fitted to the starting point, and equations with no exact
+//! solution, whose values come from integrating them numerically.
+
+use super::latex::latex;
+use super::ode::{self, Conditions, Sol};
+use super::sym::*;
+use super::{
+    identify, initial_values, nice, read, recognize, with_approx, Form, Initial, Step, Steps,
+};
+use crate::ast::{Expr, Statement};
+use convert::Defs;
+
+use super::convert;
+
+/// The unknown of a differential equation written in a letter other than
+/// y, and the variable it depends on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Letters {
+    /// The unknown as typed: `x`, `f`, `s`, …
+    pub unknown: String,
+    /// The variable: `t`, `x`, …
+    pub var: String,
+    /// Written as calls, f'(x) and f(x), rather than bare letters.
+    pub calls: bool,
+}
+
+/// Single Latin letters that can be an unknown function.
+fn plain_letter(n: &str) -> bool {
+    n.len() == 1 && n.chars().all(|c| c.is_ascii_alphabetic()) && n != "e" && n != "i"
+}
+
+/// For a differential equation in an unknown other than y, as x'' = −9x
+/// (x of t) or 2f'(x) + f(x) = x² with f defined nowhere else, the
+/// unknown and its variable. None for ordinary y-and-x equations and for
+/// anything that isn't a differential equation.
+pub fn letters_of(latex: &str, others: &[String]) -> Option<Letters> {
+    let statement = crate::parse(latex).ok()?;
+    let Statement::Relation(l, crate::ast::Relation::Eq, r) = &statement else {
+        return None;
+    };
+    let mut primed: Vec<String> = Vec::new();
+    let mut calls: Vec<(String, Vec<Expr>)> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    for side in [l, r] {
+        side.walk(&mut |e| match e {
+            Expr::Prime(f, _, args) => calls.push((f.clone(), args.clone())),
+            Expr::Apply(f, args) => calls.push((f.clone(), args.clone())),
+            _ => {}
+        });
+        side.visit_names(&mut |n, applied| {
+            if !applied {
+                if let Some(base) = n.strip_suffix('\'') {
+                    primed.push(base.trim_end_matches('\'').to_owned());
+                }
+                names.push(n.to_owned());
+            }
+        });
+    }
+    // f'(x) with f defined nowhere: f is the unknown, in x.
+    let defs = Defs::from_rows(others);
+    let mut prime_calls = calls.iter().filter(|(f, args)| {
+        plain_letter(f)
+            && f != "y"
+            && defs.function(f).is_none()
+            && args.len() == 1
+            && matches!(&args[0], Expr::Var(v) if plain_letter(v))
+    });
+    let has_prime_call = {
+        let mut found = None;
+        for side in [l, r] {
+            side.walk(&mut |e| {
+                if let Expr::Prime(f, _, args) = e {
+                    if found.is_none() && plain_letter(f) && f != "y" && args.len() == 1 {
+                        if let Expr::Var(v) = &args[0] {
+                            found = Some((f.clone(), v.clone()));
+                        }
+                    }
+                }
+            });
+        }
+        found
+    };
+    if let Some((f, v)) = has_prime_call {
+        if defs.function(&f).is_none()
+            && prime_calls.all(|(g, args)| g != &f || matches!(&args[0], Expr::Var(w) if *w == v))
+            && !names.iter().any(|n| n == "y" || n.starts_with("y'"))
+        {
+            return Some(Letters {
+                unknown: f,
+                var: v,
+                calls: true,
+            });
+        }
+        return None;
+    }
+    // x'' = −9x: a primed letter other than y, with no y anywhere (x' and
+    // y' together are a system).
+    primed.sort();
+    primed.dedup();
+    let [p] = primed.as_slice() else {
+        return None;
+    };
+    if p == "y" || !plain_letter(p) || names.iter().any(|n| n == "y" || n.starts_with("y'")) {
+        return None;
+    }
+    let uses = |v: &str| names.iter().any(|n| n == v);
+    let var = if uses("t") || p == "x" || !uses("x") {
+        "t"
+    } else {
+        "x"
+    };
+    Some(Letters {
+        unknown: p.clone(),
+        var: var.to_owned(),
+        calls: false,
+    })
+}
+
+/// Each letter in `latex` (outside command names and \text{…}) mapped by
+/// `map`, in one pass so x → y and t → x don't run into each other.
+pub(crate) fn map_letters(latex: &str, map: &dyn Fn(char) -> Option<String>) -> String {
+    let chars: Vec<char> = latex.chars().collect();
+    let mut out = String::with_capacity(latex.len() + 8);
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\\' {
+            let start = i;
+            i += 1;
+            while i < chars.len() && chars[i].is_ascii_alphabetic() {
+                i += 1;
+            }
+            if i == start + 1 && i < chars.len() {
+                i += 1;
+            }
+            let word: String = chars[start + 1..i].iter().collect();
+            out.extend(&chars[start..i]);
+            if matches!(word.as_str(), "text" | "operatorname" | "mathrm" | "textrm")
+                && chars.get(i) == Some(&'{')
+            {
+                let mut depth = 0;
+                while i < chars.len() {
+                    out.push(chars[i]);
+                    match chars[i] {
+                        '{' => depth += 1,
+                        '}' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                i += 1;
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        match map(c) {
+            Some(s) => out.push_str(&s),
+            None => out.push(c),
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Removes `(v)` or `\left(v\right)` straight after each f, f', f'', …,
+/// leaving f, f', f''.
+fn drop_own_argument(latex: &str, f: char, v: &str) -> String {
+    let mut out = String::new();
+    let chars: Vec<char> = latex.chars().collect();
+    let mut i = 0;
+    let forms = [format!("\\left({v}\\right)"), format!("({v})")];
+    while i < chars.len() {
+        let c = chars[i];
+        out.push(c);
+        i += 1;
+        let after_command = out.len() >= 2 && {
+            // Inside a command name such as \frac, the f isn't a letter.
+            let before: String = chars[..i - 1]
+                .iter()
+                .rev()
+                .take_while(|c| c.is_ascii_alphabetic())
+                .collect();
+            let k = i - 1 - before.len();
+            k > 0 && chars[k - 1] == '\\'
+        };
+        if c != f || after_command {
+            continue;
+        }
+        while i < chars.len() && chars[i] == '\'' {
+            out.push('\'');
+            i += 1;
+        }
+        let rest: String = chars[i..].iter().collect();
+        for form in &forms {
+            if rest.starts_with(form.as_str()) {
+                i += form.chars().count();
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// The equation rewritten in y and x, as Solve reads differential
+/// equations.
+pub fn standard_form(latex: &str, l: &Letters) -> String {
+    let u = l.unknown.chars().next().unwrap_or('y');
+    let v = l.var.chars().next().unwrap_or('x');
+    let base = if l.calls {
+        drop_own_argument(latex, u, &l.var)
+    } else {
+        latex.to_owned()
+    };
+    map_letters(&base, &|c| {
+        if c == u {
+            Some("y".into())
+        } else if c == v && v != 'x' {
+            Some("x".into())
+        } else if c == 'y' {
+            Some("Y".into())
+        } else if c == 'x' && v != 'x' {
+            // An x that isn't the variable keeps out of the way.
+            Some("X".into())
+        } else {
+            None
+        }
+    })
+}
+
+/// Another row's uses of the unknown, f(2) or x'(π/12), written as y(2)
+/// and y'(π/12).
+pub fn calls_in_standard_form(latex: &str, l: &Letters) -> String {
+    let u = l.unknown.as_str();
+    let chars: Vec<char> = latex.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\\' {
+            out.push(c);
+            i += 1;
+            while i < chars.len() && chars[i].is_ascii_alphabetic() {
+                out.push(chars[i]);
+                i += 1;
+            }
+            continue;
+        }
+        if c.to_string() == u {
+            let mut j = i + 1;
+            while j < chars.len() && chars[j] == '\'' {
+                j += 1;
+            }
+            let rest: String = chars[j..].iter().collect();
+            if rest.starts_with('(') || rest.starts_with("\\left(") {
+                out.push('y');
+                out.extend(&chars[i + 1..j]);
+                i = j;
+                continue;
+            }
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
+}
+
+/// Solve's working on the standard form, written back in the letters that
+/// were typed.
+pub fn back_to_typed(report: &mut super::Report, l: &Letters) {
+    let u = l.unknown.clone();
+    let v = l.var.clone();
+    let shown_unknown = u.clone();
+    let math = |s: &str| {
+        map_letters(s, &|c| match c {
+            'y' => Some(shown_unknown.clone()),
+            'x' if v != "x" => Some(v.clone()),
+            'Y' => Some("y".into()),
+            'X' => Some("x".into()),
+            _ => None,
+        })
+    };
+    let note = |s: &str| {
+        s.split('$')
+            .enumerate()
+            .map(|(i, part)| {
+                if i % 2 == 1 {
+                    math(part)
+                } else {
+                    part.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("$")
+    };
+    for step in &mut report.steps {
+        step.latex = math(&step.latex);
+        step.note = note(&step.note);
+    }
+    if let Some(r) = &mut report.result {
+        *r = math(r);
+        if l.calls {
+            let head = format!("{u}=");
+            if let Some(rest) = r.strip_prefix(&head) {
+                *r = format!("{u}\\left({v}\\right)={rest}");
+            }
+        }
+    }
+    if let Some(a) = &mut report.answer {
+        *a = math(a);
+        if l.calls {
+            let head = format!("{u}=");
+            if let Some(rest) = a.strip_prefix(&head) {
+                *a = format!("{u}\\left({v}\\right)={rest}");
+            }
+        }
+    }
+    if let Some(e) = &mut report.error {
+        *e = note(e);
+    }
+}
+
+/// Whether `latex` is an ordinary differential equation in y and x.
+pub fn is_ode(latex: &str) -> bool {
+    crate::parse(latex)
+        .ok()
+        .and_then(|s| crate::analyze::ode_order(&s))
+        .is_some()
+}
+
+/// Whether `latex` calls y, as y(2), y'(1) or y\left(x\right).
+pub fn calls_unknown(latex: &str) -> bool {
+    let compact: String = latex.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut rest = compact.as_str();
+    while let Some(k) = rest.find('y') {
+        let before = rest[..k].chars().last();
+        let mut after = &rest[k + 1..];
+        after = after.trim_start_matches('\'');
+        if !before.is_some_and(|c| c.is_ascii_alphabetic() || c == '\\')
+            && (after.starts_with('(') || after.starts_with("\\left("))
+        {
+            return true;
+        }
+        rest = &rest[k + 1..];
+    }
+    false
+}
+
+/// The differential equation on a row (in y and x), its order and the
+/// starting values from the row's point and boxes.
+fn equation_and_start(
+    source: &str,
+    others: &[String],
+    initial: &Initial,
+) -> Option<(Sym, usize, Option<Conditions>)> {
+    let defs = Defs::from_rows(others);
+    let Ok(Form::Ode { order, eq }) = read(source, &defs) else {
+        return None;
+    };
+    let cond = initial.seeds.as_ref().and_then(|_| {
+        let mut values = initial_values(initial, &defs, order + 1)?;
+        Some(Conditions {
+            x0: values.remove(0),
+            values,
+        })
+    });
+    Some((eq, order, cond))
+}
+
+/// A general solution `y = …` with constants c₀, c₁, … (as Giac writes
+/// them) fitted to the row's starting point, with the working. None when
+/// there are no constants, no starting point, or they can't be found.
+pub fn fit_constants(
+    answer: &str,
+    source: &str,
+    others: &[String],
+    initial: &Initial,
+) -> Option<(String, Vec<Step>)> {
+    super::with_budget(|| {
+        let (eq, order, cond) = equation_and_start(source, others, initial)?;
+        let cond = cond?;
+        let body = answer.trim().strip_prefix("y=")?;
+        let defs = Defs::from_rows(others);
+        let Ok(Statement::Expr(e)) = crate::parse(body) else {
+            return None;
+        };
+        let f = convert::to_sym(&e, &defs).ok()?;
+        let mut consts: Vec<String> = f
+            .names()
+            .into_iter()
+            .filter(|n| n.starts_with("c_") || n.starts_with("C_") || n == "C")
+            .collect();
+        consts.sort();
+        if consts.is_empty() {
+            return None;
+        }
+        let mut st = Steps::new();
+        let sol = ode::apply_conditions(
+            &Sol::Explicit(vec![f]),
+            &consts,
+            &cond,
+            Some((&eq, order)),
+            "y",
+            "x",
+            &mut st,
+        )?;
+        let sol = ode::simplest_sol(sol, &eq, "y", "x", order, &mut st);
+        let Sol::Explicit(fs) = &sol else { return None };
+        let g = fs.first()?;
+        if !ode::verify_near(&eq, "y", "x", order, g, &cond.x0) {
+            return None;
+        }
+        Some((format!("y={}", latex(g)), st.into_steps()))
+    })
+}
+
+/// The highest derivative on its own, y⁽ⁿ⁾ = F(x, y, …, y⁽ⁿ⁻¹⁾), when the
+/// equation is linear in it.
+fn explicit_top(eq: &Sym, order: usize) -> Option<Sym> {
+    let top = ode::dname("y", order);
+    let a = super::diff::derivative(eq, &top);
+    if a.has(&top) {
+        return None;
+    }
+    let rest = eq.subs_var(&top, &n(0));
+    Some(neg(div(rest, a)))
+}
+
+/// Integrates y⁽ⁿ⁾ = F from the starting point to `to` (classical
+/// Runge–Kutta, halving the step until two runs agree), giving y, y', …
+fn integrate_to(f: &Sym, order: usize, x0: f64, start: &[f64], to: f64) -> Option<Vec<f64>> {
+    let names: Vec<String> = (0..order).map(|k| ode::dname("y", k)).collect();
+    let rhs = |x: f64, s: &[f64]| -> Vec<f64> {
+        let top = f.eval(&|nm: &str| {
+            if nm == "x" {
+                Some(x)
+            } else {
+                names.iter().position(|m| m == nm).map(|k| s[k])
+            }
+        });
+        let mut d: Vec<f64> = s[1..].to_vec();
+        d.push(top);
+        d
+    };
+    let run = |steps: usize| -> Option<Vec<f64>> {
+        let h = (to - x0) / steps as f64;
+        let mut s = start.to_vec();
+        let mut x = x0;
+        for _ in 0..steps {
+            let k1 = rhs(x, &s);
+            let p = |k: &[f64], c: f64| {
+                s.iter()
+                    .zip(k)
+                    .map(|(a, b)| a + c * h * b)
+                    .collect::<Vec<_>>()
+            };
+            let k2 = rhs(x + h / 2.0, &p(&k1, 0.5));
+            let k3 = rhs(x + h / 2.0, &p(&k2, 0.5));
+            let k4 = rhs(x + h, &p(&k3, 1.0));
+            for i in 0..s.len() {
+                s[i] += h / 6.0 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]);
+            }
+            x += h;
+            if s.iter().any(|v| !v.is_finite()) {
+                return None;
+            }
+        }
+        Some(s)
+    };
+    if (to - x0).abs() < 1e-15 {
+        return Some(start.to_vec());
+    }
+    let mut steps = 64;
+    let mut last = run(steps)?;
+    while steps < 1 << 17 {
+        if super::out_of_time() {
+            return None;
+        }
+        steps *= 2;
+        let next = run(steps)?;
+        let close = next
+            .iter()
+            .zip(&last)
+            .all(|(a, b)| (a - b).abs() <= 1e-11 * a.abs().max(1.0));
+        last = next;
+        if close {
+            return Some(last);
+        }
+    }
+    None
+}
+
+/// The calls y(a), y'(a), … in another row, each worked out by integrating
+/// the equation numerically from its starting point: the row with the
+/// calls replaced by their values, and the working. An error when the row
+/// calls the unknown but the values can't be found (never y·a).
+/// The bool says whether every value was recognized as an exact number;
+/// A row with its values put in, the steps, and whether every value is exact.
+pub type Worked = (String, Vec<Step>, bool);
+
+/// when not, the row's answer is only approximate.
+pub fn numeric_calls(
+    wanted: &str,
+    source: &str,
+    others: &[String],
+    initial: &Initial,
+) -> Option<Result<Worked, String>> {
+    let statement = crate::parse(wanted).ok()?;
+    let mut found: Vec<(usize, Expr)> = Vec::new();
+    let collect = |e: &Expr, found: &mut Vec<(usize, Expr)>| {
+        e.walk(&mut |e| match e {
+            Expr::Apply(f, args) if f == "y" && args.len() == 1 => found.push((0, args[0].clone())),
+            Expr::Prime(f, k, args) if f == "y" && args.len() == 1 => {
+                found.push((*k as usize, args[0].clone()))
+            }
+            _ => {}
+        })
+    };
+    match &statement {
+        Statement::Expr(e) => collect(e, &mut found),
+        Statement::Relation(a, _, b) => {
+            collect(a, &mut found);
+            collect(b, &mut found);
+        }
+        _ => return None,
+    }
+    if found.is_empty() {
+        return None;
+    }
+    let no = |why: &str| Some(Err(why.to_owned()));
+    let (eq, order, cond) = equation_and_start(source, others, initial)?;
+    let Some(cond) = cond else {
+        return no("The differential equation has no starting point, so its solution keeps an unknown constant and this value can't be pinned down: give its row a point, like (0, 1)");
+    };
+    let Some(f) = explicit_top(&eq, order) else {
+        return no("Solve found no exact solution for the differential equation, and can't write its highest derivative on its own to work the values out numerically");
+    };
+    let defs = Defs::from_rows(others);
+    let x0 = cond.x0.value();
+    let start: Vec<f64> = cond.values.iter().take(order).map(Sym::value).collect();
+    if !x0.is_finite() || start.len() < order || start.iter().any(|v| !v.is_finite()) {
+        return None;
+    }
+    let mut out = wanted.to_owned();
+    let mut st = Steps::new();
+    let mut all_exact = true;
+    let result = super::with_budget(|| {
+        for (k, at) in &found {
+            let a = convert::to_sym(at, &defs).ok()?.value();
+            if !a.is_finite() || *k > order {
+                return None;
+            }
+            let s = integrate_to(&f, order, x0, &start, a)?;
+            let v = if *k < order {
+                s[*k]
+            } else {
+                f.eval(&|nm: &str| {
+                    if nm == "x" {
+                        Some(a)
+                    } else {
+                        (0..order).find(|j| ode::dname("y", *j) == nm).map(|j| s[j])
+                    }
+                })
+            };
+            if !v.is_finite() {
+                return None;
+            }
+            let call = format!(
+                "{}\\left({}\\right)",
+                ode::dname("y", *k),
+                latex(&convert::to_sym(at, &defs).ok()?)
+            );
+            let exact = recognize(v).or_else(|| identify(v));
+            all_exact &= exact.is_some();
+            let shown = match &exact {
+                Some(e) => with_approx(e),
+                None => format!("\\approx {}", crate::format::value_latex(v)),
+            };
+            st.push(
+                format!(
+                    "Solve can't solve the differential equation exactly, so integrate it numerically (Runge–Kutta, halving the step until the digits settle) from $x={}$ to $x={}$",
+                    latex(&cond.x0),
+                    latex(&convert::to_sym(at, &defs).ok()?)
+                ),
+                format!("{call}{}", if shown.starts_with("\\approx") { shown.clone() } else { format!("={shown}") }),
+            );
+            if let Some(e) = &exact {
+                st.push(
+                    format!(
+                        "The value matches ${}$ to 10 significant figures (recognized from the number, not derived)",
+                        latex(e)
+                    ),
+                    format!("{call}={}", latex(e)),
+                );
+            }
+            // Put the value in the row, exact when it was recognized.
+            let value = match &exact {
+                Some(e) => format!("\\left({}\\right)", latex(e)),
+                None => format!("\\left({}\\right)", crate::format::value_latex(v)),
+            };
+            out = replace_call(&out, *k, at, &value)?;
+        }
+        Some(())
+    });
+    match result {
+        Some(()) => Some(Ok((out, st.into_steps(), all_exact))),
+        None => no("Solve found no exact solution for the differential equation, and integrating it numerically from its starting point broke down (it may blow up or have a singular point on the way)"),
+    }
+}
+
+/// An equation in x and y on another row, as y⁵ + y = x, read as y
+/// defined implicitly: the calls y(a), y'(a), y''(a) in `wanted` are
+/// worked out by implicit differentiation, with the working.
+pub fn implicit_calls(
+    wanted: &str,
+    relation: &str,
+    others: &[String],
+) -> Option<Result<(String, Vec<Step>), String>> {
+    let Ok(Statement::Relation(l, crate::ast::Relation::Eq, r)) = crate::parse(relation) else {
+        return None;
+    };
+    if is_ode(relation) {
+        return None;
+    }
+    let defs = Defs::from_rows(others);
+    let f = sub(
+        convert::to_sym(&l, &defs).ok()?,
+        convert::to_sym(&r, &defs).ok()?,
+    );
+    let names = f.names();
+    if !names.iter().any(|n| n == "x") || !names.iter().any(|n| n == "y") {
+        return None;
+    }
+    if names
+        .iter()
+        .any(|n| !matches!(n.as_str(), "x" | "y") && !is_constant_name(n))
+    {
+        return None;
+    }
+    let statement = crate::parse(wanted).ok()?;
+    let mut found: Vec<(usize, Expr)> = Vec::new();
+    let mut collect = |e: &Expr| {
+        e.walk(&mut |e| match e {
+            Expr::Apply(g, args) if g == "y" && args.len() == 1 => found.push((0, args[0].clone())),
+            Expr::Prime(g, k, args) if g == "y" && args.len() == 1 => {
+                found.push((*k as usize, args[0].clone()))
+            }
+            _ => {}
+        })
+    };
+    match &statement {
+        Statement::Expr(e) => collect(e),
+        Statement::Relation(a, _, b) => {
+            collect(a);
+            collect(b);
+        }
+        _ => return None,
+    }
+    if found.is_empty() {
+        return None;
+    }
+    let top = found.iter().map(|(k, _)| *k).max().unwrap_or(0);
+    if top > 3 {
+        return Some(Err(
+            "Solve differentiates implicitly up to the third derivative".into(),
+        ));
+    }
+    let result = super::with_budget(|| -> Result<(String, Vec<Step>), String> {
+        let mut st = Steps::new();
+        let fx = nice(&super::diff::derivative(&f, "x"));
+        let fy = nice(&super::diff::derivative(&f, "y"));
+        // y' as a function of x and y, then each higher derivative by the
+        // chain rule: d/dx g(x, y) = gₓ + g_y·y'.
+        let mut ds: Vec<Sym> = vec![var("y")];
+        if top >= 1 {
+            st.push(
+                format!(
+                    "Differentiate both sides of ${}$ in $x$, treating $y$ as a function of $x$ (chain rule on each $y$)",
+                    relation
+                ),
+                format!("{}+\\left({}\\right)y'=0", latex(&fx), latex(&fy)),
+            );
+            let d1 = super::tidy::final_form(
+                &nice(&neg(div(fx.clone(), fy.clone()))),
+                &mut Steps::quiet(),
+            );
+            st.push("Solve for $y'$", format!("y'={}", latex(&d1)));
+            ds.push(d1);
+        }
+        for k in 2..=top {
+            let prev = ds[k - 1].clone();
+            let gx = super::diff::derivative(&prev, "x");
+            let gy = super::diff::derivative(&prev, "y");
+            let next = nice(&add2(gx, mul2(gy, ds[1].clone())));
+            let next = super::tidy::final_form(&next, &mut Steps::quiet());
+            st.push(
+                format!(
+                    "Differentiate $y{}$ again in $x$ (chain rule: $\\frac{{d}}{{dx}}g(x,y)=g_x+g_y\\,y'$), then put in $y'$",
+                    "'".repeat(k - 1)
+                ),
+                format!("y{}={}", "'".repeat(k), latex(&next)),
+            );
+            ds.push(next);
+        }
+        let mut out = wanted.to_owned();
+        let mut points: Vec<(Sym, Sym)> = Vec::new();
+        for (k, at) in &found {
+            let a = convert::to_sym(at, &defs).map_err(|e| e.to_string())?;
+            if !a.is_constant() {
+                return Err("Solve works out implicit derivatives at a number, like y''(2)".into());
+            }
+            let y0 = match points.iter().find(|(p, _)| *p == a) {
+                Some((_, y0)) => y0.clone(),
+                None => {
+                    let at_a = nice(&f.subs_var("x", &a));
+                    st.push(
+                        format!("At $x={}$, find $y$ from the equation", latex(&a)),
+                        format!("{}=0", latex(&at_a)),
+                    );
+                    let roots = match super::solve::solve(
+                        at_a.clone(),
+                        n(0),
+                        "y",
+                        &mut Steps::quiet(),
+                        0,
+                    ) {
+                        super::solve::Outcome::Roots(rs) => rs,
+                        _ => Vec::new(),
+                    };
+                    // A numeric root that is really a simple number.
+                    let roots: Vec<Sym> = roots
+                        .into_iter()
+                        .filter(|r| !r.has("k") && !r.has("n") && !r.has("i"))
+                        .map(|r| match (&r, recognize(r.value())) {
+                            (Sym::Real(_), Some(e)) if nice(&at_a.subs_var("y", &e)).is_zero() => e,
+                            _ => r,
+                        })
+                        .collect();
+                    let [y0] = roots.as_slice() else {
+                        return Err(if roots.is_empty() {
+                            format!("Solve couldn't find $y$ at $x={}$", latex(&a))
+                        } else {
+                            format!(
+                                "$y$ has more than one value at $x={}$ ({}), so $y({})$ isn't one number",
+                                latex(&a),
+                                roots.iter().map(|r| format!("$y={}$", latex(r))).collect::<Vec<_>>().join(", "),
+                                latex(&a)
+                            )
+                        });
+                    };
+                    st.push("So", format!("y={}", latex(y0)));
+                    points.push((a.clone(), y0.clone()));
+                    y0.clone()
+                }
+            };
+            // y⁽ᵏ⁾ at the point, using the lower derivatives' values.
+            let mut env: Vec<(String, Sym)> =
+                vec![("x".into(), a.clone()), ("y".into(), y0.clone())];
+            let mut value = y0.clone();
+            for (j, d) in ds.iter().enumerate().take(*k + 1).skip(1) {
+                let mut v = d.clone();
+                for (nm, val) in &env {
+                    v = v.subs_var(nm, val);
+                }
+                value = super::tidy::final_form(&nice(&v), &mut Steps::quiet());
+                env.push((ode::dname("y", j), value.clone()));
+            }
+            if *k > 0 {
+                st.push(
+                    format!("Put in $x={}$, $y={}$", latex(&a), latex(&y0)),
+                    format!(
+                        "{}\\left({}\\right)={}",
+                        ode::dname("y", *k),
+                        latex(&a),
+                        latex(&value)
+                    ),
+                );
+            }
+            if !value.value().is_finite() {
+                return Err(format!("$y{}$ is undefined at that point", "'".repeat(*k)));
+            }
+            out = replace_call(&out, *k, at, &format!("\\left({}\\right)", latex(&value)))
+                .ok_or_else(|| "Solve couldn't put the values back into the row".to_owned())?;
+        }
+        Ok((out, st.into_steps()))
+    });
+    Some(result)
+}
+
+/// `latex` with the call y⁽ᵏ⁾(at) replaced by `value`.
+fn replace_call(latex: &str, k: usize, at: &Expr, value: &str) -> Option<String> {
+    // Find each y, y', … followed by a bracket, and compare its argument.
+    let head = ode::dname("y", k);
+    let chars: Vec<char> = latex.chars().collect();
+    let mut i = 0;
+    let mut out = String::new();
+    let mut done = false;
+    while i < chars.len() {
+        let rest: String = chars[i..].iter().collect();
+        let prev_letter = i > 0 && (chars[i - 1].is_ascii_alphabetic() || chars[i - 1] == '\\');
+        if !done && !prev_letter && rest.starts_with(&head) && !rest[head.len()..].starts_with('\'')
+        {
+            let after = &rest[head.len()..];
+            let (open, close) = if after.starts_with("\\left(") {
+                ("\\left(", "\\right)")
+            } else if after.starts_with('(') {
+                ("(", ")")
+            } else {
+                ("", "")
+            };
+            if !open.is_empty() {
+                // The matching close bracket.
+                let inner_start = head.len() + open.len();
+                let mut depth = 0usize;
+                let mut j = inner_start;
+                let bytes = rest.as_bytes();
+                let mut end = None;
+                while j < rest.len() {
+                    let r = &rest[j..];
+                    if r.starts_with("\\left(") || r.starts_with('(') && open == "(" {
+                        depth += 1;
+                    } else if r.starts_with(close) {
+                        if depth == 0 {
+                            end = Some(j);
+                            break;
+                        }
+                        depth -= 1;
+                    }
+                    j += if bytes[j] == b'\\' {
+                        1
+                    } else {
+                        r.chars().next().map_or(1, char::len_utf8)
+                    };
+                }
+                if let Some(end) = end {
+                    let inner = &rest[inner_start..end];
+                    let same = match crate::parse(inner) {
+                        Ok(Statement::Expr(e)) => e == *at,
+                        _ => false,
+                    };
+                    if same {
+                        out.push_str(value);
+                        let skip = rest[..end + close.len()].chars().count();
+                        i += skip;
+                        done = true;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    done.then_some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_other_letters() {
+        let l = letters_of("x''=-9x", &[]).unwrap();
+        assert_eq!(
+            (l.unknown.as_str(), l.var.as_str(), l.calls),
+            ("x", "t", false)
+        );
+        assert_eq!(standard_form("x''=-9x", &l), "y''=-9y");
+        let l = letters_of("2f'(x)+f(x)=x^{2}", &[]).unwrap();
+        assert_eq!(
+            (l.unknown.as_str(), l.var.as_str(), l.calls),
+            ("f", "x", true)
+        );
+        assert_eq!(standard_form("2f'(x)+f(x)=x^{2}", &l), "2y'+y=x^{2}");
+        assert_eq!(calls_in_standard_form("f(5)+f'(1)", &l), "y(5)+y'(1)");
+        assert!(letters_of("y''=-y", &[]).is_none());
+        assert!(letters_of("x'=-y+\\cos(t)", &[]).is_none());
+    }
+
+    #[test]
+    fn replaces_calls() {
+        let at = match crate::parse("\\frac{\\pi}{12}").unwrap() {
+            Statement::Expr(e) => e,
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            replace_call("2y\\left(\\frac{\\pi}{12}\\right)+1", 0, &at, "(3)").unwrap(),
+            "2(3)+1"
+        );
+    }
+}
