@@ -311,6 +311,21 @@ fn table(e: &Sym, v: &str) -> Option<(Sym, String)> {
                 out(f(Func::Sec), "The integral of sec x tan x is sec x")
             } else if has(Func::Csc) && has(Func::Cot) {
                 out(neg(f(Func::Csc)), "The integral of csc x cot x is -csc x")
+            } else if fs.contains(&powi(x.clone(), -1)) && has(Func::Sin) {
+                out(
+                    f(Func::Si),
+                    "The integral of sin x/x has no elementary form: it is the sine integral, $\\int\\frac{\\sin x}{x}dx=\\operatorname{Si}(x)$",
+                )
+            } else if fs.contains(&powi(x.clone(), -1)) && has(Func::Cos) {
+                out(
+                    f(Func::Ci),
+                    "The integral of cos x/x has no elementary form: it is the cosine integral, $\\int\\frac{\\cos x}{x}dx=\\operatorname{Ci}(x)$",
+                )
+            } else if fs.contains(&powi(x.clone(), -1)) && fs.contains(&exp(x.clone())) {
+                out(
+                    f(Func::Ei),
+                    "The integral of eˣ/x has no elementary form: it is the exponential integral, $\\int\\frac{e^x}{x}dx=\\operatorname{Ei}(x)$",
+                )
             } else {
                 None
             }

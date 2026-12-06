@@ -227,7 +227,8 @@ fn at_infinity(body: &Sym, v: &str, sign: i8, st: &mut Steps) -> Option<Answer> 
     // goes to 0 whatever power of x it has, since eᵃˣ shrinks faster.
     let spread = expand(body);
     let terms = spread.terms();
-    if terms.iter().any(|t| t.has(v)) {
+    // (One term alone, as x/eˣ, goes by L'Hôpital's rule below.)
+    if terms.len() > 1 && terms.iter().any(|t| t.has(v)) {
         let shapes: Option<Vec<_>> = terms
             .iter()
             .map(|t| super::ode::uc_shape(t, v).filter(|(_, _, b)| b.is_zero()))
@@ -362,6 +363,36 @@ pub(crate) fn end_value(f: &Sym, v: &str, at: Option<&Sym>, sign: i8, side: i8) 
         latex: source,
         ..Default::default()
     }];
+    // Si(u) → ±π/2 and Ci(u) → 0 as u → ±∞: known limits that numbers
+    // reach too slowly to check.
+    if at.is_none() {
+        let mut used = false;
+        let swapped = super::tidy::map(f, &|t| match t {
+            Sym::Fn(g @ (Func::Si | Func::Ci), u) => {
+                let c = poly::coeffs(u, v)?;
+                if c.len() != 2 || !c[1].is_constant() || c[1].value() == 0.0 {
+                    return None;
+                }
+                let dir = c[1].value().signum() * f64::from(sign);
+                match g {
+                    Func::Si => Some(mul2(n(if dir > 0.0 { 1 } else { -1 }), div(pi(), n(2)))),
+                    _ if dir > 0.0 => Some(n(0)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        });
+        if swapped != *f {
+            used = true;
+        }
+        if used && !swapped.has(v) {
+            let value = nice(&swapped);
+            let far = f.eval(&|n: &str| (n == v).then_some(f64::from(sign) * 1e4));
+            if !far.is_finite() || (far - value.value()).abs() < 1e-2 * (1.0 + value.value().abs()) {
+                return End::Exact(value);
+            }
+        }
+    }
     let numeric = std::panic::catch_unwind(|| crate::analyze(&rows))
         .ok()
         .and_then(|out| match out.last().and_then(|r| r.value.clone()) {

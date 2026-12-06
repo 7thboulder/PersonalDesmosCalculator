@@ -1615,6 +1615,33 @@ fn symmetric(s: &Sym, v: &str, lo: &Bound, hi: &Bound, st: &mut Steps) -> Option
 }
 
 fn integral_op(s: &Sym, v: &str, bounds: Option<(Bound, Bound)>, st: &mut Steps) -> Done {
+    // Over x > 0, ln(xᵇ) = b ln x (ln x⁴ = 4 ln x, ln xˣ = x ln x).
+    let positive = |b: &Bound| match b {
+        Bound::At(a) => a.is_constant() && a.value() >= 0.0,
+        Bound::Infinite(i) => *i > 0.0,
+    };
+    let s = &match &bounds {
+        Some((lo, hi)) if positive(lo) && positive(hi) => {
+            let out = tidy::map(s, &|t| match t {
+                Sym::Fn(Func::Ln, a) => match &**a {
+                    Sym::Pow(b, e) if **b == var(v) => Some(mul2((**e).clone(), func(Func::Ln, var(v)))),
+                    _ => None,
+                },
+                _ => None,
+            });
+            if out != *s {
+                st.push(
+                    format!(
+                        "Log rule: $\\ln(a^b)=b\\ln a$, as ${}>0$ here",
+                        name(v)
+                    ),
+                    latex(&out),
+                );
+            }
+            out
+        }
+        _ => s.clone(),
+    };
     let s = &simplify_first(s, "integrand", st);
     if let Some((lo, hi)) = &bounds {
         let mut quiet = Steps::quiet();
@@ -1628,6 +1655,77 @@ fn integral_op(s: &Sym, v: &str, bounds: Option<(Bound, Bound)>, st: &mut Steps)
     }
     let f = integrate::antiderivative(s, v, st);
     integral_with(s, v, bounds, f, st)
+}
+
+/// ∫ₐᵇ s dv numerically. With an infinite bound the value is only kept
+/// when the integrals out to growing distances settle on it (directly, or
+/// in t = ln v, which turns slow power-and-log tails into fast exponential
+/// ones); an oscillating tail that never settles gives NaN rather than a
+/// confident wrong number.
+pub(crate) fn settled_integral(s: &Sym, v: &str, a: f64, b: f64) -> f64 {
+    let integrate = crate::calculus::integrate;
+    if a.is_finite() && b.is_finite() {
+        return integrate(&mut |t| s.at(v, t), a, b);
+    }
+    if a > b {
+        return -settled_integral(s, v, b, a);
+    }
+    if a.is_infinite() && b.is_infinite() {
+        return settled_integral(s, v, a, 0.0) + settled_integral(s, v, 0.0, b);
+    }
+    // One end at ±∞: the integral out to growing distances from the other.
+    let settles = |f: &dyn Fn(f64) -> f64, start: f64, dir: f64, radii: &[f64]| -> Option<f64> {
+        let total = integrate(&mut |t| f(t), if dir > 0.0 { start } else { f64::NEG_INFINITY }, if dir > 0.0 { f64::INFINITY } else { start });
+        let mut acc = 0.0;
+        let mut prev = start;
+        let mut partials = Vec::new();
+        for &r in radii {
+            let end = start + dir * r;
+            acc += integrate(&mut |t| f(t), prev.min(end), prev.max(end));
+            partials.push(acc);
+            prev = end;
+        }
+        let n = partials.len();
+        let (p, q) = (partials[n - 1], partials[n - 2]);
+        let tol = 1e-7 * (1.0 + p.abs());
+        if !p.is_finite() || (p - q).abs() > tol {
+            return None;
+        }
+        // The full integral agrees with the settled partial ones.
+        Some(if total.is_finite() && (total - p).abs() <= 10.0 * tol { total } else { p })
+    };
+    let (start, dir) = if b.is_infinite() { (a, b.signum()) } else { (b, a.signum()) };
+    let direct = |t: f64| s.at(v, t);
+    if let Some(value) = settles(&direct, start, dir, &[16.0, 64.0, 256.0, 1024.0, 4096.0]) {
+        return value;
+    }
+    // v = eᵗ for an integral out to +∞ from a point ≥ 0.
+    if dir > 0.0 && start >= 0.0 {
+        let logged = |t: f64| {
+            let x = t.exp();
+            let y = s.at(v, x) * x;
+            // Past where eᵗ over- or underflows, a decaying tail is 0.
+            if !y.is_finite() && t.abs() > 600.0 {
+                0.0
+            } else {
+                y
+            }
+        };
+        let from = if start == 0.0 { f64::NEG_INFINITY } else { start.ln() };
+        // Out to t = 512 only: eᵗ itself overflows past about 709.
+        let radii = [16.0, 32.0, 64.0, 128.0, 256.0, 512.0];
+        let value = if from.is_infinite() {
+            let left = settles(&logged, 0.0, -1.0, &radii);
+            let right = settles(&logged, 0.0, 1.0, &radii);
+            left.zip(right).map(|(l, r)| l + r)
+        } else {
+            settles(&logged, from, 1.0, &radii)
+        };
+        if let Some(value) = value {
+            return value;
+        }
+    }
+    f64::NAN
 }
 
 /// An integral finished from the antiderivative `f` (if there is one):
@@ -1659,7 +1757,7 @@ fn integral_with(
     };
     let only_v = s.names().iter().all(|n| n == v);
     let numeric = match (numeric_bounds(&lo), numeric_bounds(&hi)) {
-        (Some(a), Some(b)) if only_v => Some(crate::calculus::integrate(&mut |t| s.at(v, t), a, b)),
+        (Some(a), Some(b)) if only_v => Some(settled_integral(s, v, a, b)),
         _ => None,
     };
     let finite = |b: &Bound| match b {

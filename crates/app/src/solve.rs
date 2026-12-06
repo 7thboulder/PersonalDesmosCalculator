@@ -398,6 +398,19 @@ fn solve(
     }
     if ours.error.is_some() && op.is_none() {
         let theirs = worked(with_giac(latex, others, None, giac), latex, others, giac);
+        // Solve found the area never settles: the calculator's own number
+        // for it would only look like an answer.
+        let unsettled = ours
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("doesn't settle"));
+        let guessed = theirs
+            .steps
+            .iter()
+            .any(|s| s.note.starts_with("There's no closed form"));
+        if unsettled && guessed {
+            return ours;
+        }
         if theirs.error.is_none() {
             return merge_choices(theirs, &ours.choices);
         }

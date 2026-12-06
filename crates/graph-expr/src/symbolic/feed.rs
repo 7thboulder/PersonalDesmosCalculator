@@ -815,8 +815,14 @@ mod tests {
 mod dbg {
     #[test]
     fn show() {
-        for l in ["\\int_{0}^{100}\\left\\lceil x\\right\\rceil\\left\\lfloor x\\right\\rfloor dx", "\\int_{0}^{1}\\left(\\frac{1}{7}\\right)^{\\lfloor 1/x\\rfloor}dx"] {
-            eprintln!("{:?}", crate::parse(l));
+        let defs = super::Defs::from_rows(&[]);
+        for l in ["\\frac{\\sin(4\\ln(x))\\sec(\\ln(x))}{x\\ln(x)}", "\\frac{\\ln^{2}\\left(x\\right)}{\\sqrt{x}\\left(1+x\\right)}"] {
+            let e = match crate::parse(l).unwrap() { crate::ast::Statement::Expr(e) => e, _ => unreachable!() };
+            let s = super::convert::to_sym(&e, &defs).unwrap();
+            eprintln!("{}", super::latex(&s));
+            for x in [1.5, 10.0, 1e3, 1e-3] { eprintln!("  f({x}) = {}", s.at("x", x)); }
+            eprintln!(" settled {}", super::super::settled_integral(&s, "x", 1.0, f64::INFINITY));
+            eprintln!(" settled0 {}", super::super::settled_integral(&s, "x", 0.0, f64::INFINITY));
         }
     }
 }
