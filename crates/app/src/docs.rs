@@ -3,7 +3,7 @@
 //! document sidebar lists. The panel builds the JSON; this side checks it,
 //! names files and reads and writes them.
 
-#![cfg_attr(not(windows), allow(dead_code))]
+#![cfg_attr(not(gui), allow(dead_code))]
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};

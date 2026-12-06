@@ -1,9 +1,16 @@
 //! Builds Giac into the app when `GIAC_WORKER` names the worker .exe (the
-//! Windows CI build does). Without it the app works the same, with Solve
+//! Windows and macOS CI builds do). Without it the app works the same, with Solve
 //! using only its own algebra.
 
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(giac)");
+    // The calculator window runs on Windows (WebView2) and macOS (WKWebView);
+    // elsewhere only the command-line tools are built.
+    println!("cargo::rustc-check-cfg=cfg(gui)");
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if os == "windows" || os == "macos" {
+        println!("cargo::rustc-cfg=gui");
+    }
     println!("cargo::rerun-if-env-changed=GIAC_WORKER");
     if let Some(path) = std::env::var_os("GIAC_WORKER") {
         let path = std::path::PathBuf::from(path);

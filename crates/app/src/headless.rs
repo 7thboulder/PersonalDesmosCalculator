@@ -333,6 +333,18 @@ const IMPLICIT_ROWS: &[(&str, &str)] = &[
 /// Times the implicit benchmark set: each graph on its own, then every one
 /// at once, then a slider drag that moves all of them. Every measurement is
 /// a whole frame, from re-reading the rows to the GPU finishing its work.
+/// Whether the adapter's drawing times say nothing about a real graphics
+/// card: a software rasterizer (WARP, llvmpipe) or a virtual machine's GPU
+/// (the "Apple Paravirtual device" on GitHub's Mac runners), whose frames
+/// the host draws. Benchmarks there judge only the app's own work.
+fn emulated_gpu(gpu: &Gpu) -> bool {
+    let info = gpu.adapter.get_info();
+    matches!(
+        info.device_type,
+        wgpu::DeviceType::Cpu | wgpu::DeviceType::VirtualGpu
+    ) || info.name.contains("Paravirtual")
+}
+
 pub fn bench_implicit(width: u32, height: u32, frames: u32) -> Result<(), String> {
     let gpu = Gpu::new(&new_instance(), None)?;
     let mut frame = Frame::new(&gpu, width, height)?;
@@ -340,12 +352,12 @@ pub fn bench_implicit(width: u32, height: u32, frames: u32) -> Result<(), String
     // A software adapter rasterizes every pixel on the CPU, so its times
     // say nothing about a real graphics card; there only the app's own work
     // is judged, and the per-pixel times are printed for information.
-    let software = gpu.adapter.get_info().device_type == wgpu::DeviceType::Cpu;
+    let software = emulated_gpu(&gpu);
     println!(
         "implicit benchmark on {} at {width}x{height}, {frames} frames each{}",
         gpu.describe(),
         if software {
-            "\nsoftware adapter: judging the app's own work, not the per-pixel shading"
+            "\nsoftware or virtual adapter: judging the app's own work, not the per-pixel shading"
         } else {
             ""
         }
@@ -606,7 +618,7 @@ pub fn bench_sliders(width: u32, height: u32, frames: u32) -> Result<(), String>
     // A software adapter (WARP on CI runners, llvmpipe) rasterizes on the
     // CPU, so its GPU time says nothing about a real graphics card. There the
     // check is on the app's own work: analysis and scene building.
-    let software = gpu.adapter.get_info().device_type == wgpu::DeviceType::Cpu;
+    let software = emulated_gpu(&gpu);
     if software {
         // The software rasterizer shares the CPU with the app, so analysis
         // and building are timed again on their own, with no frames being
@@ -647,7 +659,7 @@ pub fn bench_sliders(width: u32, height: u32, frames: u32) -> Result<(), String>
         ms(BUDGET),
         if software {
             format!(
-                "software adapter: judging analyze and build only (95th percentile {:.2} ms)\n",
+                "software or virtual adapter: judging analyze and build only (95th percentile {:.2} ms)\n",
                 ms(cpu_p95)
             )
         } else {
@@ -784,7 +796,7 @@ pub fn bench_suite(frames: u32) -> Result<(), String> {
     };
     let mut text = TextAtlas::system();
     let ms = |d: Duration| d.as_secs_f64() * 1000.0;
-    let software = gpu.adapter.get_info().device_type == wgpu::DeviceType::Cpu;
+    let software = emulated_gpu(&gpu);
     println!(
         "suite on {} at {width}x{height}, {frames} frames each (ms; cpu = analysis and scene building)",
         gpu.describe()
@@ -988,7 +1000,7 @@ pub fn bench_suite_3d(frames: u32) -> Result<(), String> {
     };
     let mut text = TextAtlas::system();
     let ms = |d: Duration| d.as_secs_f64() * 1000.0;
-    let software = gpu.adapter.get_info().device_type == wgpu::DeviceType::Cpu;
+    let software = emulated_gpu(&gpu);
     println!(
         "3d suite on {} at {width}x{height}, {frames} frames each (ms; cpu = analysis and meshes)",
         gpu.describe()
