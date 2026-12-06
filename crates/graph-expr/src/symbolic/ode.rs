@@ -480,7 +480,7 @@ pub fn solve_ode(
     };
     if let Some(cond) = conditions {
         if !consts.is_empty() {
-            if let Some(p) = apply_conditions(&sol, &consts, cond, dep, x, st) {
+            if let Some(p) = apply_conditions(&sol, &consts, cond, Some((eq, order)), dep, x, st) {
                 let p = simplest_sol(p, eq, dep, x, order, st);
                 let shown = match &p {
                     Sol::Explicit(fs) => fs
@@ -499,7 +499,7 @@ pub fn solve_ode(
 
 /// An explicit solution with each y = f in its simplest form, the working
 /// shown, kept only if it still solves the equation.
-fn simplest_sol(sol: Sol, eq: &Sym, dep: &str, x: &str, order: usize, st: &mut Steps) -> Sol {
+pub(crate) fn simplest_sol(sol: Sol, eq: &Sym, dep: &str, x: &str, order: usize, st: &mut Steps) -> Sol {
     let Sol::Explicit(fs) = &sol else { return sol };
     let mark = st.mark();
     let yv = var(dep);
@@ -531,10 +531,11 @@ fn valid(sol: &Sol, eq: &Sym, dep: &str, x: &str, order: usize) -> bool {
 
 /// Finds the constants that make the solution pass through the initial
 /// point with the given initial derivatives.
-fn apply_conditions(
+pub(crate) fn apply_conditions(
     sol: &Sol,
     consts: &[String],
     cond: &Conditions,
+    eq: Option<(&Sym, usize)>,
     dep: &str,
     x: &str,
     st: &mut Steps,
@@ -615,13 +616,40 @@ fn apply_conditions(
                     .join(",\\ "),
             );
             let values = if n == 1 {
-                vec![pick_root(solve::solve(
+                // Squaring can bring in a constant whose solution passes
+                // through the point but solves the equation only on the
+                // other branch (√y = x² − 31 < 0 at x = 4): keep the one
+                // that solves it near the point.
+                let roots = all_roots(solve::solve(
                     eqs[0].0.clone(),
                     eqs[0].1.clone(),
                     &consts[0],
                     &mut Steps::quiet(),
                     0,
-                ))?]
+                ));
+                let first = roots.first().cloned()?;
+                let good = roots.iter().find(|c| {
+                    eq.is_none_or(|(eq, order)| {
+                        verify_near(eq, dep, x, order, &f.subs_var(&consts[0], c), x0)
+                    })
+                });
+                if let (Some(good), true) = (good, roots.len() > 1) {
+                    if *good != first {
+                        let bad: Vec<String> = roots
+                            .iter()
+                            .filter(|c| *c != good)
+                            .map(|c| format!("${}={}$", name(&consts[0]), latex(c)))
+                            .collect();
+                        st.push(
+                            format!(
+                                "Drop {}: that solution passes through the point but doesn't solve the equation there",
+                                bad.join(" and ")
+                            ),
+                            format!("{}={}", name(&consts[0]), latex(good)),
+                        );
+                    }
+                }
+                vec![good.cloned().unwrap_or(first)]
             } else {
                 // The constants appear linearly in a linear equation's solution.
                 let rows: Vec<Vec<Sym>> = eqs
@@ -700,6 +728,62 @@ fn finish_conditions(
     );
     let _ = x;
     Some(out)
+}
+
+fn all_roots(o: Outcome) -> Vec<Sym> {
+    match o {
+        Outcome::Roots(rs) => rs
+            .into_iter()
+            .filter(|r| !r.has("k") && !r.has("n"))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Whether y = f solves `eq` = 0 just beside x₀ (on both sides where it
+/// is defined), for a particular solution.
+pub(crate) fn verify_near(eq: &Sym, dep: &str, x: &str, order: usize, f: &Sym, x0: &Sym) -> bool {
+    let x0 = x0.value();
+    if !x0.is_finite() || f.has("i") {
+        return false;
+    }
+    let mut ds = vec![f.clone()];
+    for _ in 0..order {
+        if out_of_time() {
+            return true;
+        }
+        let d = derivative(ds.last().unwrap(), x);
+        ds.push(d);
+    }
+    let h = 1e-3 * x0.abs().max(1.0);
+    let mut passed = 0;
+    for at in [x0 + h, x0 - h, x0 + 3.0 * h, x0 - 3.0 * h] {
+        let dv: Vec<f64> = ds
+            .iter()
+            .map(|d| d.eval(&|n: &str| (n == x).then_some(at)))
+            .collect();
+        if dv.iter().any(|v| !v.is_finite()) {
+            continue;
+        }
+        let r = eq.eval(&|n: &str| {
+            if is_dep(dep, n) {
+                dv.get(n.len() - dep.len()).copied()
+            } else if n == x {
+                Some(at)
+            } else {
+                None
+            }
+        });
+        if !r.is_finite() {
+            continue;
+        }
+        let scale = dv.iter().fold(1.0f64, |m, v| m.max(v.abs()));
+        if r.abs() > 1e-6 * scale {
+            return false;
+        }
+        passed += 1;
+    }
+    passed >= 1
 }
 
 fn pick_root(o: Outcome) -> Option<Sym> {
@@ -2107,6 +2191,48 @@ fn cauchy_euler(
         format!("Each root gives a solution: {}. So", notes.join("; ")),
         format!("{}_{{h}}={}", name(dep), latex(&yh)),
     );
+    if !g.is_zero() {
+        // With x = eᵗ the equation has constant coefficients (the same
+        // characteristic polynomial), so a right side made of xᵃ lnᵏx
+        // terms becomes eᵃᵗtᵏ, ready for undetermined coefficients.
+        let t = ["t", "s", "u"]
+            .into_iter()
+            .find(|v| !ctx.avoid.iter().any(|n| n == v) && *v != x)?;
+        let tv = var(t);
+        let gt = nice(&expand(&g.subs_var(x, &exp(tv.clone()))));
+        let yp = attempt_sym(st, |st| {
+            st.push(
+                format!(
+                    "For a particular solution put ${x}=e^{{{t}}}$: each ${x}^k{d}^{{(k)}}$ becomes ${t}$-derivatives with the same characteristic polynomial, so the equation in ${t}$ has constant coefficients and right side",
+                    x = name(x),
+                    t = t,
+                    d = name(dep)
+                ),
+                latex(&gt),
+            );
+            let ypt = undetermined(&cc, &gt, &roots, dep, t, st)?;
+            let yp = nice(&tidy_exp(&ypt.subs_var(t, &func(Func::Ln, var(x))), false));
+            st.push(
+                format!("Put ${t}=\\ln {}$ back", name(x)),
+                format!("{}_{{p}}={}", name(dep), latex(&yp)),
+            );
+            Some(yp)
+        });
+        if let Some(yp) = yp {
+            let y = add2(yh.clone(), yp);
+            st.push(
+                "The general solution is the homogeneous part plus the particular one",
+                format!(
+                    "{}={}_{{h}}+{}_{{p}}={}",
+                    name(dep),
+                    name(dep),
+                    name(dep),
+                    latex(&y)
+                ),
+            );
+            return Some(Sol::Explicit(vec![y]));
+        }
+    }
     finish_linear(a, g, &roots, &ys, yh, true, dep, x, st)
 }
 

@@ -29,38 +29,119 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
         .flatten()
         .find(|r| r["id"].as_u64() == Some(id));
     let initial = initial_of(row);
+    let giac = crate::giac::available();
+    // A differential equation in another letter, as x'' = -9x in t or
+    // 2f'(x) + f(x) = x², is solved as one in y and x.
+    let own_letters = symbolic::feed::letters_of(latex, &others);
+    let mut source = match &own_letters {
+        Some(l) => symbolic::feed::standard_form(latex, l),
+        None => latex.to_owned(),
+    };
     // A differential equation on another row: its solution, so y(2) or
     // lim y(x) here means the solution there.
     let mut others = others;
     let mut solved_first = Vec::new();
+    // Letters of differential equations the row calls, to show its
+    // working in them.
+    let mut called = Vec::new();
+    let mut approximate = false;
     for r in rows.as_array().into_iter().flatten() {
         if r["id"].as_u64() == Some(id) {
             continue;
         }
         let Some(l) = row_latex(r) else { continue };
         let rest: Vec<String> = others.iter().filter(|o| **o != l).cloned().collect();
-        if let Some((def, _)) =
-            symbolic::solution_definition(&l, &rest, &initial_of(Some(r)), latex)
-        {
-            solved_first.push(symbolic::Step {
-                note: format!("Solve the differential equation ${l}$ on its row first"),
-                latex: def.clone(),
-            });
-            others.retain(|o| *o != l);
-            others.push(def);
+        let letters = symbolic::feed::letters_of(&l, &rest);
+        let ode = match &letters {
+            Some(lt) => {
+                let renamed = symbolic::feed::calls_in_standard_form(&source, lt);
+                if renamed != source {
+                    called.push(lt.clone());
+                }
+                source = renamed;
+                symbolic::feed::standard_form(&l, lt)
+            }
+            None => l.clone(),
+        };
+        match ode_feed(&ode, &rest, &initial_of(Some(r)), &source, giac) {
+            Some(Feed::Definition(def, steps)) => {
+                solved_first.push(symbolic::Step {
+                    note: format!("Solve the differential equation ${l}$ on its row first"),
+                    latex: typed(&def, letters.as_ref()),
+                });
+                solved_first.append(&mut typed_steps(steps, letters.as_ref()));
+                others.retain(|o| *o != l);
+                others.push(def);
+            }
+            Some(Feed::Values(row, steps, exact)) => {
+                solved_first.push(symbolic::Step {
+                    note: format!("The differential equation ${l}$ on its row has no exact solution Solve can find"),
+                    latex: String::new(),
+                });
+                solved_first.append(&mut typed_steps(steps, letters.as_ref()));
+                approximate |= !exact;
+                others.retain(|o| *o != l);
+                source = row;
+            }
+            Some(Feed::Error(e)) => {
+                return json!({
+                    "id": id, "op": "", "choices": [], "steps": [],
+                    "result": null, "answer": null, "error": e,
+                });
+            }
+            None => {}
         }
     }
-    let mut report = solve_in(
-        latex,
-        &others,
-        op,
-        &initial,
-        crate::giac::available(),
-        degrees,
-    );
+    let mut report = solve_in(&source, &others, op, &initial, giac, degrees);
+    // A general solution from Giac, with its constants fitted to the
+    // row's starting point.
+    if report.error.is_none() && initial.seeds.is_some() {
+        let general = report.answer.clone().or_else(|| report.result.clone());
+        if let Some(answer) = general.filter(|a| a.contains("c_{")) {
+            if let Some((fitted, mut steps)) =
+                symbolic::feed::fit_constants(&answer, &source, &others, &initial)
+            {
+                report.steps.append(&mut steps);
+                report.result = Some(fitted.clone());
+                report.answer = Some(fitted);
+            }
+        }
+    }
+    // Values from integrating numerically make the answer a decimal.
+    if approximate && report.error.is_none() {
+        let exact = report
+            .answer
+            .clone()
+            .or_else(|| report.result.clone())
+            .map(|r| r.split("\\approx").next().unwrap_or_default().trim().to_owned());
+        if let Some(v) = exact.and_then(|e| cas::number_of_public(&e, &others)) {
+            let shown = graph_expr::format::value_latex(v);
+            report.steps.push(symbolic::Step {
+                note: "The values came from integrating numerically, so the answer is a decimal".into(),
+                latex: format!("\\approx {shown}"),
+            });
+            report.result = Some(format!("\\approx {shown}"));
+            report.answer = Some(shown);
+        }
+    }
+    for l in &called {
+        let only_unknown = symbolic::feed::Letters {
+            var: "x".into(),
+            ..l.clone()
+        };
+        let mut steps = symbolic::Report {
+            steps: std::mem::take(&mut report.steps),
+            ..Default::default()
+        };
+        symbolic::feed::back_to_typed(&mut steps, &only_unknown);
+        report.steps = steps.steps;
+    }
     if !solved_first.is_empty() && report.error.is_none() {
         solved_first.append(&mut report.steps);
         report.steps = solved_first;
+    }
+    if let Some(l) = &own_letters {
+        symbolic::feed::back_to_typed(&mut report, l);
     }
     symbolic::in_typed_letters(&mut report, latex);
     json!({
@@ -72,6 +153,95 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
         "answer": report.answer,
         "error": report.error,
     })
+}
+
+/// What a differential equation on another row gives the row being
+/// solved.
+enum Feed {
+    /// Its solution, as a row defining y(x).
+    Definition(String, Vec<symbolic::Step>),
+    /// The row with its calls y(a), y'(a) worked out numerically, and
+    /// whether each value was recognized as an exact number.
+    Values(String, Vec<symbolic::Step>, bool),
+    /// The row uses the solution, but there is none to use.
+    Error(String),
+}
+
+/// Working in y and x shown in the letters typed.
+fn typed_steps(
+    steps: Vec<symbolic::Step>,
+    letters: Option<&symbolic::feed::Letters>,
+) -> Vec<symbolic::Step> {
+    let Some(l) = letters else { return steps };
+    let mut r = symbolic::Report {
+        steps,
+        ..Default::default()
+    };
+    symbolic::feed::back_to_typed(&mut r, l);
+    r.steps
+}
+
+/// A definition in y and x shown in the letters typed.
+fn typed(latex: &str, letters: Option<&symbolic::feed::Letters>) -> String {
+    match letters {
+        Some(l) => {
+            let mut r = symbolic::Report {
+                result: Some(latex.to_owned()),
+                ..Default::default()
+            };
+            symbolic::feed::back_to_typed(&mut r, l);
+            r.result.unwrap_or_default()
+        }
+        None => latex.to_owned(),
+    }
+}
+
+/// The differential equation `ode` (in y and x) on another row, for
+/// `wanted`, which may call its solution: exactly when Solve or Giac can
+/// solve it through the row's starting point, otherwise numerically.
+fn ode_feed(
+    ode: &str,
+    rest: &[String],
+    initial: &symbolic::Initial,
+    wanted: &str,
+    giac: bool,
+) -> Option<Feed> {
+    if let Some((def, steps)) = symbolic::solution_definition(ode, rest, initial, wanted) {
+        return Some(Feed::Definition(def, steps));
+    }
+    if !symbolic::feed::is_ode(ode) || !symbolic::feed::calls_unknown(wanted) {
+        return None;
+    }
+    // Giac's general solution, fitted to the starting point.
+    if giac && initial.seeds.is_some() {
+        let theirs = with_giac(ode, rest, None, giac);
+        if let (None, Some(answer)) = (&theirs.error, theirs.answer.clone()) {
+            let checked = theirs
+                .steps
+                .last()
+                .is_some_and(|s| s.note.starts_with("Checked numerically"));
+            if answer.contains("c_{") {
+                if let Some((fitted, mut steps)) =
+                    symbolic::feed::fit_constants(&answer, ode, rest, initial)
+                {
+                    let mut all = theirs.steps.clone();
+                    all.append(&mut steps);
+                    let body = fitted.strip_prefix("y=").unwrap_or(&fitted);
+                    return Some(Feed::Definition(format!("y\\left(x\\right)={body}"), all));
+                }
+            } else if checked && answer.starts_with("y=") {
+                let body = &answer[2..];
+                return Some(Feed::Definition(
+                    format!("y\\left(x\\right)={body}"),
+                    theirs.steps.clone(),
+                ));
+            }
+        }
+    }
+    match symbolic::feed::numeric_calls(wanted, ode, rest, initial)? {
+        Ok((row, steps, exact)) => Some(Feed::Values(row, steps, exact)),
+        Err(e) => Some(Feed::Error(e)),
+    }
 }
 
 /// A row's initial point and derivatives, for a differential equation.

@@ -5,6 +5,7 @@
 pub mod complex;
 pub(crate) mod convert;
 pub mod diff;
+pub mod feed;
 pub(crate) mod infinite;
 pub mod integrate;
 pub mod latex;
@@ -181,6 +182,19 @@ thread_local! {
 
 /// How long one press of Solve may take before it gives up.
 const BUDGET: Duration = Duration::from_millis(2000);
+
+/// Runs `f` with Solve's time budget, unless one is already running.
+pub(crate) fn with_budget<T>(f: impl FnOnce() -> T) -> T {
+    let outer = DEADLINE.with(|d| d.get());
+    if outer.is_none() {
+        DEADLINE.with(|d| d.set(Some(Instant::now() + BUDGET)));
+    }
+    let r = f();
+    if outer.is_none() {
+        DEADLINE.with(|d| d.set(None));
+    }
+    r
+}
 
 pub(crate) fn out_of_time() -> bool {
     DEADLINE.with(|d| d.get().is_some_and(|t| Instant::now() > t))
@@ -1947,6 +1961,35 @@ pub(crate) fn identify(v: f64) -> Option<Sym> {
                     best = Some((cost, s));
                 }
                 break;
+            }
+        }
+    }
+    if best.is_some() {
+        return best.map(|(_, s)| s);
+    }
+    // a + c·K with a fraction a (25/3 − 10 ln 2): small coefficients only,
+    // so a match is very unlikely to be a coincidence.
+    for k in &basis {
+        let kv = k.value();
+        for d in 1..=12i128 {
+            for p in -40i128..=40 {
+                if p == 0 || gcd(p.abs(), d) != 1 {
+                    continue;
+                }
+                let a = v - p as f64 / d as f64 * kv;
+                for q in 1..=12i128 {
+                    let top = a * q as f64;
+                    let r = top.round();
+                    if (top - r).abs() / (q as f64) > tol || r.abs() > 5000.0 {
+                        continue;
+                    }
+                    let cost = d * 4 + p.abs() + q * 6 + (r.abs() as i128) / 4;
+                    if best.as_ref().is_none_or(|(b, _)| cost < *b) {
+                        let s = add2(frac(r as i128, q), mul2(frac(p, d), k.clone()));
+                        best = Some((cost, s));
+                    }
+                    break;
+                }
             }
         }
     }
