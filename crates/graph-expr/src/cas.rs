@@ -1499,7 +1499,7 @@ pub(crate) fn with_upper(question: &str, n: u32) -> Option<String> {
     (q != question).then_some(q)
 }
 
-pub(crate) fn number_of_public(latex: &str, others: &[String]) -> Option<f64> {
+pub fn number_of_public(latex: &str, others: &[String]) -> Option<f64> {
     number_of(latex, others)
 }
 

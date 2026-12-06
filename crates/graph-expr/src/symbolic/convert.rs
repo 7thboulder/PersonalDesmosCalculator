@@ -13,6 +13,8 @@ pub struct Defs {
     funcs: HashMap<String, (Vec<String>, Expr)>,
     /// Names other rows set, as `K = 3` does, so K(2) stays a product.
     vars: Vec<String>,
+    /// What each of those rows sets it to.
+    values: HashMap<String, Expr>,
 }
 
 impl Defs {
@@ -24,6 +26,7 @@ impl Defs {
                 crate::parse(latex)
             {
                 defs.vars.push(name.clone());
+                defs.values.insert(name.clone(), value.clone());
                 values.push((name, value));
                 continue;
             }
@@ -147,6 +150,13 @@ impl Defs {
 
     pub fn function(&self, name: &str) -> Option<&(Vec<String>, Expr)> {
         self.funcs.get(name)
+    }
+
+    /// The number another row sets `name` to, as C = √(1 − 1/e) does.
+    pub(crate) fn constant_value(&self, name: &str) -> Option<Sym> {
+        let e = self.values.get(name)?;
+        let v = to_sym(e, self).ok()?;
+        v.names().is_empty().then_some(v)
     }
 
     pub(crate) fn is_var(&self, name: &str) -> bool {
@@ -311,7 +321,7 @@ fn argument(z: &Sym, re: Sym, im: Sym) -> Result<Sym, String> {
     Ok(out)
 }
 
-fn note(text: String, latex: String) {
+pub(crate) fn note(text: String, latex: String) {
     NOTES.with(|n| {
         let mut n = n.borrow_mut();
         if !n.iter().any(|(t, l)| *t == text && *l == latex) {
@@ -512,7 +522,17 @@ fn convert(e: &Expr, defs: &Defs, depth: usize) -> Result<Sym, String> {
             }
             let (lo, hi, body) = (c(lo)?, c(hi)?, c(body)?);
             let mut quiet = super::Steps::quiet();
-            match super::integrate::antiderivative(&body, v, &mut quiet) {
+            // Multiplied out first when that is what makes it integrable
+            // (t cos t(sin t + t cos t) − … is t²).
+            let found = super::integrate::antiderivative(&body, v, &mut quiet).or_else(|| {
+                let spread = super::nice(&expand(&body));
+                (spread != body)
+                    .then(|| {
+                        super::integrate::antiderivative(&spread, v, &mut super::Steps::quiet())
+                    })
+                    .flatten()
+            });
+            match found {
                 Some(f) => sub(f.subs_var(v, &hi), f.subs_var(v, &lo)),
                 None if lo.is_constant() && hi.is_constant() && body.names() == [v.clone()] => {
                     Sym::Real(crate::calculus::integrate(
@@ -628,6 +648,56 @@ fn call(f: Builtin, mut args: Vec<Sym>) -> Result<Sym, String> {
         }
         B::Abs => unary(Func::Abs, &mut args),
         B::Sign => unary(Func::Sign, &mut args),
+        B::Gamma => unary(Func::Gamma, &mut args),
+        B::Digamma => unary(Func::Digamma, &mut args),
+        B::Zeta => unary(Func::Zeta, &mut args),
+        B::Erf => unary(Func::Erf, &mut args),
+        B::Erfc => unary(Func::Erfc, &mut args),
+        B::Erfi => unary(Func::Erfi, &mut args),
+        B::Si => unary(Func::Si, &mut args),
+        B::Ci => unary(Func::Ci, &mut args),
+        B::Ei => unary(Func::Ei, &mut args),
+        B::Li => unary(Func::LogInt, &mut args),
+        B::LambertW => unary(Func::LambertW, &mut args),
+        B::EllipticK => unary(Func::EllipticK, &mut args),
+        B::EllipticE => unary(Func::EllipticE, &mut args),
+        B::AiryAi => unary(Func::AiryAi, &mut args),
+        B::AiryBi => unary(Func::AiryBi, &mut args),
+        // B(a, b) = Γ(a)Γ(b)/Γ(a + b).
+        B::Beta if args.len() == 2 => {
+            let b = args.pop().unwrap();
+            let a = args.pop().unwrap();
+            Ok(div(
+                mul2(func(Func::Gamma, a.clone()), func(Func::Gamma, b.clone())),
+                func(Func::Gamma, add2(a, b)),
+            ))
+        }
+        B::Polylog
+            if args.len() == 2
+                && args[0]
+                    .as_q()
+                    .is_some_and(|q| q.is_int() && (-20..=20).contains(&q.n)) =>
+        {
+            let x = args.pop().unwrap();
+            let s = args.pop().unwrap().as_q().unwrap().n as i8;
+            Ok(func(Func::Polylog(s), x))
+        }
+        B::BesselJ | B::BesselY | B::BesselI | B::BesselK
+            if args.len() == 2
+                && args[0]
+                    .as_q()
+                    .is_some_and(|q| q.n.abs() < 1000 && q.d < 1000) =>
+        {
+            let x = args.pop().unwrap();
+            let o = Order::of(args.pop().unwrap().as_q().unwrap()).unwrap();
+            let kind = match f {
+                B::BesselJ => BesselKind::J,
+                B::BesselY => BesselKind::Y,
+                B::BesselI => BesselKind::I,
+                _ => BesselKind::K,
+            };
+            Ok(func(Func::Bessel(kind, o), x))
+        }
         other => {
             // Whole-number functions of numbers still work: gcd(12, 18).
             if args.iter().all(Sym::is_constant) {

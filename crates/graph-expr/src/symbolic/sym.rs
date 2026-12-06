@@ -161,6 +161,109 @@ pub enum Func {
     Abs,
     /// sgn(x): −1, 0 or 1.
     Sign,
+    /// Special functions, kept exact: Γ(x), ψ(x), ψ⁽ⁿ⁾(x), ζ(s) and the rest.
+    Gamma,
+    Digamma,
+    /// The polygamma function ψ⁽ⁿ⁾, n ≥ 1.
+    Polygamma(u8),
+    Zeta,
+    Erf,
+    Erfc,
+    Erfi,
+    Si,
+    Ci,
+    Ei,
+    /// The logarithmic integral li(x).
+    LogInt,
+    LambertW,
+    /// Complete elliptic integrals of the first and second kind, in the
+    /// modulus k.
+    EllipticK,
+    EllipticE,
+    AiryAi,
+    AiryBi,
+    /// Li_s(x) for a whole number s.
+    Polylog(i8),
+    /// Bessel J, Y, I, K of a fixed order (a fraction).
+    Bessel(BesselKind, Order),
+}
+
+/// Which Bessel function.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum BesselKind {
+    J,
+    Y,
+    I,
+    K,
+}
+
+/// A Bessel order as a fraction n/d in lowest terms, d > 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Order(pub i32, pub i32);
+
+impl Order {
+    pub fn of(q: Q) -> Option<Order> {
+        Some(Order(i32::try_from(q.n).ok()?, i32::try_from(q.d).ok()?))
+    }
+    pub fn q(self) -> Q {
+        Q::new(self.0 as i128, self.1 as i128).unwrap_or(Q::ZERO)
+    }
+    pub fn value(self) -> f64 {
+        self.0 as f64 / self.1 as f64
+    }
+    pub fn shift(self, k: i128) -> Order {
+        Order::of(self.q().add(Q::int(k)).unwrap_or(Q::ZERO)).unwrap_or(Order(0, 1))
+    }
+}
+
+/// The Euler–Mascheroni constant γ, as a name.
+pub const EULER: &str = "euler_gamma";
+pub const EULER_VALUE: f64 = 0.577_215_664_901_532_9;
+
+/// ψ⁽ⁿ⁾(x) = (−1)ⁿ⁺¹ n! Σ 1/(x + k)ⁿ⁺¹, by recurrence up to x ≥ 20 and
+/// the asymptotic series from there.
+pub fn polygamma(m: u8, x: f64) -> f64 {
+    if m == 0 {
+        return crate::special::digamma(x);
+    }
+    if !x.is_finite() || (x <= 0.0 && x.fract() == 0.0) {
+        return f64::NAN;
+    }
+    let m = m as i32;
+    let fact: f64 = (1..=m).map(f64::from).product();
+    let sign = if m % 2 == 1 { 1.0 } else { -1.0 };
+    let mut x = x;
+    let mut acc = 0.0;
+    while x < 20.0 {
+        acc += 1.0 / x.powi(m + 1);
+        x += 1.0;
+    }
+    // Σ_{k≥0} 1/(x+k)^{m+1} ≈ x^{-m}/m + x^{-m-1}/2 + Σ B_{2j} (m+2j-1)!/((2j)! (m)!) ... x^{-m-2j}
+    let b = [
+        1.0 / 6.0,
+        -1.0 / 30.0,
+        1.0 / 42.0,
+        -1.0 / 30.0,
+        5.0 / 66.0,
+        -691.0 / 2730.0,
+        7.0 / 6.0,
+    ];
+    let mut tail = x.powi(-m) / m as f64 + 0.5 * x.powi(-m - 1);
+    // Coefficient: (m+2j-1)!/((2j)! (m-1)! m) ... computed as rising product.
+    for (j, bj) in b.iter().enumerate() {
+        let j = j as i32 + 1;
+        // (m)(m+1)…(m+2j−1) / (2j)! / m
+        let mut c = 1.0;
+        for t in 0..2 * j {
+            c *= (m + t) as f64;
+        }
+        for t in 1..=2 * j {
+            c /= t as f64;
+        }
+        c /= m as f64;
+        tail += bj * c * x.powi(-m - 2 * j);
+    }
+    sign * fact * (acc + tail)
 }
 
 impl Func {
@@ -186,14 +289,77 @@ impl Func {
             Func::Abs => x.abs(),
             Func::Sign if x == 0.0 => 0.0,
             Func::Sign => x.signum(),
+            Func::Gamma => crate::special::gamma(x),
+            Func::Digamma => crate::special::digamma(x),
+            Func::Polygamma(m) => polygamma(m, x),
+            Func::Zeta => crate::special::zeta(x),
+            Func::Erf => crate::special::erf(x),
+            Func::Erfc => crate::special::erfc(x),
+            Func::Erfi => crate::special::erfi(x),
+            Func::Si => crate::special::si(x),
+            Func::Ci => crate::special::ci(x),
+            Func::Ei => crate::special::ei(x),
+            Func::LogInt => crate::special::li(x),
+            Func::LambertW => crate::special::lambert_w(x),
+            Func::EllipticK => crate::special::elliptic_k(x),
+            Func::EllipticE => crate::special::elliptic_e(x),
+            Func::AiryAi => crate::special::airy_ai(x),
+            Func::AiryBi => crate::special::airy_bi(x),
+            Func::Polylog(k) => crate::special::polylog(k as f64, x),
+            Func::Bessel(kind, o) => {
+                let nu = o.value();
+                match kind {
+                    BesselKind::J => crate::special::bessel_j(nu, x),
+                    BesselKind::Y => crate::special::bessel_y(nu, x),
+                    BesselKind::I => crate::special::bessel_i(nu, x),
+                    BesselKind::K => crate::special::bessel_k(nu, x),
+                }
+            }
         }
+    }
+
+    /// Whether this is one of the special functions (Γ, ψ, ζ, Bessel, …).
+    pub fn special(self) -> bool {
+        matches!(
+            self,
+            Func::Gamma
+                | Func::Digamma
+                | Func::Polygamma(_)
+                | Func::Zeta
+                | Func::Erf
+                | Func::Erfc
+                | Func::Erfi
+                | Func::Si
+                | Func::Ci
+                | Func::Ei
+                | Func::LogInt
+                | Func::LambertW
+                | Func::EllipticK
+                | Func::EllipticE
+                | Func::AiryAi
+                | Func::AiryBi
+                | Func::Polylog(_)
+                | Func::Bessel(..)
+        )
     }
 
     fn odd(self) -> bool {
         use Func::*;
         matches!(
             self,
-            Sin | Tan | Csc | Cot | Asin | Atan | Sinh | Tanh | Asinh | Atanh | Sign
+            Sin | Tan
+                | Csc
+                | Cot
+                | Asin
+                | Atan
+                | Sinh
+                | Tanh
+                | Asinh
+                | Atanh
+                | Sign
+                | Erf
+                | Erfi
+                | Si
         )
     }
 
@@ -243,7 +409,7 @@ pub fn num_f64(v: f64) -> Sym {
 
 /// Whether a name is a constant rather than an unknown.
 pub fn is_constant_name(name: &str) -> bool {
-    matches!(name, "pi" | "e" | "i")
+    matches!(name, "pi" | "e" | "i" | EULER)
 }
 
 impl Sym {
@@ -354,6 +520,7 @@ impl Sym {
             Sym::Var(v) => match v.as_str() {
                 "pi" => PI,
                 "e" => std::f64::consts::E,
+                EULER => EULER_VALUE,
                 name => env(name).unwrap_or(f64::NAN),
             },
             Sym::Add(xs) => xs.iter().map(|x| x.eval(env)).sum(),
@@ -825,7 +992,8 @@ pub fn pow(b: Sym, e: Sym) -> Sym {
             let (c, rest) = split_coef(t);
             let q = c.as_q()?;
             match &rest {
-                Sym::Fn(Func::Ln, u) if u.is_constant() && u.value() > 0.0 => {
+                // Where ln u is defined, u > 0, so this holds for any u.
+                Sym::Fn(Func::Ln, u) if !u.is_constant() || u.value() > 0.0 => {
                     Some(pow((**u).clone(), Sym::Num(q)))
                 }
                 _ => None,
@@ -1042,8 +1210,11 @@ fn sin_exact(c: Q) -> Option<Sym> {
 
 /// The angle c·π whose function value is `v`, for the table's angles.
 fn angle_for(v: f64, f: impl Fn(f64) -> f64, lo: f64, hi: f64) -> Option<Sym> {
-    for d in [1i128, 2, 3, 4, 6] {
+    for d in [1i128, 2, 3, 4, 6, 8, 12] {
         for k in -2 * d..=2 * d {
+            if gcd(k.abs(), d) != 1 && k != 0 {
+                continue;
+            }
             let a = k as f64 / d as f64 * PI;
             if a < lo - 1e-12 || a > hi + 1e-12 {
                 continue;
@@ -1072,6 +1243,28 @@ pub fn func(f: Func, a: Sym) -> Sym {
     let raw = |a: Sym| Sym::Fn(f, Box::new(a));
     match f {
         Func::Sin | Func::Cos | Func::Tan | Func::Csc | Func::Sec | Func::Cot => {
+            // A trig function of an inverse trig function, from the right
+            // triangle: cos(arcsin u) = √(1 − u²), tan(arctan u) = u, …
+            if let Sym::Fn(g @ (Func::Asin | Func::Acos | Func::Atan), u) = &a {
+                let u = (**u).clone();
+                let one = |s: Sym| sqrt(add2(n(1), s));
+                let (sin_v, cos_v) = match g {
+                    Func::Asin => (u.clone(), one(neg(powi(u.clone(), 2)))),
+                    Func::Acos => (one(neg(powi(u.clone(), 2))), u.clone()),
+                    _ => {
+                        let r = one(powi(u.clone(), 2));
+                        (div(u.clone(), r.clone()), div(n(1), r))
+                    }
+                };
+                return match f {
+                    Func::Sin => sin_v,
+                    Func::Cos => cos_v,
+                    Func::Tan => div(sin_v, cos_v),
+                    Func::Cot => div(cos_v, sin_v),
+                    Func::Sec => div(n(1), cos_v),
+                    _ => div(n(1), sin_v),
+                };
+            }
             if let Some(c) = pi_multiple(&a) {
                 let half = Q::new(1, 2).unwrap();
                 let s = sin_exact(c);
@@ -1156,6 +1349,10 @@ pub fn func(f: Func, a: Sym) -> Sym {
             if a.is_constant() && a.value() > 0.0 {
                 return a;
             }
+            // |−2√2 − 2| = 2√2 + 2.
+            if a.is_constant() && a.value() < 0.0 && !a.has("i") {
+                return neg(a);
+            }
             if let Sym::Fn(Func::Abs, _) = a {
                 return a;
             }
@@ -1204,7 +1401,240 @@ pub fn func(f: Func, a: Sym) -> Sym {
                 _ => raw(a),
             }
         }
+        f if f.special() => special_value(f, &a).unwrap_or_else(|| raw(a)),
         _ => raw(a),
+    }
+}
+
+/// The Bernoulli number B_k as a fraction, for k up to 40.
+pub fn bernoulli(k: usize) -> Option<Q> {
+    if k > 40 {
+        return None;
+    }
+    // B_m = −1/(m+1) Σ_{j<m} C(m+1, j) B_j.
+    let mut b: Vec<Q> = vec![Q::ONE];
+    for m in 1..=k {
+        let mut sum = Q::ZERO;
+        let mut c: i128 = 1; // C(m+1, j)
+        for (j, bj) in b.iter().enumerate() {
+            sum = sum.add(Q::int(c).mul(*bj)?)?;
+            c = c * (m as i128 + 1 - j as i128) / (j as i128 + 1);
+        }
+        b.push(sum.div(Q::int(m as i128 + 1))?.neg());
+    }
+    Some(b[k])
+}
+
+fn factorial_q(n: i128) -> Option<Q> {
+    if !(0..=30).contains(&n) {
+        return None;
+    }
+    Some(Q::int((1..=n).product::<i128>().max(1)))
+}
+
+/// ζ(n) for a whole number n with a closed form: even n > 0 as a rational
+/// multiple of πⁿ, and n ≤ 0 as a fraction.
+fn zeta_int(k: i128) -> Option<Sym> {
+    if k == 1 {
+        return None;
+    }
+    if k == 0 {
+        return Some(frac(-1, 2));
+    }
+    if k < 0 {
+        let m = (-k) as usize;
+        let b = bernoulli(m + 1)?;
+        let sign = if m % 2 == 0 { Q::ONE } else { Q::int(-1) };
+        return Some(Sym::Num(sign.mul(b)?.div(Q::int(m as i128 + 1))?));
+    }
+    if k % 2 == 1 || k > 30 {
+        return None;
+    }
+    // ζ(2m) = (−1)^{m+1} B_{2m} (2π)^{2m} / (2 (2m)!)
+    let b = bernoulli(k as usize)?;
+    let m = k / 2;
+    let sign = if m % 2 == 1 { Q::ONE } else { Q::int(-1) };
+    let c = sign
+        .mul(b)?
+        .mul(Q::int(2).pow(k as i64)?)?
+        .div(Q::int(2).mul(factorial_q(k)?)?)?;
+    Some(mul2(Sym::Num(c), powi(pi(), k)))
+}
+
+/// Exact values of the special functions where they have them:
+/// Γ(5) = 24, Γ(½) = √π, ψ(1) = −γ, ζ(2) = π²/6, K(0) = π/2 and so on.
+fn special_value(f: Func, a: &Sym) -> Option<Sym> {
+    let q = a.as_q();
+    let euler = || var(EULER);
+    let sqrt_pi = || sqrt(pi());
+    match f {
+        Func::Gamma => {
+            let q = q?;
+            if q.is_int() {
+                return (q.n >= 1)
+                    .then(|| factorial_q(q.n - 1).map(Sym::Num))
+                    .flatten();
+            }
+            if q.d == 2 {
+                // Γ(k + ½) = (2k)! √π / (4ᵏ k!), and Γ(½ − k) = (−4)ᵏ k! √π / (2k)!.
+                let k = (q.n - 1) / 2;
+                if k >= 0 {
+                    let c =
+                        factorial_q(2 * k)?.div(Q::int(4).pow(k as i64)?.mul(factorial_q(k)?)?)?;
+                    return Some(mul2(Sym::Num(c), sqrt_pi()));
+                }
+                let k = -k;
+                let c = Q::int(-4)
+                    .pow(k as i64)?
+                    .mul(factorial_q(k)?)?
+                    .div(factorial_q(2 * k)?)?;
+                return Some(mul2(Sym::Num(c), sqrt_pi()));
+            }
+            None
+        }
+        Func::Digamma => {
+            let q = q?;
+            if q.is_int() && (1..=60).contains(&q.n) {
+                let mut h = Q::ZERO;
+                for k in 1..q.n {
+                    h = h.add(Q::new(1, k)?)?;
+                }
+                return Some(sub(Sym::Num(h), euler()));
+            }
+            if q.d == 2 && q.n > 0 && q.n <= 61 {
+                let k = (q.n - 1) / 2;
+                let mut h = Q::ZERO;
+                for j in 1..=k {
+                    h = h.add(Q::new(2, 2 * j - 1)?)?;
+                }
+                return Some(add(vec![
+                    Sym::Num(h),
+                    neg(euler()),
+                    mul2(n(-2), func(Func::Ln, n(2))),
+                ]));
+            }
+            None
+        }
+        Func::Polygamma(m) => {
+            let q = q?;
+            if !q.is_int() || !(1..=40).contains(&q.n) {
+                return None;
+            }
+            let m = m as i128;
+            // ψ⁽ᵐ⁾(1) = (−1)^{m+1} m! ζ(m+1), then ψ⁽ᵐ⁾(x+1) = ψ⁽ᵐ⁾(x) + (−1)ᵐ m!/x^{m+1}.
+            let fact = factorial_q(m)?;
+            let sign = if m % 2 == 1 { Q::ONE } else { Q::int(-1) };
+            let z = zeta_int(m + 1).unwrap_or_else(|| func(Func::Zeta, n(m + 1)));
+            let mut terms = vec![mul2(Sym::Num(sign.mul(fact)?), z)];
+            let mut h = Q::ZERO;
+            for k in 1..q.n {
+                h = h.add(Q::ONE.div(Q::int(k).pow((m + 1) as i64)?)?)?;
+            }
+            terms.push(Sym::Num(sign.neg().mul(fact)?.mul(h)?));
+            Some(add(terms))
+        }
+        Func::Zeta => {
+            let q = q?;
+            q.is_int().then(|| zeta_int(q.n)).flatten()
+        }
+        Func::Erf | Func::Erfi | Func::Si if a.is_zero() => Some(n(0)),
+        Func::Erfc if a.is_zero() => Some(n(1)),
+        Func::LambertW => {
+            if a.is_zero() {
+                Some(n(0))
+            } else if *a == var("e") {
+                Some(n(1))
+            } else if *a == neg(pow(var("e"), n(-1))) {
+                Some(n(-1))
+            } else {
+                None
+            }
+        }
+        Func::EllipticK | Func::EllipticE => {
+            if a.is_zero() {
+                return Some(div(pi(), n(2)));
+            }
+            if f == Func::EllipticE && (a.is_one() || a.is_int(-1)) {
+                return Some(n(1));
+            }
+            // k = 1/√2: K = Γ(¼)²/(4√π), and Legendre's relation gives E.
+            if a.is_constant() && (a.value().abs() - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-15
+            {
+                let k = div(
+                    powi(func(Func::Gamma, frac(1, 4)), 2),
+                    mul2(n(4), sqrt_pi()),
+                );
+                return Some(match f {
+                    Func::EllipticK => k,
+                    _ => add2(div(k.clone(), n(2)), div(pi(), mul2(n(4), k))),
+                });
+            }
+            None
+        }
+        Func::Polylog(s) => {
+            let s = s as i128;
+            if a.is_zero() {
+                return Some(n(0));
+            }
+            if s == 1 {
+                return Some(neg(func(Func::Ln, sub(n(1), a.clone()))));
+            }
+            if s == 0 {
+                return Some(div(a.clone(), sub(n(1), a.clone())));
+            }
+            if s < 0 {
+                return None;
+            }
+            if a.is_one() && s >= 2 {
+                return Some(zeta_int(s).unwrap_or_else(|| func(Func::Zeta, n(s))));
+            }
+            if a.is_int(-1) && s >= 2 {
+                // Li_s(−1) = −(1 − 2^{1−s}) ζ(s)
+                let z = zeta_int(s).unwrap_or_else(|| func(Func::Zeta, n(s)));
+                let c = Q::ONE.sub(Q::new(1, 1 << (s - 1))?)?.neg();
+                return Some(mul2(Sym::Num(c), z));
+            }
+            if s == 2 && q == Q::new(1, 2) {
+                // Li₂(½) = π²/12 − (ln 2)²/2
+                return Some(sub(
+                    div(powi(pi(), 2), n(12)),
+                    div(powi(func(Func::Ln, n(2)), 2), n(2)),
+                ));
+            }
+            None
+        }
+        Func::Bessel(kind, o) => {
+            // Negative whole orders: J₋ₙ = (−1)ⁿJₙ, I₋ₙ = Iₙ, K₋ᵥ = Kᵥ.
+            if o.0 < 0 && (o.1 == 1 || kind == BesselKind::K) {
+                let flipped = func(Func::Bessel(kind, Order(-o.0, o.1)), a.clone());
+                let odd = o.1 == 1 && o.0 % 2 != 0;
+                return Some(match kind {
+                    BesselKind::J | BesselKind::Y if odd => neg(flipped),
+                    _ => flipped,
+                });
+            }
+            if a.is_zero() {
+                return match (kind, o.q()) {
+                    (BesselKind::J | BesselKind::I, v) if v.is_zero() => Some(n(1)),
+                    (BesselKind::J | BesselKind::I, v) if v > Q::ZERO => Some(n(0)),
+                    _ => None,
+                };
+            }
+            // Half-integer orders are elementary: J_{½}(x) = √(2/(πx)) sin x.
+            let scale = || sqrt(div(n(2), mul2(pi(), a.clone())));
+            match (kind, o) {
+                (BesselKind::J, Order(1, 2)) => Some(mul2(scale(), func(Func::Sin, a.clone()))),
+                (BesselKind::J, Order(-1, 2)) => Some(mul2(scale(), func(Func::Cos, a.clone()))),
+                (BesselKind::I, Order(1, 2)) => Some(mul2(scale(), func(Func::Sinh, a.clone()))),
+                (BesselKind::I, Order(-1, 2)) => Some(mul2(scale(), func(Func::Cosh, a.clone()))),
+                (BesselKind::K, Order(1, 2) | Order(-1, 2)) => Some(mul(vec![
+                    sqrt(div(pi(), mul2(n(2), a.clone()))),
+                    exp(neg(a.clone())),
+                ])),
+                _ => None,
+            }
+        }
+        _ => None,
     }
 }
 

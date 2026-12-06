@@ -53,54 +53,794 @@ fn len(s: &Sym) -> usize {
     latex(s).len()
 }
 
-/// The final answer in its simplest exact form, with each change shown.
+/// Whether `a` and `b` agree: as numbers, or as functions at a few points.
+pub fn same(a: &Sym, b: &Sym) -> bool {
+    let mut names = a.names();
+    for v in b.names() {
+        if !names.contains(&v) {
+            names.push(v);
+        }
+    }
+    let close = |x: f64, y: f64| (x - y).abs() <= 1e-9 * x.abs().max(y.abs()).max(1.0);
+    if names.is_empty() {
+        let (x, y) = (a.value(), b.value());
+        return x.is_finite() && y.is_finite() && close(x, y);
+    }
+    let mut agree = 0;
+    for t in [0.37, 1.29, 2.13, 3.71, -0.61, -1.83, 0.83, 5.3] {
+        let env = |name: &str| {
+            names
+                .iter()
+                .position(|v| v == name)
+                .map(|k| t + 0.173 * k as f64)
+        };
+        let (x, y) = (a.eval(&env), b.eval(&env));
+        if x.is_finite() && y.is_finite() {
+            if !close(x, y) {
+                return false;
+            }
+            agree += 1;
+        }
+    }
+    agree >= 2
+}
+
+fn has_real(s: &Sym) -> bool {
+    let mut found = false;
+    super::trigint::walk(s, &mut |t| found |= matches!(t, Sym::Real(_)));
+    found
+}
+
+/// Whether the bottom of `s` has a root of a number in it.
+fn root_below(s: &Sym) -> bool {
+    let (_, bottom) = num_den(s);
+    let mut found = false;
+    super::trigint::walk(&bottom, &mut |t| {
+        if let Sym::Pow(b, e) = t {
+            found |= b.is_constant() && e.as_q().is_some_and(|q| !q.is_int());
+        }
+    });
+    found
+}
+
+fn count_logs(s: &Sym) -> usize {
+    let mut k = 0;
+    super::trigint::walk(s, &mut |t| {
+        k += usize::from(matches!(t, Sym::Fn(Func::Ln, _)))
+    });
+    k
+}
+
+/// One simplifying rule: a rewrite of the whole answer, the words for its
+/// step, and whether to keep the result.
+type Rewrite = fn(&Sym) -> Option<(Sym, String)>;
+type Keep = fn(&Sym, &Sym) -> bool;
+
+fn shorter(old: &Sym, new: &Sym) -> bool {
+    len(new) < len(old)
+}
+
+/// The final answer in its simplest exact form, with each change shown as
+/// a step that names the rule it uses. Never trades an exact answer for a
+/// decimal.
 pub fn final_form(value: &Sym, st: &mut Steps) -> Sym {
+    let rules: [(Rewrite, Keep); 13] = [
+        (cancel_poly, shorter),
+        (root_of_fraction, |old, new| len(new) <= len(old)),
+        (exact_twelfths, shorter),
+        (reciprocal_trig, shorter),
+        (undo_inverse, shorter),
+        (log_roots, shorter),
+        (cancel_common, shorter),
+        (gamma_rules, shorter),
+        (arctan_rule, |_, _| true),
+        (rationalize, |old, new| len(new) <= 2 * len(old) + 12),
+        (tidy_rule, |old, new| {
+            len(new) < len(old) && (root_below(old) || !root_below(new))
+        }),
+        (factor_rule, shorter),
+        (combine_logs, |old, new| {
+            count_logs(new) < count_logs(old) && len(new) <= len(old) + 6
+        }),
+    ];
     let mut best = value.clone();
-    if !best.is_constant() {
+    // Past this size the rules cost more than they find.
+    if value.size() > 300 {
         return best;
     }
-    let mut has_twelfth = false;
-    super::trigint::walk(&best, &mut |t| has_twelfth |= twelfths(t).is_some());
-    if has_twelfth {
-        let exact = nice(&map(&best, &twelfths));
-        if len(&exact) < len(&best)
-            && (exact.value() - best.value()).abs() < 1e-9 * best.value().abs().max(1.0)
-        {
-            st.push(
-                "Use the exact values $\\sin\\frac{\\pi}{12}=\\frac{\\sqrt{6}-\\sqrt{2}}{4}$ and $\\cos\\frac{\\pi}{12}=\\frac{\\sqrt{6}+\\sqrt{2}}{4}$ and simplify",
-                latex(&exact),
-            );
-            best = exact;
+    let exact = !has_real(value);
+    for _ in 0..3 {
+        let mut changed = false;
+        for (rule, keep) in rules {
+            if super::out_of_time() {
+                return best;
+            }
+            let Some((next, note)) = deep(rule, &best) else {
+                continue;
+            };
+            if next == best || latex(&next) == latex(&best) {
+                continue;
+            }
+            if (exact && has_real(&next)) || !keep(&best, &next) || !same(&next, &best) {
+                continue;
+            }
+            st.push(note, latex(&next));
+            best = next;
+            changed = true;
         }
-    }
-    let mut logs = false;
-    super::trigint::walk(&best, &mut |t| logs |= log_root(t).is_some());
-    if logs {
-        let tidier = nice(&map(&best, &log_root));
-        if len(&tidier) < len(&best)
-            && (tidier.value() - best.value()).abs() < 1e-9 * best.value().abs().max(1.0)
-        {
-            st.push(
-                "Clear the root from the bottom of the log and write what is inside as a square: $\\frac{\\sqrt{2}+1}{\\sqrt{2}-1}=(\\sqrt{2}+1)^2$, so its log is $2\\ln(\\sqrt{2}+1)$",
-                latex(&tidier),
-            );
-            best = tidier;
+        if !changed {
+            break;
         }
-    }
-    if let Some(paired) = arctan_pairs(&best) {
-        let paired = nice(&paired);
-        st.push(
-            "Pair the arctangents whose arguments multiply to 1: $\\arctan a+\\arctan\\frac{1}{a}=\\frac{\\pi}{2}$ for $a>0$",
-            latex(&paired),
-        );
-        best = paired;
-    }
-    let again = nice(&best);
-    if len(&again) < len(&best) {
-        st.push("Simplify", latex(&again));
-        best = again;
     }
     best
+}
+
+/// `rule` applied to the whole of `s`, or else to the first part of it
+/// (inside a function, a power or a sum) where it does something.
+fn deep(rule: Rewrite, s: &Sym) -> Option<(Sym, String)> {
+    if let Some(found) = rule(s) {
+        if found.0 != *s {
+            return Some(found);
+        }
+    }
+    match s {
+        Sym::Fn(f, a) => deep(rule, a).map(|(a2, note)| (func(*f, a2), note)),
+        Sym::Pow(b, e) => {
+            if let Some((b2, note)) = deep(rule, b) {
+                return Some((pow(b2, (**e).clone()), note));
+            }
+            deep(rule, e).map(|(e2, note)| (pow((**b).clone(), e2), note))
+        }
+        Sym::Add(xs) | Sym::Mul(xs) => {
+            for (k, x) in xs.iter().enumerate() {
+                if let Some((x2, note)) = deep(rule, x) {
+                    let mut ys = xs.clone();
+                    ys[k] = x2;
+                    return Some((
+                        if matches!(s, Sym::Add(_)) {
+                            add(ys)
+                        } else {
+                            mul(ys)
+                        },
+                        note,
+                    ));
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn exact_twelfths(s: &Sym) -> Option<(Sym, String)> {
+    let mut has = false;
+    super::trigint::walk(s, &mut |t| has |= twelfths(t).is_some());
+    has.then(|| {
+        (
+            nice(&map(s, &twelfths)),
+            "Use the exact values $\\sin\\frac{\\pi}{12}=\\frac{\\sqrt{6}-\\sqrt{2}}{4}$ and $\\cos\\frac{\\pi}{12}=\\frac{\\sqrt{6}+\\sqrt{2}}{4}$ and simplify".into(),
+        )
+    })
+}
+
+fn log_roots(s: &Sym) -> Option<(Sym, String)> {
+    let mut logs = false;
+    super::trigint::walk(s, &mut |t| logs |= log_root(t).is_some());
+    logs.then(|| {
+        (
+            nice(&map(s, &log_root)),
+            "Clear the root from the bottom of the log and write what is inside as a square: $\\frac{\\sqrt{2}+1}{\\sqrt{2}-1}=(\\sqrt{2}+1)^2$, so its log is $2\\ln(\\sqrt{2}+1)$".into(),
+        )
+    })
+}
+
+fn arctan_rule(s: &Sym) -> Option<(Sym, String)> {
+    arctan_pairs(s).map(|p| {
+        (
+            nice(&p),
+            "Pair the arctangents whose arguments multiply to 1: $\\arctan a+\\arctan\\frac{1}{a}=\\frac{\\pi}{2}$ for $a>0$".into(),
+        )
+    })
+}
+
+fn tidy_rule(s: &Sym) -> Option<(Sym, String)> {
+    Some((
+        nice(s),
+        "Collect like terms and write it over one denominator where that is shorter".into(),
+    ))
+}
+
+/// 1/tan u as cot u (and the like), which then has exact values where
+/// tan u has none: 1/tan(π/2) = cot(π/2) = 0.
+fn reciprocal_trig(s: &Sym) -> Option<(Sym, String)> {
+    let flip = |f: Func| match f {
+        Func::Tan => Some(Func::Cot),
+        Func::Cot => Some(Func::Tan),
+        Func::Sin => Some(Func::Csc),
+        Func::Csc => Some(Func::Sin),
+        Func::Cos => Some(Func::Sec),
+        Func::Sec => Some(Func::Cos),
+        _ => None,
+    };
+    let mut first: Option<(Func, Func)> = None;
+    let rewrite = |t: &Sym| -> Option<Sym> {
+        let Sym::Pow(b, e) = t else { return None };
+        let k = e.as_q().filter(|q| q.is_int() && q.n < 0)?;
+        let Sym::Fn(f, a) = &**b else { return None };
+        let g = flip(*f)?;
+        Some(powi(func(g, (**a).clone()), -k.n))
+    };
+    super::trigint::walk(s, &mut |t| {
+        if first.is_none() && rewrite(t).is_some() {
+            if let Sym::Pow(b, _) = t {
+                if let Sym::Fn(f, _) = &**b {
+                    first = flip(*f).map(|g| (*f, g));
+                }
+            }
+        }
+    });
+    let (f, g) = first?;
+    let out = nice(&map(s, &rewrite));
+    let u = Sym::Fn(f, Box::new(var("u")));
+    let w = Sym::Fn(g, Box::new(var("u")));
+    Some((
+        out,
+        format!(
+            "Write $\\frac{{1}}{{{}}}$ as ${}$ and use its exact value",
+            latex(&u),
+            latex(&w)
+        ),
+    ))
+}
+
+/// e^x written with exponentials: cosh, sinh and tanh.
+fn hyperbolic_as_exp(s: &Sym) -> Sym {
+    map(s, &|t| {
+        let Sym::Fn(f, a) = t else { return None };
+        let (p, m) = (exp((**a).clone()), exp(neg((**a).clone())));
+        Some(match f {
+            Func::Cosh => div(add2(p, m), n(2)),
+            Func::Sinh => div(sub(p, m), n(2)),
+            Func::Tanh => div(sub(p.clone(), m.clone()), add2(p, m)),
+            _ => return None,
+        })
+    })
+}
+
+/// arccosh(e/2 + 1/(2e)) = 1: an inverse function of a number that is the
+/// function's value at a simple number.
+fn undo_inverse(s: &Sym) -> Option<(Sym, String)> {
+    let forward = |f: Func| match f {
+        Func::Asinh => Some(Func::Sinh),
+        Func::Acosh => Some(Func::Cosh),
+        Func::Atanh => Some(Func::Tanh),
+        _ => None,
+    };
+    let undo = |t: &Sym| -> Option<Sym> {
+        let Sym::Fn(f, a) = t else { return None };
+        let g = forward(*f)?;
+        if !a.is_constant() || a.as_q().is_some() {
+            return None;
+        }
+        // arccosh(cosh u) = u for u ≥ 0, and the others for any u.
+        if let Sym::Fn(h, inner) = &**a {
+            if *h == g && (g != Func::Cosh || inner.value() >= 0.0) {
+                return Some((**inner).clone());
+            }
+        }
+        let v = t.value();
+        let guess = super::recognize(v)?;
+        if guess.as_q().is_none() {
+            return None;
+        }
+        let back = hyperbolic_as_exp(&func(g, guess.clone()));
+        let zero = nice(&expand(&sub(back, hyperbolic_as_exp(a))));
+        zero.is_zero().then_some(guess)
+    };
+    let mut shown = None;
+    super::trigint::walk(s, &mut |t| {
+        if shown.is_none() {
+            if let (Some(r), Sym::Fn(f, a)) = (undo(t), t) {
+                shown = Some(format!(
+                    "Undo the inverse function: ${}={}$, because ${}={}$",
+                    latex(t),
+                    latex(&r),
+                    latex(&Sym::Fn(forward(*f).unwrap(), Box::new(r.clone()))),
+                    latex(a)
+                ));
+            }
+        }
+    });
+    let note = shown?;
+    Some((nice(&map(s, &undo)), note))
+}
+
+/// The factor every term of `s` shares, numbers included, when there is one.
+fn shared_factor(s: &Sym) -> Option<Sym> {
+    let x = expand(s);
+    let f = super::solve::common_factor(&x);
+    let mut g: Vec<Sym> = match &f {
+        Sym::Mul(fs) => fs
+            .iter()
+            .filter(|t| !matches!(t, Sym::Add(_)))
+            .cloned()
+            .collect(),
+        _ => Vec::new(),
+    };
+    // e^{3t} + e^{4t} shares e^{3t}.
+    if let Sym::Add(ts) = &x {
+        let mut least: Option<(Q, Sym)> = None;
+        let mut all = true;
+        for t in ts {
+            let found = t.factors().iter().find_map(exp_part);
+            match (found, &least) {
+                (Some((c, u)), None) => least = Some((c, u)),
+                (Some((c, u)), Some((m, w))) if u == *w => {
+                    if c < *m {
+                        least = Some((c, u));
+                    }
+                }
+                _ => {
+                    all = false;
+                    break;
+                }
+            }
+        }
+        if let (true, Some((c, u))) = (all, least) {
+            if c > Q::ZERO {
+                g.push(exp(mul2(Sym::Num(c), u)));
+            }
+        }
+    }
+    let g = mul(g);
+    (!g.is_one() && !g.is_int(-1)).then_some(g)
+}
+
+/// A polynomial factor shared by the top and bottom, cancelled:
+/// (x⁵ − 1)/(x − 1) = x⁴ + x³ + x² + x + 1.
+pub fn cancel_poly(s: &Sym) -> Option<(Sym, String)> {
+    use super::poly;
+    let names = s.names();
+    if names.len() != 1 {
+        return None;
+    }
+    let v = &names[0];
+    let (top, bottom) = num_den(s);
+    if !bottom.has(v) {
+        return None;
+    }
+    // The polynomial factors of each side, and the rest.
+    let split = |side: &Sym| -> (Sym, Vec<Sym>) {
+        let mut p = Vec::new();
+        let mut other = Vec::new();
+        for f in side.factors() {
+            if f.has(v)
+                && poly::coeffs(&f, v)
+                    .and_then(|c| poly::rational(&c))
+                    .is_some()
+            {
+                p.push(f);
+            } else {
+                other.push(f);
+            }
+        }
+        (expand(&mul(p)), other)
+    };
+    let (pt, ot) = split(&top);
+    let (pb, ob) = split(&bottom);
+    let qt = poly::rational(&poly::coeffs(&pt, v)?)?;
+    let qb = poly::rational(&poly::coeffs(&pb, v)?)?;
+    let g = poly::gcd_poly(&qt, &qb)?;
+    if poly::deg(&g) == 0 {
+        return None;
+    }
+    let (rt, _) = poly::divmod(&qt, &g)?;
+    let (rb, _) = poly::divmod(&qb, &g)?;
+    let gs = poly::factor(&g)
+        .map(|f| f.to_sym(v))
+        .unwrap_or_else(|| poly::build(&poly::to_sym(&g), v));
+    let mut up = ot;
+    up.push(poly::build(&poly::to_sym(&rt), v));
+    let mut down = ob;
+    down.push(poly::build(&poly::to_sym(&rb), v));
+    Some((
+        div(mul(up), mul(down)),
+        format!(
+            "Cancel the common factor ${}$ from the top and bottom (where it is zero the original is undefined, but that doesn't change the value anywhere else)",
+            latex(&gs)
+        ),
+    ))
+}
+
+/// The factors of one side of a fraction: what every term shares, then
+/// the bracket that is left.
+fn decompose(side: &Sym) -> Vec<Sym> {
+    let fs = split_powers(side);
+    if fs.iter().any(|f| matches!(f, Sym::Add(_))) && fs.len() > 1 {
+        return fs
+            .into_iter()
+            .flat_map(|f| match &f {
+                Sym::Add(_) => decompose(&f),
+                _ => vec![f],
+            })
+            .collect();
+    }
+    let Some(g) = shared_factor(side) else {
+        return fs;
+    };
+    let rest = expand(&div(side.clone(), g.clone()));
+    let mut out = split_powers(&g);
+    out.push(rest);
+    out
+}
+
+/// e^{cu} as (c, u).
+fn exp_part(f: &Sym) -> Option<(Q, Sym)> {
+    let Sym::Pow(b, e) = f else { return None };
+    if **b != var("e") {
+        return None;
+    }
+    let (c, u) = split_coef(e);
+    Some((c.as_q()?, u))
+}
+
+/// A fraction whose top and bottom share a factor, with it cancelled.
+fn cancel_common(s: &Sym) -> Option<(Sym, String)> {
+    let (top, bottom) = num_den(s);
+    if bottom.is_one() || bottom.is_num() {
+        return None;
+    }
+    let mut tf = decompose(&top);
+    let mut bf = decompose(&bottom);
+    let mut common: Vec<Sym> = Vec::new();
+    // Whole factors (brackets compared multiplied out).
+    let mut i = 0;
+    while i < tf.len() {
+        let f = tf[i].clone();
+        if f.is_num() {
+            i += 1;
+            continue;
+        }
+        let fx = expand(&f);
+        if let Some(k) = bf.iter().position(|g| *g == f || expand(g) == fx) {
+            bf.remove(k);
+            tf.remove(i);
+            common.push(f);
+        } else {
+            i += 1;
+        }
+    }
+    // e^{3t} and e^{t} share e^{t}.
+    for a in tf.iter_mut() {
+        let Some((c, u)) = exp_part(a) else { continue };
+        for b in bf.iter_mut() {
+            let Some((d, w)) = exp_part(b) else { continue };
+            if w == u && c > Q::ZERO && d > Q::ZERO {
+                let m = if c < d { c } else { d };
+                common.push(exp(mul2(Sym::Num(m), u.clone())));
+                *a = exp(mul2(Sym::Num(c.sub(m)?), u.clone()));
+                *b = exp(mul2(Sym::Num(d.sub(m)?), w.clone()));
+                break;
+            }
+        }
+    }
+    // And the whole numbers they share.
+    let num = |fs: &[Sym]| mul(fs.iter().filter(|f| f.is_num()).cloned().collect());
+    let (nt, nb) = (num(&tf), num(&bf));
+    if let (Some(a), Some(b)) = (
+        nt.as_q().filter(|q| q.is_int()),
+        nb.as_q().filter(|q| q.is_int()),
+    ) {
+        let g = gcd(a.n, b.n);
+        if g > 1 {
+            common.push(n(g));
+            tf.push(frac(1, g));
+            bf.push(frac(1, g));
+        }
+    }
+    if common.is_empty() {
+        return None;
+    }
+    let c = mul(common);
+    let out = div(mul(tf), mul(bf));
+    Some((
+        out,
+        format!(
+            "Cancel the common factor ${}$ from the top and bottom",
+            latex(&c)
+        ),
+    ))
+}
+
+/// Factors of a product, with whole-number powers split into repeats so
+/// x² shares x with x.
+fn split_powers(s: &Sym) -> Vec<Sym> {
+    let mut out = Vec::new();
+    for f in s.factors() {
+        match &f {
+            Sym::Pow(b, e)
+                if e.as_q()
+                    .is_some_and(|q| q.is_int() && (1..=6).contains(&q.n)) =>
+            {
+                for _ in 0..e.as_q().unwrap().n {
+                    out.push((**b).clone());
+                }
+            }
+            _ => out.push(f.clone()),
+        }
+    }
+    out
+}
+
+/// A number with a root below the line, written with a whole number
+/// below: 1/(1 − √2) = −(1 + √2), and 1/√2 = √2/2.
+fn rationalize(s: &Sym) -> Option<(Sym, String)> {
+    if !s.is_constant() || !root_below(s) {
+        return None;
+    }
+    let (top, bottom) = num_den(s);
+    if let Some((p, q, d)) = surd(&bottom) {
+        if p.is_zero() {
+            // q√d below: times √d/√d.
+            let r = sqrt(n(d));
+            let out = div(expand(&mul2(top, r.clone())), mul2(Sym::Num(q), n(d)));
+            return Some((
+                nice(&out),
+                format!(
+                    "Rationalize the denominator: multiply top and bottom by ${}$",
+                    latex(&r)
+                ),
+            ));
+        }
+        let conj = add2(Sym::Num(p), mul2(Sym::Num(q.neg()), sqrt(n(d))));
+        let below = p.mul(p)?.sub(Q::int(d).mul(q)?.mul(q)?)?;
+        if below.is_zero() {
+            return None;
+        }
+        let out = div(expand(&mul2(top, conj.clone())), Sym::Num(below));
+        return Some((
+            expand(&out),
+            format!(
+                "Rationalize the denominator: multiply top and bottom by the conjugate ${}$",
+                latex(&conj)
+            ),
+        ));
+    }
+    // A product with roots of numbers: times what makes each whole.
+    let mut extra = Vec::new();
+    for f in bottom.factors() {
+        if let Sym::Pow(b, e) = &f {
+            if let (Some(_), Some(q)) = (b.as_q(), e.as_q()) {
+                if !q.is_int() && q.n > 0 {
+                    let up = Q::int((q.n / q.d) + 1).sub(q)?;
+                    extra.push(pow((**b).clone(), Sym::Num(up)));
+                }
+            }
+        }
+    }
+    if extra.is_empty() {
+        return None;
+    }
+    let m = mul(extra);
+    let out = div(mul2(top, m.clone()), mul2(bottom, m.clone()));
+    Some((
+        out,
+        format!(
+            "Rationalize the denominator: multiply top and bottom by ${}$",
+            latex(&m)
+        ),
+    ))
+}
+
+/// A square root of a number written with fractions inside, as
+/// √(1 − 1/e), over one denominator and with the denominator out of the
+/// root: √(p/q) = √(pq)/q, which can then cancel (2e√(1 − 1/e) = 2√(e(e − 1))).
+fn root_of_fraction(s: &Sym) -> Option<(Sym, String)> {
+    if !s.is_constant() {
+        return None;
+    }
+    let mut found = false;
+    let out = map(s, &|t| {
+        let Sym::Pow(b, e) = t else { return None };
+        if e.as_q() != Q::new(1, 2) || !matches!(&**b, Sym::Add(_)) {
+            return None;
+        }
+        let (p, q) = num_den(&together(b));
+        if q.is_one() || q.value() <= 0.0 {
+            return None;
+        }
+        Some(div(sqrt(expand(&mul2(p, q.clone()))), q))
+    });
+    super::trigint::walk(s, &mut |t| {
+        if let Sym::Pow(b, e) = t {
+            found |= e.as_q() == Q::new(1, 2)
+                && matches!(&**b, Sym::Add(_))
+                && !num_den(&together(b)).1.is_one();
+        }
+    });
+    found.then(|| {
+        (
+            nice(&out),
+            "Write what is under the root over one denominator and take the denominator out: $\\sqrt{\\frac{p}{q}}=\\frac{\\sqrt{pq}}{q}$".into(),
+        )
+    })
+}
+
+/// Γ of fractions brought together: Γ(a + 1) = aΓ(a) takes each argument
+/// into (0, 1], and Γ(a)Γ(1 − a) = π/sin(πa) pairs them.
+fn gamma_rules(s: &Sym) -> Option<(Sym, String)> {
+    let mut args: Vec<Q> = Vec::new();
+    super::trigint::walk(s, &mut |t| {
+        if let Sym::Fn(Func::Gamma, a) = t {
+            if let Some(q) = a.as_q() {
+                if !q.is_int() && !args.contains(&q) {
+                    args.push(q);
+                }
+            }
+        }
+    });
+    if args.is_empty() {
+        return None;
+    }
+    let mut notes = Vec::new();
+    // Γ(a) for a > 1 as (a − 1)(a − 2)…·Γ(frac a).
+    let reduce = |t: &Sym| -> Option<Sym> {
+        let Sym::Fn(Func::Gamma, a) = t else {
+            return None;
+        };
+        let q = a.as_q().filter(|q| !q.is_int())?;
+        let base = Q::new(q.n.rem_euclid(q.d), q.d)?;
+        if base == q {
+            return None;
+        }
+        let mut c = Q::ONE;
+        let mut k = base;
+        if q > base {
+            while k < q {
+                c = c.mul(k)?;
+                k = k.add(Q::ONE)?;
+            }
+            Some(mul2(Sym::Num(c), func(Func::Gamma, Sym::Num(base))))
+        } else {
+            while k > q {
+                k = k.sub(Q::ONE)?;
+                c = c.mul(k)?;
+            }
+            Some(div(func(Func::Gamma, Sym::Num(base)), Sym::Num(c)))
+        }
+    };
+    let mut out = map(s, &reduce);
+    if out != *s {
+        notes.push("$\\Gamma(a+1)=a\\Gamma(a)$ brings each argument between 0 and 1".to_owned());
+    }
+    // Reflection: Γ(a) with ½ < a < 1 next to Γ(1 − a).
+    let mut present: Vec<Q> = Vec::new();
+    super::trigint::walk(&out, &mut |t| {
+        if let Sym::Fn(Func::Gamma, a) = t {
+            if let Some(q) = a.as_q() {
+                if !present.contains(&q) {
+                    present.push(q);
+                }
+            }
+        }
+    });
+    for a in present.clone() {
+        let half = Q::new(1, 2)?;
+        let b = Q::ONE.sub(a)?;
+        if a > half && a < Q::ONE && present.contains(&b) {
+            // Γ(a) = π / (sin(πa) Γ(1 − a))
+            let with = div(
+                pi(),
+                mul2(
+                    func(Func::Sin, mul2(Sym::Num(a), pi())),
+                    func(Func::Gamma, Sym::Num(b)),
+                ),
+            );
+            out = out.subs(&func(Func::Gamma, Sym::Num(a)), &with);
+            notes.push(format!(
+                "Reflection formula: $\\Gamma({})\\Gamma({})=\\frac{{\\pi}}{{\\sin({}\\pi)}}$",
+                latex(&Sym::Num(b)),
+                latex(&Sym::Num(a)),
+                latex(&Sym::Num(b))
+            ));
+        }
+    }
+    if notes.is_empty() {
+        return None;
+    }
+    Some((nice(&out), notes.join("; ")))
+}
+
+/// A polynomial in one letter, factored when that is shorter.
+fn factor_rule(s: &Sym) -> Option<(Sym, String)> {
+    let names = s.names();
+    if names.len() != 1 {
+        return None;
+    }
+    let v = &names[0];
+    let p = super::poly::coeffs(s, v).and_then(|c| super::poly::rational(&c))?;
+    if super::poly::deg(&p) < 2 {
+        return None;
+    }
+    let f = super::poly::factor(&p)?;
+    if f.factors.len() < 2 && f.factors.iter().all(|(_, m)| *m == 1) {
+        return None;
+    }
+    Some((f.to_sym(v), "Factor it, which is shorter".into()))
+}
+
+/// a ln p + b ln q − c ln r as one log: 2 ln 2 + 2 ln 5 − 2 ln 6 = 2 ln(5/3).
+fn combine_logs(s: &Sym) -> Option<(Sym, String)> {
+    let terms = s.terms();
+    let mut logs: Vec<(Q, Sym)> = Vec::new();
+    let mut rest = Vec::new();
+    for t in &terms {
+        let (c, r) = split_coef(t);
+        match (c.as_q(), &r) {
+            (Some(q), Sym::Fn(Func::Ln, a)) => logs.push((q, (**a).clone())),
+            _ => rest.push(t.clone()),
+        }
+    }
+    if logs.len() < 2 {
+        return None;
+    }
+    // The common coefficient: gcd of the tops over lcm of the bottoms.
+    let mut top = 0i128;
+    let mut bottom = 1i128;
+    for (q, _) in &logs {
+        top = gcd(top, q.n);
+        bottom = bottom / gcd(bottom, q.d) * q.d;
+    }
+    let mut g = Q::new(top, bottom)?;
+    if logs.iter().all(|(q, _)| q.n < 0) {
+        g = g.neg();
+    }
+    let constant = logs.iter().all(|(_, a)| a.is_constant());
+    let mut up = Vec::new();
+    let mut down = Vec::new();
+    for (q, a) in &logs {
+        let k = q.div(g)?;
+        if !k.is_int() || k.n.abs() > 12 {
+            return None;
+        }
+        let a = match a {
+            Sym::Fn(Func::Abs, inner) => (**inner).clone(),
+            other => other.clone(),
+        };
+        if k.n > 0 {
+            up.push(powi(a, k.n));
+        } else {
+            down.push(powi(a, -k.n));
+        }
+    }
+    let inside = div(mul(up), mul(down));
+    let inside = if constant {
+        nice(&inside)
+    } else {
+        nice(&inside)
+    };
+    let any_abs = logs.iter().any(|(_, a)| matches!(a, Sym::Fn(Func::Abs, _)));
+    let inside = if any_abs && !constant {
+        Sym::Fn(Func::Abs, Box::new(inside))
+    } else {
+        inside
+    };
+    if constant && !(inside.value() > 0.0) {
+        return None;
+    }
+    // Built by hand: the usual constructor would split ln(5/3) again.
+    let log = Sym::Fn(Func::Ln, Box::new(inside));
+    let one = if g == Q::ONE {
+        log
+    } else {
+        Sym::Mul(vec![Sym::Num(g), log])
+    };
+    rest.push(one.clone());
+    let out = if rest.len() == 1 { one } else { Sym::Add(rest) };
+    Some((
+        out,
+        "Combine the logs into one: $a\\ln p+b\\ln q=\\ln(p^aq^b)$".into(),
+    ))
 }
 
 /// c·arctan a + c·arctan b with ab = 1 and a, b > 0, as c·π/2, in a

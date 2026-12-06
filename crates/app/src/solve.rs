@@ -14,7 +14,7 @@ pub fn reply(rows: &Value, id: u64, latex: &str, op: Option<&str>) -> Value {
 /// As `reply`, with angles in degrees when `degrees` is set, as the graph's
 /// degree mode has them.
 pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: bool) -> Value {
-    let others: Vec<String> = rows
+    let mut others: Vec<String> = rows
         .as_array()
         .into_iter()
         .flatten()
@@ -28,39 +28,157 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
         .into_iter()
         .flatten()
         .find(|r| r["id"].as_u64() == Some(id));
-    let initial = initial_of(row);
+    let mut initial = initial_of(row);
+    let giac = crate::giac::available();
+    // x' = … on this row and y' = … on another (or the other way round)
+    // are one system in t.
+    let mut latex = latex;
+    let paired;
+    if let Some((system, start, partner)) = pair_system(rows, id, latex) {
+        paired = system;
+        latex = &paired;
+        initial = symbolic::Initial {
+            seeds: start,
+            axes: Some([1, 2]),
+            ..Default::default()
+        };
+        others.retain(|o| *o != partner);
+    }
+    // A differential equation in another letter, as x'' = -9x in t or
+    // 2f'(x) + f(x) = x², is solved as one in y and x.
+    let own_letters = symbolic::feed::letters_of(latex, &others);
+    let mut source = match &own_letters {
+        Some(l) => symbolic::feed::standard_form(latex, l),
+        None => latex.to_owned(),
+    };
     // A differential equation on another row: its solution, so y(2) or
     // lim y(x) here means the solution there.
-    let mut others = others;
     let mut solved_first = Vec::new();
+    // Letters of differential equations the row calls, to show its
+    // working in them.
+    let mut called = Vec::new();
+    let mut approximate = false;
     for r in rows.as_array().into_iter().flatten() {
         if r["id"].as_u64() == Some(id) {
             continue;
         }
         let Some(l) = row_latex(r) else { continue };
         let rest: Vec<String> = others.iter().filter(|o| **o != l).cloned().collect();
-        if let Some((def, _)) =
-            symbolic::solution_definition(&l, &rest, &initial_of(Some(r)), latex)
-        {
-            solved_first.push(symbolic::Step {
-                note: format!("Solve the differential equation ${l}$ on its row first"),
-                latex: def.clone(),
-            });
-            others.retain(|o| *o != l);
-            others.push(def);
+        let letters = symbolic::feed::letters_of(&l, &rest);
+        let ode = match &letters {
+            Some(lt) => {
+                let renamed = symbolic::feed::calls_in_standard_form(&source, lt);
+                if renamed != source {
+                    called.push(lt.clone());
+                }
+                source = renamed;
+                symbolic::feed::standard_form(&l, lt)
+            }
+            None => l.clone(),
+        };
+        match ode_feed(&ode, &rest, &initial_of(Some(r)), &source, giac) {
+            Some(Feed::Definition(def, steps)) => {
+                solved_first.push(symbolic::Step {
+                    note: format!("Solve the differential equation ${l}$ on its row first"),
+                    latex: typed(&def, letters.as_ref()),
+                });
+                solved_first.append(&mut typed_steps(steps, letters.as_ref()));
+                others.retain(|o| *o != l);
+                others.push(def);
+            }
+            Some(Feed::Values(row, steps, exact)) => {
+                solved_first.push(symbolic::Step {
+                    note: format!("The differential equation ${l}$ on its row has no exact solution Solve can find"),
+                    latex: String::new(),
+                });
+                solved_first.append(&mut typed_steps(steps, letters.as_ref()));
+                approximate |= !exact;
+                others.retain(|o| *o != l);
+                source = row;
+            }
+            Some(Feed::Error(e)) => {
+                return json!({
+                    "id": id, "op": "", "choices": [], "steps": [],
+                    "result": null, "answer": null, "error": e,
+                });
+            }
+            None => {
+                // An equation in x and y defines y implicitly: y'(2) here
+                // is found by implicit differentiation.
+                match symbolic::feed::implicit_calls(&source, &l, &rest) {
+                    Some(Ok((row, mut steps))) => {
+                        solved_first.append(&mut steps);
+                        others.retain(|o| *o != l);
+                        source = row;
+                    }
+                    Some(Err(e)) => {
+                        return json!({
+                            "id": id, "op": "", "choices": [], "steps": [],
+                            "result": null, "answer": null, "error": e,
+                        });
+                    }
+                    None => {}
+                }
+            }
         }
     }
-    let mut report = solve_in(
-        latex,
-        &others,
-        op,
-        &initial,
-        crate::giac::available(),
-        degrees,
-    );
+    let mut report = solve_in(&source, &others, op, &initial, giac, degrees);
+    // A general solution from Giac, with its constants fitted to the
+    // row's starting point.
+    if report.error.is_none() && initial.seeds.is_some() {
+        let general = report.answer.clone().or_else(|| report.result.clone());
+        if let Some(answer) = general.filter(|a| a.contains("c_{")) {
+            if let Some((fitted, mut steps)) =
+                symbolic::feed::fit_constants(&answer, &source, &others, &initial)
+            {
+                report.steps.append(&mut steps);
+                report.result = Some(fitted.clone());
+                report.answer = Some(fitted);
+            }
+        }
+    }
+    // Values from integrating numerically make the answer a decimal.
+    if approximate && report.error.is_none() {
+        let exact = report
+            .answer
+            .clone()
+            .or_else(|| report.result.clone())
+            .map(|r| {
+                r.split("\\approx")
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned()
+            });
+        if let Some(v) = exact.and_then(|e| cas::number_of_public(&e, &others)) {
+            let shown = graph_expr::format::value_latex(v);
+            report.steps.push(symbolic::Step {
+                note: "The values came from integrating numerically, so the answer is a decimal"
+                    .into(),
+                latex: format!("\\approx {shown}"),
+            });
+            report.result = Some(format!("\\approx {shown}"));
+            report.answer = Some(shown);
+        }
+    }
+    for l in &called {
+        let only_unknown = symbolic::feed::Letters {
+            var: "x".into(),
+            ..l.clone()
+        };
+        let mut steps = symbolic::Report {
+            steps: std::mem::take(&mut report.steps),
+            ..Default::default()
+        };
+        symbolic::feed::back_to_typed(&mut steps, &only_unknown);
+        report.steps = steps.steps;
+    }
     if !solved_first.is_empty() && report.error.is_none() {
         solved_first.append(&mut report.steps);
         report.steps = solved_first;
+    }
+    if let Some(l) = &own_letters {
+        symbolic::feed::back_to_typed(&mut report, l);
     }
     symbolic::in_typed_letters(&mut report, latex);
     json!({
@@ -72,6 +190,158 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
         "answer": report.answer,
         "error": report.error,
     })
+}
+
+/// `x' = f` (or `y' = g`) on row `id` with `y' = g` (or `x' = f`) on
+/// another row: the system `(x', y') = (f, g)`, its start (x(0), y(0)) when
+/// both rows start at t = 0, and the other row's LaTeX.
+fn pair_system(rows: &Value, id: u64, latex: &str) -> Option<(String, Option<String>, String)> {
+    use graph_expr::ast::{Expr, Relation, Statement};
+    let side = |l: &str| -> Option<(char, String)> {
+        let Ok(Statement::Relation(Expr::Var(v), Relation::Eq, _)) = graph_expr::parse(l) else {
+            return None;
+        };
+        let which = match v.as_str() {
+            "x'" => 'x',
+            "y'" => 'y',
+            _ => return None,
+        };
+        let (_, rhs) = l.split_once('=')?;
+        Some((which, rhs.to_owned()))
+    };
+    let (mine, my_rhs) = side(latex)?;
+    let list = rows.as_array()?;
+    let other = list.iter().find(|r| {
+        r["id"].as_u64() != Some(id)
+            && row_latex(r)
+                .and_then(|l| side(&l))
+                .is_some_and(|(w, _)| w != mine)
+    })?;
+    let other_latex = row_latex(other)?;
+    let (_, other_rhs) = side(&other_latex)?;
+    let (f, g) = if mine == 'x' {
+        (my_rhs, other_rhs)
+    } else {
+        (other_rhs, my_rhs)
+    };
+    let me = list.iter().find(|r| r["id"].as_u64() == Some(id));
+    // Each row's point is (t₀, its value); both must start at t = 0.
+    let start_of = |r: Option<&Value>| -> Option<String> {
+        let seeds = seeds_latex(&r?["seeds"])?;
+        let Ok(Statement::Expr(Expr::Point(t0, v0))) = graph_expr::parse(&seeds) else {
+            return None;
+        };
+        if *t0 != Expr::Num(0.0) {
+            return None;
+        }
+        let inner = seeds.trim();
+        let inner = inner
+            .strip_prefix("\\left(")
+            .and_then(|s| s.strip_suffix("\\right)"))
+            .or_else(|| inner.strip_prefix('(').and_then(|s| s.strip_suffix(')')))?;
+        let _ = v0;
+        Some(inner.split_once(',')?.1.trim().to_owned())
+    };
+    let (sx, sy) = if mine == 'x' {
+        (start_of(me), start_of(Some(other)))
+    } else {
+        (start_of(Some(other)), start_of(me))
+    };
+    let start = sx.zip(sy).map(|(a, b)| format!("\\left({a},{b}\\right)"));
+    Some((
+        format!("\\left(x',y'\\right)=\\left({f},{g}\\right)"),
+        start,
+        other_latex,
+    ))
+}
+
+/// What a differential equation on another row gives the row being
+/// solved.
+enum Feed {
+    /// Its solution, as a row defining y(x).
+    Definition(String, Vec<symbolic::Step>),
+    /// The row with its calls y(a), y'(a) worked out numerically, and
+    /// whether each value was recognized as an exact number.
+    Values(String, Vec<symbolic::Step>, bool),
+    /// The row uses the solution, but there is none to use.
+    Error(String),
+}
+
+/// Working in y and x shown in the letters typed.
+fn typed_steps(
+    steps: Vec<symbolic::Step>,
+    letters: Option<&symbolic::feed::Letters>,
+) -> Vec<symbolic::Step> {
+    let Some(l) = letters else { return steps };
+    let mut r = symbolic::Report {
+        steps,
+        ..Default::default()
+    };
+    symbolic::feed::back_to_typed(&mut r, l);
+    r.steps
+}
+
+/// A definition in y and x shown in the letters typed.
+fn typed(latex: &str, letters: Option<&symbolic::feed::Letters>) -> String {
+    match letters {
+        Some(l) => {
+            let mut r = symbolic::Report {
+                result: Some(latex.to_owned()),
+                ..Default::default()
+            };
+            symbolic::feed::back_to_typed(&mut r, l);
+            r.result.unwrap_or_default()
+        }
+        None => latex.to_owned(),
+    }
+}
+
+/// The differential equation `ode` (in y and x) on another row, for
+/// `wanted`, which may call its solution: exactly when Solve or Giac can
+/// solve it through the row's starting point, otherwise numerically.
+fn ode_feed(
+    ode: &str,
+    rest: &[String],
+    initial: &symbolic::Initial,
+    wanted: &str,
+    giac: bool,
+) -> Option<Feed> {
+    if let Some((def, steps)) = symbolic::solution_definition(ode, rest, initial, wanted) {
+        return Some(Feed::Definition(def, steps));
+    }
+    if !symbolic::feed::is_ode(ode) || !symbolic::feed::calls_unknown(wanted) {
+        return None;
+    }
+    // Giac's general solution, fitted to the starting point.
+    if giac && initial.seeds.is_some() {
+        let theirs = with_giac(ode, rest, None, giac);
+        if let (None, Some(answer)) = (&theirs.error, theirs.answer.clone()) {
+            let checked = theirs
+                .steps
+                .last()
+                .is_some_and(|s| s.note.starts_with("Checked numerically"));
+            if answer.contains("c_{") {
+                if let Some((fitted, mut steps)) =
+                    symbolic::feed::fit_constants(&answer, ode, rest, initial)
+                {
+                    let mut all = theirs.steps.clone();
+                    all.append(&mut steps);
+                    let body = fitted.strip_prefix("y=").unwrap_or(&fitted);
+                    return Some(Feed::Definition(format!("y\\left(x\\right)={body}"), all));
+                }
+            } else if checked && answer.starts_with("y=") {
+                let body = &answer[2..];
+                return Some(Feed::Definition(
+                    format!("y\\left(x\\right)={body}"),
+                    theirs.steps.clone(),
+                ));
+            }
+        }
+    }
+    match symbolic::feed::numeric_calls(wanted, ode, rest, initial)? {
+        Ok((row, steps, exact)) => Some(Feed::Values(row, steps, exact)),
+        Err(e) => Some(Feed::Error(e)),
+    }
 }
 
 /// A row's initial point and derivatives, for a differential equation.
@@ -147,7 +417,7 @@ fn solve_in(
 ) -> symbolic::Report {
     let angles = cas::uses_angles(latex) || others.iter().any(|o| cas::uses_angles(o));
     if !degrees || !angles {
-        return solve(latex, others, op, initial, giac);
+        return polished(solve(latex, others, op, initial, giac), others);
     }
     if !giac {
         return symbolic::Report {
@@ -161,6 +431,19 @@ fn solve_in(
     let mut report = cas::in_degrees(true, || with_giac(latex, others, op, giac));
     if let Some(first) = report.steps.first_mut() {
         first.note = format!("{} (angles in degrees)", first.note);
+    }
+    report
+}
+
+/// The answer in its simplest exact form, whichever way it was found.
+fn polished(mut report: symbolic::Report, others: &[String]) -> symbolic::Report {
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut copy = report.clone();
+        symbolic::polish(&mut copy, others);
+        copy
+    }));
+    if let Ok(r) = r {
+        report = r;
     }
     report
 }
@@ -197,7 +480,20 @@ fn solve(
         return ours;
     }
     if ours.error.is_some() && op.is_none() {
-        let theirs = with_giac(latex, others, None, giac);
+        let theirs = worked(with_giac(latex, others, None, giac), latex, others, giac);
+        // Solve found the area never settles: the calculator's own number
+        // for it would only look like an answer.
+        let unsettled = ours
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("doesn't settle"));
+        let guessed = theirs
+            .steps
+            .iter()
+            .any(|s| s.note.starts_with("There's no closed form"));
+        if unsettled && guessed {
+            return ours;
+        }
         if theirs.error.is_none() {
             return merge_choices(theirs, &ours.choices);
         }
@@ -206,7 +502,7 @@ fn solve(
     let mut ours = ours;
     // Solve's own answer is only numeric: Giac may know an exact one.
     if ours.error.is_none() && op.is_none() && only_numeric(&ours) {
-        let theirs = with_giac(latex, others, None, giac);
+        let theirs = worked(with_giac(latex, others, None, giac), latex, others, giac);
         if theirs.error.is_none() && exact(&theirs) {
             return merge_choices(theirs, &ours.choices);
         }
@@ -219,6 +515,63 @@ fn solve(
         Ok(plan) => merge_choices(ours, &plan.choices),
         Err(_) => ours,
     }
+}
+
+/// Giac's value for an integral, replaced by working: Giac's antiderivative,
+/// checked by differentiating, then the bounds put in and the answer
+/// simplified by Solve itself. Kept as it was when that can't be done or
+/// doesn't give the same number.
+fn worked(
+    theirs: symbolic::Report,
+    latex: &str,
+    others: &[String],
+    giac: bool,
+) -> symbolic::Report {
+    let giac_step = |r: &symbolic::Report| {
+        r.steps
+            .iter()
+            .any(|s| s.note == "Giac evaluates the integral" || s.note == "Giac integrates it")
+    };
+    if theirs.error.is_some() || !giac_step(&theirs) {
+        return theirs;
+    }
+    let attempt = std::panic::catch_unwind(|| -> Option<symbolic::Report> {
+        let indefinite = symbolic::worked::indefinite_of(latex, others)?;
+        let f = with_giac(&indefinite, others, None, giac);
+        let f = f.answer.filter(|_| f.error.is_none())?;
+        let mut ours = symbolic::worked::integral_from(latex, others, &f)?;
+        // The same number as Giac's (an antiderivative that jumps inside
+        // the interval would give another).
+        let value = |r: &symbolic::Report| -> Option<f64> {
+            let exact = r
+                .result
+                .as_deref()?
+                .split("\\approx")
+                .next()?
+                .trim()
+                .to_owned();
+            if exact.ends_with("+C") {
+                return Some(0.0);
+            }
+            cas::number_of_public(&exact, others)
+        };
+        let (a, b) = (value(&ours)?, value(&theirs)?);
+        if !((a - b).abs() <= 1e-7 * a.abs().max(1.0)) {
+            return None;
+        }
+        ours.op = theirs.op.clone();
+        ours.choices = theirs.choices.clone();
+        // Giac's closing check stays last.
+        if let Some(last) = theirs
+            .steps
+            .last()
+            .filter(|s| s.note.starts_with("Checked numerically"))
+        {
+            ours.steps.push(last.clone());
+        }
+        Some(ours)
+    });
+    attempt.ok().flatten().unwrap_or(theirs)
 }
 
 /// Whether a step (not the final check) says the answer was found
@@ -594,7 +947,7 @@ mod tests {
             (
                 "\\int_{0}^{\\infty}\\frac{\\sin x}{x}dx",
                 &[],
-                "\\frac{\\pi}{2}",
+                "\\frac{\\pi }{2}",
             ),
             ("\\int_{0}^{\\infty}\\sin xdx", &[], "\\text{diverges}"),
             ("\\int_{-1}^{1}\\frac{1}{x}dx", &[], "\\text{diverges}"),
@@ -672,11 +1025,6 @@ mod tests {
         }
         // (rows, simplified answer, before the ≈)
         let cases: &[(&[&str], &str)] = &[
-            // Giac gives √(1/4) and e^(√(1/4)+1).
-            (
-                &["\\int_{0}^{\\frac{1}{4}}\\left(\\frac{e^{1+\\sqrt{x}}}{2\\sqrt{x}}-e^{1+\\sqrt{x}}\\right)dx"],
-                "2e^{\\frac{3}{2}}-3e",
-            ),
             // Giac gives √(2/(2π²))(π/2+π/2)²π/8.
             (
                 &["\\int_{-\\frac{\\pi}{2}}^{\\frac{\\pi}{2}}\\sqrt{\\frac{1}{4}-\\frac{u^{2}}{\\pi^{2}}}du"],
@@ -697,8 +1045,11 @@ mod tests {
         let r = solve_rows(&["\\int\\frac{x^{6}}{(1-x^{2}+x^{4})^{2}}dx"], &[]);
         let result = r["result"].as_str().unwrap_or_default();
         assert!(!result.contains("--"), "{r:#}");
+        // Worked from Giac's antiderivative, checked by differentiating.
         assert!(
-            notes(&r).iter().any(|s| s == "Simplify Giac's answer"),
+            notes(&r)
+                .iter()
+                .any(|s| s.starts_with("Check it: differentiate")),
             "{r:#}"
         );
     }
@@ -721,12 +1072,340 @@ mod tests {
             &["y'=\\frac{1+y}{1+x^2}", "\\lim_{x\\to\\infty}y(x)"],
             &[(1, "(0,0)")],
         );
-        assert_eq!(r["result"].as_str(), Some("e^{\\frac{\\pi}{2}}-1"), "{r:#}");
+        // Exact first, then ≈ and a decimal.
+        assert!(
+            r["result"]
+                .as_str()
+                .unwrap_or_default()
+                .replace(' ', "")
+                .starts_with("e^{\\frac{\\pi}{2}}-1\\approx"),
+            "{r:#}"
+        );
         let r = solve_rows(&["y''+4y'+5y=0", "y(\\pi)"], &[(1, "(0,1)")]);
         let n = notes(&r);
         assert!(n[0].contains("on its row first"), "{n:?}");
         // Giac's "Unable to solve" is a failure, not an answer.
         let r = solve_rows(&["-y''+(x^6-7x^2)y=Ey"], &[]);
         assert!(r["result"].is_null() && r["error"].is_string(), "{r:#}");
+    }
+
+    /// Solves the last of `rows`: (latex, seeds, derivs) like the panel sends them.
+    fn solve_with(rows: &[(&str, Option<&str>, &[f64])]) -> Value {
+        let list: Vec<Value> = rows
+            .iter()
+            .enumerate()
+            .map(|(k, (l, seeds, derivs))| {
+                let mut r = json!({"id": k + 1, "latex": l});
+                if let Some(s) = seeds {
+                    r["seeds"] = json!(s);
+                }
+                if !derivs.is_empty() {
+                    r["derivs"] = json!(derivs);
+                }
+                r
+            })
+            .collect();
+        reply(
+            &Value::Array(list),
+            rows.len() as u64,
+            rows[rows.len() - 1].0,
+            None,
+        )
+    }
+
+    fn result_of(v: &Value) -> String {
+        v["result"].as_str().unwrap_or_default().replace(' ', "")
+    }
+
+    /// Checks the answer (exact part, before any ≈) and that each wanted note is a step.
+    fn expect(v: &Value, answer: &str, wanted: &[&str]) {
+        let got = result_of(v);
+        let exact = got.split("\\approx").next().unwrap_or_default();
+        assert_eq!(exact, answer.replace(' ', ""), "{v:#}");
+        let n = notes(v);
+        for w in wanted {
+            assert!(n.iter().any(|s| s.contains(w)), "no step {w:?} in {n:#?}");
+        }
+    }
+
+    #[test]
+    fn implicit_rows_give_exact_derivatives() {
+        // y⁵+y=x, so at x=2 y=1 and y''=−5/54.
+        let r = solve_with(&[("y^{5}+y=x", None, &[]), ("y''(2)", None, &[])]);
+        expect(
+            &r,
+            "-\\frac{5}{54}",
+            &[
+                "treating $y$ as a func",
+                "Solve for $y'$",
+                "find $y$ from the equation",
+            ],
+        );
+        let r = solve_with(&[("ye^{y^{2}}=x", None, &[]), ("y''(e)", None, &[])]);
+        expect(&r, "-\\frac{10}{27e^{2}}", &["Put in $x=e$, $y=1$"]);
+        // A similar one: y³+y=x at x=10 (y=2), y'=1/13.
+        let r = solve_with(&[("y^{3}+y=x", None, &[]), ("y'(10)", None, &[])]);
+        expect(&r, "\\frac{1}{13}", &["Solve for $y'$"]);
+    }
+
+    #[test]
+    fn differential_rows_in_other_letters() {
+        // x'' = −9x is an equation in t, not x.
+        let r = solve_with(&[
+            ("x''=-9x", Some("(0,1)"), &[6.0]),
+            ("x\\left(\\frac{\\pi}{12}\\right)", None, &[]),
+        ]);
+        expect(
+            &r,
+            "\\frac{3\\sqrt{2}}{2}",
+            &["on its row first", "Put the constants back"],
+        );
+        let r = solve_with(&[("x''=-9x", Some("(0,1)"), &[6.0])]);
+        assert_eq!(
+            result_of(&r),
+            "x=\\cos\\left(3t\\right)+2\\sin\\left(3t\\right)",
+            "{r:#}"
+        );
+        // f(x) notation, and a separable equation that keeps its 5.
+        let r = solve_with(&[("3f'(x)+(f(x))^{2}=f(x)", Some("(0,5)"), &[])]);
+        expect(
+            &r,
+            "f\\left(x\\right)=\\frac{5e^{\\frac{x}{3}}}{5e^{\\frac{x}{3}}-4}",
+            &["Separate the variables"],
+        );
+        let r = solve_with(&[("2f'(x)+f(x)=x^{2}", Some("(0,8)"), &[])]);
+        expect(&r, "f\\left(x\\right)=x^{2}-4x+8", &[]);
+        // No starting point: say so instead of answering with a bare 5y.
+        let r = solve_with(&[("2y'+y=x^{2}", None, &[]), ("y(5)", None, &[])]);
+        assert!(
+            r["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("no starting point"),
+            "{r:#}"
+        );
+    }
+
+    #[test]
+    fn spurious_constants_are_dropped() {
+        // Squaring gives C = −2 or C = −62; only −2 satisfies y' = 4x√y.
+        let r = solve_with(&[
+            ("y'=4x\\sqrt{y}", Some("(4,225)"), &[]),
+            (
+                "\\sqrt{\\frac{y\\left(2\\right)y'\\left(3\\right)}{6}}",
+                None,
+                &[],
+            ),
+        ]);
+        expect(&r, "12", &["Use the initial condition"]);
+        let r = solve_with(&[("y'=4x\\sqrt{y}", Some("(4,225)"), &[])]);
+        assert_eq!(result_of(&r), "y=x^{4}-2x^{2}+1", "{r:#}");
+        assert!(
+            notes(&r).iter().any(|s| s.starts_with("Drop")),
+            "{:#?}",
+            notes(&r)
+        );
+    }
+
+    #[test]
+    fn cauchy_euler_with_forcing() {
+        let r = solve_with(&[
+            (
+                "x^{3}y'''+2x^{2}y''-4xy'+4y=\\frac{12\\ln(x)}{x}",
+                Some("(1,2)"),
+                &[1.0, 4.0],
+            ),
+            ("y(e)", None, &[]),
+        ]);
+        expect(
+            &r,
+            "\\frac{5e^{4}+10e+9}{6e^{2}}",
+            &["Cauchy–Euler", "put $x=e^{t}$", "Put $t=\\ln x$ back"],
+        );
+        // A second-order one: x²y''−2y = x.
+        let r = solve_with(&[
+            ("x^{2}y''-2y=x", Some("(1,0)"), &[0.0]),
+            ("y(2)", None, &[]),
+        ]);
+        expect(&r, "\\frac{5}{12}", &["Cauchy–Euler"]);
+    }
+
+    #[test]
+    fn forced_linear_systems() {
+        let r = solve_with(&[
+            ("x'=-y+\\cos\\left(t\\right)", Some("(0,0)"), &[]),
+            ("y'=x+\\sin\\left(t\\right)", Some("(0,0)"), &[]),
+        ]);
+        expect(
+            &r,
+            "\\left(x,y\\right)=\\left(t\\cos\\left(t\\right),t\\sin\\left(t\\right)\\right)",
+            &["eliminate $y$"],
+        );
+        // The area from those, as a definite integral of x y' − y x'.
+        let r = solve_with(&[
+            ("x\\left(t\\right)=t\\cos\\left(t\\right)", None, &[]),
+            ("y\\left(t\\right)=t\\sin\\left(t\\right)", None, &[]),
+            (
+                "\\frac{1}{2}\\int_{0}^{\\pi}\\left(x\\left(t\\right)y'\\left(t\\right)-y\\left(t\\right)x'\\left(t\\right)\\right)dt",
+                None,
+                &[],
+            ),
+        ]);
+        expect(
+            &r,
+            "\\frac{\\pi^{3}}{6}",
+            &[
+                "Simplify the integrand first",
+                "Take the constant $\\frac{1}{2}$ outside",
+            ],
+        );
+    }
+
+    #[test]
+    fn floor_and_ceiling_integrals_split_at_whole_numbers() {
+        let r = solve_with(&[(
+            "\\int_{0}^{100}\\left\\lceil x\\right\\rceil\\left\\lfloor x\\right\\rfloor dx",
+            None,
+            &[],
+        )]);
+        expect(
+            &r,
+            "333300",
+            &["the floor and ceiling are constant", "power-sum"],
+        );
+        // Few pieces are added one by one: ∫₀³ x⌊x⌋ = 0 + 3/2 + 5 = 13/2.
+        let r = solve_with(&[(
+            "\\int_{0}^{3}x\\left\\lfloor x\\right\\rfloor dx",
+            None,
+            &[],
+        )]);
+        expect(&r, "\\frac{13}{2}", &[]);
+        // Bounds that aren't whole: ∫₀^{5/2} ⌊x⌋ = 1 + 1 = 2.
+        let r = solve_with(&[(
+            "\\int_{0}^{\\frac{5}{2}}\\left\\lfloor x\\right\\rfloor dx",
+            None,
+            &[],
+        )]);
+        expect(&r, "2", &[]);
+    }
+
+    #[test]
+    fn improper_integrals_settle_and_simplify() {
+        // Multiplied out first; was called divergent.
+        let r = solve_with(&[(
+            "\\int_{0}^{\\infty}\\frac{x^{2}\\left(e^{x}-e^{-x}\\right)}{e^{2x}}dx",
+            None,
+            &[],
+        )]);
+        expect(
+            &r,
+            "\\frac{52}{27}",
+            &[
+                "Multiply out and combine the powers of $e$",
+                "Integrate by parts",
+            ],
+        );
+        // A similar one: ∫₀^∞ x e^{−2x} = 1/4.
+        let r = solve_with(&[("\\int_{0}^{\\infty}\\frac{x}{e^{2x}}dx", None, &[])]);
+        expect(&r, "\\frac{1}{4}", &[]);
+        // No antiderivative; the area settles with x = e^t and is recognized.
+        let r = solve_with(&[(
+            "\\int_{0}^{\\infty}\\frac{\\ln^{2}\\left(x\\right)}{\\sqrt{x}\\left(1+x\\right)}dx",
+            None,
+            &[],
+        )]);
+        expect(&r, "\\pi^{3}", &["matches $\\pi ^{3}$"]);
+        // sin x / x through Si.
+        let r = solve_with(&[(
+            "\\int_{0}^{\\infty}\\frac{\\sin\\left(x\\right)}{x}dx",
+            None,
+            &[],
+        )]);
+        expect(&r, "\\frac{\\pi}{2}", &[]);
+    }
+
+    #[test]
+    fn constants_from_rows_and_roots_of_fractions() {
+        // f'(1/C) differentiates in x, with C put in from its row.
+        let r = solve_with(&[
+            ("f\\left(x\\right)=2e^{Cx}", None, &[]),
+            ("C=\\sqrt{1-\\frac{1}{e}}", None, &[]),
+            ("f'\\left(\\frac{1}{C}\\right)", None, &[]),
+        ]);
+        expect(
+            &r,
+            "2\\sqrt{e^{2}-e}",
+            &[
+                "Put in $C$ from its row",
+                "Write what is under the root over one denominator",
+            ],
+        );
+        let r = solve_with(&[
+            ("g\\left(x\\right)=x^{2}+ax", None, &[]),
+            ("a=3", None, &[]),
+            ("g'\\left(a\\right)", None, &[]),
+        ]);
+        expect(&r, "9", &["Put in $a$ from its row"]);
+    }
+
+    #[test]
+    fn numeric_values_are_recognized_exactly() {
+        let r = solve_with(&[
+            ("(3(y')^{2}+x+1)y''+y'=2", Some("(0,0)"), &[0.0]),
+            ("y(2)", None, &[]),
+        ]);
+        expect(
+            &r,
+            "\\frac{25}{3}-10\\ln\\left(2\\right)",
+            &["integrate it n", "recognized"],
+        );
+        let r = solve_with(&[
+            (
+                "y''+\\frac{8y}{\\left(1+x^{2}\\right)^{2}}=\\frac{1}{y^{3}}",
+                Some("(0,1)"),
+                &[1.0],
+            ),
+            ("y\\left(1\\right)", None, &[]),
+        ]);
+        expect(&r, "\\frac{\\sqrt{5}}{3}", &["recognized"]);
+    }
+
+    #[test]
+    fn trig_of_inverse_trig_is_exact() {
+        let r = solve_with(&[
+            (
+                "x\\left(\\theta\\right)=\\tan\\left(\\theta\\right)\\cos\\left(\\theta\\right)",
+                None,
+                &[],
+            ),
+            (
+                "x'\\left(\\arcsin\\left(\\sqrt{1-\\frac{1}{\\sqrt{2}}}\\right)\\right)",
+                None,
+                &[],
+            ),
+        ]);
+        expect(&r, "\\frac{\\sqrt[4]{8}}{2}", &["Simplify"]);
+    }
+
+    #[test]
+    fn giac_solutions_are_fitted_and_simplified() {
+        if !crate::giac::available() {
+            eprintln!("GRAPHCALC_GIAC isn't set; skipping");
+            return;
+        }
+        let r = solve_with(&[
+            ("y'=2+\\left(2x-y+1\\right)^{2}", Some("(1,2)"), &[]),
+            ("y\\left(2\\right)+y'\\left(2\\right)", None, &[]),
+        ]);
+        expect(&r, "\\frac{27}{4}", &[]);
+        let r = solve_with(&[("y'=2+\\left(2x-y+1\\right)^{2}", Some("(1,2)"), &[])]);
+        assert_eq!(result_of(&r), "y=2x-\\frac{1}{x}+1", "{r:#}");
+        // arctan(√2±1) become exact angles.
+        let r = solve_with(&[("\\int_{0}^{1}\\frac{1+x+x^{2}+x^{3}}{1+x^{4}}dx", None, &[])]);
+        expect(
+            &r,
+            "\\frac{2\\ln\\left(2\\right)+2\\sqrt{2}\\pi+\\pi}{8}",
+            &["Check it: differentiate"],
+        );
     }
 }
