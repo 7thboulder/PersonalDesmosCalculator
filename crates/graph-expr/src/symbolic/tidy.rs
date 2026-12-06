@@ -653,7 +653,9 @@ fn root_of_fraction(s: &Sym) -> Option<(Sym, String)> {
     });
     super::trigint::walk(s, &mut |t| {
         if let Sym::Pow(b, e) = t {
-            found |= e.as_q() == Q::new(1, 2) && matches!(&**b, Sym::Add(_)) && !num_den(&together(b)).1.is_one();
+            found |= e.as_q() == Q::new(1, 2)
+                && matches!(&**b, Sym::Add(_))
+                && !num_den(&together(b)).1.is_one();
         }
     });
     found.then(|| {

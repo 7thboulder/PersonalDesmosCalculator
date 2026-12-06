@@ -229,7 +229,11 @@ pub(crate) fn integral(source: &str, defs: &Defs, st: &mut Steps) -> Option<Done
             let mut terms = Vec::new();
             for j in first..=last {
                 let p = if (j as f64) < af { a.clone() } else { n(j) };
-                let q = if ((j + 1) as f64) > bf { b.clone() } else { n(j + 1) };
+                let q = if ((j + 1) as f64) > bf {
+                    b.clone()
+                } else {
+                    n(j + 1)
+                };
                 let gj = big_g.subs_var(k, &n(j));
                 terms.push(sub(gj.subs_var(&v, &q), gj.subs_var(&v, &p)));
             }
@@ -260,4 +264,3 @@ pub(crate) fn integral(source: &str, defs: &Defs, st: &mut Steps) -> Option<Done
     );
     Some(finish_numeric(sum, st))
 }
-

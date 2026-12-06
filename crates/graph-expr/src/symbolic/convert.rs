@@ -527,7 +527,9 @@ fn convert(e: &Expr, defs: &Defs, depth: usize) -> Result<Sym, String> {
             let found = super::integrate::antiderivative(&body, v, &mut quiet).or_else(|| {
                 let spread = super::nice(&expand(&body));
                 (spread != body)
-                    .then(|| super::integrate::antiderivative(&spread, v, &mut super::Steps::quiet()))
+                    .then(|| {
+                        super::integrate::antiderivative(&spread, v, &mut super::Steps::quiet())
+                    })
                     .flatten()
             });
             match found {

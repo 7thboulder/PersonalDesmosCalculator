@@ -16,8 +16,8 @@ pub mod ode;
 pub mod pde;
 pub mod poly;
 pub mod sets;
-mod stepfn;
 pub mod solve;
+mod stepfn;
 pub mod sym;
 pub mod tidy;
 pub(crate) mod trigint;
@@ -1046,7 +1046,11 @@ pub(crate) fn simplify_first(s: &Sym, what: &str, st: &mut Steps) -> Sym {
     }
     // x²(eˣ − e⁻ˣ)/e²ˣ is x²e⁻ˣ − x²e⁻³ˣ: terms of xᵏeᵃˣ (times sin or
     // cos), each done by parts on its own.
-    let vars: Vec<String> = s.names().into_iter().filter(|n| !is_constant_name(n)).collect();
+    let vars: Vec<String> = s
+        .names()
+        .into_iter()
+        .filter(|n| !is_constant_name(n))
+        .collect();
     if let [v] = vars.as_slice() {
         let mut has_exp = false;
         trigint::walk(s, &mut |t| {
@@ -1058,7 +1062,8 @@ pub(crate) fn simplify_first(s: &Sym, what: &str, st: &mut Steps) -> Sym {
             && e != *s
             && terms.len() <= 8
             && terms.iter().all(|t| ode::uc_shape(t, v).is_some())
-            && !(matches!(s, Sym::Add(_)) && s.terms().iter().all(|t| ode::uc_shape(t, v).is_some()))
+            && !(matches!(s, Sym::Add(_))
+                && s.terms().iter().all(|t| ode::uc_shape(t, v).is_some()))
         {
             st.push(format!("Simplify the {what} first"), latex(s));
             st.push("Multiply out and combine the powers of $e$", latex(&e));
@@ -1645,17 +1650,16 @@ fn integral_op(s: &Sym, v: &str, bounds: Option<(Bound, Bound)>, st: &mut Steps)
         Some((lo, hi)) if positive(lo) && positive(hi) => {
             let out = tidy::map(s, &|t| match t {
                 Sym::Fn(Func::Ln, a) => match &**a {
-                    Sym::Pow(b, e) if **b == var(v) => Some(mul2((**e).clone(), func(Func::Ln, var(v)))),
+                    Sym::Pow(b, e) if **b == var(v) => {
+                        Some(mul2((**e).clone(), func(Func::Ln, var(v))))
+                    }
                     _ => None,
                 },
                 _ => None,
             });
             if out != *s {
                 st.push(
-                    format!(
-                        "Log rule: $\\ln(a^b)=b\\ln a$, as ${}>0$ here",
-                        name(v)
-                    ),
+                    format!("Log rule: $\\ln(a^b)=b\\ln a$, as ${}>0$ here", name(v)),
                     latex(&out),
                 );
             }
@@ -1696,7 +1700,11 @@ pub(crate) fn settled_integral(s: &Sym, v: &str, a: f64, b: f64) -> f64 {
     }
     // One end at ±∞: the integral out to growing distances from the other.
     let settles = |f: &dyn Fn(f64) -> f64, start: f64, dir: f64, radii: &[f64]| -> Option<f64> {
-        let total = integrate(&mut |t| f(t), if dir > 0.0 { start } else { f64::NEG_INFINITY }, if dir > 0.0 { f64::INFINITY } else { start });
+        let total = integrate(
+            &mut |t| f(t),
+            if dir > 0.0 { start } else { f64::NEG_INFINITY },
+            if dir > 0.0 { f64::INFINITY } else { start },
+        );
         let mut acc = 0.0;
         let mut prev = start;
         let mut partials = Vec::new();
@@ -1713,9 +1721,17 @@ pub(crate) fn settled_integral(s: &Sym, v: &str, a: f64, b: f64) -> f64 {
             return None;
         }
         // The full integral agrees with the settled partial ones.
-        Some(if total.is_finite() && (total - p).abs() <= 10.0 * tol { total } else { p })
+        Some(if total.is_finite() && (total - p).abs() <= 10.0 * tol {
+            total
+        } else {
+            p
+        })
     };
-    let (start, dir) = if b.is_infinite() { (a, b.signum()) } else { (b, a.signum()) };
+    let (start, dir) = if b.is_infinite() {
+        (a, b.signum())
+    } else {
+        (b, a.signum())
+    };
     let direct = |t: f64| s.at(v, t);
     if let Some(value) = settles(&direct, start, dir, &[16.0, 64.0, 256.0, 1024.0, 4096.0]) {
         return value;
@@ -1732,7 +1748,11 @@ pub(crate) fn settled_integral(s: &Sym, v: &str, a: f64, b: f64) -> f64 {
                 y
             }
         };
-        let from = if start == 0.0 { f64::NEG_INFINITY } else { start.ln() };
+        let from = if start == 0.0 {
+            f64::NEG_INFINITY
+        } else {
+            start.ln()
+        };
         // Out to t = 512 only: eᵗ itself overflows past about 709.
         let radii = [16.0, 32.0, 64.0, 128.0, 256.0, 512.0];
         let value = if from.is_infinite() {

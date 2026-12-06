@@ -499,7 +499,14 @@ pub fn solve_ode(
 
 /// An explicit solution with each y = f in its simplest form, the working
 /// shown, kept only if it still solves the equation.
-pub(crate) fn simplest_sol(sol: Sol, eq: &Sym, dep: &str, x: &str, order: usize, st: &mut Steps) -> Sol {
+pub(crate) fn simplest_sol(
+    sol: Sol,
+    eq: &Sym,
+    dep: &str,
+    x: &str,
+    order: usize,
+    st: &mut Steps,
+) -> Sol {
     let Sol::Explicit(fs) = &sol else { return sol };
     let mark = st.mark();
     let yv = var(dep);
@@ -2361,7 +2368,8 @@ fn forced_system(
         let beta = nice(&derivative(&e, "y"));
         let r = nice(&e.subs_var("x", &n(0)).subs_var("y", &n(0)));
         let constant = |k: &Sym| !k.has("x") && !k.has("y") && !k.has("t");
-        (constant(&alpha) && constant(&beta) && !r.has("x") && !r.has("y")).then_some((alpha, beta, r))
+        (constant(&alpha) && constant(&beta) && !r.has("x") && !r.has("y"))
+            .then_some((alpha, beta, r))
     };
     let (a, b, p) = split(f)?;
     let (c, d, q) = split(g)?;
@@ -2388,7 +2396,10 @@ fn forced_system(
     let tr = nice(&add2(a.clone(), d.clone()));
     let det = nice(&sub(mul2(a.clone(), d.clone()), mul2(b.clone(), c.clone())));
     let w_of_u = nice(&div(
-        sub(sub(var(&format!("{u}'")), mul2(a.clone(), var(u))), p.clone()),
+        sub(
+            sub(var(&format!("{u}'")), mul2(a.clone(), var(u))),
+            p.clone(),
+        ),
         b.clone(),
     ));
     st.push(
@@ -2414,7 +2425,11 @@ fn forced_system(
         neg(rhs.subs_var("t", &var("x"))),
     ]);
     let cond = start.map(|(x0, y0)| {
-        let (u0, w0) = if swap { (y0.clone(), x0.clone()) } else { (x0.clone(), y0.clone()) };
+        let (u0, w0) = if swap {
+            (y0.clone(), x0.clone())
+        } else {
+            (x0.clone(), y0.clone())
+        };
         let du0 = nice(&add(vec![
             mul2(a.clone(), u0.clone()),
             mul2(b.clone(), w0),
@@ -2428,7 +2443,11 @@ fn forced_system(
     if let Some(cond) = &cond {
         st.push(
             format!("At $t=0$: ${u}(0)$ is given, and the first equation gives ${u}'(0)$"),
-            format!("{u}(0)={},\\ {u}'(0)={}", latex(&cond.values[0]), latex(&cond.values[1])),
+            format!(
+                "{u}(0)={},\\ {u}'(0)={}",
+                latex(&cond.values[0]),
+                latex(&cond.values[1])
+            ),
         );
     }
     let mut inner = Steps::new();
@@ -2443,7 +2462,13 @@ fn forced_system(
     let rename_note = |s: &str| {
         s.split('$')
             .enumerate()
-            .map(|(i, part)| if i % 2 == 1 { rename(part) } else { part.to_owned() })
+            .map(|(i, part)| {
+                if i % 2 == 1 {
+                    rename(part)
+                } else {
+                    part.to_owned()
+                }
+            })
             .collect::<Vec<_>>()
             .join("$")
     };
@@ -2457,11 +2482,17 @@ fn forced_system(
     };
     let us = to_sym_plain(&e)?.subs_var("x", &tv);
     let ws = nice(&div(
-        sub(sub(derivative(&us, "t"), mul2(a.clone(), us.clone())), p.clone()),
+        sub(
+            sub(derivative(&us, "t"), mul2(a.clone(), us.clone())),
+            p.clone(),
+        ),
         b.clone(),
     ));
     let ws = super::tidy::final_form(&ws, &mut Steps::quiet());
-    st.push(format!("Then ${w}={}$", latex(&w_of_u)), format!("{w}={}", latex(&ws)));
+    st.push(
+        format!("Then ${w}={}$", latex(&w_of_u)),
+        format!("{w}={}", latex(&ws)),
+    );
     let (xs, ys) = if swap { (ws, us) } else { (us, ws) };
     // Check both equations.
     for (lhs, rhs) in [(derivative(&xs, "t"), f), (derivative(&ys, "t"), g)] {

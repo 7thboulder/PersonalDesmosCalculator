@@ -53,7 +53,6 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
     };
     // A differential equation on another row: its solution, so y(2) or
     // lim y(x) here means the solution there.
-    let mut others = others;
     let mut solved_first = Vec::new();
     // Letters of differential equations the row calls, to show its
     // working in them.
@@ -144,11 +143,18 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
             .answer
             .clone()
             .or_else(|| report.result.clone())
-            .map(|r| r.split("\\approx").next().unwrap_or_default().trim().to_owned());
+            .map(|r| {
+                r.split("\\approx")
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned()
+            });
         if let Some(v) = exact.and_then(|e| cas::number_of_public(&e, &others)) {
             let shown = graph_expr::format::value_latex(v);
             report.steps.push(symbolic::Step {
-                note: "The values came from integrating numerically, so the answer is a decimal".into(),
+                note: "The values came from integrating numerically, so the answer is a decimal"
+                    .into(),
                 latex: format!("\\approx {shown}"),
             });
             report.result = Some(format!("\\approx {shown}"));
@@ -941,7 +947,7 @@ mod tests {
             (
                 "\\int_{0}^{\\infty}\\frac{\\sin x}{x}dx",
                 &[],
-                "\\frac{\\pi}{2}",
+                "\\frac{\\pi }{2}",
             ),
             ("\\int_{0}^{\\infty}\\sin xdx", &[], "\\text{diverges}"),
             ("\\int_{-1}^{1}\\frac{1}{x}dx", &[], "\\text{diverges}"),
@@ -1081,5 +1087,325 @@ mod tests {
         // Giac's "Unable to solve" is a failure, not an answer.
         let r = solve_rows(&["-y''+(x^6-7x^2)y=Ey"], &[]);
         assert!(r["result"].is_null() && r["error"].is_string(), "{r:#}");
+    }
+
+    /// Solves the last of `rows`: (latex, seeds, derivs) like the panel sends them.
+    fn solve_with(rows: &[(&str, Option<&str>, &[f64])]) -> Value {
+        let list: Vec<Value> = rows
+            .iter()
+            .enumerate()
+            .map(|(k, (l, seeds, derivs))| {
+                let mut r = json!({"id": k + 1, "latex": l});
+                if let Some(s) = seeds {
+                    r["seeds"] = json!(s);
+                }
+                if !derivs.is_empty() {
+                    r["derivs"] = json!(derivs);
+                }
+                r
+            })
+            .collect();
+        reply(
+            &Value::Array(list),
+            rows.len() as u64,
+            rows[rows.len() - 1].0,
+            None,
+        )
+    }
+
+    fn result_of(v: &Value) -> String {
+        v["result"].as_str().unwrap_or_default().replace(' ', "")
+    }
+
+    /// Checks the answer (exact part, before any ≈) and that each wanted note is a step.
+    fn expect(v: &Value, answer: &str, wanted: &[&str]) {
+        let got = result_of(v);
+        let exact = got.split("\\approx").next().unwrap_or_default();
+        assert_eq!(exact, answer.replace(' ', ""), "{v:#}");
+        let n = notes(v);
+        for w in wanted {
+            assert!(n.iter().any(|s| s.contains(w)), "no step {w:?} in {n:#?}");
+        }
+    }
+
+    #[test]
+    fn implicit_rows_give_exact_derivatives() {
+        // y⁵+y=x, so at x=2 y=1 and y''=−5/54.
+        let r = solve_with(&[("y^{5}+y=x", None, &[]), ("y''(2)", None, &[])]);
+        expect(
+            &r,
+            "-\\frac{5}{54}",
+            &[
+                "treating $y$ as a func",
+                "Solve for $y'$",
+                "find $y$ from the equation",
+            ],
+        );
+        let r = solve_with(&[("ye^{y^{2}}=x", None, &[]), ("y''(e)", None, &[])]);
+        expect(&r, "-\\frac{10}{27e^{2}}", &["Put in $x=e$, $y=1$"]);
+        // A similar one: y³+y=x at x=10 (y=2), y'=1/13.
+        let r = solve_with(&[("y^{3}+y=x", None, &[]), ("y'(10)", None, &[])]);
+        expect(&r, "\\frac{1}{13}", &["Solve for $y'$"]);
+    }
+
+    #[test]
+    fn differential_rows_in_other_letters() {
+        // x'' = −9x is an equation in t, not x.
+        let r = solve_with(&[
+            ("x''=-9x", Some("(0,1)"), &[6.0]),
+            ("x\\left(\\frac{\\pi}{12}\\right)", None, &[]),
+        ]);
+        expect(
+            &r,
+            "\\frac{3\\sqrt{2}}{2}",
+            &["on its row first", "Put the constants back"],
+        );
+        let r = solve_with(&[("x''=-9x", Some("(0,1)"), &[6.0])]);
+        assert_eq!(
+            result_of(&r),
+            "x=\\cos\\left(3t\\right)+2\\sin\\left(3t\\right)",
+            "{r:#}"
+        );
+        // f(x) notation, and a separable equation that keeps its 5.
+        let r = solve_with(&[("3f'(x)+(f(x))^{2}=f(x)", Some("(0,5)"), &[])]);
+        expect(
+            &r,
+            "f\\left(x\\right)=\\frac{5e^{\\frac{x}{3}}}{5e^{\\frac{x}{3}}-4}",
+            &["Separate the variables"],
+        );
+        let r = solve_with(&[("2f'(x)+f(x)=x^{2}", Some("(0,8)"), &[])]);
+        expect(&r, "f\\left(x\\right)=x^{2}-4x+8", &[]);
+        // No starting point: say so instead of answering with a bare 5y.
+        let r = solve_with(&[("2y'+y=x^{2}", None, &[]), ("y(5)", None, &[])]);
+        assert!(
+            r["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("no starting point"),
+            "{r:#}"
+        );
+    }
+
+    #[test]
+    fn spurious_constants_are_dropped() {
+        // Squaring gives C = −2 or C = −62; only −2 satisfies y' = 4x√y.
+        let r = solve_with(&[
+            ("y'=4x\\sqrt{y}", Some("(4,225)"), &[]),
+            (
+                "\\sqrt{\\frac{y\\left(2\\right)y'\\left(3\\right)}{6}}",
+                None,
+                &[],
+            ),
+        ]);
+        expect(&r, "12", &["Use the initial condition"]);
+        let r = solve_with(&[("y'=4x\\sqrt{y}", Some("(4,225)"), &[])]);
+        assert_eq!(result_of(&r), "y=x^{4}-2x^{2}+1", "{r:#}");
+        assert!(
+            notes(&r).iter().any(|s| s.starts_with("Drop")),
+            "{:#?}",
+            notes(&r)
+        );
+    }
+
+    #[test]
+    fn cauchy_euler_with_forcing() {
+        let r = solve_with(&[
+            (
+                "x^{3}y'''+2x^{2}y''-4xy'+4y=\\frac{12\\ln(x)}{x}",
+                Some("(1,2)"),
+                &[1.0, 4.0],
+            ),
+            ("y(e)", None, &[]),
+        ]);
+        expect(
+            &r,
+            "\\frac{5e^{4}+10e+9}{6e^{2}}",
+            &["Cauchy–Euler", "put $x=e^{t}$", "Put $t=\\ln x$ back"],
+        );
+        // A second-order one: x²y''−2y = x.
+        let r = solve_with(&[
+            ("x^{2}y''-2y=x", Some("(1,0)"), &[0.0]),
+            ("y(2)", None, &[]),
+        ]);
+        expect(&r, "\\frac{5}{12}", &["Cauchy–Euler"]);
+    }
+
+    #[test]
+    fn forced_linear_systems() {
+        let r = solve_with(&[
+            ("x'=-y+\\cos\\left(t\\right)", Some("(0,0)"), &[]),
+            ("y'=x+\\sin\\left(t\\right)", Some("(0,0)"), &[]),
+        ]);
+        expect(
+            &r,
+            "\\left(x,y\\right)=\\left(t\\cos\\left(t\\right),t\\sin\\left(t\\right)\\right)",
+            &["eliminate $y$"],
+        );
+        // The area from those, as a definite integral of x y' − y x'.
+        let r = solve_with(&[
+            ("x\\left(t\\right)=t\\cos\\left(t\\right)", None, &[]),
+            ("y\\left(t\\right)=t\\sin\\left(t\\right)", None, &[]),
+            (
+                "\\frac{1}{2}\\int_{0}^{\\pi}\\left(x\\left(t\\right)y'\\left(t\\right)-y\\left(t\\right)x'\\left(t\\right)\\right)dt",
+                None,
+                &[],
+            ),
+        ]);
+        expect(
+            &r,
+            "\\frac{\\pi^{3}}{6}",
+            &[
+                "Simplify the integrand first",
+                "Take the constant $\\frac{1}{2}$ outside",
+            ],
+        );
+    }
+
+    #[test]
+    fn floor_and_ceiling_integrals_split_at_whole_numbers() {
+        let r = solve_with(&[(
+            "\\int_{0}^{100}\\left\\lceil x\\right\\rceil\\left\\lfloor x\\right\\rfloor dx",
+            None,
+            &[],
+        )]);
+        expect(
+            &r,
+            "333300",
+            &["the floor and ceiling are constant", "power-sum"],
+        );
+        // Few pieces are added one by one: ∫₀³ x⌊x⌋ = 0 + 3/2 + 5 = 13/2.
+        let r = solve_with(&[(
+            "\\int_{0}^{3}x\\left\\lfloor x\\right\\rfloor dx",
+            None,
+            &[],
+        )]);
+        expect(&r, "\\frac{13}{2}", &[]);
+        // Bounds that aren't whole: ∫₀^{5/2} ⌊x⌋ = 1 + 1 = 2.
+        let r = solve_with(&[(
+            "\\int_{0}^{\\frac{5}{2}}\\left\\lfloor x\\right\\rfloor dx",
+            None,
+            &[],
+        )]);
+        expect(&r, "2", &[]);
+    }
+
+    #[test]
+    fn improper_integrals_settle_and_simplify() {
+        // Multiplied out first; was called divergent.
+        let r = solve_with(&[(
+            "\\int_{0}^{\\infty}\\frac{x^{2}\\left(e^{x}-e^{-x}\\right)}{e^{2x}}dx",
+            None,
+            &[],
+        )]);
+        expect(
+            &r,
+            "\\frac{52}{27}",
+            &[
+                "Multiply out and combine the powers of $e$",
+                "Integrate by parts",
+            ],
+        );
+        // A similar one: ∫₀^∞ x e^{−2x} = 1/4.
+        let r = solve_with(&[("\\int_{0}^{\\infty}\\frac{x}{e^{2x}}dx", None, &[])]);
+        expect(&r, "\\frac{1}{4}", &[]);
+        // No antiderivative; the area settles with x = e^t and is recognized.
+        let r = solve_with(&[(
+            "\\int_{0}^{\\infty}\\frac{\\ln^{2}\\left(x\\right)}{\\sqrt{x}\\left(1+x\\right)}dx",
+            None,
+            &[],
+        )]);
+        expect(&r, "\\pi^{3}", &["matches $\\pi ^{3}$"]);
+        // sin x / x through Si.
+        let r = solve_with(&[(
+            "\\int_{0}^{\\infty}\\frac{\\sin\\left(x\\right)}{x}dx",
+            None,
+            &[],
+        )]);
+        expect(&r, "\\frac{\\pi}{2}", &[]);
+    }
+
+    #[test]
+    fn constants_from_rows_and_roots_of_fractions() {
+        // f'(1/C) differentiates in x, with C put in from its row.
+        let r = solve_with(&[
+            ("f\\left(x\\right)=2e^{Cx}", None, &[]),
+            ("C=\\sqrt{1-\\frac{1}{e}}", None, &[]),
+            ("f'\\left(\\frac{1}{C}\\right)", None, &[]),
+        ]);
+        expect(
+            &r,
+            "2\\sqrt{e^{2}-e}",
+            &[
+                "Put in $C$ from its row",
+                "Write what is under the root over one denominator",
+            ],
+        );
+        let r = solve_with(&[
+            ("g\\left(x\\right)=x^{2}+ax", None, &[]),
+            ("a=3", None, &[]),
+            ("g'\\left(a\\right)", None, &[]),
+        ]);
+        expect(&r, "9", &["Put in $a$ from its row"]);
+    }
+
+    #[test]
+    fn numeric_values_are_recognized_exactly() {
+        let r = solve_with(&[
+            ("(3(y')^{2}+x+1)y''+y'=2", Some("(0,0)"), &[0.0]),
+            ("y(2)", None, &[]),
+        ]);
+        expect(
+            &r,
+            "\\frac{25}{3}-10\\ln\\left(2\\right)",
+            &["integrate it n", "recognized"],
+        );
+        let r = solve_with(&[
+            (
+                "y''+\\frac{8y}{\\left(1+x^{2}\\right)^{2}}=\\frac{1}{y^{3}}",
+                Some("(0,1)"),
+                &[1.0],
+            ),
+            ("y\\left(1\\right)", None, &[]),
+        ]);
+        expect(&r, "\\frac{\\sqrt{5}}{3}", &["recognized"]);
+    }
+
+    #[test]
+    fn trig_of_inverse_trig_is_exact() {
+        let r = solve_with(&[
+            (
+                "x\\left(\\theta\\right)=\\tan\\left(\\theta\\right)\\cos\\left(\\theta\\right)",
+                None,
+                &[],
+            ),
+            (
+                "x'\\left(\\arcsin\\left(\\sqrt{1-\\frac{1}{\\sqrt{2}}}\\right)\\right)",
+                None,
+                &[],
+            ),
+        ]);
+        expect(&r, "\\frac{\\sqrt[4]{8}}{2}", &["Simplify"]);
+    }
+
+    #[test]
+    fn giac_solutions_are_fitted_and_simplified() {
+        if !crate::giac::available() {
+            eprintln!("GRAPHCALC_GIAC isn't set; skipping");
+            return;
+        }
+        let r = solve_with(&[
+            ("y'=2+\\left(2x-y+1\\right)^{2}", Some("(1,2)"), &[]),
+            ("y\\left(2\\right)+y'\\left(2\\right)", None, &[]),
+        ]);
+        expect(&r, "\\frac{27}{4}", &[]);
+        let r = solve_with(&[("y'=2+\\left(2x-y+1\\right)^{2}", Some("(1,2)"), &[])]);
+        assert_eq!(result_of(&r), "y=2x-\\frac{1}{x}+1", "{r:#}");
+        // arctan(√2±1) become exact angles.
+        let r = solve_with(&[("\\int_{0}^{1}\\frac{1+x+x^{2}+x^{3}}{1+x^{4}}dx", None, &[])]);
+        expect(
+            &r,
+            "\\frac{2\\ln\\left(2\\right)+2\\sqrt{2}\\pi+\\pi}{8}",
+            &["Check it: differentiate"],
+        );
     }
 }

@@ -235,7 +235,10 @@ fn at_infinity(body: &Sym, v: &str, sign: i8, st: &mut Steps) -> Option<Answer> 
             .collect();
         if let Some(shapes) = shapes {
             let shrinking = |a: &Sym| a.is_constant() && a.value() * f64::from(sign) < 0.0;
-            if shapes.iter().all(|(m, a, _)| shrinking(a) || (*m == 0 && a.is_zero())) {
+            if shapes
+                .iter()
+                .all(|(m, a, _)| shrinking(a) || (*m == 0 && a.is_zero()))
+            {
                 let rest: Vec<Sym> = terms.iter().filter(|t| !t.has(v)).cloned().collect();
                 st.push(
                     format!("Multiply out: every term with ${x}$ in it is a power of ${x}$ times an exponential that shrinks as ${x}\to {}$, and exponentials shrink faster than any power grows, so those terms go to $0$", if sign > 0 { "\\infty" } else { "-\\infty" }),
@@ -388,7 +391,8 @@ pub(crate) fn end_value(f: &Sym, v: &str, at: Option<&Sym>, sign: i8, side: i8) 
         if used && !swapped.has(v) {
             let value = nice(&swapped);
             let far = f.eval(&|n: &str| (n == v).then_some(f64::from(sign) * 1e4));
-            if !far.is_finite() || (far - value.value()).abs() < 1e-2 * (1.0 + value.value().abs()) {
+            if !far.is_finite() || (far - value.value()).abs() < 1e-2 * (1.0 + value.value().abs())
+            {
                 return End::Exact(value);
             }
         }
@@ -413,10 +417,15 @@ pub(crate) fn end_value(f: &Sym, v: &str, at: Option<&Sym>, sign: i8, side: i8) 
                 let target = s.value();
                 let gaps: Vec<f64> = [10.0, 20.0, 40.0, 80.0]
                     .iter()
-                    .map(|x| (f.eval(&|n: &str| (n == v).then_some(f64::from(sign) * x)) - target).abs())
+                    .map(|x| {
+                        (f.eval(&|n: &str| (n == v).then_some(f64::from(sign) * x)) - target).abs()
+                    })
                     .collect();
                 let closing = gaps.windows(2).all(|w| w[1] <= w[0] + 1e-12);
-                if gaps.iter().all(|g| g.is_finite()) && closing && gaps[3] < 1e-6 * (1.0 + target.abs()) {
+                if gaps.iter().all(|g| g.is_finite())
+                    && closing
+                    && gaps[3] < 1e-6 * (1.0 + target.abs())
+                {
                     target
                 } else {
                     numeric
@@ -428,7 +437,10 @@ pub(crate) fn end_value(f: &Sym, v: &str, at: Option<&Sym>, sign: i8, side: i8) 
                 let at_x = |x: f64| f.eval(&|n: &str| (n == v).then_some(f64::from(sign) * x));
                 let (a, b, c) = (at_x(100.0), at_x(200.0), at_x(400.0));
                 let tol = 1e-9 * (1.0 + c.abs());
-                if [a, b, c].iter().all(|t| t.is_finite()) && (c - b).abs() < tol && (b - a).abs() < 1e3 * tol {
+                if [a, b, c].iter().all(|t| t.is_finite())
+                    && (c - b).abs() < tol
+                    && (b - a).abs() < 1e3 * tol
+                {
                     c
                 } else {
                     numeric
