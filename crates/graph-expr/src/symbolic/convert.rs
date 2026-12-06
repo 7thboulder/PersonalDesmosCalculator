@@ -522,7 +522,15 @@ fn convert(e: &Expr, defs: &Defs, depth: usize) -> Result<Sym, String> {
             }
             let (lo, hi, body) = (c(lo)?, c(hi)?, c(body)?);
             let mut quiet = super::Steps::quiet();
-            match super::integrate::antiderivative(&body, v, &mut quiet) {
+            // Multiplied out first when that is what makes it integrable
+            // (t cos t(sin t + t cos t) − … is t²).
+            let found = super::integrate::antiderivative(&body, v, &mut quiet).or_else(|| {
+                let spread = super::nice(&expand(&body));
+                (spread != body)
+                    .then(|| super::integrate::antiderivative(&spread, v, &mut super::Steps::quiet()))
+                    .flatten()
+            });
+            match found {
                 Some(f) => sub(f.subs_var(v, &hi), f.subs_var(v, &lo)),
                 None if lo.is_constant() && hi.is_constant() && body.names() == [v.clone()] => {
                     Sym::Real(crate::calculus::integrate(

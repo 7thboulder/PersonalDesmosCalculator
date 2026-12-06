@@ -2344,6 +2344,146 @@ fn missing_x(
 // ---- Systems -----------------------------------------------------------------------
 
 /// x' = ax + by, y' = cx + dy, by the eigenvalues of [[a, b], [c, d]].
+/// x' = ax + by + p(t), y' = cx + dy + q(t) with constant a, b, c, d:
+/// y = (x' − ax − p)/b turns it into
+/// x'' − (a + d)x' + (ad − bc)x = p' − dp + bq, solved as a second order
+/// equation, then y comes from x.
+fn forced_system(
+    f: &Sym,
+    g: &Sym,
+    start: Option<&(Sym, Sym)>,
+    st: &mut Steps,
+) -> Option<(String, Option<String>)> {
+    // e = αx + βy + r(t).
+    let split = |e: &Sym| -> Option<(Sym, Sym, Sym)> {
+        let e = expand(e);
+        let alpha = nice(&derivative(&e, "x"));
+        let beta = nice(&derivative(&e, "y"));
+        let r = nice(&e.subs_var("x", &n(0)).subs_var("y", &n(0)));
+        let constant = |k: &Sym| !k.has("x") && !k.has("y") && !k.has("t");
+        (constant(&alpha) && constant(&beta) && !r.has("x") && !r.has("y")).then_some((alpha, beta, r))
+    };
+    let (a, b, p) = split(f)?;
+    let (c, d, q) = split(g)?;
+    if p.is_zero() && q.is_zero() {
+        return None;
+    }
+    // Eliminate the unknown whose partner appears: x needs b ≠ 0.
+    let swap = b.is_zero();
+    let (a, b, c, d, p, q) = if swap {
+        (d, c, b, a, q, p)
+    } else {
+        (a, b, c, d, p, q)
+    };
+    if b.is_zero() {
+        return None;
+    }
+    let (u, w) = if swap { ("y", "x") } else { ("x", "y") };
+    let tv = var("t");
+    let rhs = nice(&add(vec![
+        derivative(&p, "t"),
+        neg(mul2(d.clone(), p.clone())),
+        mul2(b.clone(), q.clone()),
+    ]));
+    let tr = nice(&add2(a.clone(), d.clone()));
+    let det = nice(&sub(mul2(a.clone(), d.clone()), mul2(b.clone(), c.clone())));
+    let w_of_u = nice(&div(
+        sub(sub(var(&format!("{u}'")), mul2(a.clone(), var(u))), p.clone()),
+        b.clone(),
+    ));
+    st.push(
+        format!(
+            "There is a forcing term, so eliminate ${w}$: the first equation gives ${w}={}$; put that into the second",
+            latex(&w_of_u)
+        ),
+        format!(
+            "{}={}",
+            latex(&add(vec![
+                var(&format!("{u}''")),
+                neg(mul2(tr.clone(), var(&format!("{u}'")))),
+                mul2(det.clone(), var(u)),
+            ])),
+            latex(&rhs)
+        ),
+    );
+    // Solved as y(x): y stands for u, x for t.
+    let eq = add(vec![
+        var("y''"),
+        neg(mul2(tr, var("y'"))),
+        mul2(det, var("y")),
+        neg(rhs.subs_var("t", &var("x"))),
+    ]);
+    let cond = start.map(|(x0, y0)| {
+        let (u0, w0) = if swap { (y0.clone(), x0.clone()) } else { (x0.clone(), y0.clone()) };
+        let du0 = nice(&add(vec![
+            mul2(a.clone(), u0.clone()),
+            mul2(b.clone(), w0),
+            p.subs_var("t", &n(0)),
+        ]));
+        Conditions {
+            x0: n(0),
+            values: vec![u0, du0],
+        }
+    });
+    if let Some(cond) = &cond {
+        st.push(
+            format!("At $t=0$: ${u}(0)$ is given, and the first equation gives ${u}'(0)$"),
+            format!("{u}(0)={},\\ {u}'(0)={}", latex(&cond.values[0]), latex(&cond.values[1])),
+        );
+    }
+    let mut inner = Steps::new();
+    let (_, answer) = solve_ode(&eq, 2, cond.as_ref(), &mut inner).ok()?;
+    let rename = |l: &str| {
+        super::feed::map_letters(l, &|ch| match ch {
+            'y' => Some(u.to_owned()),
+            'x' => Some("t".to_owned()),
+            _ => None,
+        })
+    };
+    let rename_note = |s: &str| {
+        s.split('$')
+            .enumerate()
+            .map(|(i, part)| if i % 2 == 1 { rename(part) } else { part.to_owned() })
+            .collect::<Vec<_>>()
+            .join("$")
+    };
+    for step in inner.into_steps() {
+        st.push(rename_note(&step.note), rename(&step.latex));
+    }
+    let body = answer?;
+    let body = body.strip_prefix("y=")?;
+    let Ok(crate::ast::Statement::Expr(e)) = crate::parse(body) else {
+        return None;
+    };
+    let us = to_sym_plain(&e)?.subs_var("x", &tv);
+    let ws = nice(&div(
+        sub(sub(derivative(&us, "t"), mul2(a.clone(), us.clone())), p.clone()),
+        b.clone(),
+    ));
+    let ws = super::tidy::final_form(&ws, &mut Steps::quiet());
+    st.push(format!("Then ${w}={}$", latex(&w_of_u)), format!("{w}={}", latex(&ws)));
+    let (xs, ys) = if swap { (ws, us) } else { (us, ws) };
+    // Check both equations.
+    for (lhs, rhs) in [(derivative(&xs, "t"), f), (derivative(&ys, "t"), g)] {
+        let r = sub(
+            lhs,
+            rhs.subs_var("x", &var("\u{5}"))
+                .subs_var("y", &ys)
+                .subs_var("\u{5}", &xs),
+        );
+        if !zero_everywhere(&nice(&expand(&r))) {
+            return None;
+        }
+    }
+    let pair = format!("\\left({},{}\\right)", latex(&xs), latex(&ys));
+    st.push("So", format!("\\left(x,y\\right)={pair}"));
+    Some((format!("\\left(x,y\\right)={pair}"), Some(pair)))
+}
+
+fn to_sym_plain(e: &crate::ast::Expr) -> Option<Sym> {
+    super::convert::to_sym(e, &super::convert::Defs::from_rows(&[])).ok()
+}
+
 pub fn solve_system(
     f: &Sym,
     g: &Sym,
@@ -2370,8 +2510,16 @@ pub fn solve_system(
         }
         Some((nice(&a), nice(&b)))
     };
-    let (a, b) = lin(f).ok_or_else(fail)?;
-    let (c, d) = lin(g).ok_or_else(fail)?;
+    let (Some((a, b)), Some((c, d))) = (lin(f), lin(g)) else {
+        // With a forcing term in t: eliminate y and solve one second
+        // order equation for x.
+        let mark = st.mark();
+        if let Some(done) = forced_system(f, g, start.as_ref(), st) {
+            return Ok(done);
+        }
+        st.undo(mark);
+        return Err(fail());
+    };
     let t = var("t");
     st.push(
         "This is a linear system with constant coefficients: find the eigenvalues of its matrix",

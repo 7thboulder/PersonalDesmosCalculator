@@ -14,7 +14,7 @@ pub fn reply(rows: &Value, id: u64, latex: &str, op: Option<&str>) -> Value {
 /// As `reply`, with angles in degrees when `degrees` is set, as the graph's
 /// degree mode has them.
 pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: bool) -> Value {
-    let others: Vec<String> = rows
+    let mut others: Vec<String> = rows
         .as_array()
         .into_iter()
         .flatten()
@@ -28,8 +28,22 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
         .into_iter()
         .flatten()
         .find(|r| r["id"].as_u64() == Some(id));
-    let initial = initial_of(row);
+    let mut initial = initial_of(row);
     let giac = crate::giac::available();
+    // x' = … on this row and y' = … on another (or the other way round)
+    // are one system in t.
+    let mut latex = latex;
+    let paired;
+    if let Some((system, start, partner)) = pair_system(rows, id, latex) {
+        paired = system;
+        latex = &paired;
+        initial = symbolic::Initial {
+            seeds: start,
+            axes: Some([1, 2]),
+            ..Default::default()
+        };
+        others.retain(|o| *o != partner);
+    }
     // A differential equation in another letter, as x'' = -9x in t or
     // 2f'(x) + f(x) = x², is solved as one in y and x.
     let own_letters = symbolic::feed::letters_of(latex, &others);
@@ -170,6 +184,69 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
         "answer": report.answer,
         "error": report.error,
     })
+}
+
+/// `x' = f` (or `y' = g`) on row `id` with `y' = g` (or `x' = f`) on
+/// another row: the system `(x', y') = (f, g)`, its start (x(0), y(0)) when
+/// both rows start at t = 0, and the other row's LaTeX.
+fn pair_system(rows: &Value, id: u64, latex: &str) -> Option<(String, Option<String>, String)> {
+    use graph_expr::ast::{Expr, Relation, Statement};
+    let side = |l: &str| -> Option<(char, String)> {
+        let Ok(Statement::Relation(Expr::Var(v), Relation::Eq, _)) = graph_expr::parse(l) else {
+            return None;
+        };
+        let which = match v.as_str() {
+            "x'" => 'x',
+            "y'" => 'y',
+            _ => return None,
+        };
+        let (_, rhs) = l.split_once('=')?;
+        Some((which, rhs.to_owned()))
+    };
+    let (mine, my_rhs) = side(latex)?;
+    let list = rows.as_array()?;
+    let other = list.iter().find(|r| {
+        r["id"].as_u64() != Some(id)
+            && row_latex(r)
+                .and_then(|l| side(&l))
+                .is_some_and(|(w, _)| w != mine)
+    })?;
+    let other_latex = row_latex(other)?;
+    let (_, other_rhs) = side(&other_latex)?;
+    let (f, g) = if mine == 'x' {
+        (my_rhs, other_rhs)
+    } else {
+        (other_rhs, my_rhs)
+    };
+    let me = list.iter().find(|r| r["id"].as_u64() == Some(id));
+    // Each row's point is (t₀, its value); both must start at t = 0.
+    let start_of = |r: Option<&Value>| -> Option<String> {
+        let seeds = seeds_latex(&r?["seeds"])?;
+        let Ok(Statement::Expr(Expr::Point(t0, v0))) = graph_expr::parse(&seeds) else {
+            return None;
+        };
+        if *t0 != Expr::Num(0.0) {
+            return None;
+        }
+        let inner = seeds.trim();
+        let inner = inner
+            .strip_prefix("\\left(")
+            .and_then(|s| s.strip_suffix("\\right)"))
+            .or_else(|| inner.strip_prefix('(').and_then(|s| s.strip_suffix(')')))?;
+        let _ = v0;
+        Some(inner.split_once(',')?.1.trim().to_owned())
+    };
+    let (sx, sy) = if mine == 'x' {
+        (start_of(me), start_of(Some(other)))
+    } else {
+        (start_of(Some(other)), start_of(me))
+    };
+    let start = sx.zip(sy).map(|(a, b)| format!("\\left({a},{b}\\right)"));
+    Some((
+        format!("\\left(x',y'\\right)=\\left({f},{g}\\right)"),
+        start,
+        other_latex,
+    ))
 }
 
 /// What a differential equation on another row gives the row being

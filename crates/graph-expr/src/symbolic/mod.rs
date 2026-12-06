@@ -466,6 +466,27 @@ fn read(latex: &str, defs: &Defs) -> Result<Form, String> {
                 bounds: None,
             }
         }
+        // ½∫…: the constant goes inside, where Solve takes it out again.
+        Statement::Expr(Expr::Mul(c, i))
+            if matches!(&*i, Expr::Integral(_, lo, _, _) if !convert::is_indefinite(lo))
+                && to_sym(&c, defs).is_ok_and(|k| k.is_constant()) =>
+        {
+            let Expr::Integral(v, lo, hi, body) = *i else {
+                unreachable!()
+            };
+            let k = to_sym(&c, defs)?;
+            let bound = |e: &Expr| -> Result<Bound, String> {
+                Ok(match infinity(e) {
+                    Some(inf) => Bound::Infinite(inf),
+                    None => Bound::At(to_sym(e, defs)?),
+                })
+            };
+            Form::Integral {
+                bounds: Some((bound(&lo)?, bound(&hi)?)),
+                body: mul2(k, to_sym(&body, defs)?),
+                var: v,
+            }
+        }
         Statement::Expr(Expr::Integral(v, lo, hi, body)) => {
             let bound = |e: &Expr| -> Result<Bound, String> {
                 Ok(match infinity(e) {
