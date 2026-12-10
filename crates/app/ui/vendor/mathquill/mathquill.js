@@ -3690,8 +3690,9 @@ var Letter = P(Variable, function(_, super_) {
       // want longest possible autocommand, so join together longest
       // sequence of letters
       var str = '', l = this, i = 0;
-      // FIXME: l.ctrlSeq === l.letter checks if first or last in an operator name
-      while (l instanceof Letter && l.ctrlSeq === l.letter && i < maxLength) {
+      // graphcalc: letters inside an operator name count too, so floor
+      // still fires once its "or" has become the operator name or.
+      while (l instanceof Letter && i < maxLength) {
         str = l.letter + str, l = l[L], i += 1;
       }
       // check for an autocommand, going thru substrings longest to shortest

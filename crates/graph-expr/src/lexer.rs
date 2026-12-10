@@ -588,7 +588,13 @@ fn command(name: &str, chars: &[char], mut i: usize, toks: &mut Vec<Tok>) -> Res
             }
             let op: String = chars[start..j].iter().collect();
             i = j + 1;
-            Tok::OpName(complex_alias(&op).to_owned())
+            // Desmos joins restrictions with the words and / or:
+            // {0 ≤ x ≤ 2π and y ≥ 0}.
+            match op.trim() {
+                "and" => Tok::And,
+                "or" => Tok::Or,
+                _ => Tok::OpName(complex_alias(&op).to_owned()),
+            }
         }
         "begin" | "end" => {
             // Only matrices: `\begin{bmatrix}` (or pmatrix, or plain matrix).

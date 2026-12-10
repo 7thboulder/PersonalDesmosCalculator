@@ -100,12 +100,13 @@
     // Typing abs makes |x| bars, as in Desmos, and floor and ceil make ⌊x⌋
     // and ⌈x⌉; partial gives ∂ and nabla ∇; hat puts a hat over the
     // letter typed next, as in k̂; bar puts a bar over what is typed next,
-    // the conjugate z̄.
+    // the conjugate z̄. Typing and / or joins restrictions, as in
+    // Desmos: {0≤x≤2π and y≥0}.
     autoCommands: 'sqrt sum prod int nthroot infinity infty pi tau matrix abs floor ceil partial nabla hat bar ' + GREEK_LETTERS,
     autoOperatorNames: 'sin cos tan sec csc cot arcsin arccos arctan arcsec arccsc arccot ' +
       'sinh cosh tanh sech csch coth arcsinh arccosh arctanh ' +
       'ln log exp min max round sign sgn mod mean median total length ' +
-      'gcd lcm nCr nPr for polygon join sort unique distance midpoint real imag conj arg Re Im Arg ' +
+      'gcd lcm nCr nPr for and or polygon join sort unique distance midpoint real imag conj arg Re Im Arg ' +
       'det inv transpose rref trace rank eigenvalues eigenvectors identity ' +
       'mandelbrot julia cobweb bifurcation lim ' +
       // Statistics, as in Desmos, and the tests and distributions beyond it.
@@ -455,7 +456,10 @@
   var dragJustEnded = false;
 
   list.addEventListener('mousedown', function (e) {
-    if (e.button !== 0 || drag) return;
+    if (e.button !== 0) return;
+    // A drag whose mouseup never came (a double tap on a touchpad, a
+    // release outside the window) ends here instead of blocking presses.
+    if (drag) endDrag();
     var tab = e.target.closest && e.target.closest('.tab');
     if (!tab || tab.parentNode.parentNode !== list) return;
     if (e.target.closest('.play, .warn')) return;
@@ -521,6 +525,9 @@
 
   document.addEventListener('mousemove', function (e) {
     if (!drag) return;
+    // The button is already up but the mouseup was lost: drop the row
+    // here rather than leave it stuck to the mouse.
+    if (!(e.buttons & 1)) { endDrag(); return; }
     drag.y = e.clientY;
     if (!drag.moved) {
       if (Math.abs(drag.y - drag.startY) < DRAG_START_PX) return;
@@ -556,6 +563,18 @@
 
   document.addEventListener('mouseup', function (e) { if (e.button === 0) endDrag(); });
   window.addEventListener('blur', endDrag);
+  document.addEventListener('mouseleave', function (e) {
+    if (drag && !(e.buttons & 1)) endDrag();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && drag) endDrag();
+  }, true);
+  // The browser's own drag and drop (of a selection in the tab) would
+  // swallow the mouseup, so it never starts from a row's tab.
+  list.addEventListener('dragstart', function (e) {
+    var t = e.target.nodeType === 3 ? e.target.parentNode : e.target;
+    if (t && t.closest && t.closest('.tab')) e.preventDefault();
+  }, true);
   document.addEventListener('click', function (e) {
     if (!dragJustEnded) return;
     e.stopPropagation();
@@ -964,7 +983,7 @@
       var seedsEl = el.querySelector('.seeds');
       seedsEl.classList.toggle('bad', !!ode.error);
       seedsEl.title = ode.error || '';
-      showAxes(row, ode);
+      showPhaseAxes(row, ode);
       showDerivs(row, ode);
       var derivsEl = el.querySelector('.derivs');
       derivsEl.classList.toggle('bad', !!ode.derivsError);
@@ -996,7 +1015,7 @@
 
   // Which quantity goes on each axis: y against x unless the person
   // picks others, such as y' against y for a phase portrait.
-  function showAxes(row, ode) {
+  function showPhaseAxes(row, ode) {
     var names = ode.names || [];
     var box = row.el.querySelector('.phase');
     box.style.display = names.length > 2 ? '' : 'none';
@@ -2901,6 +2920,7 @@
       ['y>x^2', 'Inequality, shaded'], ['r=2\\sin\\left(3\\theta\\right)', 'Polar curve'],
       ['\\left(\\cos t,\\sin t\\right)', 'Parametric curve'],
       ['y=x^2\\left\\{x>0\\right\\}', 'Restriction'],
+      ['z=x\\left\\{0\\le x\\le 2\\pi\\ \\operatorname{and}\\ y\\ge 0\\right\\}', 'Both must hold: type and, or use {…}{…}. A comma, {a, b}, or "or" means either'],
       ['\\left\\{x<0:-x,x\\right\\}', 'Piecewise'],
       ['y_1\\sim mx_1+b', 'Regression: fits m and b'],
       ['\\hat{k}=2', 'A letter with a hat is a name of its own (type hat, then the letter)'],
@@ -3598,7 +3618,9 @@
     showListWidth(w);
     send({ type: 'listWidth', width: w });
   });
-  function endDrag() {
+  // Not endDrag: a second function of that name in this scope would
+  // replace the row drag's, and a dragged row would never let go.
+  function endListResize() {
     if (!dragFrom) return;
     dragFrom = null;
     divider.classList.remove('dragging');
@@ -3606,9 +3628,9 @@
     showListWidth(dragLast);
     send({ type: 'listWidth', width: dragLast, done: true });
   }
-  divider.addEventListener('pointerup', endDrag);
-  divider.addEventListener('pointercancel', endDrag);
-  divider.addEventListener('lostpointercapture', endDrag);
+  divider.addEventListener('pointerup', endListResize);
+  divider.addEventListener('pointercancel', endListResize);
+  divider.addEventListener('lostpointercapture', endListResize);
   divider.addEventListener('dblclick', function () {
     var w = clampListWidth(LIST_DEFAULT);
     dragLast = w;
