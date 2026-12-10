@@ -1790,6 +1790,67 @@
     toastTimer = setTimeout(function () { toast.classList.remove('open'); }, 3500);
   }
 
+  // ---- Deleting graphs and documents ----------------------------------------
+
+  // One "Delete …?" box for both views, in the style of Desmos's own
+  // confirmations. Files go to the Recycle Bin (the Trash on a Mac), so a
+  // slip can be undone from there.
+  var deleteBox = document.getElementById('confirm-delete');
+  var deleteYes = null;
+  var deleteFocus = null;
+  function binName() { return window.GRAPHCALC_MAC ? 'Trash' : 'Recycle Bin'; }
+  function askDelete(title, text, yes) {
+    deleteYes = yes;
+    deleteFocus = document.activeElement;
+    deleteBox.querySelector('h2').textContent = title;
+    deleteBox.querySelector('.text').textContent = text;
+    deleteBox.classList.add('open');
+    deleteBox.querySelector('.cancel').focus();
+  }
+  function closeDelete(confirmed) {
+    if (!deleteBox.classList.contains('open')) return;
+    deleteBox.classList.remove('open');
+    var yes = deleteYes;
+    deleteYes = null;
+    if (deleteFocus && deleteFocus.focus && document.contains(deleteFocus)) deleteFocus.focus();
+    deleteFocus = null;
+    if (confirmed && yes) yes();
+  }
+  deleteBox.addEventListener('mousedown', function (e) {
+    e.stopPropagation();
+    if (e.target === deleteBox) { e.preventDefault(); closeDelete(false); }
+  });
+  deleteBox.querySelector('.cancel').addEventListener('click', function () { closeDelete(false); });
+  deleteBox.querySelector('.go').addEventListener('click', function () { closeDelete(true); });
+  // While the box is up no other shortcut runs; Esc cancels, and Enter
+  // presses the focused button (Cancel, unless Tab moved to Delete).
+  window.addEventListener('keydown', function (e) {
+    if (!deleteBox.classList.contains('open')) return;
+    e.stopPropagation();
+    if (e.key === 'Escape') { e.preventDefault(); closeDelete(false); }
+    else if (e.key === 'Tab') {
+      e.preventDefault();
+      var b = deleteBox.querySelectorAll('button');
+      (document.activeElement === b[0] ? b[1] : b[0]).focus();
+    }
+  }, true);
+  window.confirmDelete = {
+    ask: askDelete,
+    bin: binName,
+  };
+
+  // ☰ → Delete graph…: the engine says which file is open.
+  function confirmGraphDelete(info) {
+    if (!info || info.unsaved || !info.path) {
+      showToast('This graph isn\u2019t saved to a file, so there is nothing to delete.');
+      return;
+    }
+    askDelete('Delete \u201c' + info.name + '\u201d?',
+      'The graph file moves to the ' + binName() + ', where you can restore it. ' +
+      'A new, empty graph takes its place.',
+      function () { send({ type: 'deleteGraphConfirmed', path: info.path }); });
+  }
+
   // ---- Solve ---------------------------------------------------------------
 
   // Symbolic algebra runs only when the Solve button (or Ctrl+Alt+S) asks for
@@ -3516,6 +3577,11 @@
     },
     // The graph for Desmos, after Export to Desmos in the menu.
     exported: showExport,
+    // ☰ → Delete graph: ask first, then the engine deletes it.
+    confirmDelete: confirmGraphDelete,
+    deleted: function (info) {
+      showToast('Deleted \u201c' + info.name + '\u201d. It is in the ' + binName() + '.');
+    },
     info: function (adapter) {
       document.getElementById('engine').textContent = 'Graph engine: ' + adapter;
     },

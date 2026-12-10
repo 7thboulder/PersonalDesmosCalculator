@@ -277,6 +277,13 @@ button.icon:disabled { color: #bbb; cursor: default; }
 #import .buttons, #export .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 #import .buttons button, #export .buttons button { padding: 5px 14px; border: 1px solid #bbb; border-radius: 4px; background: #f4f4f4; cursor: pointer; }
 #import .buttons .go, #export .buttons .go { background: #2f72dc; border-color: #2f72dc; color: #fff; }
+#confirm-delete .box { width: 360px; font-size: 13px; }
+#confirm-delete h2 { overflow-wrap: anywhere; }
+#confirm-delete .text { margin: 6px 0 0; color: #555; line-height: 1.4; }
+#confirm-delete .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+#confirm-delete .buttons button { padding: 5px 14px; border: 1px solid #bbb; border-radius: 4px; background: #f4f4f4; font: inherit; cursor: pointer; }
+#confirm-delete .buttons .go { background: #c74440; border-color: #c74440; color: #fff; }
+#confirm-delete .buttons .go:hover { background: #b03a36; }
 #export .warnings { margin: 6px 0 0; padding-left: 18px; color: #a15c00; font-size: 12px; }
 #export .warnings:empty { display: none; }
 #toast {

@@ -39,7 +39,7 @@ windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "W
 # document as a PDF. Versions match wry's.
 objc2 = "0.6"
 block2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSArray", "NSString", "NSURL", "NSDictionary", "NSValue", "NSGeometry", "NSObject", "NSRunLoop", "NSDate"] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSString", "NSURL", "NSDictionary", "NSValue", "NSGeometry", "NSObject", "NSRunLoop", "NSDate", "NSFileManager", "NSError"] }
 objc2-app-kit = { version = "0.3", features = ["NSAlert", "NSApplication", "NSButton", "NSControl", "NSMenu", "NSMenuItem", "NSPanel", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSOpenPanel", "NSView", "NSWindow", "NSWorkspace", "NSEvent", "NSGraphics", "objc2-uniform-type-identifiers"] }
 objc2-web-kit = { version = "0.3", features = ["WKWebView", "objc2-app-kit"] }
 objc2-uniform-type-identifiers = { version = "0.3", features = ["UTType"] }

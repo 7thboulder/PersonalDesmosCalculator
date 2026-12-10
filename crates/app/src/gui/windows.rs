@@ -27,6 +27,41 @@ pub fn open_file(path: &std::path::Path) {
     }
 }
 
+/// Moves a file to the Recycle Bin, where it can be restored from.
+pub fn move_to_trash(path: &std::path::Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::{
+        SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
+        FO_DELETE, SHFILEOPSTRUCTW,
+    };
+    if !path.is_file() {
+        return Err("the file is no longer there".into());
+    }
+    // The shell wants a full path, ended by two NULs (it takes a list).
+    let full = std::path::absolute(path).map_err(|e| e.to_string())?;
+    let from: Vec<u16> = full
+        .as_os_str()
+        .encode_wide()
+        .chain([0, 0])
+        .collect();
+    let mut op = SHFILEOPSTRUCTW {
+        wFunc: FO_DELETE,
+        pFrom: from.as_ptr(),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT) as u16,
+        ..Default::default()
+    };
+    // SAFETY: `op` points at a double-NUL-terminated path that outlives
+    // the call; every other field is zero or a flag.
+    let code = unsafe { SHFileOperationW(&mut op) };
+    if code != 0 || op.fAnyOperationsAborted != 0 {
+        return Err(format!("Windows could not move it to the Recycle Bin (error {code:#x})"));
+    }
+    if path.exists() {
+        return Err("Windows left the file where it was".into());
+    }
+    Ok(())
+}
+
 /// Printing the panel's page to a PDF with WebView2's own printer.
 pub mod pdf {
     use std::path::Path;

@@ -100,7 +100,26 @@ body.doc-view #doc {
   border-radius: 4px;
   cursor: pointer;
 }
+#doc-list .item { position: relative; padding-right: 30px; }
 #doc-list .item:hover { background: #ececec; }
+#doc-list .item .delete {
+  display: none;
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: #888;
+  cursor: pointer;
+}
+#doc-list .item:hover .delete { display: block; }
+#doc-list .item .delete:hover { background: #fbe3e2; color: #c74440; }
+#doc-list .item .delete svg { display: block; margin: auto; }
 #doc-list .item.on { background: #dfe8f7; }
 #doc-list .item .name { font-size: 13px; color: #222; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #doc-list .item .when { font-size: 11px; color: #999; }
@@ -121,6 +140,8 @@ body.doc-view #doc {
   cursor: pointer;
 }
 #doc-side .side-foot button:hover { background: #eef3fb; }
+#doc-side .side-foot #doc-delete:hover:not(:disabled) { background: #fbe3e2; border-color: #c74440; color: #c74440; }
+#doc-side .side-foot button:disabled { opacity: 0.5; cursor: default; }
 #doc-side .folder {
   width: 100%;
   font-size: 11px;
