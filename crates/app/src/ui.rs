@@ -83,6 +83,34 @@ mod tests {
         assert_eq!(base64(b"foobar"), "Zm9vYmFy");
     }
 
+    /// Each script is one function scope, where a second `function name`
+    /// silently replaces the first (two endDrag functions once left dragged
+    /// rows stuck to the mouse). Checks the declarations two spaces in.
+    #[test]
+    fn scripts_declare_each_function_once() {
+        for (file, src) in [
+            ("app.js", SCRIPT),
+            ("doc.js", DOC_SCRIPT),
+            ("shortcuts.js", SHORTCUTS_SCRIPT),
+            ("reference.js", REFERENCE_SCRIPT),
+            ("daily.js", DAILY_SCRIPT),
+            ("update.js", UPDATE_SCRIPT),
+            ("mac.js", MAC_SCRIPT),
+        ] {
+            let mut seen = std::collections::HashSet::new();
+            for line in src.lines() {
+                let Some(rest) = line.strip_prefix("  function ") else {
+                    continue;
+                };
+                let name: String = rest
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '$')
+                    .collect();
+                assert!(seen.insert(name.clone()), "{file} declares {name} twice");
+            }
+        }
+    }
+
     #[test]
     fn panel_is_self_contained_and_small_enough() {
         let html = panel_html();
