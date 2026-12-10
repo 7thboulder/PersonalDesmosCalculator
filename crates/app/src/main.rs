@@ -7,6 +7,8 @@ mod docs;
 mod engine;
 mod files;
 mod giac;
+#[cfg_attr(not(gui), allow(dead_code))]
+mod graphs;
 #[cfg(gui)]
 mod gui;
 mod headless;

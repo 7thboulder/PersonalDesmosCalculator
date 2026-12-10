@@ -3266,25 +3266,123 @@
 
   // ---- Saving and opening ---------------------------------------------------
 
-  // The file menu (top left) and its shortcuts. The engine does the file
-  // work; the panel only asks.
+  // The ☰ drawer: My graphs, as Desmos lists them, above the file
+  // commands. The engine does the file work; the panel only asks.
   var fileMenu = document.getElementById('file-menu');
+  var graphListEl = document.getElementById('graph-list');
+  var graphSearch = document.getElementById('graph-search');
+  var graphItems = { items: [], current: null };
+  var GRAPH_TRASH = '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">' +
+    '<path d="M2.5 4h11M6 4V2.6h4V4M4 4l.7 9.4h6.6L12 4M6.6 6.5v4.6M9.4 6.5v4.6" fill="none" ' +
+    'stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  function openDrawer(open) {
+    if (open) {
+      var panelEl = document.getElementById('panel');
+      fileMenu.style.width = panelEl.getBoundingClientRect().width + 'px';
+      graphSearch.value = '';
+      renderGraphs();
+      send({ type: 'graphList' });
+    }
+    fileMenu.classList.toggle('open', open);
+  }
+  function drawerOpen() { return fileMenu.classList.contains('open'); }
+
+  function graphWhen(ms) {
+    if (!ms) return '';
+    var d = new Date(ms);
+    var now = new Date();
+    if (d.toDateString() === now.toDateString()) {
+      return 'Today ' + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    }
+    return d.toLocaleDateString([], { month: 'short', day: 'numeric',
+      year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+  }
+  function sameFile(a, b) {
+    return !!a && !!b && String(a).replace(/\\/g, '/').toLowerCase() ===
+      String(b).replace(/\\/g, '/').toLowerCase();
+  }
+
+  function renderGraphs() {
+    var q = graphSearch.value.trim().toLowerCase();
+    graphListEl.textContent = '';
+    var items = graphItems.items.filter(function (it) {
+      return !q || it.name.toLowerCase().indexOf(q) >= 0 || (it.folder || '').toLowerCase().indexOf(q) >= 0;
+    });
+    if (!items.length) {
+      var empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = q ? 'No graphs match.' :
+        'No saved graphs yet. Graphs you save or open show up here.';
+      graphListEl.appendChild(empty);
+      return;
+    }
+    items.forEach(function (it) {
+      var el = document.createElement('div');
+      el.className = 'item' + (sameFile(it.path, graphItems.current) ? ' on' : '');
+      el.title = it.path;
+      var name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = it.name;
+      var sub = document.createElement('span');
+      sub.className = 'sub';
+      sub.textContent = [graphWhen(it.modified), it.folder].filter(Boolean).join(' \u00b7 ');
+      var del = document.createElement('button');
+      del.className = 'delete';
+      del.title = 'Delete ' + it.name;
+      del.innerHTML = GRAPH_TRASH;
+      del.addEventListener('click', function (e) {
+        e.stopPropagation();
+        askDelete('Delete \u201c' + it.name + '\u201d?',
+          'The graph file moves to the ' + binName() + ', where you can restore it.' +
+          (sameFile(it.path, graphItems.current) ? ' It is the graph that is open, so a new, empty graph takes its place.' : ''),
+          function () { send({ type: 'deleteGraphConfirmed', path: it.path }); });
+      });
+      el.appendChild(name);
+      el.appendChild(sub);
+      el.appendChild(del);
+      el.addEventListener('click', function () {
+        openDrawer(false);
+        if (!sameFile(it.path, graphItems.current)) send({ type: 'openGraph', path: it.path });
+      });
+      graphListEl.appendChild(el);
+    });
+  }
+  graphSearch.addEventListener('input', renderGraphs);
+  graphSearch.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') {
+      var first = graphListEl.querySelector('.item');
+      if (first) first.click();
+    }
+  });
+
   document.getElementById('menu').addEventListener('mousedown', function (e) {
     e.stopPropagation();
-    fileMenu.classList.toggle('open');
+    openDrawer(!drawerOpen());
   });
+  fileMenu.querySelector('.close').addEventListener('click', function () { openDrawer(false); });
   fileMenu.addEventListener('mousedown', function (e) { e.stopPropagation(); });
   fileMenu.addEventListener('click', function (e) {
     var b = e.target.closest('button');
-    if (!b) return;
-    fileMenu.classList.remove('open');
+    if (!b || !b.dataset.file) return;
+    openDrawer(false);
     if (b.dataset.file === 'import') openImport();
     else if (b.dataset.file === 'csv') openCsv();
     else if (b.dataset.file === 'help') openHelp();
     else if (b.dataset.file === 'daily') { if (window.daily) window.daily.open(); }
     else send({ type: b.dataset.file });
   });
-  document.addEventListener('mousedown', function () { fileMenu.classList.remove('open'); });
+  document.addEventListener('mousedown', function () { openDrawer(false); });
+  window.addEventListener('resize', function () {
+    if (drawerOpen()) fileMenu.style.width = document.getElementById('panel').getBoundingClientRect().width + 'px';
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && drawerOpen()) {
+      e.preventDefault();
+      e.stopPropagation();
+      openDrawer(false);
+    }
+  }, true);
   document.addEventListener('keydown', function (e) {
     if (document.body.classList.contains('doc-view')) return;
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
@@ -3577,6 +3675,11 @@
     },
     // The graph for Desmos, after Export to Desmos in the menu.
     exported: showExport,
+    // ☰ → My graphs: the graph files the engine knows of.
+    graphs: function (info) {
+      graphItems = { items: info.items || [], current: info.current || null };
+      if (drawerOpen()) renderGraphs();
+    },
     // ☰ → Delete graph: ask first, then the engine deletes it.
     confirmDelete: confirmGraphDelete,
     deleted: function (info) {
