@@ -6,6 +6,7 @@ use crate::daily;
 use crate::docs;
 use crate::engine::Engine;
 use crate::files::{self, BoxView, Document, Space};
+use crate::graphs;
 use crate::headless;
 use crate::interact::{Effect, Interaction};
 use graph_core::{build_scene_cached, LineCache, TextAtlas, View3, Viewport};
@@ -978,6 +979,11 @@ impl Running {
             }
             Some("dailyNewDoc") => self.daily_new_doc(&value["doc"]),
             Some("dailyAppend") => self.daily_append(&value),
+            Some("deleteGraph") => self.ask_delete_graph(),
+            Some("deleteGraphConfirmed") => self.delete_graph(value["path"].as_str()),
+            Some("graphList") => self.graph_list(),
+            Some("openGraph") => self.open_graph(value["path"].as_str()),
+            Some("docDelete") => self.doc_delete(value["path"].as_str()),
             Some("docNew") => {
                 self.docs.path = None;
                 self.remember_docs();
@@ -1163,16 +1169,7 @@ impl Running {
                 if self.keep_changes() {
                     return;
                 }
-                self.doc.loading(None);
-                let area = self.graph_area();
-                self.viewport = Viewport::new(area.width as f64, area.height as f64);
-                // A new graph keeps the mode, with the box as it starts.
-                self.apply_space(Space {
-                    three_d: self.three_d(),
-                    view: None,
-                    settings: Default::default(),
-                });
-                self.run_script("window.engine.load([])");
+                self.blank_graph();
             }
             "open" => {
                 if self.keep_changes() {
@@ -1197,6 +1194,115 @@ impl Running {
         self.window.request_redraw();
     }
 
+    /// Starts an empty, unsaved graph, as New graph does.
+    fn blank_graph(&mut self) {
+        self.doc.loading(None);
+        let area = self.graph_area();
+        self.viewport = Viewport::new(area.width as f64, area.height as f64);
+        // A new graph keeps the mode, with the box as it starts.
+        self.apply_space(Space {
+            three_d: self.three_d(),
+            view: None,
+            settings: Default::default(),
+        });
+        self.run_script("window.engine.load([])");
+    }
+
+    /// ☰ → Delete graph: the panel asks to be sure before anything goes.
+    fn ask_delete_graph(&mut self) {
+        if self.block_edit.is_some() {
+            return;
+        }
+        let reply = match &self.doc.path {
+            Some(path) => serde_json::json!({
+                "path": path,
+                "name": path.file_stem().map(|s| s.to_string_lossy().into_owned()),
+            }),
+            None => serde_json::json!({ "unsaved": true }),
+        };
+        self.run_script(&format!("window.engine.confirmDelete({reply})"));
+    }
+
+    /// The person said yes: the graph file goes to the Recycle Bin (the
+    /// Trash on a Mac). When it is the open graph, a new graph takes its
+    /// place. Only graph files.
+    fn delete_graph(&mut self, asked: Option<&str>) {
+        let Some(path) = asked.map(PathBuf::from) else {
+            return;
+        };
+        if !graphs::is_graph(&path) {
+            return;
+        }
+        let open = self.doc.path.as_ref() == Some(&path);
+        if open && self.block_edit.is_some() {
+            return;
+        }
+        match platform::move_to_trash(&path) {
+            Ok(()) => {
+                if let Some(store) = self.graph_store() {
+                    graphs::forget(&store, &path);
+                }
+                if open {
+                    self.blank_graph();
+                }
+                let name = path
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let reply = serde_json::json!({ "name": name });
+                self.run_script(&format!("window.engine.deleted({reply})"));
+                self.graph_list();
+                self.update_title();
+                self.window.request_redraw();
+            }
+            Err(e) => show_error(&format!("Could not delete {}.\n\n{e}", path.display())),
+        }
+    }
+
+    /// Where the My graphs list is kept; nowhere in the smoke test.
+    fn graph_store(&self) -> Option<PathBuf> {
+        if self.smoke_test {
+            None
+        } else {
+            graphs::store_path()
+        }
+    }
+
+    fn remember_graph(&self, path: &std::path::Path) {
+        if let Some(store) = self.graph_store() {
+            graphs::remember(&store, path);
+        }
+    }
+
+    /// ☰ → My graphs: every graph file opened or saved here, and the others
+    /// beside them.
+    fn graph_list(&self) {
+        let remembered = self
+            .graph_store()
+            .map(|s| graphs::read(&s))
+            .unwrap_or_default();
+        let items = graphs::list(&remembered, self.doc.path.as_deref());
+        let reply = serde_json::json!({ "items": items, "current": self.doc.path });
+        self.run_script(&format!("window.engine.graphs({reply})"));
+    }
+
+    /// A graph picked in My graphs, after offering to save this one.
+    fn open_graph(&mut self, path: Option<&str>) {
+        let Some(path) = path.map(PathBuf::from) else {
+            return;
+        };
+        if self.doc.path.as_ref() == Some(&path) && self.block_edit.is_none() {
+            return;
+        }
+        self.end_block_edit(false);
+        if self.keep_changes() {
+            return;
+        }
+        self.open_path(path);
+        self.update_title();
+        self.window.request_redraw();
+    }
+
     /// When the graph has unsaved changes, asks whether to save them first.
     /// Returns true when the person cancelled, so nothing should happen.
     fn keep_changes(&mut self) -> bool {
@@ -1217,6 +1323,7 @@ impl Running {
         let text = files::to_file(&self.rows, &self.viewport, &self.space());
         match std::fs::write(&path, text) {
             Ok(()) => {
+                self.remember_graph(&path);
                 self.doc.saved_to(path);
                 self.autosave();
             }
@@ -1231,6 +1338,9 @@ impl Running {
         match opened {
             Ok(((rows, view, imported), space)) => {
                 // An imported Desmos graph saves to a new graph file.
+                if !imported {
+                    self.remember_graph(&path);
+                }
                 self.doc.loading((!imported).then_some(path));
                 if let Some(view) = view {
                     view.apply(&mut self.viewport);
@@ -1466,6 +1576,31 @@ impl Running {
                 self.doc_reply("load", serde_json::json!({ "path": path, "doc": doc }));
             }
             Err(e) => self.doc_error(format!("Could not open {}: {e}", path.display())),
+        }
+    }
+
+    /// Moves a math document to the Recycle Bin (the Trash on a Mac),
+    /// once the panel has asked to be sure. Only .gcdoc files.
+    fn doc_delete(&mut self, path: Option<&str>) {
+        let Some(path) = path.map(PathBuf::from) else {
+            return;
+        };
+        if path.extension().and_then(|e| e.to_str()) != Some(docs::EXTENSION) {
+            return;
+        }
+        match platform::move_to_trash(&path) {
+            Ok(()) => {
+                if self.docs.path.as_ref() == Some(&path) {
+                    self.docs.path = None;
+                    self.remember_docs();
+                }
+                self.doc_reply("deleted", serde_json::json!({ "path": path }));
+                self.doc_list();
+            }
+            Err(e) => {
+                self.doc_error(format!("Could not delete {}: {e}", path.display()));
+                self.doc_list();
+            }
         }
     }
 

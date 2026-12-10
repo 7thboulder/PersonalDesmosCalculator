@@ -38,15 +38,21 @@
   </div>
 </div>
 <div id="file-menu">
-  <button data-file="new">New graph</button>
-  <button data-file="open">Open&hellip;<span class="key">Ctrl+O</span></button>
-  <button data-file="save">Save<span class="key">Ctrl+S</span></button>
-  <button data-file="saveAs">Save as&hellip;<span class="key">Ctrl+Shift+S</span></button>
-  <button data-file="import">Import from Desmos&hellip;</button>
-  <button data-file="csv">Open CSV as table&hellip;</button>
-  <button data-file="exportDesmos">Export to Desmos&hellip;</button>
-  <button data-file="daily">Daily problems&hellip;</button>
-  <button data-file="help">Functions and shortcuts<span class="key">Ctrl+/</span></button>
+  <div class="drawer-head"><span>My graphs</span><button class="close" title="Close (Esc)">&times;</button></div>
+  <button data-file="new" class="new-graph">+ New blank graph</button>
+  <input id="graph-search" type="search" placeholder="Search graphs" spellcheck="false">
+  <div id="graph-list"></div>
+  <div class="drawer-actions">
+    <button data-file="open">Open&hellip;<span class="key">Ctrl+O</span></button>
+    <button data-file="save">Save<span class="key">Ctrl+S</span></button>
+    <button data-file="saveAs">Save as&hellip;<span class="key">Ctrl+Shift+S</span></button>
+    <button data-file="deleteGraph">Delete this graph&hellip;</button>
+    <button data-file="import">Import from Desmos&hellip;</button>
+    <button data-file="csv">Open CSV as table&hellip;</button>
+    <button data-file="exportDesmos">Export to Desmos&hellip;</button>
+    <button data-file="daily">Daily problems&hellip;</button>
+    <button data-file="help">Functions and shortcuts<span class="key">Ctrl+/</span></button>
+  </div>
 </div>
 <div id="settings-menu">
   <div class="set-head">Grid</div>
@@ -104,6 +110,13 @@
     <div class="buttons"><button class="cancel">Close</button><button class="go">Copy</button></div>
   </div>
 </div>
+<div id="confirm-delete" class="overlay">
+  <div class="box" role="alertdialog" aria-labelledby="confirm-delete-title">
+    <h2 id="confirm-delete-title"></h2>
+    <p class="text"></p>
+    <div class="buttons"><button class="cancel">Cancel</button><button class="go">Delete</button></div>
+  </div>
+</div>
 <div id="toast"></div>
 <div id="doc">
   <div id="doc-bar">
@@ -134,6 +147,7 @@
       <div class="side-foot">
         <button id="doc-open" title="Open a document from anywhere (Ctrl+O)">Open&hellip;</button>
         <button id="doc-save-as" title="Save a copy somewhere else (Ctrl+Shift+S)">Save as&hellip;</button>
+        <button id="doc-delete" title="Delete this document (it goes to the Recycle Bin)">Delete&hellip;</button>
         <div class="folder" title="Documents are saved here as .gcdoc files"></div>
       </div>
     </aside>

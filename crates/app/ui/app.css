@@ -277,6 +277,13 @@ button.icon:disabled { color: #bbb; cursor: default; }
 #import .buttons, #export .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 #import .buttons button, #export .buttons button { padding: 5px 14px; border: 1px solid #bbb; border-radius: 4px; background: #f4f4f4; cursor: pointer; }
 #import .buttons .go, #export .buttons .go { background: #2f72dc; border-color: #2f72dc; color: #fff; }
+#confirm-delete .box { width: 360px; font-size: 13px; }
+#confirm-delete h2 { overflow-wrap: anywhere; }
+#confirm-delete .text { margin: 6px 0 0; color: #555; line-height: 1.4; }
+#confirm-delete .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+#confirm-delete .buttons button { padding: 5px 14px; border: 1px solid #bbb; border-radius: 4px; background: #f4f4f4; font: inherit; cursor: pointer; }
+#confirm-delete .buttons .go { background: #c74440; border-color: #c74440; color: #fff; }
+#confirm-delete .buttons .go:hover { background: #b03a36; }
 #export .warnings { margin: 6px 0 0; padding-left: 18px; color: #a15c00; font-size: 12px; }
 #export .warnings:empty { display: none; }
 #toast {
@@ -583,7 +590,7 @@ button.icon:disabled { color: #bbb; cursor: default; }
 #style-menu.no-dots .point-options { display: none; }
 
 /* ---- Add menu (the + button) ---- */
-#file-menu, #add-menu {
+#add-menu {
   display: none;
   position: fixed;
   z-index: 20;
@@ -595,9 +602,9 @@ button.icon:disabled { color: #bbb; cursor: default; }
   background: #fff;
   box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18);
 }
-#file-menu.open, #add-menu.open { display: block; }
+#add-menu.open { display: block; }
 #add-menu { left: 42px; }
-#file-menu button, #add-menu button {
+#add-menu button {
   display: block;
   width: 150px;
   padding: 7px 12px;
@@ -608,8 +615,116 @@ button.icon:disabled { color: #bbb; cursor: default; }
   color: #333;
   cursor: pointer;
 }
-#file-menu button:hover, #add-menu button:hover { background: #eef3fc; }
-#file-menu button { width: 210px; display: flex; justify-content: space-between; }
+#add-menu button:hover { background: #eef3fc; }
+
+/* ---- My graphs (the ☰ drawer, as Desmos's) ---- */
+#file-menu {
+  display: none;
+  position: fixed;
+  z-index: 20;
+  top: 44px;
+  left: 0;
+  bottom: 0;
+  width: 380px;
+  flex-direction: column;
+  background: #fff;
+  border-right: 1px solid #ccc;
+  box-shadow: 3px 0 12px rgba(0, 0, 0, 0.12);
+  box-sizing: border-box;
+}
+#file-menu.open { display: flex; }
+#file-menu .drawer-head {
+  display: flex;
+  align-items: center;
+  padding: 10px 10px 4px 14px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #333;
+}
+#file-menu .drawer-head .close {
+  margin-left: auto;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  font-size: 20px;
+  color: #777;
+  cursor: pointer;
+}
+#file-menu .drawer-head .close:hover { background: #eee; }
+#file-menu .new-graph {
+  margin: 6px 12px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 4px;
+  background: #2f72dc;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+#file-menu .new-graph:hover { background: #2661bd; }
+#graph-search {
+  margin: 4px 12px 6px;
+  padding: 6px 8px;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  font: 13px "Segoe UI", Arial, sans-serif;
+}
+#graph-list { flex: 1; min-height: 80px; overflow-y: auto; padding: 0 6px; }
+#graph-list .item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 6px 34px 6px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+#graph-list .item:hover { background: #f0f0f0; }
+#graph-list .item.on { background: #dfe8f7; }
+#graph-list .name { font-size: 14px; color: #222; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#graph-list .sub { font-size: 11px; color: #999; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#graph-list .delete {
+  display: none;
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: #888;
+  cursor: pointer;
+}
+#graph-list .item:hover .delete { display: block; }
+#graph-list .delete:hover { background: #fbe3e2; color: #c74440; }
+#graph-list .delete svg { display: block; margin: auto; }
+#graph-list .empty { padding: 10px 8px; font-size: 12px; color: #999; line-height: 1.4; }
+#file-menu .drawer-actions {
+  flex-shrink: 0;
+  max-height: 45%;
+  overflow-y: auto;
+  padding: 4px 0;
+  border-top: 1px solid #ddd;
+}
+#file-menu .drawer-actions button {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  padding: 6px 14px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+  color: #333;
+  cursor: pointer;
+}
+#file-menu .drawer-actions button:hover { background: #eef3fc; }
 #file-menu .key { color: #999; font-size: 12px; }
 #add-menu .glyph { display: inline-block; width: 24px; color: #666; font-style: italic; }
 

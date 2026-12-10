@@ -26,6 +26,7 @@
   var saveAgain = false;    // and the document changed meanwhile
   var dirty = false;
   var library = { folder: '', items: [] };
+  var deleteButton = document.getElementById('doc-delete');
   var lastFocus = 0;
   var SAVE_MS = 400;
   var MERGE_MS = 700;
@@ -1930,6 +1931,7 @@
   }
 
   function renderLibrary() {
+    deleteButton.disabled = !path;
     var q = searchEl.value.trim().toLowerCase();
     listEl.textContent = '';
     var items = library.items.filter(function (it) {
@@ -1969,6 +1971,17 @@
         w.textContent = when(it.modified);
         el.appendChild(name);
         el.appendChild(w);
+        // Desmos's graph list shows a delete button on the row under the
+        // mouse; this does the same.
+        var del = document.createElement('button');
+        del.className = 'delete';
+        del.title = 'Delete ' + it.name;
+        del.innerHTML = TRASH_ICON;
+        del.addEventListener('click', function (e) {
+          e.stopPropagation();
+          deleteDocument(it.path, it.name);
+        });
+        el.appendChild(del);
         el.addEventListener('click', function () {
           if (samePath(it.path, path)) return;
           flush();
@@ -1979,6 +1992,47 @@
     });
   }
   searchEl.addEventListener('input', renderLibrary);
+
+  var TRASH_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">' +
+    '<path d="M2.5 4h11M6 4V2.6h4V4M4 4l.7 9.4h6.6L12 4M6.6 6.5v4.6M9.4 6.5v4.6" fill="none" ' +
+    'stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  // Asks first, then the engine moves the file to the Recycle Bin (the
+  // Trash on a Mac). Deleting the open document leaves a new, empty one.
+  function deleteDocument(p, name) {
+    if (!p || !window.confirmDelete) return;
+    flush();
+    window.confirmDelete.ask('Delete \u201c' + (name || fileName(p)) + '\u201d?',
+      'The document moves to the ' + window.confirmDelete.bin() + ', where you can restore it.',
+      function () {
+        if (samePath(p, path)) {
+          // Nothing more may be written to it once it is gone.
+          clearTimeout(saveTimer);
+          saveTimer = null;
+          dirty = false;
+          saveAgain = false;
+        }
+        send({ type: 'docDelete', path: p });
+      });
+  }
+
+  function deleted(info) {
+    if (!samePath(info.path, path)) return;
+    path = null;
+    dirty = false;
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    build({ title: '', lines: [] });
+    forgetHistory();
+    send({ type: 'docNew' });
+    showStatus('Deleted ' + fileName(info.path));
+    renderLibrary();
+    if (visible()) focusLine(0, 'start');
+  }
+
+  deleteButton.addEventListener('click', function () {
+    if (path) deleteDocument(path, fileName(path));
+  });
 
   document.getElementById('doc-new').addEventListener('click', newDocument);
   document.getElementById('doc-open').addEventListener('click', function () {
@@ -2673,6 +2727,7 @@
       root.querySelector('.side-foot .folder').title = info.folder;
       renderLibrary();
     },
+    deleted: deleted,
     error: function (message) {
       saving = false;
       showStatus(message, true);

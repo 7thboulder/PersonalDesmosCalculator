@@ -33,6 +33,17 @@ pub fn documents_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// Moves a file to the Trash, where it can be put back from.
+pub fn move_to_trash(path: &Path) -> Result<(), String> {
+    if !path.is_file() {
+        return Err("the file is no longer there".into());
+    }
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+    objc2_foundation::NSFileManager::defaultManager()
+        .trashItemAtURL_resultingItemURL_error(&url, None)
+        .map_err(|e| e.localizedDescription().to_string())
+}
+
 pub fn show_error(message: &str) {
     let Some(mtm) = MainThreadMarker::new() else {
         eprintln!("{message}");
