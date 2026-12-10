@@ -1,5 +1,5 @@
-// The reference panel: trig identities, derivatives and integrals, and the
-// definitions of the special functions the app knows. It opens beside the
+// The reference panel: trig identities, derivatives and integrals, Laplace
+// transforms, and the definitions of the special functions the app knows. It opens beside the
 // expression list (or on the right of a document) with the book button or
 // Ctrl+Alt+R. Clicking one side of a formula types that side at the cursor
 // of the last math field; the + button types the whole formula.
@@ -523,6 +523,86 @@
       { text: 'To check numerically, type the sum with ∞ on top into a row: it shows the value, or says it diverges.' }] }
   ];
 
+  // Laplace transforms: 𝓛{f(t)} = F(s). Click F(s) to type the transform.
+  function Lp(x) { return '\\mathcal{L}\\left\\{' + x + '\\right\\}'; }
+  function iLp(x) { return '\\mathcal{L}^{-1}\\left\\{' + x + '\\right\\}'; }
+  var Fs = 'F' + P('s'), Gs = 'G' + P('s'), ft = 'f' + P('t'), gt = 'g' + P('t');
+  function u(x) { return 'u' + P(x); }
+  function dl(x) { return '\\delta' + P(x); }
+  function E(x) { return 'e^{' + x + '}'; }
+  var LAPLACE = [
+    { h: 'Definition', k: 'laplace transform definition exponential order', n: 'f is defined for t ≥ 0; s is the transform variable', items: [
+      { m: [Lp(ft), '=', Fs, '=', DI('0', inf, E('-st') + ft)], n: 'Exists for s > a when f is piecewise continuous and |f(t)| ≤ Meᵃᵗ (exponential order a)' },
+      { m: [Lp(ft), '=', '\\lim_{A\\to\\infty}' + DI('0', 'A', E('-st') + ft)], n: 'The improper integral written as a limit' },
+      { m: ['\\lim_{s\\to\\infty}' + Fs, '=', '0'], n: 'True of every transform of a function, so s, 1 or eˢ are not transforms of one (δ is the exception)' },
+      { text: 'Solve on an expression in t offers “Laplace transform”; Solve on an expression in s offers the inverse.' }] },
+    { h: 'Inverse transform', k: 'inverse laplace bromwich mellin complex inversion residue', items: [
+      { m: [ft, '=', iLp(Fs)] },
+      { m: [ft, '=', F('1', '2\\pi i') + '\\int_{\\gamma-i\\infty}^{\\gamma+i\\infty}' + E('st') + Fs + '\\ ds'], n: 'The Bromwich integral: a vertical line Re(s) = γ to the right of every singularity of F, for t > 0' },
+      { m: [ft, '=', S('1', 'm', T('Res') + P(E('st') + Fs + ',\\ s_k'), 'k')], n: 'The Bromwich integral by residues, summed over the m poles s₁, …, sₘ of F (F rational, or F → 0 fast enough)' },
+      { m: [iLp('a' + Fs + '+b' + Gs), '=', 'a' + ft + '+b' + gt], n: 'The inverse is linear too; it is unique for continuous f (Lerch’s theorem)' },
+      { text: 'In practice: split F(s) into partial fractions (Solve → Partial fractions), complete the square in s² + bs + c, then read each piece off the table with the shifting rules.' }] },
+    { h: 'Table of transforms', k: 'laplace table pairs power exponential sine cosine sinh cosh gamma', n: 'Each grey note gives where the transform exists; a, b, c are constants and n = 0, 1, 2, …', items: [
+      { m: [Lp('1'), '=', F('1', 's')], n: 's > 0' },
+      { m: [Lp('t'), '=', F('1', 's^2')], n: 's > 0' },
+      { m: [Lp('t^n'), '=', F('n!', 's^{n+1}')], n: 's > 0' },
+      { m: [Lp('t^a'), '=', F(Gam('a+1'), 's^{a+1}')], n: 'a > −1, s > 0' },
+      { m: [Lp(R('t')), '=', F(R('\\pi'), '2s^{3/2}')], n: 's > 0' },
+      { m: [Lp(F('1', R('t'))), '=', R(F('\\pi', 's'))], n: 's > 0' },
+      { m: [Lp(E('at')), '=', F('1', 's-a')], n: 's > a' },
+      { m: [Lp('t^n' + E('at')), '=', F('n!', P('s-a') + '^{n+1}')], n: 's > a' },
+      { m: [Lp(sin('bt')), '=', F('b', 's^2+b^2')], n: 's > 0' },
+      { m: [Lp(cos('bt')), '=', F('s', 's^2+b^2')], n: 's > 0' },
+      { m: [Lp(fn('sinh', 'bt')), '=', F('b', 's^2-b^2')], n: 's > |b|' },
+      { m: [Lp(fn('cosh', 'bt')), '=', F('s', 's^2-b^2')], n: 's > |b|' },
+      { m: [Lp(E('at') + sin('bt')), '=', F('b', P('s-a') + '^2+b^2')], n: 's > a' },
+      { m: [Lp(E('at') + cos('bt')), '=', F('s-a', P('s-a') + '^2+b^2')], n: 's > a' },
+      { m: [Lp('t' + sin('bt')), '=', F('2bs', P('s^2+b^2') + '^2')], n: 's > 0' },
+      { m: [Lp('t' + cos('bt')), '=', F('s^2-b^2', P('s^2+b^2') + '^2')], n: 's > 0' },
+      { m: [Lp(sin('bt') + '-bt' + cos('bt')), '=', F('2b^3', P('s^2+b^2') + '^2')], n: 's > 0; resonance terms' },
+      { m: [Lp(sin('bt') + '+bt' + cos('bt')), '=', F('2bs^2', P('s^2+b^2') + '^2')], n: 's > 0' },
+      { m: [Lp('1-' + cos('bt')), '=', F('b^2', 's' + P('s^2+b^2'))], n: 's > 0' },
+      { m: [Lp('bt-' + sin('bt')), '=', F('b^3', 's^2' + P('s^2+b^2'))], n: 's > 0' },
+      { m: [Lp(F(E('at') + '-' + E('bt'), 'a-b')), '=', F('1', P('s-a') + P('s-b'))], n: 'a ≠ b, s > max(a, b)' },
+      { m: [Lp(F('a' + E('at') + '-b' + E('bt'), 'a-b')), '=', F('s', P('s-a') + P('s-b'))], n: 'a ≠ b, s > max(a, b)' },
+      { m: [Lp(F(sin('bt'), 't')), '=', fn('arctan', F('b', 's'))], n: 's > 0' },
+      { m: [Lp(ln('t')), '=', '-' + F('\\gamma+' + ln('s'), 's')], n: 's > 0; γ ≈ 0.5772156649 is the Euler–Mascheroni constant' },
+      { m: [Lp(erf(R('t'))), '=', F('1', 's' + R('s+1'))], n: 's > 0' }] },
+    { h: 'Unit step and delta', k: 'heaviside unit step dirac delta impulse switch piecewise', n: 'u(t − c) is 0 for t < c and 1 for t ≥ c (also written u_c(t) or H(t − c)); type it in a row as {t≥c:1,0}. δ is the Dirac delta, an impulse at t = c; c ≥ 0', items: [
+      { m: [Lp(u('t-c')), '=', F(E('-cs'), 's')], n: 's > 0' },
+      { m: [Lp(u('t-c') + 'f' + P('t-c')), '=', E('-cs') + Fs], n: 'Second shifting theorem: delay f by c' },
+      { m: [Lp(u('t-c') + gt), '=', E('-cs') + Lp('g' + P('t+c'))], n: 'The form to use when g is not written in t − c' },
+      { m: [iLp(E('-cs') + Fs), '=', u('t-c') + 'f' + P('t-c')] },
+      { m: [Lp(dl('t')), '=', '1'] },
+      { m: [Lp(dl('t-c')), '=', E('-cs')] },
+      { m: [DI('0', inf, ft + dl('t-c')), '=', 'f' + P('c')], n: 'The sifting property, for f continuous at c' },
+      { m: [Lp(u('t-a') + '-' + u('t-b')), '=', F(E('-as') + '-' + E('-bs'), 's')], n: 'A box: on for a ≤ t < b' },
+      { m: [Lp(ft), '=', F(DI('0', 'T', E('-st') + ft), '1-' + E('-sT'))], n: 'f periodic with period T' }] },
+    { h: 'Properties', k: 'linearity shift shifting theorem scaling multiplication division by t', items: [
+      { m: [Lp('a' + ft + '+b' + gt), '=', 'a' + Fs + '+b' + Gs], n: 'Linearity' },
+      { m: [Lp(E('at') + ft), '=', 'F' + P('s-a')], n: 'First shifting theorem (shift in s)' },
+      { m: [Lp(u('t-c') + 'f' + P('t-c')), '=', E('-cs') + Fs], n: 'Second shifting theorem (shift in t)' },
+      { m: [Lp('f' + P('at')), '=', F('1', 'a') + 'F' + P(F('s', 'a'))], n: 'Scaling, a > 0' },
+      { m: [Lp('t' + ft), '=', '-' + "F'" + P('s')] },
+      { m: [Lp('t^n' + ft), '=', neg + '^n' + 'F^{\\left(n\\right)}' + P('s')], n: 'Multiplying by t differentiates in s' },
+      { m: [Lp(F(ft, 't')), '=', '\\int_s^{\\infty}F' + P('\\sigma') + '\\ d\\sigma'], n: 'Dividing by t integrates in s, when lim f(t)/t as t → 0⁺ exists' }] },
+    { h: 'Derivatives and integrals', k: 'derivative integral initial conditions ode differential equation', items: [
+      { m: [Lp("f'" + P('t')), '=', 's' + Fs + '-f' + P('0')] },
+      { m: [Lp("f''" + P('t')), '=', 's^2' + Fs + '-sf' + P('0') + "-f'" + P('0')] },
+      { m: [Lp("f'''" + P('t')), '=', 's^3' + Fs + '-s^2f' + P('0') + "-sf'" + P('0') + "-f''" + P('0')] },
+      { m: [Lp('f^{\\left(n\\right)}' + P('t')), '=', 's^n' + Fs + '-' + S('1', 'n', 's^{n-k}f^{\\left(k-1\\right)}' + P('0'), 'k')], ex: 's^nF\\left(s\\right)-s^{n-1}f\\left(0\\right)-s^{n-2}f\'\\left(0\\right)-\\cdots-f^{\\left(n-1\\right)}\\left(0\\right)' },
+      { m: [Lp(DI('0', 't', 'f' + P('\\tau'), '\\tau')), '=', F(Fs, 's')] },
+      { text: 'To solve a linear ODE: transform both sides, put in the initial values, solve for Y(s), then invert with partial fractions and the table.' }] },
+    { h: 'Convolution', k: 'convolution product star', items: [
+      { m: [P('f*g') + P('t'), '=', DI('0', 't', 'f' + P('\\tau') + 'g' + P('t-\\tau'), '\\tau')], n: 'The convolution; f * g = g * f' },
+      { m: [Lp(P('f*g') + P('t')), '=', Fs + Gs] },
+      { m: [iLp(Fs + Gs), '=', DI('0', 't', 'f' + P('\\tau') + 'g' + P('t-\\tau'), '\\tau')], n: 'Inverts a product without partial fractions' },
+      { m: [iLp(F('1', 's') + Fs), '=', DI('0', 't', 'f' + P('\\tau'), '\\tau')] }] },
+    { h: 'Limit theorems', k: 'initial value theorem final value theorem', items: [
+      { m: ['\\lim_{t\\to0^+}' + ft, '=', '\\lim_{s\\to\\infty}s' + Fs], n: 'Initial value theorem' },
+      { m: ['\\lim_{t\\to\\infty}' + ft, '=', '\\lim_{s\\to0}s' + Fs], n: 'Final value theorem: only when every pole of sF(s) has Re(s) < 0 (no sin or cos left, nothing growing)' }] }
+  ];
+
   var SPECIAL = [
     { h: 'Gamma function Γ(x)', type: 'Gamma(x)', domain: 'Every x except 0, −1, −2, … (and complex z in a z row)', k: 'factorial', items: [
       { m: [Gam('x'), '=', DI('0', inf, 't^{x-1}e^{-t}')], n: 'The definition, for x > 0; the rest follows from Γ(x + 1) = xΓ(x)' },
@@ -801,6 +881,7 @@
     { title: 'Integrals', groups: INTEGRALS },
     { title: 'Series', groups: SERIES },
     { title: 'Convergence tests', groups: CONVERGENCE },
+    { title: 'Laplace transforms', groups: LAPLACE },
     { title: 'Special functions', groups: SPECIAL },
     { title: 'Statistics', groups: STATISTICS },
     { title: 'Statistics tools', groups: TOOLS },
