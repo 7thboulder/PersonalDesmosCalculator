@@ -182,7 +182,13 @@ thread_local! {
 }
 
 /// How long one press of Solve may take before it gives up.
+#[cfg(not(test))]
 const BUDGET: Duration = Duration::from_millis(2000);
+/// The unit tests run unoptimized and many at once, on CI machines with two
+/// cores, where a case that takes 0.8 s alone ran past 2 s and failed with
+/// "This took too long". They check answers, not speed, so give them room.
+#[cfg(test)]
+const BUDGET: Duration = Duration::from_millis(30_000);
 
 /// Runs `f` with Solve's time budget, unless one is already running.
 pub(crate) fn with_budget<T>(f: impl FnOnce() -> T) -> T {
