@@ -676,6 +676,39 @@
       { m: ['E' + P('1'), '=', '1'] },
       { m: ['\\text{perimeter}', '=', '4aE' + P(R('1-' + F('b^2', 'a^2')))], n: 'Ellipse with semi-axes a ≥ b' },
       { m: ['T', '=', '4' + R(F('L', 'g')) + 'K' + P(sin(F('\\theta_0', '2')))], n: 'Period of a pendulum swinging to angle θ₀' }] },
+    { h: 'Incomplete elliptic integrals F(φ,k), E(φ,k), Π(n,φ,k)', type: 'F(φ,k), E(φ,k), Pi(n,φ,k); Pi(n,k) is the complete third kind (type Pi for Π)', domain: 'Modulus k with k² sin²φ ≤ 1. Π takes its principal value where 1 − n sin²θ crosses 0', k: 'elliptic incomplete amplitude legendre third kind carlson', items: [
+      { m: ['F' + P('\\phi,k'), '=', DI('0', '\\phi', F('1', R('1-k^2' + sq('sin', t))), t)], n: 'First kind' },
+      { m: ['E' + P('\\phi,k'), '=', DI('0', '\\phi', R('1-k^2' + sq('sin', t)), t)], n: 'Second kind' },
+      { m: ['\\Pi' + P('n,\\phi,k'), '=', DI('0', '\\phi', F('1', P('1-n' + sq('sin', t)) + R('1-k^2' + sq('sin', t))), t)], n: 'Third kind' },
+      { m: ['F' + P(F('\\pi', '2') + ',k'), '=', 'K' + P('k')] },
+      { m: ['E' + P(F('\\pi', '2') + ',k'), '=', 'E' + P('k')] },
+      { m: ['\\Pi' + P('n,k'), '=', '\\Pi' + P('n,' + F('\\pi', '2') + ',k')] },
+      { m: ['F' + P('\\phi+m\\pi,k'), '=', 'F' + P('\\phi,k') + '+2mK' + P('k')], n: 'For integer m; the same for E' },
+      { m: [I(F('1', R('a-b' + sq('sin', 'x')))), '=', F('1', R('a')) + 'F' + P('x,' + R(F('b', 'a')))], n: 'Solve recognizes these forms (also with cos²x and √ on top)' },
+      { m: [dx('E' + P('x,k')), '=', R('1-k^2' + sq('sin', 'x'))] }] },
+    { h: 'Jacobi elliptic functions sn, cn, dn', type: 'sn(u,k), cn(u,k), dn(u,k)', domain: 'Every u; modulus k (k > 1 too)', k: 'jacobi elliptic amplitude pendulum', items: [
+      { m: [op('sn') + P('u,k'), '=', sin('\\phi')], n: 'Where u = F(φ, k): φ is the amplitude' },
+      { m: [op('cn') + P('u,k'), '=', cos('\\phi')] },
+      { m: [op('dn') + P('u,k'), '=', R('1-k^2' + sq('sin', '\\phi'))] },
+      { m: [op('sn') + '^2' + P('u,k') + '+' + op('cn') + '^2' + P('u,k'), '=', '1'] },
+      { m: [op('dn') + '^2' + P('u,k') + '+k^2' + op('sn') + '^2' + P('u,k'), '=', '1'] },
+      { m: [F('d', 'du') + op('sn') + P('u,k'), '=', op('cn') + P('u,k') + op('dn') + P('u,k')] },
+      { m: [op('sn') + P('u,0'), '=', sin('u')], n: 'And sn(u, 1) = tanh u' },
+      { m: ['\\theta' + P('t'), '=', '2\\arcsin' + B('k' + op('sn') + P(R(F('g', 'L')) + 't,k'))], n: 'Exact pendulum, k = sin(θ₀/2), starting at the bottom' }] },
+    { h: 'Struve functions Hₙ, Lₙ', type: 'H_n(x), L_n(x) (any real order n; H_{n+1}(x) for an order that is an expression)', domain: 'Every x for whole n; x ≥ 0 otherwise', k: 'struve modified', items: [
+      { m: ['H_n' + P('x'), '=', '\\sum_{m=0}^{\\infty}' + F('\\left(-1\\right)^m', Gam('m+' + F('3', '2')) + Gam('m+n+' + F('3', '2'))) + P(F('x', '2')) + '^{2m+n+1}'], n: 'The definition' },
+      { m: ['L_n' + P('x'), '=', '\\sum_{m=0}^{\\infty}' + F('1', Gam('m+' + F('3', '2')) + Gam('m+n+' + F('3', '2'))) + P(F('x', '2')) + '^{2m+n+1}'], n: 'Modified Struve function' },
+      { m: [dx('H_0' + P('x')), '=', F('2', '\\pi') + '-H_1' + P('x')] },
+      { m: [dx('H_n' + P('x')), '=', '-H_{n+1}' + P('x') + '+' + F('n', 'x') + 'H_n' + P('x') + '+' + F(P(F('x', '2')) + '^n', R('\\pi') + Gam('n+' + F('3', '2')))] },
+      { m: ['H_{' + F('1', '2') + '}' + P('x'), '=', R(F('2', '\\pi x')) + P('1-' + cos('x'))] },
+      { m: ['x^2y\'\'+xy\'+' + P('x^2-n^2') + 'y', '=', F('4' + P(F('x', '2')) + '^{n+1}', R('\\pi') + Gam('n+' + F('1', '2')))], n: 'Struve’s equation: y = Hₙ(x) solves it' }] },
+    { h: 'Mellin transforms', type: 'Solve works ∫₀^∞ xᵃ(ln x)ʲ g(bx) dx with these', domain: 'M(s) = ∫₀^∞ x^{s−1} g(x) dx, in the strip shown', k: 'mellin transform integral log struve bessel', items: [
+      { m: ['e^{-x}', '\\to', Gam('s')], n: 's > 0' },
+      { m: [sin('x'), '\\to', Gam('s') + sin(F('\\pi s', '2'))], n: '−1 < s < 1' },
+      { m: ['J_n' + P('x'), '\\to', F('2^{s-1}' + Gam(F('s+n', '2')), Gam(F('n-s', '2') + '+1'))], n: '−n < s < 3/2' },
+      { m: ['K_n' + P('x'), '\\to', '2^{s-2}' + Gam(F('s-n', '2')) + Gam(F('s+n', '2'))], n: 's > |n|' },
+      { m: ['H_n' + P('x'), '\\to', F('2^{s-1}' + Gam(F('s+n', '2')) + tan(F('\\pi' + P('s+n'), '2')), Gam(F('n-s', '2') + '+1'))], n: '−n − 1 < s < min(1 − n, 3/2), n ≥ 0' },
+      { m: [DI('0', inf, 'x^{s-1}' + ln('x') + 'g' + P('x'), 'x'), '=', "M'" + P('s')], n: 'Each ln x is one derivative in s' }] },
     { h: 'Bessel functions Jₙ, Yₙ', type: 'J_n(x), Y_n(x); J_{n+1}(x) for an order that is an expression', domain: 'J: every x (x ≥ 0 for non-integer n). Y: x > 0. Any real order n', k: 'bessel first second kind', items: [
       { m: ['J_n' + P('x'), '=', '\\sum_{m=0}^{\\infty}' + F('\\left(-1\\right)^m', 'm!' + Gam('m+n+1')) + P(F('x', '2')) + '^{2m+n}'], n: 'The definition' },
       { m: ['J_n' + P('x'), '=', F('1', '\\pi') + DI('0', '\\pi', cos('n\\tau-x' + sin('\\tau')), '\\tau')], n: 'For integer n' },
@@ -870,6 +903,16 @@
     return groups;
   }
 
+  // Vectors and multivariable calculus.
+  var VECTORS = [
+    { h: 'Hats, bars and arrows over letters', type: 'Type the letter, then hat, bar or vec: nhat, xbar, vvec, thetahat', domain: 'Each is one character, a name of its own (î, ĵ, k̂ are unit vectors). A bar over a complex letter (z, w) is the conjugate', k: 'hat bar vec accent unit vector mean conjugate', items: [
+      { m: ['\\hat{n}', '\\text{ from }', '\\text{nhat}'] },
+      { m: ['\\bar{x}', '\\text{ from }', '\\text{xbar}'] },
+      { m: ['\\vec{v}', '\\text{ from }', '\\text{vvec}'] },
+      { m: ['\\hat{\\theta}', '\\text{ from }', '\\text{thetahat}'] },
+      { m: ['\\bar{z}', '=', op('conj') + P('z')], n: 'For a complex letter' }] }
+  ];
+
   var SECTIONS = [
     { title: 'Trig basics', groups: TRIG },
     { title: 'Trig identities', groups: IDENTITIES },
@@ -883,6 +926,7 @@
     { title: 'Convergence tests', groups: CONVERGENCE },
     { title: 'Laplace transforms', groups: LAPLACE },
     { title: 'Special functions', groups: SPECIAL },
+    { title: 'Vectors & multivariable', groups: VECTORS },
     { title: 'Statistics', groups: STATISTICS },
     { title: 'Statistics tools', groups: TOOLS },
     { title: 'Proof symbols', groups: proofGroups }

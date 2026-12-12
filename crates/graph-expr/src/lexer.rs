@@ -472,11 +472,24 @@ fn word_at(chars: &[char], at: usize, word: &str) -> bool {
 /// The combining circumflex that marks a name typed with a hat over it:
 /// `\hat{k}` is the name "k\u{302}", and `\hat{\theta}` "theta\u{302}".
 pub const HAT: char = '\u{302}';
+/// x̄, a name of its own (for letters that aren't complex), written x with
+/// U+0304 after it.
+pub const BAR: char = '\u{304}';
+/// v⃗, written v with U+20D7 after it.
+pub const VEC: char = '\u{20D7}';
+
+/// Whether a name's letter carries a hat, bar or arrow.
+pub fn accented(name: &str) -> bool {
+    name.ends_with([HAT, BAR, VEC])
+}
+
+/// Letters whose bar means the complex conjugate, not a new name.
+pub const COMPLEX_LETTERS: [&str; 2] = ["z", "w"];
 
 /// The letter under an accent such as `\hat`: `{k}`, `k`, `{\theta}` or
 /// `\theta`, and the index after it.
 fn accented_letter(chars: &[char], mut i: usize) -> Result<(String, usize), String> {
-    const ONE_LETTER: &str = "A hat goes over one letter, like \\hat{k}";
+    const ONE_LETTER: &str = "A hat, bar or arrow goes over one letter, like \\hat{k}";
     while chars.get(i) == Some(&' ') {
         i += 1;
     }
@@ -512,7 +525,7 @@ fn accented_letter(chars: &[char], mut i: usize) -> Result<(String, usize), Stri
     };
     match tokenize(&inner)?.as_slice() {
         [Tok::Letter(l)]
-            if !l.ends_with(HAT) && !matches!(l.as_str(), "partial" | "nabla" | "infty") =>
+            if !accented(l) && !matches!(l.as_str(), "partial" | "nabla" | "infty") =>
         {
             Ok((l.clone(), end))
         }
@@ -590,9 +603,23 @@ fn command(name: &str, chars: &[char], mut i: usize, toks: &mut Vec<Tok>) -> Res
             i = j + 1;
             // Desmos joins restrictions with the words and / or:
             // {0 ≤ x ≤ 2π and y ≥ 0}.
+            // sn, cn and dn are only the Jacobi functions when called, so
+            // dn/dt still reads as d·n over d·t.
+            let called = {
+                let mut k = i;
+                while chars.get(k) == Some(&' ') {
+                    k += 1;
+                }
+                chars.get(k) == Some(&'(')
+                    || chars[k.min(chars.len())..].starts_with(&['\\', 'l', 'e', 'f', 't', '('])
+            };
             match op.trim() {
                 "and" => Tok::And,
                 "or" => Tok::Or,
+                o @ ("sn" | "cn" | "dn") if !called => {
+                    toks.extend(o.chars().map(|c| Tok::Letter(c.to_string())));
+                    return Ok(i);
+                }
                 _ => Tok::OpName(complex_alias(&op).to_owned()),
             }
         }
@@ -615,6 +642,13 @@ fn command(name: &str, chars: &[char], mut i: usize, toks: &mut Vec<Tok>) -> Res
         // ℜ and ℑ, as MathQuill writes them: real and imaginary parts.
         "Re" | "Im" => Tok::OpName(complex_alias(name).to_owned()),
         "overline" | "bar" => {
+            // x̄ over one letter that isn't complex: a name of its own.
+            if let Ok((letter, end)) = accented_letter(chars, i) {
+                if !COMPLEX_LETTERS.contains(&letter.as_str()) {
+                    toks.push(Tok::Letter(format!("{letter}{BAR}")));
+                    return Ok(end);
+                }
+            }
             // z̄: the conjugate, conj(z).
             let (inner, end) = braced(chars, i)?;
             toks.push(Tok::OpName("conj".into()));
@@ -656,6 +690,12 @@ fn command(name: &str, chars: &[char], mut i: usize, toks: &mut Vec<Tok>) -> Res
                 None => Tok::Unit(text.to_owned()),
             };
             toks.push(tok);
+            return Ok(end);
+        }
+        "vec" | "overrightarrow" => {
+            // `\vec{v}`: v⃗, a name of its own.
+            let (letter, end) = accented_letter(chars, i)?;
+            toks.push(Tok::Letter(format!("{letter}{VEC}")));
             return Ok(end);
         }
         "hat" | "widehat" => {
@@ -824,6 +864,19 @@ mod tests {
         );
         assert_eq!(tokenize("\\hat\\omega").unwrap(), vec![hat("omega")]);
         assert!(tokenize("\\hat{xy}").is_err());
+        assert_eq!(
+            tokenize("\\bar{x}+\\overline{z}+\\vec{v}").unwrap(),
+            vec![
+                Letter(format!("x{BAR}")),
+                Plus,
+                OpName("conj".into()),
+                LParen,
+                Letter("z".into()),
+                RParen,
+                Plus,
+                Letter(format!("v{VEC}"))
+            ]
+        );
         assert!(tokenize("\\hat{}").is_err());
     }
 }

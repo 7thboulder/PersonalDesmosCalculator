@@ -184,8 +184,26 @@ pub enum Func {
     AiryBi,
     /// Li_s(x) for a whole number s.
     Polylog(i8),
-    /// Bessel J, Y, I, K of a fixed order (a fraction).
+    /// Bessel J, Y, I, K (and Struve H, L) of a fixed order (a fraction).
     Bessel(BesselKind, Order),
+    /// The incomplete elliptic integrals F(φ, k) and E(φ, k) as functions
+    /// of φ. The modulus is kept as m = k², so k = 1/√2 stays exact.
+    EllipticF(Order),
+    EllipticEInc(Order),
+    /// Π(n, φ, k) as a function of φ: n, then m = k².
+    EllipticPiInc(Order, Order),
+    /// The complete Π(n, k) as a function of n, with m = k².
+    EllipticPi(Order),
+    /// Jacobi sn, cn, dn as functions of u, with m = k².
+    Jacobi(JacobiKind, Order),
+}
+
+/// Which Jacobi elliptic function.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum JacobiKind {
+    Sn,
+    Cn,
+    Dn,
 }
 
 /// Which Bessel function.
@@ -195,6 +213,9 @@ pub enum BesselKind {
     Y,
     I,
     K,
+    /// The Struve function H_ν and the modified Struve function L_ν.
+    StruveH,
+    StruveL,
 }
 
 /// A Bessel order as a fraction n/d in lowest terms, d > 0.
@@ -313,6 +334,22 @@ impl Func {
                     BesselKind::Y => crate::special::bessel_y(nu, x),
                     BesselKind::I => crate::special::bessel_i(nu, x),
                     BesselKind::K => crate::special::bessel_k(nu, x),
+                    BesselKind::StruveH => crate::special::struve_h(nu, x),
+                    BesselKind::StruveL => crate::special::struve_l(nu, x),
+                }
+            }
+            Func::EllipticF(m) => crate::special::elliptic_f(x, m.value().sqrt()),
+            Func::EllipticEInc(m) => crate::special::elliptic_e_inc(x, m.value().sqrt()),
+            Func::EllipticPiInc(nn, m) => {
+                crate::special::elliptic_pi_inc(nn.value(), x, m.value().sqrt())
+            }
+            Func::EllipticPi(m) => crate::special::elliptic_pi(x, m.value().sqrt()),
+            Func::Jacobi(kind, m) => {
+                let (sn, cn, dn, _) = crate::special::jacobi(x, m.value().sqrt());
+                match kind {
+                    JacobiKind::Sn => sn,
+                    JacobiKind::Cn => cn,
+                    JacobiKind::Dn => dn,
                 }
             }
         }
@@ -340,6 +377,11 @@ impl Func {
                 | Func::AiryBi
                 | Func::Polylog(_)
                 | Func::Bessel(..)
+                | Func::EllipticF(_)
+                | Func::EllipticEInc(_)
+                | Func::EllipticPiInc(..)
+                | Func::EllipticPi(_)
+                | Func::Jacobi(..)
         )
     }
 
@@ -1515,6 +1557,22 @@ fn special_value(f: Func, a: &Sym) -> Option<Sym> {
             }
             None
         }
+        Func::Polygamma(m) if q.is_some_and(|q| q.d == 2 && q.n > 0 && q.n <= 41) => {
+            // ψ⁽ᵐ⁾(½) = (−1)^{m+1} m! (2^{m+1} − 1) ζ(m+1), then up by ones.
+            let q = q?;
+            let m = m as i128;
+            let fact = factorial_q(m)?;
+            let sign = if m % 2 == 1 { Q::ONE } else { Q::int(-1) };
+            let z = zeta_int(m + 1).unwrap_or_else(|| func(Func::Zeta, n(m + 1)));
+            let c = sign.mul(fact)?.mul(Q::int((1i128 << (m + 1)) - 1))?;
+            let mut terms = vec![mul2(Sym::Num(c), z)];
+            let mut h = Q::ZERO;
+            for j in 0..(q.n - 1) / 2 {
+                h = h.add(Q::ONE.div(Q::new(2 * j + 1, 2)?.pow((m + 1) as i64)?)?)?;
+            }
+            terms.push(Sym::Num(sign.neg().mul(fact)?.mul(h)?));
+            Some(add(terms))
+        }
         Func::Polygamma(m) => {
             let q = q?;
             if !q.is_int() || !(1..=40).contains(&q.n) {
@@ -1603,6 +1661,70 @@ fn special_value(f: Func, a: &Sym) -> Option<Sym> {
             }
             None
         }
+        Func::Bessel(kind @ (BesselKind::StruveH | BesselKind::StruveL), o) => {
+            if a.is_zero() {
+                return (o.q() > Q::int(-1)).then(|| n(0));
+            }
+            // Half-integer orders are elementary:
+            // H_{½}(x) = √(2/(πx))(1 − cos x), H_{−½}(x) = √(2/(πx)) sin x.
+            let scale = || sqrt(div(n(2), mul2(pi(), a.clone())));
+            let h = kind == BesselKind::StruveH;
+            match o {
+                Order(1, 2) if h => Some(mul2(scale(), sub(n(1), func(Func::Cos, a.clone())))),
+                Order(-1, 2) if h => Some(mul2(scale(), func(Func::Sin, a.clone()))),
+                Order(1, 2) => Some(mul2(scale(), sub(func(Func::Cosh, a.clone()), n(1)))),
+                Order(-1, 2) => Some(mul2(scale(), func(Func::Sinh, a.clone()))),
+                _ => None,
+            }
+        }
+        Func::EllipticF(m) | Func::EllipticEInc(m) => {
+            if a.is_zero() {
+                return Some(n(0));
+            }
+            if m.0 == 0 {
+                return Some(a.clone());
+            }
+            if *a == div(pi(), n(2)) {
+                let k = modulus(m);
+                return Some(match f {
+                    Func::EllipticF(_) => func(Func::EllipticK, k),
+                    _ => func(Func::EllipticE, k),
+                });
+            }
+            None
+        }
+        Func::EllipticPiInc(nn, m) => {
+            if a.is_zero() {
+                return Some(n(0));
+            }
+            if nn.0 == 0 {
+                return Some(func(Func::EllipticF(m), a.clone()));
+            }
+            if *a == div(pi(), n(2)) {
+                return Some(func(Func::EllipticPi(m), Sym::Num(nn.q())));
+            }
+            None
+        }
+        Func::EllipticPi(m) => a.is_zero().then(|| func(Func::EllipticK, modulus(m))),
+        Func::Jacobi(kind, m) => {
+            if a.is_zero() {
+                return Some(n(if kind == JacobiKind::Sn { 0 } else { 1 }));
+            }
+            if m.0 == 0 {
+                return Some(match kind {
+                    JacobiKind::Sn => func(Func::Sin, a.clone()),
+                    JacobiKind::Cn => func(Func::Cos, a.clone()),
+                    JacobiKind::Dn => n(1),
+                });
+            }
+            if m.0 == m.1 {
+                return Some(match kind {
+                    JacobiKind::Sn => func(Func::Tanh, a.clone()),
+                    _ => div(n(1), func(Func::Cosh, a.clone())),
+                });
+            }
+            None
+        }
         Func::Bessel(kind, o) => {
             // Negative whole orders: J₋ₙ = (−1)ⁿJₙ, I₋ₙ = Iₙ, K₋ᵥ = Kᵥ.
             if o.0 < 0 && (o.1 == 1 || kind == BesselKind::K) {
@@ -1636,6 +1758,11 @@ fn special_value(f: Func, a: &Sym) -> Option<Sym> {
         }
         _ => None,
     }
+}
+
+/// The modulus k = √m of an elliptic function kept with m = k².
+pub fn modulus(m: Order) -> Sym {
+    sqrt(Sym::Num(m.q()))
 }
 
 // ---- Rewriting --------------------------------------------------------------------

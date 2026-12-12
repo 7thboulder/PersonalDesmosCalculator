@@ -95,6 +95,20 @@ pub enum Builtin {
     Polylog,
     EllipticK,
     EllipticE,
+    /// F(φ, k), E(φ, k), Π(n, k) and Π(n, φ, k): the incomplete elliptic
+    /// integrals and the complete third kind, in the modulus k.
+    EllipticF,
+    EllipticEInc,
+    EllipticPi,
+    EllipticPiInc,
+    /// The Struve functions H_ν(x) and L_ν(x): the order first, as for
+    /// the Bessel functions.
+    StruveH,
+    StruveL,
+    /// The Jacobi elliptic functions sn(u, k), cn(u, k), dn(u, k).
+    JacobiSn,
+    JacobiCn,
+    JacobiDn,
     /// The real and imaginary parts of Γ and ζ at a complex number,
     /// for complex rows. They take (re, im) and are never typed.
     GammaRe,
@@ -188,6 +202,9 @@ const NAMES: &[(&str, Builtin)] = &[
     ("li", Li),
     ("Ai", AiryAi),
     ("Bi", AiryBi),
+    ("sn", JacobiSn),
+    ("cn", JacobiCn),
+    ("dn", JacobiDn),
     // Li_s(x), with the order as a subscript.
     ("Li", Polylog),
 ];
@@ -204,6 +221,10 @@ pub fn from_letter(name: &str, args: usize) -> Option<Builtin> {
         ("W", 1) => LambertW,
         ("K", 1) => EllipticK,
         ("E", 1) => EllipticE,
+        ("F", 2) => EllipticF,
+        ("E", 2) => EllipticEInc,
+        ("Pi", 2) => EllipticPi,
+        ("Pi", 3) => EllipticPiInc,
         _ => return None,
     })
 }
@@ -212,19 +233,22 @@ pub fn from_letter(name: &str, args: usize) -> Option<Builtin> {
 /// with a letter: Γ(x), ψ(x), J_n(x) and the rest, when no row sets that
 /// letter.
 pub fn letter_function(name: &str) -> bool {
-    from_letter(name, 1).is_some()
+    (1..=3).any(|k| from_letter(name, k).is_some())
         || name
             .split_once('_')
             .is_some_and(|(letter, _)| bessel(letter).is_some())
 }
 
-/// The Bessel function a subscripted letter names: J, Y, I or K.
+/// The function of an order a subscripted letter names: the Bessel J, Y,
+/// I, K or the Struve H, L.
 pub fn bessel(letter: &str) -> Option<Builtin> {
     Some(match letter {
         "J" => BesselJ,
         "Y" => BesselY,
         "I" => BesselI,
         "K" => BesselK,
+        "H" => StruveH,
+        "L" => StruveL,
         _ => return None,
     })
 }
@@ -287,7 +311,11 @@ impl Builtin {
             BesselK => "K",
             LambertW => "W",
             EllipticK => "K",
-            EllipticE => "E",
+            EllipticE | EllipticEInc => "E",
+            EllipticF => "F",
+            EllipticPi | EllipticPiInc => "Π",
+            StruveH => "H",
+            StruveL => "L",
             Dist(_, op) => match op {
                 stats::DistOp::Pdf => "pdf",
                 stats::DistOp::Cdf | stats::DistOp::CdfBetween => "cdf",
@@ -306,8 +334,10 @@ impl Builtin {
     pub fn arity(self) -> Arity {
         let (min, max) = match self {
             LogBase | Root | Mod | NCr | NPr | Beta | BesselJ | BesselY | BesselI | BesselK
-            | Polylog | GammaRe | GammaIm | ZetaRe | ZetaIm => (2, 2),
+            | StruveH | StruveL | EllipticF | EllipticEInc | EllipticPi | JacobiSn | JacobiCn
+            | JacobiDn | Polylog | GammaRe | GammaIm | ZetaRe | ZetaIm => (2, 2),
             Arctan | Round => (1, 2),
+            EllipticPiInc => (3, 3),
             Min | Max | Gcd | Lcm | Mean | Median | Total | Length => (1, usize::MAX),
             Stdev | Stdevp | Var | Varp | Mad => (1, usize::MAX),
             Cov | Covp | Corr | Spearman | Quantile | Quartile => (2, 2),
@@ -506,6 +536,15 @@ impl Builtin {
             Polylog => special::polylog(x, a[1]),
             EllipticK => special::elliptic_k(x),
             EllipticE => special::elliptic_e(x),
+            EllipticF => special::elliptic_f(x, a[1]),
+            EllipticEInc => special::elliptic_e_inc(x, a[1]),
+            EllipticPi => special::elliptic_pi(x, a[1]),
+            EllipticPiInc => special::elliptic_pi_inc(x, a[1], a[2]),
+            StruveH => special::struve_h(x, a[1]),
+            StruveL => special::struve_l(x, a[1]),
+            JacobiSn => special::jacobi(x, a[1]).0,
+            JacobiCn => special::jacobi(x, a[1]).1,
+            JacobiDn => special::jacobi(x, a[1]).2,
             GammaRe => special::gamma_complex(special::C::new(x, a[1])).re,
             GammaIm => special::gamma_complex(special::C::new(x, a[1])).im,
             ZetaRe => special::zeta_complex(special::C::new(x, a[1])).re,

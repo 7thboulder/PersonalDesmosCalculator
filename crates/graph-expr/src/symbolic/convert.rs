@@ -682,7 +682,7 @@ fn call(f: Builtin, mut args: Vec<Sym>) -> Result<Sym, String> {
             let s = args.pop().unwrap().as_q().unwrap().n as i8;
             Ok(func(Func::Polylog(s), x))
         }
-        B::BesselJ | B::BesselY | B::BesselI | B::BesselK
+        B::BesselJ | B::BesselY | B::BesselI | B::BesselK | B::StruveH | B::StruveL
             if args.len() == 2
                 && args[0]
                     .as_q()
@@ -694,9 +694,41 @@ fn call(f: Builtin, mut args: Vec<Sym>) -> Result<Sym, String> {
                 B::BesselJ => BesselKind::J,
                 B::BesselY => BesselKind::Y,
                 B::BesselI => BesselKind::I,
+                B::StruveH => BesselKind::StruveH,
+                B::StruveL => BesselKind::StruveL,
                 _ => BesselKind::K,
             };
             Ok(func(Func::Bessel(kind, o), x))
+        }
+        // F(φ, k), E(φ, k), sn(u, k), …: exact while k² is a fraction.
+        B::EllipticF
+        | B::EllipticEInc
+        | B::EllipticPi
+        | B::JacobiSn
+        | B::JacobiCn
+        | B::JacobiDn
+            if args.len() == 2 && modulus_param(&args[1]).is_some() =>
+        {
+            let m = modulus_param(&args[1]).unwrap();
+            let x = args.swap_remove(0);
+            let f = match f {
+                B::EllipticF => Func::EllipticF(m),
+                B::EllipticEInc => Func::EllipticEInc(m),
+                B::EllipticPi => Func::EllipticPi(m),
+                B::JacobiSn => Func::Jacobi(JacobiKind::Sn, m),
+                B::JacobiCn => Func::Jacobi(JacobiKind::Cn, m),
+                _ => Func::Jacobi(JacobiKind::Dn, m),
+            };
+            Ok(func(f, x))
+        }
+        B::EllipticPiInc
+            if args.len() == 3
+                && modulus_param(&args[2]).is_some()
+                && args[0].as_q().and_then(Order::of).is_some() =>
+        {
+            let m = modulus_param(&args[2]).unwrap();
+            let nn = Order::of(args[0].as_q().unwrap()).unwrap();
+            Ok(func(Func::EllipticPiInc(nn, m), args.swap_remove(1)))
         }
         other => {
             // Whole-number functions of numbers still work: gcd(12, 18).
@@ -715,6 +747,17 @@ fn call(f: Builtin, mut args: Vec<Sym>) -> Result<Sym, String> {
             Err(format!("Solve can't do algebra with {} yet", other.name()))
         }
     }
+}
+
+/// m = k² for a modulus k whose square is a fraction, such as 1/√2.
+fn modulus_param(k: &Sym) -> Option<Order> {
+    if !k.is_constant() {
+        return None;
+    }
+    let m = mul2(k.clone(), k.clone()).as_q()?;
+    (m.n.abs() < 100_000 && m.d < 100_000)
+        .then(|| Order::of(m))
+        .flatten()
 }
 
 fn is_special(f: Builtin) -> bool {
@@ -742,6 +785,15 @@ fn is_special(f: Builtin) -> bool {
             | B::Polylog
             | B::EllipticK
             | B::EllipticE
+            | B::EllipticF
+            | B::EllipticEInc
+            | B::EllipticPi
+            | B::EllipticPiInc
+            | B::StruveH
+            | B::StruveL
+            | B::JacobiSn
+            | B::JacobiCn
+            | B::JacobiDn
     )
 }
 

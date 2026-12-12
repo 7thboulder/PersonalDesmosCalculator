@@ -820,14 +820,30 @@ fn desmos_complex(latex: &str) -> String {
     out
 }
 
-/// Desmos has no hats, so `\hat{k}` goes as the name `k_{hat}`, and
-/// `\hat{k}_{1}` as `k_{hat1}`, which Desmos reads as names of their own.
+/// Desmos has no hats, bars or arrows over letters, so `\hat{k}` goes as
+/// the name `k_{hat}`, and `\hat{k}_{1}` as `k_{hat1}` (likewise `x_{bar}`
+/// and `v_{vec}`), which Desmos reads as names of their own. A bar over a
+/// complex letter is the conjugate, conj(z).
 fn desmos_hats(latex: &str) -> String {
+    let mut out = latex.to_owned();
+    for accent in ["hat", "bar", "vec"] {
+        out = desmos_accent(&out, accent);
+    }
+    out
+}
+
+fn desmos_accent(latex: &str, accent: &str) -> String {
+    let cmd = format!("\\{accent}");
     let mut out = String::new();
     let mut rest = latex;
-    while let Some(at) = rest.find("\\hat") {
+    while let Some(at) = rest.find(&cmd) {
+        if rest[at + cmd.len()..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+            out.push_str(&rest[..at + cmd.len()]);
+            rest = &rest[at + cmd.len()..];
+            continue;
+        }
         out.push_str(&rest[..at]);
-        rest = rest[at + "\\hat".len()..].trim_start();
+        rest = rest[at + cmd.len()..].trim_start();
         // The letter: {k}, {\theta }, k or \theta.
         let letter: String = if let Some(inner) = rest.strip_prefix('{') {
             let end = inner.find('}').unwrap_or(inner.len());
@@ -847,6 +863,10 @@ fn desmos_hats(latex: &str) -> String {
             rest = chars.as_str();
             l
         };
+        if accent == "bar" && graph_expr::lexer::COMPLEX_LETTERS.contains(&letter.as_str()) {
+            out.push_str(&format!("\\operatorname{{conj}}\\left({letter}\\right)"));
+            continue;
+        }
         // Its subscript, if it has one.
         let mut sub = String::new();
         if let Some(s) = rest.strip_prefix("_{") {
@@ -858,7 +878,7 @@ fn desmos_hats(latex: &str) -> String {
             sub = chars.next().map(String::from).unwrap_or_default();
             rest = chars.as_str();
         }
-        out.push_str(&format!("{}_{{hat{sub}}}", letter.trim_end()));
+        out.push_str(&format!("{}_{{{accent}{sub}}}", letter.trim_end()));
     }
     out.push_str(rest);
     out
@@ -1517,6 +1537,10 @@ mod tests {
         assert_eq!(
             desmos_brackets("y=\\hat{k}x+\\hat{\\theta }_{1}+\\hat j_2"),
             "y=k_{hat}x+\\theta_{hat1}+j_{hat2}"
+        );
+        assert_eq!(
+            desmos_brackets("y=\\bar{x}+\\vec{v}_{1}+\\bar{z}"),
+            "y=x_{bar}+v_{vec1}+\\operatorname{conj}\\left(z\\right)"
         );
     }
 

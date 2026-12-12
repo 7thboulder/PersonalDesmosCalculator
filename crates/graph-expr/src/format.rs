@@ -262,6 +262,12 @@ pub fn letter_latex(base: &str) -> String {
     if let Some(under) = base.strip_suffix(crate::lexer::HAT) {
         return format!("\\hat{{{}}}", letter_latex(under));
     }
+    if let Some(under) = base.strip_suffix(crate::lexer::BAR) {
+        return format!("\\bar{{{}}}", letter_latex(under));
+    }
+    if let Some(under) = base.strip_suffix(crate::lexer::VEC) {
+        return format!("\\vec{{{}}}", letter_latex(under));
+    }
     if base.chars().count() > 1 {
         format!("\\{base}")
     } else {

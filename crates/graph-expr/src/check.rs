@@ -310,7 +310,7 @@ impl Context {
                 // no row sets the letter.
                 let letter = n.split_once('_').map_or(n, |(l, _)| l);
                 if !self.defined.iter().any(|d| d == letter)
-                    && ((1..=2).any(|k| crate::builtins::from_letter(n, k).is_some())
+                    && ((1..=3).any(|k| crate::builtins::from_letter(n, k).is_some())
                         || (n.contains('_') && crate::builtins::bessel(letter).is_some()))
                 {
                     return;
