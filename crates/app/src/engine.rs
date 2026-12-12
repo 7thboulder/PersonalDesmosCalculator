@@ -409,6 +409,16 @@ impl Engine {
                     .collect(),
             })
             .collect();
+        // Rows that carry on the row above with =, < or > are steps of
+        // working: they draw nothing, and are checked instead.
+        let step_rows: Vec<bool> = inputs.iter().map(|r| is_step(&r.latex)).collect();
+        let checks = check_rows(&inputs, &step_rows);
+        let mut inputs = inputs;
+        for (input, step) in inputs.iter_mut().zip(&step_rows) {
+            if *step {
+                input.latex.clear();
+            }
+        }
         // Values worked out in radians mean nothing in degrees.
         graph_expr::set_random_seed(self.grid.random_seed);
         if self.cache_seed != self.grid.random_seed {
@@ -756,7 +766,15 @@ impl Engine {
         Value::Array(
             results
                 .iter()
-                .map(|r| row_json(r, &defined, degrees))
+                .zip(checks)
+                .map(|(r, check)| {
+                    let mut json = row_json(r, &defined, degrees);
+                    if let Some(check) = check {
+                        json["kind"] = json!("step");
+                        json["check"] = check;
+                    }
+                    json
+                })
                 .collect(),
         )
     }
@@ -1527,6 +1545,64 @@ fn heat_scale(program: &Program, [x0, x1, y0, y1]: [f64; 4]) -> f64 {
     }
 }
 
+/// Whether a row carries on the one above: it starts with a relation.
+fn is_step(latex: &str) -> bool {
+    let t = latex.trim_start();
+    t.starts_with('=')
+        || t.starts_with('<')
+        || t.starts_with('>')
+        || ["\\le", "\\ge", "\\lt", "\\gt", "\\leq", "\\geq"]
+            .iter()
+            .any(|c| {
+                t.strip_prefix(c)
+                    .is_some_and(|r| !r.starts_with(|ch: char| ch.is_ascii_alphabetic()))
+            })
+}
+
+/// Each group of steps checked against the row above it, as check my
+/// work does in documents: for each row, its check when it is a step. The
+/// other rows are the definitions the steps may use.
+fn check_rows(inputs: &[RowInput], steps: &[bool]) -> Vec<Option<Value>> {
+    let mut out: Vec<Option<Value>> = vec![None; inputs.len()];
+    if !steps.iter().any(|s| *s) {
+        return out;
+    }
+    let context: Vec<String> = inputs
+        .iter()
+        .zip(steps)
+        .filter(|(r, s)| !**s && !r.latex.trim().is_empty())
+        .map(|(r, _)| r.latex.clone())
+        .collect();
+    let mut k = 0;
+    while k < inputs.len() {
+        if !steps[k] {
+            k += 1;
+            continue;
+        }
+        // The anchor: the nearest row above that isn't empty.
+        let anchor = (0..k)
+            .rev()
+            .find(|&j| !inputs[j].latex.trim().is_empty() && !steps[j]);
+        let mut members: Vec<usize> = anchor.into_iter().collect();
+        while k < inputs.len() && (steps[k] || inputs[k].latex.trim().is_empty()) {
+            if steps[k] {
+                members.push(k);
+            }
+            k += 1;
+        }
+        let lines: Vec<String> = members.iter().map(|&j| inputs[j].latex.clone()).collect();
+        let results = std::panic::catch_unwind(|| graph_expr::check::check_steps(&lines, &context))
+            .unwrap_or_default();
+        let mut first_wrong = true;
+        for (&j, step) in members.iter().zip(results) {
+            if steps[j] {
+                out[j] = Some(crate::solve::step_json(&step, &mut first_wrong));
+            }
+        }
+    }
+    out
+}
+
 /// A calculus tool row's menu settings.
 fn tool_options(tool: &Value) -> graph_expr::ToolOptions {
     graph_expr::ToolOptions {
@@ -1818,6 +1894,34 @@ pub fn parse_color(hex: &str, opacity: f64) -> [f32; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn step_rows_are_checked_and_offer_the_correct_step() {
+        let mut engine = Engine::default();
+        let reply = engine.update(&json!([
+            {"id": 1, "latex": "\\frac{d}{dx}x^3\\sin x"},
+            {"id": 2, "latex": "=3x^3\\sin x+x^3\\cos x"},
+            {"id": 3, "latex": "=x^3\\left(3\\sin x+\\cos x\\right)"},
+            {"id": 4, "latex": "=3x^2\\sin x+x^3\\cos x"},
+        ]));
+        assert_eq!(reply[1]["kind"], "step");
+        assert_eq!(reply[1]["error"], Value::Null, "a step isn't an error");
+        assert_eq!(reply[1]["check"]["status"], "bad");
+        assert_eq!(reply[1]["check"]["first"], true);
+        assert_eq!(reply[2]["check"]["status"], "carried");
+        assert_eq!(reply[3]["check"]["status"], "ok");
+        let fix = crate::solve::fix_reply(&json!({
+            "token": 7,
+            "source": reply[1]["check"]["source"],
+            "equation": false,
+            "context": [],
+        }));
+        assert_eq!(fix["token"], 7);
+        assert_eq!(
+            fix["fix"],
+            "=x^{3}\\cos\\left(x\\right)+3x^{2}\\sin\\left(x\\right)"
+        );
+    }
 
     #[test]
     fn vector_fields_take_their_menu_settings_and_div_shades() {

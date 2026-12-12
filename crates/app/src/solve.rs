@@ -693,24 +693,60 @@ pub fn check_reply(request: &Value) -> Value {
         .flatten()
         .map(|g| {
             let lines = strings(g);
-            let verdicts =
-                std::panic::catch_unwind(|| graph_expr::check::check_group(&lines, &context))
-                    .unwrap_or_else(|_| vec![graph_expr::check::Verdict::Unknown; lines.len()]);
+            let steps =
+                std::panic::catch_unwind(|| graph_expr::check::check_steps(&lines, &context))
+                    .unwrap_or_default();
+            let mut first = true;
             Value::Array(
-                verdicts
-                    .into_iter()
-                    .map(|v| match v {
-                        graph_expr::check::Verdict::Unknown => json!({ "status": "unknown" }),
-                        graph_expr::check::Verdict::Follows => json!({ "status": "ok" }),
-                        graph_expr::check::Verdict::Wrong(reason) => {
-                            json!({ "status": "bad", "reason": reason })
-                        }
+                (0..lines.len())
+                    .map(|k| match steps.get(k) {
+                        None => json!({ "status": "unknown" }),
+                        Some(step) => step_json(step, &mut first),
                     })
                     .collect(),
             )
         })
         .collect();
     json!({ "seq": request["seq"], "groups": groups })
+}
+
+/// One step's check for the panel: ok, unknown, carried (follows only a
+/// wrong line), or bad with the reason and, for the first wrong line, what
+/// the correct step is worked out from.
+pub fn step_json(step: &graph_expr::check::StepCheck, first: &mut bool) -> Value {
+    use graph_expr::check::Verdict;
+    match &step.verdict {
+        Verdict::Unknown => json!({ "status": "unknown" }),
+        Verdict::Follows => json!({ "status": "ok" }),
+        Verdict::Carried => json!({ "status": "carried" }),
+        Verdict::Wrong(reason) => json!({
+            "status": "bad",
+            "reason": reason,
+            "first": std::mem::replace(first, false),
+            "source": step.source,
+            "equation": step.equation,
+        }),
+    }
+}
+
+#[cfg_attr(not(gui), allow(dead_code))]
+/// The correct step for a wrong line, worked out by Solve: `request` has
+/// the source, whether it is an equation, and the definitions it may use.
+pub fn fix_reply(request: &Value) -> Value {
+    let context: Vec<String> = request["context"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    let source = request["source"].as_str().unwrap_or_default().to_owned();
+    let equation = request["equation"].as_bool().unwrap_or(false);
+    let fix =
+        std::panic::catch_unwind(|| graph_expr::check::correct_step(&source, equation, &context))
+            .ok()
+            .flatten();
+    json!({ "token": request["token"], "fix": fix })
 }
 
 /// A document's live lines as rows for `reply`, numbered from 1 so the
@@ -757,7 +793,14 @@ mod tests {
         assert_eq!(r["seq"], 7);
         assert_eq!(r["groups"][0][0]["status"], "unknown");
         assert_eq!(r["groups"][0][1]["status"], "bad");
-        assert_eq!(r["groups"][0][1]["reason"], "Lost the solution x = 0");
+        assert!(r["groups"][0][1]["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("Lost the solution x = 0."));
+        // The first wrong line can show the step it should have been.
+        assert_eq!(r["groups"][0][1]["first"], true);
+        assert_eq!(r["groups"][0][1]["source"], "x^2=3x");
+        assert_eq!(r["groups"][0][1]["equation"], true);
         assert_eq!(r["groups"][1][1]["status"], "ok");
     }
 

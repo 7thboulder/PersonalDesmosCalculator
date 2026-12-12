@@ -561,6 +561,19 @@ button.icon:disabled { color: #bbb; cursor: default; }
 .row .derivs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: 8px; }
 .row .derivs .bound { min-width: 28px; }
 .row .derivs.bad .bound { border-bottom-color: #e0832e; }
+/* A step of working: a row that starts with =, < or >, checked against
+   the rows above it. */
+.row .check { display: none; padding: 0 12px 8px 12px; font-size: 13px; line-height: 1.4; }
+.row.check-bad .check, .row.check-carried .check { display: block; }
+.row.check-bad .check-reason { color: #c4372f; }
+.row.check-carried .check-reason { color: #9a6700; }
+.row.check-bad .math { box-shadow: inset 3px 0 0 #c4372f; }
+.row.check-carried .math { box-shadow: inset 3px 0 0 #e0a72e; }
+.row.check-ok .math { box-shadow: inset 3px 0 0 #388c46; }
+.row .check .show-fix {
+  font: inherit; color: #2f72dc; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline;
+}
+.row .check .fix-math { display: block; color: #1b6e2d; margin-top: 4px; }
 /* div F's slice plane in space: slice z = 0. */
 .row .slice { display: none; align-items: center; gap: 6px; padding: 0 0 8px 12px; color: #666; font-size: 13px; }
 .row.has-slice .slice { display: flex; }

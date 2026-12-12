@@ -1160,7 +1160,7 @@
         x.line.checkedLatex = x.latex;
         if (r.status === 'bad') bad++;
         else if (r.status === 'ok') ok++;
-        markCheck(x.line, r.status === 'bad' ? r.reason : null);
+        markCheck(x.line, r.status === 'bad' ? r.reason : null, r);
       });
     });
     if (sent.report) {
@@ -1170,16 +1170,41 @@
     }
   }
 
-  function markCheck(line, reason) {
+  // A wrong line shows why; the first wrong line of a group also offers
+  // the correct step, hidden until asked for. A line that only follows a
+  // wrong one says the mistake carried forward.
+  function markCheck(line, reason, r) {
+    var carried = !reason && r && r.status === 'carried';
     line.el.classList.toggle('check-bad', !!reason);
+    line.el.classList.toggle('check-carried', !!carried);
+    if (carried) reason = 'Follows the line above, but carries its mistake forward';
     if (reason) {
       if (!line.checkEl) {
         line.checkEl = document.createElement('span');
         line.checkEl.className = 'dcheck';
         line.resEl.insertBefore(line.checkEl, line.resEl.firstChild);
       }
+      line.checkEl.classList.toggle('carried', !!carried);
       line.checkEl.textContent = reason;
       line.checkEl.title = reason;
+      if (r && r.status === 'bad' && r.first && r.source) {
+        var b = document.createElement('button');
+        b.className = 'dfix';
+        b.textContent = 'Show correct step';
+        b.addEventListener('mousedown', function (e) { e.preventDefault(); e.stopPropagation(); });
+        b.addEventListener('click', function (e) {
+          e.stopPropagation();
+          b.disabled = true;
+          b.textContent = 'Working it out…';
+          var token = ++fixSeq;
+          fixWaiting[token] = b;
+          var context = liveLines().map(function (l) { return evalLatex(l.field.latex()); })
+            .filter(function (l) { return l; });
+          send({ type: 'checkFix', doc: true, token: token, source: r.source, equation: !!r.equation, context: context });
+        });
+        line.checkEl.appendChild(document.createTextNode(' '));
+        line.checkEl.appendChild(b);
+      }
       line.el.classList.add('has-res');
     } else if (line.checkEl) {
       line.checkEl.remove();
@@ -1188,9 +1213,28 @@
     }
   }
 
+  var fixSeq = 0;
+  var fixWaiting = {};
+  // The correct step arrived: it replaces its button.
+  function fixed(reply) {
+    var b = fixWaiting[reply.token];
+    delete fixWaiting[reply.token];
+    if (!b || !b.isConnected) return;
+    var span = document.createElement('span');
+    span.className = 'dfix-math';
+    if (reply.fix) {
+      span.textContent = reply.fix;
+      b.replaceWith(span);
+      try { MQ.StaticMath(span); } catch (e) { /* Left as its LaTeX. */ }
+    } else {
+      span.textContent = 'Solve can\u2019t work this step out';
+      b.replaceWith(span);
+    }
+  }
+
   function clearCheck(line) {
     line.checkedLatex = null;
-    if (line.checkEl || line.el.classList.contains('check-bad')) markCheck(line, null);
+    if (line.checkEl || line.el.classList.contains('check-bad') || line.el.classList.contains('check-carried')) markCheck(line, null);
   }
 
   function evaluate() {
@@ -2735,6 +2779,7 @@
     evaluated: evaluated,
     solved: solved,
     checked: checked,
+    fixed: fixed,
     // For the Daily problems page: which file is open, its library, and
     // problems added at the bottom (one step of undo).
     currentPath: function () { return path; },
