@@ -10,6 +10,7 @@ pub(crate) mod infinite;
 pub mod integrate;
 pub mod latex;
 pub mod limits;
+mod mellin;
 mod nfold;
 mod nth;
 pub mod ode;
@@ -1674,6 +1675,13 @@ fn integral_op(s: &Sym, v: &str, bounds: Option<(Bound, Bound)>, st: &mut Steps)
         _ => s.clone(),
     };
     let s = &simplify_first(s, "integrand", st);
+    if let Some((Bound::At(lo), Bound::Infinite(i))) = &bounds {
+        if lo.is_zero() && *i > 0.0 {
+            if let Some(done) = mellin::integral(s, v, st) {
+                return done;
+            }
+        }
+    }
     if let Some((lo, hi)) = &bounds {
         let mut quiet = Steps::quiet();
         if integrate::antiderivative(s, v, &mut quiet).is_none() {

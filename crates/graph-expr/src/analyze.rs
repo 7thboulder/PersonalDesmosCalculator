@@ -2010,7 +2010,7 @@ fn special_expr(e: Expr, skip: &dyn Fn(&str) -> bool) -> Expr {
                 }
             }
             // J_n(x): the subscript is the order, a number or a variable.
-            if let Some((letter, sub)) = name.split_once('_') {
+            if let Some((letter, sub)) = name.split_once('_').filter(|(_, sub)| !sub.is_empty()) {
                 if let (Some(b), 1) = (crate::builtins::bessel(letter), args.len()) {
                     let order = sub
                         .parse::<f64>()

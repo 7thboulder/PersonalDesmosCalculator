@@ -4662,6 +4662,106 @@ var Hat = LatexCmds.hat = LatexCmds.widehat = P(MathCommand, function(_, super_)
   _.textTemplate = ['hat(', ')'];
 });
 
+// Added for this app: a letter with a hat, bar or arrow over it, as one
+// character (n̂, x̄, v⃗). Typed as nhat, xbar, vvec; its LaTeX is
+// \hat{n}, \bar{x}, \vec{v}.
+var ACCENT_MARKS = { hat: '&#x2C6;', bar: '', vec: '&#x2192;' };
+// Letters that reach above x-height, whose mark sits higher.
+var TALL_LETTERS = /^(?:[A-Zbdfhklt]|\\(?:beta|delta|zeta|theta|lambda|xi|phi|psi|[A-Z][a-z]+))$/;
+function accentBase(node) {
+  // A plain letter, or a Greek letter, not part of an operator name.
+  if (!node || node.jQ && node.jQ.hasClass('mq-operator-name')) return null;
+  if (node instanceof Letter) return node.letter;
+  if (node instanceof Symbol && !(node instanceof BinaryOperator) && !(node instanceof AccentLetter)
+      && /^\\[A-Za-z]+ ?$/.test(node.ctrlSeq || '')
+      && !/^\\(?:partial|nabla|infty|cdot|times|pm|mp|div|in|forall|exists|emptyset|varnothing) ?$/.test(node.ctrlSeq)) {
+    var html = node.htmlTemplate || '';
+    if (/^<(?:var|span)[^>]*>&[A-Za-z]+;<\/(?:var|span)>$/.test(html)) return node.ctrlSeq.replace(/ $/, '');
+  }
+  return null;
+}
+function accentGlyph(base) {
+  if (base.charAt(0) !== '\\') return base;
+  var name = base.slice(1);
+  var cmd = LatexCmds[name] && LatexCmds[name](name);
+  var m = cmd && /&[A-Za-z]+;/.exec(cmd.htmlTemplate || '');
+  return m ? m[0] : base;
+}
+var AccentLetter = P(Variable, function(_, super_) {
+  _.init = function(kind, base) {
+    this.kind = kind;
+    this.base = base;
+    var tall = TALL_LETTERS.test(base) ? ' mq-accent-tall' : '';
+    Symbol.prototype.init.call(this, '\\' + kind + '{' + base + '}',
+      '<var class="mq-accent mq-accent-' + kind + tall + '">' + accentGlyph(base) +
+      '<span class="mq-accent-mark">' + ACCENT_MARKS[kind] + '</span></var>',
+      kind + '(' + base.replace(/^\\/, '') + ')');
+  };
+  _.text = function() { return this.textTemplate[0]; };
+});
+// Typed after a letter (nhat), the accent goes over that letter, unless
+// the letters so far still spell the start of an operator name, as the
+// vec in eigenvectors does; then they are just letters. With no letter
+// before it, the old command is made: an accent over what is typed next.
+function accentCreateLeftOf(kind, fallback) {
+  return function(cursor) {
+    var word = '', l = cursor[L];
+    while (l instanceof Letter) { word = l.letter + word; l = l[L]; }
+    var ops = cursor.options.autoOperatorNames || {};
+    for (var op in ops) {
+      if (op !== '_maxLength' && word.length && endsWithPrefix(word, kind, op)) {
+        for (var i = 0; i < kind.length; i += 1) {
+          MathCommand.prototype.createLeftOf.call(Letter(kind.charAt(i)), cursor);
+        }
+        return;
+      }
+    }
+    var base = accentBase(cursor[L]);
+    if (base) {
+      var target = cursor[L];
+      cursor[L] = target[L];
+      target.remove();
+      return AccentLetter(kind, base).createLeftOf(cursor);
+    }
+    return fallback.call(this, cursor);
+  };
+}
+// Whether some ending of `word` followed by `kind` begins the operator
+// name `op` (and is shorter than it): "eigen" + "vec" begins
+// "eigenvectors".
+function endsWithPrefix(word, kind, op) {
+  for (var i = 0; i < word.length; i += 1) {
+    var tail = word.slice(i) + kind;
+    if (tail.length < op.length && op.indexOf(tail) === 0) return true;
+  }
+  return false;
+}
+// Read back from LaTeX: one letter under the accent becomes one character.
+function accentParser(kind) {
+  return function() {
+    var self = this;
+    return latexMathParser.block.map(function(block) {
+      var only = block.ends[L];
+      var base = only && only === block.ends[R] && accentBase(only);
+      if (base) return AccentLetter(kind, base);
+      self.blocks = [block];
+      block.adopt(self, self.ends[R], 0);
+      return self;
+    });
+  };
+}
+Hat.prototype.createLeftOf = accentCreateLeftOf('hat', MathCommand.prototype.createLeftOf);
+Hat.prototype.parser = accentParser('hat');
+var Overline = LatexCmds.overline = LatexCmds.bar = P(Style, function(_, super_) {
+  _.init = function() {
+    super_.init.call(this, '\\overline', 'span', 'class="mq-non-leaf mq-overline"');
+  };
+  _.createLeftOf = accentCreateLeftOf('bar', super_.createLeftOf);
+  _.parser = accentParser('bar');
+});
+Vec.prototype.createLeftOf = accentCreateLeftOf('vec', MathCommand.prototype.createLeftOf);
+Vec.prototype.parser = accentParser('vec');
+
 var NthRoot =
 LatexCmds.nthroot = P(SquareRoot, function(_, super_) {
   _.htmlTemplate =

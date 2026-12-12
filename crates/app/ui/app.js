@@ -98,11 +98,11 @@
     // Every Greek letter Desmos spells out, so typing omega gives ω, and
     // matrix for a matrix in place.
     // Typing abs makes |x| bars, as in Desmos, and floor and ceil make ⌊x⌋
-    // and ⌈x⌉; partial gives ∂ and nabla ∇; hat puts a hat over the
-    // letter typed next, as in k̂; bar puts a bar over what is typed next,
-    // the conjugate z̄. Typing and / or joins restrictions, as in
-    // Desmos: {0≤x≤2π and y≥0}.
-    autoCommands: 'sqrt sum prod int nthroot infinity infty pi tau matrix abs floor ceil partial nabla hat bar ' + GREEK_LETTERS,
+    // and ⌈x⌉; partial gives ∂ and nabla ∇. Typed after a letter, hat,
+    // bar and vec make that letter n̂, x̄ or v⃗, one character (z̄ is the
+    // conjugate); typed first, they go over what is typed next. Typing
+    // and / or joins restrictions, as in Desmos: {0≤x≤2π and y≥0}.
+    autoCommands: 'sqrt sum prod int nthroot infinity infty pi tau matrix abs floor ceil partial nabla hat bar vec ' + GREEK_LETTERS,
     autoOperatorNames: 'sin cos tan sec csc cot arcsin arccos arctan arcsec arccsc arccot ' +
       'sinh cosh tanh sech csch coth arcsinh arccosh arctanh ' +
       'ln log exp min max round sign sgn mod mean median total length ' +
@@ -116,9 +116,10 @@
       'tinterval ittinterval zinterval propinterval twopropinterval ' +
       'normaldist tdist binomialdist poissondist uniformdist chisqdist fdist expdist geodist ' +
       'gammadist betadist pdf cdf ' +
-      // Special functions, beyond Desmos. Γ, ψ, ζ, B, W, K, E and the
-      // Bessel J_n, Y_n, I_n, K_n are letters, so they need no name here.
-      'erf erfc erfi Si Ci Ei li Li Ai Bi'
+      // Special functions, beyond Desmos. Γ, ψ, ζ, B, W, K, E, F, Π, the
+      // Bessel J_n, Y_n, I_n, K_n and Struve H_n, L_n are letters, so they
+      // need no name here; sn, cn, dn are the Jacobi elliptic functions.
+      'erf erfc erfi Si Ci Ei li Li Ai Bi sn cn dn'
   };
 
   // Whether a subscript block is the one under lim, as in lim_{x→0}.

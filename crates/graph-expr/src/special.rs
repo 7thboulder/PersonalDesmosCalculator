@@ -873,6 +873,370 @@ pub fn elliptic_e(k: f64) -> f64 {
     elliptic(k).1
 }
 
+// ---------------------------------------------------------------------------
+// Struve functions
+
+/// 1/Γ(z), which is 0 at the poles of Γ.
+fn rgamma(z: f64) -> f64 {
+    if z <= 0.0 && is_int(z) {
+        0.0
+    } else {
+        1.0 / gamma(z)
+    }
+}
+
+/// Σ s^k (x/2)^(2k+ν+1) / (Γ(k+3/2) Γ(k+ν+3/2)), with s = −1 for H and
+/// +1 for L. x > 0.
+fn struve_series(nu: f64, x: f64, sign: f64) -> f64 {
+    let h = x / 2.0;
+    let h2 = h * h;
+    let direct = |k: usize| {
+        let kf = k as f64;
+        sign.powi(k as i32) * h.powf(2.0 * kf + nu + 1.0) * rgamma(kf + 1.5) * rgamma(kf + nu + 1.5)
+    };
+    // Terms with Γ(k+ν+3/2) at or past a pole are worked out one by one;
+    // after that each term comes from the one before.
+    let mut k = 0usize;
+    let mut sum = 0.0;
+    while (k as f64) + nu + 1.5 <= 0.0 && k < 400 {
+        sum += direct(k);
+        k += 1;
+    }
+    let mut term = direct(k);
+    for _ in 0..4000 {
+        sum += term;
+        let kf = k as f64;
+        term *= sign * h2 / ((kf + 1.5) * (kf + nu + 1.5));
+        k += 1;
+        if !term.is_finite() {
+            return term;
+        }
+        if term.abs() <= 1e-17 * sum.abs() && kf > h {
+            break;
+        }
+    }
+    sum
+}
+
+/// H_ν(x) for ν > −½, from
+/// H_ν(x) = 2(x/2)^ν / (√π Γ(ν+½)) ∫₀^{π/2} sin(x cos θ) sin^{2ν} θ dθ.
+fn struve_h_integral(nu: f64, x: f64) -> f64 {
+    let c = 2.0 * (x / 2.0).powf(nu) / (PI.sqrt() * gamma(nu + 0.5));
+    c * integrate(
+        |t| (x * t.cos()).sin() * t.sin().powf(2.0 * nu),
+        0.0,
+        FRAC_PI_2,
+        panels_for(x + nu) + 8,
+    )
+}
+
+/// (x/2)^ν / (√π Γ(ν+3/2)), the extra term in the Struve recurrence.
+fn struve_extra(nu: f64, x: f64) -> f64 {
+    (x / 2.0).powf(nu) * rgamma(nu + 1.5) / PI.sqrt()
+}
+
+/// f(−x) for an integer order ν, where f(x) has the factor x^(ν+1).
+fn struve_negative(nu: f64, x: f64, f: fn(f64, f64) -> f64) -> f64 {
+    if !is_int(nu) {
+        return f64::NAN;
+    }
+    let v = f(nu, -x);
+    if (nu as i64) % 2 == 0 {
+        -v
+    } else {
+        v
+    }
+}
+
+/// The Struve function H_ν(x).
+pub fn struve_h(nu: f64, x: f64) -> f64 {
+    if nu.is_nan() || x.is_nan() {
+        return f64::NAN;
+    }
+    if x < 0.0 {
+        return struve_negative(nu, x, struve_h);
+    }
+    if x == 0.0 {
+        return if nu > -1.0 { 0.0 } else { f64::NAN };
+    }
+    if x.is_infinite() {
+        return if nu < 1.0 { 0.0 } else { f64::INFINITY };
+    }
+    if x <= 12.0 {
+        return struve_series(nu, x, -1.0);
+    }
+    if x >= 40.0 && nu.abs() <= 10.0 {
+        // H_ν − Y_ν ~ (1/π) Σ Γ(k+½) (x/2)^(ν−2k−1) / Γ(ν+½−k), whose
+        // smallest term, near k = x/2, is about e^(−x).
+        let h = x / 2.0;
+        let mut sum = 0.0;
+        for k in 0..(h.min(80.0) as usize) {
+            let kf = k as f64;
+            let t = gamma(kf + 0.5) * h.powf(nu - 2.0 * kf - 1.0) * rgamma(nu + 0.5 - kf);
+            sum += t;
+            if !(t.abs() >= 1e-17 * sum.abs()) {
+                break;
+            }
+        }
+        return bessel_y(nu, x) + sum / PI;
+    }
+    if nu >= 0.0 {
+        return struve_h_integral(nu, x);
+    }
+    // Down from two orders at or above 0:
+    // H_{ν−1} = (2ν/x) H_ν − H_{ν+1} + (x/2)^ν/(√π Γ(ν+3/2)).
+    let steps = (-nu).ceil();
+    let top = nu + steps;
+    let (mut hi, mut lo) = (struve_h_integral(top + 1.0, x), struve_h_integral(top, x));
+    let mut order = top;
+    for _ in 0..steps as usize {
+        let next = 2.0 * order / x * lo - hi + struve_extra(order, x);
+        hi = lo;
+        lo = next;
+        order -= 1.0;
+    }
+    lo
+}
+
+/// The modified Struve function L_ν(x).
+pub fn struve_l(nu: f64, x: f64) -> f64 {
+    if nu.is_nan() || x.is_nan() {
+        return f64::NAN;
+    }
+    if x < 0.0 {
+        return struve_negative(nu, x, struve_l);
+    }
+    if x == 0.0 {
+        return if nu > -1.0 { 0.0 } else { f64::NAN };
+    }
+    if x > 700.0 {
+        return f64::INFINITY;
+    }
+    struve_series(nu, x, 1.0)
+}
+
+// ---------------------------------------------------------------------------
+// Incomplete elliptic integrals (Carlson's symmetric forms) and the Jacobi
+// elliptic functions, all with modulus k
+
+const CARLSON_TOL: f64 = 1e-3;
+
+fn carlson_rf(mut x: f64, mut y: f64, mut z: f64) -> f64 {
+    if x.min(y).min(z) < 0.0 {
+        return f64::NAN;
+    }
+    for _ in 0..200 {
+        let (sx, sy, sz) = (x.sqrt(), y.sqrt(), z.sqrt());
+        let l = sx * (sy + sz) + sy * sz;
+        x = (x + l) / 4.0;
+        y = (y + l) / 4.0;
+        z = (z + l) / 4.0;
+        let a = (x + y + z) / 3.0;
+        let (dx, dy, dz) = ((a - x) / a, (a - y) / a, (a - z) / a);
+        if dx.abs().max(dy.abs()).max(dz.abs()) < CARLSON_TOL {
+            let e2 = dx * dy - dz * dz;
+            let e3 = dx * dy * dz;
+            return (1.0 + (e2 / 24.0 - 0.1 - 3.0 / 44.0 * e3) * e2 + e3 / 14.0) / a.sqrt();
+        }
+    }
+    f64::NAN
+}
+
+/// R_C(x, y), the Cauchy principal value when y < 0.
+fn carlson_rc(x: f64, y: f64) -> f64 {
+    if y < 0.0 {
+        return (x / (x - y)).sqrt() * carlson_rc(x - y, -y);
+    }
+    if y == 0.0 || x < 0.0 {
+        return f64::NAN;
+    }
+    let d = y - x;
+    if d.abs() < 1e-12 * y {
+        // Close to x = y: the series 1/√y (1 + (y−x)/(6y)…) is accurate.
+        let t = d / y;
+        return (1.0 + t / 6.0 + 3.0 * t * t / 40.0) / y.sqrt();
+    }
+    if x < y {
+        (x / y).sqrt().acos() / d.sqrt()
+    } else {
+        ((x.sqrt() + (x - y).sqrt()) / y.sqrt()).ln() / (x - y).sqrt()
+    }
+}
+
+/// R_J(x, y, z, p) for p > 0.
+fn carlson_rj_pos(mut x: f64, mut y: f64, mut z: f64, mut p: f64) -> f64 {
+    let mut sum = 0.0;
+    let mut fac = 1.0;
+    for _ in 0..200 {
+        let (sx, sy, sz) = (x.sqrt(), y.sqrt(), z.sqrt());
+        let l = sx * (sy + sz) + sy * sz;
+        let alpha = (p * (sx + sy + sz) + sx * sy * sz).powi(2);
+        let beta = p * (p + l).powi(2);
+        sum += fac * carlson_rc(alpha, beta);
+        fac /= 4.0;
+        x = (x + l) / 4.0;
+        y = (y + l) / 4.0;
+        z = (z + l) / 4.0;
+        p = (p + l) / 4.0;
+        let a = (x + y + z + 2.0 * p) / 5.0;
+        let (dx, dy, dz, dp) = ((a - x) / a, (a - y) / a, (a - z) / a, (a - p) / a);
+        if dx.abs().max(dy.abs()).max(dz.abs()).max(dp.abs()) < CARLSON_TOL {
+            let ea = dx * (dy + dz) + dy * dz;
+            let eb = dx * dy * dz;
+            let ec = dp * dp;
+            let ed = ea - 3.0 * ec;
+            let ee = eb + 2.0 * dp * (ea - ec);
+            let (c1, c2, c3, c4) = (3.0 / 14.0, 1.0 / 3.0, 3.0 / 22.0, 3.0 / 26.0);
+            let (c5, c6, c7, c8) = (0.75 * c3, 1.5 * c4, 0.5 * c2, 2.0 * c3);
+            return 3.0 * sum
+                + fac
+                    * (1.0
+                        + ed * (-c1 + c5 * ed - c6 * ee)
+                        + eb * (c7 + dp * (-c8 + dp * c4))
+                        + dp * ea * (c2 - dp * c3)
+                        - c2 * dp * ec)
+                    / (a * a.sqrt());
+        }
+    }
+    f64::NAN
+}
+
+/// R_J(x, y, z, p) with x ≤ y ≤ z, the Cauchy principal value when p < 0.
+fn carlson_rj(x: f64, y: f64, z: f64, p: f64) -> f64 {
+    if p > 0.0 {
+        return carlson_rj_pos(x, y, z, p);
+    }
+    if p == 0.0 {
+        return f64::INFINITY;
+    }
+    let q = -p;
+    let pp = y + (z - y) * (y - x) / (y + q);
+    ((pp - y) * carlson_rj_pos(x, y, z, pp) - 3.0 * carlson_rf(x, y, z)
+        + 3.0 * (x * y * z / (x * z + pp * q)).sqrt() * carlson_rc(x * z + pp * q, pp * q))
+        / (y + q)
+}
+
+/// Splits φ into mπ + θ with |θ| ≤ π/2.
+fn reduce_amplitude(phi: f64) -> (f64, f64) {
+    let m = (phi / PI).round();
+    (m, phi - m * PI)
+}
+
+/// (sin θ, cos² θ, 1 − k² sin² θ) for an incomplete integral.
+fn amplitude_parts(theta: f64, k: f64) -> (f64, f64, f64) {
+    let s = theta.sin();
+    let c = theta.cos();
+    (s, c * c, 1.0 - k * k * s * s)
+}
+
+/// F(φ, k) = ∫₀^φ dθ/√(1 − k² sin² θ).
+pub fn elliptic_f(phi: f64, k: f64) -> f64 {
+    if phi.is_nan() || k.is_nan() {
+        return f64::NAN;
+    }
+    let (m, theta) = reduce_amplitude(phi);
+    let (s, c2, d) = amplitude_parts(theta, k);
+    let part = s * carlson_rf(c2, d, 1.0);
+    if m == 0.0 {
+        part
+    } else {
+        part + 2.0 * m * elliptic_k(k)
+    }
+}
+
+/// E(φ, k) = ∫₀^φ √(1 − k² sin² θ) dθ.
+pub fn elliptic_e_inc(phi: f64, k: f64) -> f64 {
+    if phi.is_nan() || k.is_nan() {
+        return f64::NAN;
+    }
+    let (m, theta) = reduce_amplitude(phi);
+    let (s, c2, d) = amplitude_parts(theta, k);
+    let part = s * carlson_rf(c2, d, 1.0) - k * k * s * s * s / 3.0 * carlson_rj(c2, d, 1.0, 1.0);
+    if m == 0.0 {
+        part
+    } else {
+        part + 2.0 * m * elliptic_e(k)
+    }
+}
+
+/// Π(n, φ, k) = ∫₀^φ dθ / ((1 − n sin² θ) √(1 − k² sin² θ)), the
+/// principal value where 1 − n sin² θ crosses 0.
+pub fn elliptic_pi_inc(n: f64, phi: f64, k: f64) -> f64 {
+    if n.is_nan() || phi.is_nan() || k.is_nan() {
+        return f64::NAN;
+    }
+    let (m, theta) = reduce_amplitude(phi);
+    let (s, c2, d) = amplitude_parts(theta, k);
+    let p = 1.0 - n * s * s;
+    let part = s * carlson_rf(c2, d, 1.0) + n * s * s * s / 3.0 * carlson_rj(c2, d, 1.0, p);
+    if m == 0.0 {
+        part
+    } else {
+        part + 2.0 * m * elliptic_pi(n, k)
+    }
+}
+
+/// The complete Π(n, k) = Π(n, π/2, k).
+pub fn elliptic_pi(n: f64, k: f64) -> f64 {
+    if n == 1.0 {
+        return f64::INFINITY;
+    }
+    if n.is_nan() || k.is_nan() || k.abs() >= 1.0 {
+        return if k.abs() == 1.0 {
+            f64::INFINITY
+        } else {
+            f64::NAN
+        };
+    }
+    let d = 1.0 - k * k;
+    carlson_rf(0.0, d, 1.0) + n / 3.0 * carlson_rj(0.0, d, 1.0, 1.0 - n)
+}
+
+/// The Jacobi elliptic functions (sn, cn, dn, am) of u with modulus k.
+pub fn jacobi(u: f64, k: f64) -> (f64, f64, f64, f64) {
+    if u.is_nan() || k.is_nan() {
+        return (f64::NAN, f64::NAN, f64::NAN, f64::NAN);
+    }
+    let k = k.abs();
+    if k == 0.0 {
+        return (u.sin(), u.cos(), 1.0, u);
+    }
+    if k == 1.0 {
+        let am = 2.0 * u.exp().atan() - FRAC_PI_2;
+        return (u.tanh(), 1.0 / u.cosh(), 1.0 / u.cosh(), am);
+    }
+    if k > 1.0 {
+        // Reciprocal modulus: sn(u,k) = sn(ku,1/k)/k, cn ↔ dn.
+        let (s, c, d, _) = jacobi(k * u, 1.0 / k);
+        let sn = s / k;
+        return (sn, d, c, sn.asin());
+    }
+    // Descending Landen (the AGM), Abramowitz & Stegun 16.4.
+    let mut a = vec![1.0];
+    let mut c = vec![k];
+    let mut b = (1.0 - k * k).sqrt();
+    for _ in 0..40 {
+        let (an, bn) = (a[a.len() - 1], b);
+        let cn = (an - bn) / 2.0;
+        a.push((an + bn) / 2.0);
+        c.push(cn);
+        b = (an * bn).sqrt();
+        if cn.abs() < 1e-16 {
+            break;
+        }
+    }
+    let n = a.len() - 1;
+    let mut phi = 2f64.powi(n as i32) * a[n] * u;
+    let mut prev = phi;
+    for i in (1..=n).rev() {
+        prev = phi;
+        phi = (phi + (c[i] / a[i] * phi.sin()).asin()) / 2.0;
+    }
+    let (sn, cn) = phi.sin_cos();
+    let dn = if n >= 1 { cn / (prev - phi).cos() } else { 1.0 };
+    (sn, cn, dn, phi)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1022,5 +1386,50 @@ mod tests {
         check!(elliptic_k(0.5), 1.685_750_354_812_596);
         check!(elliptic_e(0.5), 1.467_462_209_339_427);
         check!(elliptic_e(1.0), 1.0);
+    }
+    fn mp_h0_45() -> f64 {
+        0.041_200_620_266_198_054
+    }
+
+    #[test]
+    fn struve_and_incomplete_elliptic() {
+        check!(struve_h(0.0, 1.0), 0.568_656_627_048_287_95, 1e-12);
+        check!(struve_h(1.0, 1.0), 0.198_457_336_201_944_4, 1e-12);
+        check!(struve_h(0.0, 20.0), 0.094_393_698_081_323_45, 1e-9);
+        check!(struve_h(2.5, 15.0), 5.718_654_009_530_938, 1e-9);
+        check!(struve_h(-0.3, 4.0), -0.152_947_136_205_514_94, 1e-11);
+        check!(struve_h(-0.3, 25.0), -0.064_823_297_629_724_45, 1e-8);
+        check!(struve_h(0.0, -2.0), -0.790_858_849_508_095_9, 1e-11);
+        check!(struve_h(-1.5, 30.0), 0.027_267_945_711_177_69, 1e-8);
+        check!(struve_h(3.0, 100.0), 424.649_025_037_222_5, 1e-9);
+        check!(struve_h(0.0, 45.0), mp_h0_45(), 1e-9);
+        check!(struve_h(0.5, 60.0), 0.201_111_137_607_888_47, 1e-9);
+        check!(struve_h(-1.5, 50.0), 0.109_476_872_988_318_04, 1e-9);
+        check!(struve_l(0.0, 1.0), 0.710_243_185_937_890_9, 1e-12);
+        check!(struve_l(1.0, 30.0), 768_532_038_938.321_1, 1e-10);
+        check!(struve_l(0.5, 3.0), 4.177_098_891_899_722, 1e-12);
+        check!(struve_l(-2.0, 5.0), 17.487_306_859_921_317, 1e-11);
+        check!(elliptic_f(1.2, 0.7), 1.337_004_129_557_111_5, 1e-13);
+        check!(elliptic_e_inc(1.2, 0.7), 1.085_291_433_844_699_4, 1e-13);
+        check!(
+            elliptic_pi_inc(0.4, 1.2, 0.7),
+            1.610_008_279_495_957_6,
+            1e-13
+        );
+        check!(elliptic_pi(0.4, 0.7), 2.434_250_291_530_788, 1e-13);
+        check!(
+            elliptic_pi_inc(2.0, 0.5, 0.5),
+            0.620_369_692_388_485_5,
+            1e-12
+        );
+        check!(elliptic_f(4.0, 0.3), 4.082_894_148_315_344, 1e-13);
+        check!(elliptic_f(FRAC_PI_2, 0.7), elliptic_k(0.7), 1e-14);
+        let (sn, cn, dn, _) = jacobi(1.3, 0.6);
+        check!(sn, 0.934_159_410_259_483_6, 1e-13);
+        check!(cn, 0.356_855_988_073_135_5, 1e-13);
+        check!(dn, 0.828_157_370_697_451, 1e-13);
+        check!(jacobi(0.4, 1.5).0, 0.368_242_975_283_095_05, 1e-13);
+        // am is the inverse of F.
+        check!(elliptic_f(jacobi(2.1, 0.8).3, 0.8), 2.1, 1e-13);
     }
 }

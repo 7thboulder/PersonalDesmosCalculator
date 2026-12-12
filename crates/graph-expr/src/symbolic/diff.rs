@@ -102,12 +102,78 @@ pub fn outer(f: Func, u: &Sym) -> Sym {
             u,
         ),
         Func::Polylog(s) => div(func(Func::Polylog(s - 1), u.clone()), u),
+        Func::Bessel(kind @ (BesselKind::StruveH | BesselKind::StruveL), o) => {
+            // H_ν' = −H_{ν+1} + (ν/x)H_ν + (x/2)^ν/(√π Γ(ν+3/2)), and
+            // L_ν' = L_{ν+1} + (ν/x)L_ν + the same last term.
+            let at = |k: i128| func(Func::Bessel(kind, o.shift(k)), u.clone());
+            let nu = Sym::Num(o.q());
+            let extra = div(
+                pow(div(u.clone(), n(2)), nu.clone()),
+                mul2(sqrt(pi()), func(Func::Gamma, add2(nu.clone(), frac(3, 2)))),
+            );
+            let next = if kind == BesselKind::StruveH {
+                neg(at(1))
+            } else {
+                at(1)
+            };
+            add(vec![next, div(mul2(nu, at(0)), u), extra])
+        }
+        Func::EllipticF(m) | Func::EllipticEInc(m) | Func::EllipticPiInc(_, m) => {
+            let delta = sqrt(sub(
+                n(1),
+                mul2(Sym::Num(m.q()), powi(func(Func::Sin, u.clone()), 2)),
+            ));
+            match f {
+                Func::EllipticF(_) => div(n(1), delta),
+                Func::EllipticEInc(_) => delta,
+                Func::EllipticPiInc(nn, _) => div(
+                    n(1),
+                    mul2(
+                        sub(
+                            n(1),
+                            mul2(Sym::Num(nn.q()), powi(func(Func::Sin, u.clone()), 2)),
+                        ),
+                        delta,
+                    ),
+                ),
+                _ => unreachable!(),
+            }
+        }
+        Func::EllipticPi(m) => {
+            // ∂Π/∂n = (E + (k²−n)K/n + (n²−k²)Π/n) / (2(k²−n)(n−1)).
+            let k2 = Sym::Num(m.q());
+            let k = modulus(m);
+            let big_e = func(Func::EllipticE, k.clone());
+            let big_k = func(Func::EllipticK, k);
+            let pi_n = func(Func::EllipticPi(m), u.clone());
+            div(
+                add(vec![
+                    big_e,
+                    div(mul2(sub(k2.clone(), u.clone()), big_k), u.clone()),
+                    div(mul2(sub(powi(u.clone(), 2), k2.clone()), pi_n), u.clone()),
+                ]),
+                mul(vec![n(2), sub(k2, u.clone()), sub(u, n(1))]),
+            )
+        }
+        Func::Jacobi(kind, m) => {
+            let at = |j: JacobiKind| func(Func::Jacobi(j, m), u.clone());
+            match kind {
+                JacobiKind::Sn => mul2(at(JacobiKind::Cn), at(JacobiKind::Dn)),
+                JacobiKind::Cn => neg(mul2(at(JacobiKind::Sn), at(JacobiKind::Dn))),
+                JacobiKind::Dn => neg(mul(vec![
+                    Sym::Num(m.q()),
+                    at(JacobiKind::Sn),
+                    at(JacobiKind::Cn),
+                ])),
+            }
+        }
         Func::Bessel(kind, o) => {
             let at = |k: i128| func(Func::Bessel(kind, o.shift(k)), u.clone());
             match kind {
                 BesselKind::J | BesselKind::Y => div(sub(at(-1), at(1)), n(2)),
                 BesselKind::I => div(add2(at(-1), at(1)), n(2)),
                 BesselKind::K => neg(div(add2(at(-1), at(1)), n(2))),
+                BesselKind::StruveH | BesselKind::StruveL => unreachable!(),
             }
         }
         // No closed form for the derivative in the functions Solve knows.
