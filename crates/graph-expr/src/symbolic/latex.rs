@@ -27,7 +27,7 @@ pub fn name(v: &str) -> String {
         Some((b, s)) => (b, Some(s)),
         None => (v, None),
     };
-    let base = if base.ends_with(crate::lexer::HAT) {
+    let base = if crate::lexer::accented(base) {
         crate::format::letter_latex(base)
     } else if base.chars().count() > 1 {
         format!("\\{base} ")
@@ -96,6 +96,14 @@ pub fn func_name(f: Func) -> &'static str {
         Func::AiryBi => "\\operatorname{Bi}",
         Func::Polylog(_) => "\\operatorname{Li}",
         Func::Bessel(..) => "J",
+        Func::EllipticF(_) => "F",
+        Func::EllipticEInc(_) => "E",
+        Func::EllipticPiInc(..) | Func::EllipticPi(_) => "\\Pi",
+        Func::Jacobi(kind, _) => match kind {
+            super::sym::JacobiKind::Sn => "\\operatorname{sn}",
+            super::sym::JacobiKind::Cn => "\\operatorname{cn}",
+            super::sym::JacobiKind::Dn => "\\operatorname{dn}",
+        },
     }
 }
 
@@ -119,10 +127,26 @@ pub fn func_head(f: Func) -> String {
                 super::sym::BesselKind::Y => "Y",
                 super::sym::BesselKind::I => "I",
                 super::sym::BesselKind::K => "K",
+                super::sym::BesselKind::StruveH => "H",
+                super::sym::BesselKind::StruveL => "L",
             };
             format!("{letter}_{{{}}}", order(o))
         }
         f => func_name(f).to_owned(),
+    }
+}
+
+/// The arguments written inside a call of `f` whose own argument is
+/// `arg`: the elliptic functions carry their modulus (and Π its n) too.
+pub fn func_args(f: Func, arg: &str) -> String {
+    use super::sym::{modulus, Sym};
+    let k = |m| write(&modulus(m)).0;
+    match f {
+        Func::EllipticF(m) | Func::EllipticEInc(m) | Func::EllipticPi(m) | Func::Jacobi(_, m) => {
+            format!("{arg},{}", k(m))
+        }
+        Func::EllipticPiInc(nn, m) => format!("{},{arg},{}", write(&Sym::Num(nn.q())).0, k(m)),
+        _ => arg.to_owned(),
     }
 }
 
@@ -187,7 +211,11 @@ fn write(s: &Sym) -> (String, Level) {
         Sym::Pow(b, e) => power(b, e),
         Sym::Fn(Func::Abs, a) => (format!("\\left|{}\\right|", write(a).0), Level::Atom),
         Sym::Fn(f, a) => (
-            format!("{}\\left({}\\right)", func_head(*f), write(a).0),
+            format!(
+                "{}\\left({}\\right)",
+                func_head(*f),
+                func_args(*f, &write(a).0)
+            ),
             Level::Atom,
         ),
     }

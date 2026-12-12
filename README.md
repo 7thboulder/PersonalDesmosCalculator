@@ -410,6 +410,18 @@ other function:
 | `W(` | Lambert W (the principal branch) |
 | `Li_s(` | the polylogarithm, such as `Li_2(x)` |
 | `K(k)`, `E(k)` | complete elliptic integrals, with modulus k |
+| `F(φ,k)`, `E(φ,k)`, `Pi(n,φ,k)`, `Pi(n,k)` | incomplete elliptic integrals of the first, second and third kind, and the complete third kind (type `Pi` for Π) |
+| `sn(u,k)`, `cn(u,k)`, `dn(u,k)` | Jacobi elliptic functions |
+| `H_n(`, `L_n(` | Struve and modified Struve functions of any real order |
+
+Solve knows their derivatives, writes ∫ dx/√(a − b sin²x) and ∫ √(a − b sin²x) dx
+as F and E, and works integrals from 0 to ∞ of xᵃ(ln x)ʲ times a Bessel or
+Struve function, e⁻ˣ, sin x or cos x exactly by the Mellin transform, with
+the steps shown.
+
+Typing `hat`, `bar` or `vec` right after a letter puts the accent on it as one
+character: `nhat` gives n̂, `xbar` x̄ and `vvec` v⃗ (`thetahat` gives θ̂). Each
+is a name of its own; a bar over z or w is the complex conjugate.
 
 A letter such as Γ, W or K is only the special function while the graph
 doesn't define that name itself.

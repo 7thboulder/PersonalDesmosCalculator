@@ -67,6 +67,10 @@ impl Names {
                     c.to_string()
                 } else if c == crate::lexer::HAT {
                     "QH".into()
+                } else if c == crate::lexer::BAR {
+                    "QB".into()
+                } else if c == crate::lexer::VEC {
+                    "QV".into()
                 } else {
                     "QU".into()
                 })
@@ -302,7 +306,7 @@ impl Writer<'_> {
                     .filter(|_| args.len() == 2)
                 {
                     // J_{n+1}(x): the order is the first argument.
-                    format!("{}({})", giac_bessel(b), self.list(args)?)
+                    format!("{}({})", giac_bessel(b)?, self.list(args)?)
                 } else if name.ends_with('_') {
                     return Err(crate::subscripts::undefined(name));
                 } else if let Some((b, order)) = name
@@ -317,7 +321,7 @@ impl Writer<'_> {
                     let mut all = vec![];
                     all.push(order);
                     all.push(self.expr(&args[0])?);
-                    format!("{}({})", giac_bessel(b), all.join(","))
+                    format!("{}({})", giac_bessel(b)?, all.join(","))
                 } else if args.len() == 1 {
                     // a(x+1) is a product when a isn't a function.
                     format!("({}*{})", self.names.var(name), self.expr(&args[0])?)
@@ -425,19 +429,20 @@ impl Writer<'_> {
             LambertW => one("LambertW"),
             AiryAi => one("Airy_Ai"),
             AiryBi => one("Airy_Bi"),
-            BesselJ | BesselY | BesselI | BesselK => format!("{}({a})", giac_bessel(f)),
+            BesselJ | BesselY | BesselI | BesselK => format!("{}({a})", giac_bessel(f)?),
             other => return Err(format!("Giac can't work with {} yet", other.name())),
         })
     }
 }
 
-fn giac_bessel(b: Builtin) -> &'static str {
-    match b {
+fn giac_bessel(b: Builtin) -> Result<&'static str, String> {
+    Ok(match b {
         Builtin::BesselJ => "BesselJ",
         Builtin::BesselY => "BesselY",
         Builtin::BesselI => "BesselI",
-        _ => "BesselK",
-    }
+        Builtin::BesselK => "BesselK",
+        other => return Err(format!("Giac can't work with {} yet", other.name())),
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1190,7 +1195,7 @@ impl Printer<'_> {
                     Some((b, sub)) => (b, Some(sub)),
                     None => (name, None),
                 };
-                let base = if base.ends_with(crate::lexer::HAT) {
+                let base = if crate::lexer::accented(base) {
                     crate::format::letter_latex(base)
                 } else if GREEK.contains(&base) {
                     format!("\\{base}")

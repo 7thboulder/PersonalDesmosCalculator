@@ -9,6 +9,11 @@ use super::sym::*;
 use super::trigint;
 use super::{out_of_time, Steps};
 
+/// `\int_a^b u\,dx`.
+pub fn di(u: &Sym, v: &str, a: &str, b: &str) -> String {
+    ii(u, v).replacen("\\int ", &format!("\\int_{{{a}}}^{{{b}}}"), 1)
+}
+
 /// `\int u\,dx`.
 pub fn ii(u: &Sym, v: &str) -> String {
     let body = if matches!(u, Sym::Add(_)) {
@@ -43,7 +48,7 @@ pub(super) fn integ(e: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Sy
         );
         return Some(r);
     }
-    if let Some((r, note)) = table(e, v) {
+    if let Some((r, note)) = table(e, v).or_else(|| elliptic(e, v)) {
         st.push(note, format!("{}={}", ii(e, v), latex(&r)));
         return Some(r);
     }
@@ -205,6 +210,90 @@ pub(super) fn rational_in(e: &Sym, v: &str) -> bool {
 }
 
 /// The standard integrals, for the variable on its own.
+/// (√(a + b sin²x))^{±1} with constants a > 0 and b, or the same with
+/// cos²x: the incomplete elliptic integrals E(x, k) and F(x, k), with
+/// a + b sin²x = a(1 − k² sin²x).
+fn elliptic(e: &Sym, v: &str) -> Option<(Sym, String)> {
+    let Sym::Pow(inside, p) = e else {
+        return None;
+    };
+    let p = p.as_q()?;
+    let up = if p == Q::new(1, 2)? {
+        true
+    } else if p == Q::new(-1, 2)? {
+        false
+    } else {
+        return None;
+    };
+    let x = var(v);
+    let mut constant = Q::ZERO;
+    let mut b = None;
+    let mut cos = false;
+    for t in inside.terms() {
+        if let Some(q) = t.as_q() {
+            constant = constant.add(q)?;
+            continue;
+        }
+        let (c, rest) = split_coef(&t);
+        let c = c.as_q()?;
+        match &rest {
+            Sym::Pow(base, two) if two.is_int(2) && b.is_none() => match &**base {
+                Sym::Fn(Func::Sin, a) if **a == x => b = Some(c),
+                Sym::Fn(Func::Cos, a) if **a == x => {
+                    b = Some(c);
+                    cos = true;
+                }
+                _ => return None,
+            },
+            _ => return None,
+        }
+    }
+    let b = b?;
+    if constant.cmp_zero() != std::cmp::Ordering::Greater || b.is_zero() {
+        return None;
+    }
+    // a + b sin²x = a(1 − m sin²x); with cos²x, x → π/2 − x turns it into
+    // the sine form, so the antiderivative is −F(π/2 − x) (or −E).
+    let mq = b.neg().div(constant)?;
+    if mq.cmp_zero() != std::cmp::Ordering::Greater || mq >= Q::ONE {
+        return None;
+    }
+    let m = Order::of(mq)?;
+    let a = Sym::Num(constant);
+    let k = latex(&modulus(m));
+    let amp = if cos { sub(div(pi(), n(2)), x) } else { x };
+    let (r, what) = if up {
+        (
+            mul2(sqrt(a.clone()), func(Func::EllipticEInc(m), amp)),
+            "second",
+        )
+    } else {
+        (div(func(Func::EllipticF(m), amp), sqrt(a.clone())), "first")
+    };
+    let r = if cos { neg(r) } else { r };
+    let pulled = if constant == Q::ONE {
+        String::new()
+    } else {
+        format!(" after taking out ${}$", latex(&a))
+    };
+    let trig = if cos { "\\cos" } else { "\\sin" };
+    let sub_note = if cos {
+        format!(
+            " (substituting ${0}\\to\\frac{{\\pi}}{{2}}-{0}$ turns $\\cos$ into $\\sin$)",
+            name(v)
+        )
+    } else {
+        String::new()
+    };
+    Some((
+        r,
+        format!(
+            "Elliptic integral of the {what} kind: written as $\\sqrt{{1-k^{{2}}{trig}^{{2}}{}}}${pulled}, with $k={k}${sub_note}; it has no elementary antiderivative",
+            name(v)
+        ),
+    ))
+}
+
 fn table(e: &Sym, v: &str) -> Option<(Sym, String)> {
     let x = var(v);
     let is_x = |s: &Sym| *s == x;
