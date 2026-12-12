@@ -562,6 +562,7 @@ impl Running {
         self.doc.settings_changed(&settings);
         let json = files::settings_json(&settings);
         self.engine.grid = settings;
+        self.sync_axes();
         self.run_script(&format!("window.engine.settings({json})"));
         if reread && self.rows_received {
             let results = self.engine.update(&self.rows);
@@ -737,8 +738,9 @@ impl Running {
         // folded into the world position of the target's own first pixel.
         let origin = self.viewport.to_world(-(area.x as f64), 0.0);
         let shadings = self.engine.shadings(
-            origin,
+            self.viewport.screen_to_paper(-(area.x as f64), 0.0),
             [self.viewport.units_per_px, self.viewport.y_units_per_px()],
+            self.viewport.log,
             scale,
         );
         let fractals = self
@@ -838,6 +840,9 @@ impl Running {
             Some("settings") => {
                 let settings = files::settings_from(&value["settings"]);
                 if settings != self.engine.grid {
+                    // Turning an axis log (or back) keeps about the same
+                    // stretch of the world in view.
+                    self.viewport.set_log(settings.log_axes());
                     self.show_settings(settings);
                     if self.block_edit.is_some() {
                         let reply = serde_json::json!({
@@ -1060,7 +1065,16 @@ impl Running {
         self.run_script(&format!("window.engine.analysis({results})"));
         let axes = &self.engine.axes.json;
         self.run_script(&format!("window.engine.axes({axes})"));
-        self.viewport.y_scale = self.engine.axes.steps.y_scale();
+        self.sync_axes();
+    }
+
+    /// Gives the viewport the wrench menu's log axes, and on linear axes
+    /// the y scale the axis steps make. A log graph keeps its own.
+    fn sync_axes(&mut self) {
+        self.viewport.log = self.engine.grid.log_axes();
+        if !self.viewport.any_log() {
+            self.viewport.y_scale = self.engine.axes.steps.y_scale();
+        }
     }
 
     /// Zooms to the whole bell of the normal helper's μ and σ.
@@ -1068,6 +1082,9 @@ impl Running {
         let Some(normal) = self.engine.axes.normal else {
             return;
         };
+        if self.viewport.any_log() {
+            return;
+        }
         let area = self.graph_area();
         let y_scale = self.engine.axes.steps.y_scale();
         let (center, units) =
@@ -1107,6 +1124,10 @@ impl Running {
             if w > 0.0 && w.is_finite() {
                 vp.center = [x, y];
                 vp.units_per_px = w / area.width.max(1) as f64;
+                // A log graph's own scale up, as a ratio to across.
+                if let Some(ys) = view["ys"].as_f64().filter(|v| v.is_finite() && *v > 0.0) {
+                    vp.y_scale = ys;
+                }
             }
         }
         self.viewport = vp;
@@ -1130,11 +1151,14 @@ impl Running {
             return;
         };
         let area = self.graph_area();
-        let view = serde_json::json!({
+        let mut view = serde_json::json!({
             "x": self.viewport.center[0],
             "y": self.viewport.center[1],
             "w": self.viewport.units_per_px * area.width as f64,
         });
+        if self.viewport.any_log() {
+            view["ys"] = serde_json::json!(self.viewport.y_scale);
+        }
         let settings = files::settings_json(&self.engine.grid);
         self.doc_reply(
             "graphEdited",

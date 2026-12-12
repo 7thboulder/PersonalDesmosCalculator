@@ -1,5 +1,6 @@
 use crate::grid::{axis_lines, grid_spacing, line_indices, AxisLines, AxisSteps, GridSettings};
 use crate::implicit::{trace_implicit, Field};
+use crate::loggrid::{log_lines, LogLine};
 use crate::ode::{phase_field_marks, phase_solutions, Axes, Equation};
 use crate::sample::{sample_curve, sample_parametric, Axis};
 use crate::tess::{
@@ -243,7 +244,9 @@ enum Plan {
 const CLIP_MARGIN_PX: f32 = 32.0;
 
 fn plan(cached: Option<&Sampled>, vp: &Viewport, widen: bool) -> Plan {
-    let Some(c) = cached.filter(|c| c.vp.units_per_px == vp.units_per_px) else {
+    let Some(c) = cached.filter(|c| {
+        c.vp.units_per_px == vp.units_per_px && c.vp.y_scale == vp.y_scale && c.vp.log == vp.log
+    }) else {
         return Plan::Sample(*vp);
     };
     let ((x0, x1), (y0, y1)) = (vp.x_range(), vp.y_range());
@@ -267,7 +270,7 @@ fn moved(lines: &[Vec<[f32; 2]>], from: &Viewport, to: &Viewport) -> Vec<Vec<[f3
     if from == to {
         return lines.to_vec();
     }
-    let at = to.to_screen(from.center[0], from.center[1]);
+    let at = to.paper_to_screen(from.center[0], from.center[1]);
     let dx = (at[0] - from.width_px / 2.0) as f32;
     let dy = (at[1] - from.height_px / 2.0) as f32;
     let (w, h, m) = (to.width_px as f32, to.height_px as f32, CLIP_MARGIN_PX);
@@ -449,6 +452,22 @@ pub fn build_scene_cached(
     let (x0, x1) = vp.x_range();
     let (y0, y1) = vp.y_range();
     let thin = scale.max(1.0).round();
+    // A log axis has lines of its own, picked along the paper.
+    let min_minor = MIN_MINOR_PX * scale as f64;
+    let log_x = vp.log[0].then(|| {
+        let (a, b) = (
+            vp.screen_to_paper(0.0, 0.0)[0],
+            vp.screen_to_paper(vp.width_px, 0.0)[0],
+        );
+        log_lines(a, b, vp.units_per_px, target, min_minor)
+    });
+    let log_y = vp.log[1].then(|| {
+        let (a, b) = (
+            vp.screen_to_paper(0.0, vp.height_px)[1],
+            vp.screen_to_paper(0.0, 0.0)[1],
+        );
+        log_lines(a, b, vp.y_units_per_px(), target, min_minor)
+    });
 
     if settings.grid && settings.polar {
         polar_grid(
@@ -476,6 +495,19 @@ pub fn build_scene_cached(
                 (&ys, (y0, y1), vp.y_units_per_px()),
             ] {
                 let vertical = std::ptr::eq(axis, &xs);
+                let log = if vertical { &log_x } else { &log_y };
+                if let Some(lines) = log {
+                    for line in lines.iter().filter(|l| l.major == (pass == Pass::Major)) {
+                        if vertical {
+                            let sx = snap(vp.to_screen(line.at, 1.0)[0] as f32, thin);
+                            stroke_polyline(&[[sx, 0.0], [sx, h]], thin, color, &mut out);
+                        } else {
+                            let sy = snap(vp.to_screen(1.0, line.at)[1] as f32, thin);
+                            stroke_polyline(&[[0.0, sy], [w, sy]], thin, color, &mut out);
+                        }
+                    }
+                    continue;
+                }
                 let step = match pass {
                     Pass::Minor => axis.minor,
                     Pass::Major => axis.major,
@@ -529,7 +561,16 @@ pub fn build_scene_cached(
         };
         let (major, major_y) = (square(spacing.major), square(spacing.major));
         labels(
-            vp, scale, &major, &major_y, None, 0.0, settings, text, &mut out,
+            vp,
+            scale,
+            &major,
+            &major_y,
+            None,
+            0.0,
+            [None, None],
+            settings,
+            text,
+            &mut out,
         );
     } else {
         let at = steps.y_axis_x;
@@ -540,6 +581,7 @@ pub fn build_scene_cached(
             &ys,
             steps.sigma,
             at,
+            [log_x.as_deref(), log_y.as_deref()],
             settings,
             text,
             &mut out,
@@ -1018,6 +1060,7 @@ fn labels(
     ys: &AxisLines,
     sigma: Option<[f64; 2]>,
     y_axis_x: f64,
+    log: [Option<&[LogLine]>; 2],
     settings: &GridSettings,
     text: &mut TextAtlas,
     out: &mut Vec<Vertex>,
@@ -1060,9 +1103,52 @@ fn labels(
         (text, zero)
     };
 
+    // A log axis's numbers, at its numbered lines, each left out when it
+    // would overlap the one before.
+    if let Some(lines) = log[0].filter(|_| show_x) {
+        let baseline = (oy + gap + digit).clamp(gap + digit, h - gap);
+        let mut free_from = f32::NEG_INFINITY;
+        for line in lines {
+            let Some(label) = &line.label else { continue };
+            let width = label_width(text, label, size);
+            let sx = vp.to_screen(line.at, 1.0)[0] as f32;
+            let left = sx - width / 2.0;
+            // Not cut off at either edge.
+            if left < free_from || left < 0.0 || left + width > w {
+                continue;
+            }
+            free_from = left + width + 2.0 * gap;
+            draw_label(text, label, size, halo, left, baseline, out);
+        }
+    }
+    if let Some(lines) = log[1].filter(|_| show_y) {
+        let mut free_below = f32::INFINITY;
+        for line in lines {
+            let Some(label) = &line.label else { continue };
+            let width = label_width(text, label, size);
+            let right = (ox - gap).min(w - gap);
+            let left = (right - width).max(gap);
+            let sy = vp.to_screen(1.0, line.at)[1] as f32;
+            let bottom = sy + digit / 2.0;
+            // Up the axis, from the bottom: room for the raised power too,
+            // and none cut off at the top or bottom.
+            if bottom > free_below || bottom > h || bottom - digit * 1.4 < 0.0 {
+                continue;
+            }
+            free_below = bottom - digit * 1.6 - gap;
+            draw_label(text, label, size, halo, left, bottom, out);
+        }
+    }
+
     // x axis: centred under each line, skipping every other one if crowded.
     let in_sigmas = sigma.is_some();
-    let indices = line_indices(x0 - xs.origin, x1 - xs.origin, xs.major);
+    // A log axis's own numbers are above; its world range could hold
+    // more linear lines than there are numbers to count them.
+    let indices = if log[0].is_some() {
+        1..=0
+    } else {
+        line_indices(x0 - xs.origin, x1 - xs.origin, xs.major)
+    };
     let widest = [*indices.start(), *indices.end()]
         .iter()
         .map(|&i| label_width(text, &label(xs, i, in_sigmas).0, size))
@@ -1094,7 +1180,12 @@ fn labels(
     }
 
     // y axis: right-aligned left of the axis, centred on each line.
-    for i in line_indices(y0 - ys.origin, y1 - ys.origin, ys.major) {
+    let rows = if log[1].is_some() {
+        1..=0
+    } else {
+        line_indices(y0 - ys.origin, y1 - ys.origin, ys.major)
+    };
+    for i in rows {
         let (text_of, zero) = label(ys, i, false);
         if !show_y || zero {
             continue;

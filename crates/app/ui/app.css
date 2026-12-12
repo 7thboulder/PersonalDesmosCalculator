@@ -810,6 +810,13 @@ button.icon:disabled { color: #bbb; cursor: default; }
 }
 #settings-menu .normal-buttons button:hover { background: #eef3fc; }
 #settings-menu .angle-kinds { display: flex; margin-top: 8px; }
+/* Linear or logarithmic, under each axis. */
+#settings-menu .scale-kinds { display: flex; margin: 3px 0 4px 22px; }
+#settings-menu .scale-kinds.off button { color: #bbb; cursor: default; }
+#settings-menu .scale-kinds.off button.on { background: #ddd; border-color: #ddd; color: #fff; }
+/* A log axis has no step or centre to set. */
+#settings-menu .step-line.logged { display: none; }
+#settings-menu .scale-kinds button,
 #settings-menu .label-kinds button,
 #settings-menu .angle-kinds button {
   flex: 1;
@@ -820,10 +827,13 @@ button.icon:disabled { color: #bbb; cursor: default; }
   font-size: 13px;
   cursor: pointer;
 }
+#settings-menu .scale-kinds button:first-child,
 #settings-menu .label-kinds button:first-child,
 #settings-menu .angle-kinds button:first-child { border-radius: 4px 0 0 4px; }
+#settings-menu .scale-kinds button:last-child,
 #settings-menu .label-kinds button:last-child,
 #settings-menu .angle-kinds button:last-child { border-radius: 0 4px 4px 0; border-left: 0; }
+#settings-menu .scale-kinds button.on,
 #settings-menu .label-kinds button.on,
 #settings-menu .angle-kinds button.on { background: #2f72dc; border-color: #2f72dc; color: #fff; }
 

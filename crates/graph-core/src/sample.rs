@@ -163,8 +163,10 @@ struct Sample {
 }
 
 impl Sample {
+    /// Defined, and somewhere on the paper: a log axis has no place for
+    /// 0 or below.
     fn ok(&self) -> bool {
-        self.v.is_finite()
+        self.v.is_finite() && self.sv.is_finite()
     }
 }
 
@@ -217,7 +219,11 @@ impl Sampler<'_> {
         }
         let steep = both_ok && (b.sv - a.sv).abs() > MAX_STEP_PX;
         if depth < MAX_DEPTH && (steep || a.ok() != b.ok()) {
-            let mid = self.eval((a.t + b.t) / 2.0);
+            let i = match self.axis {
+                Axis::X => 0,
+                Axis::Y => 1,
+            };
+            let mid = self.eval(self.vp.midpoint(i, a.t, b.t));
             // A steep stretch that is straight on screen needs no more
             // points: a fast wave was bisected 64 times a column before.
             // A jump never passes, since the midpoint lands on one side.
@@ -333,14 +339,12 @@ struct Point {
 impl Parametric<'_> {
     fn eval(&self, t: f64) -> Point {
         let (x, y) = ((self.fx)(t), (self.fy)(t));
-        let ok = x.is_finite() && y.is_finite();
+        let s = self.vp.to_screen(x, y);
+        // Off the paper when a log axis gets 0 or below.
+        let ok = x.is_finite() && y.is_finite() && s[0].is_finite() && s[1].is_finite();
         Point {
             t,
-            s: if ok {
-                self.vp.to_screen(x, y)
-            } else {
-                [0.0; 2]
-            },
+            s: if ok { s } else { [0.0; 2] },
             ok,
         }
     }

@@ -76,7 +76,7 @@ pub fn block_png(
     gpu: &Gpu,
     text: &mut TextAtlas,
     rows: &serde_json::Value,
-    [x, y, units]: [f64; 3],
+    [x, y, units, y_scale]: [f64; 4],
     width: u32,
     height: u32,
     scale: f32,
@@ -91,11 +91,17 @@ pub fn block_png(
     let mut engine = Engine::default();
     engine.grid = settings;
     engine.update(&block_rows(rows));
-    vp.y_scale = engine.axes.steps.y_scale();
+    vp.log = engine.grid.log_axes();
+    vp.y_scale = if vp.any_log() {
+        y_scale
+    } else {
+        engine.axes.steps.y_scale()
+    };
     let scene = engine.with_plot(&vp, scale, |plot| build_scene(&vp, scale, plot, text));
     let shadings = engine.shadings(
-        vp.to_world(0.0, 0.0),
+        vp.screen_to_paper(0.0, 0.0),
         [vp.units_per_px, vp.y_units_per_px()],
+        vp.log,
         scale,
     );
     let fractals = engine.fractals(vp.to_world(0.0, 0.0), vp.units_per_px, (width, height));
@@ -130,6 +136,7 @@ pub fn block_image(
             num(&view["x"], 0.0),
             num(&view["y"], 0.0),
             num(&view["w"], 20.0),
+            num(&view["ys"], 1.0),
         ],
         num(&ask["width"], 600.0) as u32,
         num(&ask["height"], 360.0) as u32,
@@ -218,6 +225,15 @@ pub fn render_png(path: &str, width: u32, height: u32, latex: &[String]) -> Resu
     let results = engine.update(&rows);
     // The axis steps set y's scale; --fit zooms to the normal helper's bell.
     vp.y_scale = engine.axes.steps.y_scale();
+    // Log axes start from the same stretch of the world, or from
+    // --range=XMIN,XMAX,YMIN,YMAX.
+    vp.set_log(engine.grid.log_axes());
+    if let Some(range) = flag("--range=") {
+        let r: Vec<f64> = range.split(',').filter_map(|v| v.parse().ok()).collect();
+        if let [x0, x1, y0, y1] = r[..] {
+            vp.show_range((x0, x1), (y0, y1));
+        }
+    }
     if let (Some(_), Some(normal)) = (flag("--fit"), engine.axes.normal) {
         let (center, units) = crate::axes::fit(normal, vp.y_scale, width as f64, height as f64);
         vp.center = center;
@@ -269,8 +285,9 @@ pub fn render_png(path: &str, width: u32, height: u32, latex: &[String]) -> Resu
     });
     let build = start.elapsed();
     let shadings = engine.shadings(
-        vp.to_world(0.0, 0.0),
+        vp.screen_to_paper(0.0, 0.0),
         [vp.units_per_px, vp.y_units_per_px()],
+        vp.log,
         1.0,
     );
     let fractals = engine.fractals(vp.to_world(0.0, 0.0), vp.units_per_px, (width, height));
@@ -504,8 +521,9 @@ impl Frame {
             .engine
             .with_plot(&vp, 1.0, |plot| build_scene(&vp, 1.0, plot, text));
         let shadings = self.engine.shadings(
-            vp.to_world(0.0, 0.0),
+            vp.screen_to_paper(0.0, 0.0),
             [vp.units_per_px, vp.y_units_per_px()],
+            vp.log,
             1.0,
         );
         let fractals = self
@@ -582,8 +600,9 @@ pub fn bench_sliders(width: u32, height: u32, frames: u32) -> Result<(), String>
         let scene = engine.with_plot(&vp, 1.0, |plot| build_scene(&vp, 1.0, plot, &mut text));
         let built = start.elapsed();
         let shadings = engine.shadings(
-            vp.to_world(0.0, 0.0),
+            vp.screen_to_paper(0.0, 0.0),
             [vp.units_per_px, vp.y_units_per_px()],
+            vp.log,
             1.0,
         );
         let fractals = engine.fractals(vp.to_world(0.0, 0.0), vp.units_per_px, (width, height));
@@ -857,8 +876,9 @@ pub fn bench_suite(frames: u32) -> Result<(), String> {
                 build_scene_cached(vp, 1.0, plot, &mut text, &mut lines)
             });
             let shadings = engine.shadings(
-                vp.to_world(0.0, 0.0),
+                vp.screen_to_paper(0.0, 0.0),
                 [vp.units_per_px, vp.y_units_per_px()],
+                vp.log,
                 1.0,
             );
             let fractals = engine.fractals(vp.to_world(0.0, 0.0), vp.units_per_px, (width, height));
@@ -1308,7 +1328,7 @@ mod tests {
             &gpu,
             &mut text,
             &rows,
-            [0.0, 1.0, 10.0],
+            [0.0, 1.0, 10.0, 1.0],
             w,
             h,
             1.0,

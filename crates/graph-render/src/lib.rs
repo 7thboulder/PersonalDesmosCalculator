@@ -749,6 +749,7 @@ mod tests {
             ],
             units_per_px: vp.units_per_px as f32,
             y_units_per_px: vp.y_units_per_px() as f32,
+            log: [false; 2],
             complex: false,
         };
         let px = render_offscreen(&gpu, w, h, &scene, &text, &[shading], &[]);
@@ -874,6 +875,7 @@ mod tests {
             ],
             units_per_px: vp.units_per_px as f32,
             y_units_per_px: vp.y_units_per_px() as f32,
+            log: [false; 2],
             complex: true,
         };
         let px = render_offscreen(&gpu, w, h, &scene, &text, &[shading], &[]);

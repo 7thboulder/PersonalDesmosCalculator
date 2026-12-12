@@ -1591,7 +1591,8 @@
     window.addEventListener('mousemove', function (e) {
       if (!drag) return;
       var per = drag.view.w / box.clientWidth;
-      line.view = { x: drag.view.x - (e.clientX - drag.x) * per, y: drag.view.y + (e.clientY - drag.y) * per, w: drag.view.w };
+      var ys = drag.view.ys || 1;
+      line.view = Object.assign({}, drag.view, { x: drag.view.x - (e.clientX - drag.x) * per, y: drag.view.y + (e.clientY - drag.y) * per * ys });
       placeImage(line);
       drawGraph(line);
     });
@@ -1604,14 +1605,16 @@
       e.preventDefault();
       var r = box.getBoundingClientRect();
       var per = line.view.w / r.width;
+      // A log graph's paper is stretched up by its own ys.
+      var ys = line.view.ys || 1;
       var px = e.clientX - r.left - r.width / 2;
       var py = e.clientY - r.top - r.height / 2;
       var wx = line.view.x + px * per;
-      var wy = line.view.y - py * per;
+      var wy = line.view.y - py * per * ys;
       var f = Math.pow(1.0015, e.deltaY);
       var w = Math.min(1e12, Math.max(1e-9, line.view.w * f));
       per = w / r.width;
-      line.view = { x: wx - px * per, y: wy + py * per, w: w };
+      line.view = Object.assign({}, line.view, { x: wx - px * per, y: wy + py * per * ys, w: w });
       placeImage(line);
       drawGraph(line);
       clearTimeout(line.wheelTimer);
@@ -1651,7 +1654,7 @@
     var w = line.box.clientWidth;
     var k = s.w / line.view.w;
     var dx = (s.x - line.view.x) / line.view.w * w;
-    var dy = -(s.y - line.view.y) / line.view.w * w;
+    var dy = -(s.y - line.view.y) / (line.view.w * (line.view.ys || 1)) * w;
     line.img.style.transform = 'translate(' + dx + 'px,' + dy + 'px) scale(' + k + ')';
   }
 
