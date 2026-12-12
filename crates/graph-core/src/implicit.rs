@@ -47,6 +47,12 @@ const WELD_PX: f32 = 0.1;
 
 /// Traces f(x, y) = 0 across the viewport, returning screen-space polylines.
 pub fn trace_implicit(field: &dyn Field, vp: &Viewport) -> Vec<Vec<[f32; 2]>> {
+    if vp.any_log() {
+        // Traced on the paper, where cells are even on screen: the field
+        // is read at the world values the paper's positions stand for.
+        let on_paper = OnPaper { field, vp };
+        return trace_implicit(&on_paper, &vp.paper());
+    }
     let mut tracer = Tracer {
         field,
         vp,
@@ -112,6 +118,26 @@ pub fn trace_implicit(field: &dyn Field, vp: &Viewport) -> Vec<Vec<[f32; 2]>> {
         .into_iter()
         .map(|line| crate::sample::simplify(&line, SIMPLIFY_PX))
         .collect()
+}
+
+/// A field over a log graph's paper coordinates.
+struct OnPaper<'a> {
+    field: &'a dyn Field,
+    vp: &'a Viewport,
+}
+
+impl Field for OnPaper<'_> {
+    fn value(&self, x: f64, y: f64) -> f64 {
+        self.field
+            .value(self.vp.from_paper(0, x), self.vp.from_paper(1, y))
+    }
+
+    fn range(&self, x: (f64, f64), y: (f64, f64)) -> Option<(f64, f64)> {
+        // 10^p rises with p, so the ends stay the ends.
+        let x = (self.vp.from_paper(0, x.0), self.vp.from_paper(0, x.1));
+        let y = (self.vp.from_paper(1, y.0), self.vp.from_paper(1, y.1));
+        self.field.range(x, y)
+    }
 }
 
 struct Tracer<'a> {
@@ -403,6 +429,19 @@ mod tests {
         let r = vp.units_per_px / 3.0;
         let lines = trace_implicit(&Plain(move |x: f64, y: f64| x * x + y * y - r * r), &vp);
         assert!(!lines.is_empty(), "the loop was skipped");
+    }
+
+    #[test]
+    fn log_axes_trace_on_the_paper() {
+        // xy = 10 is the straight line log x + log y = 1 on log-log paper.
+        let mut vp = Viewport::new(600.0, 600.0);
+        vp.set_log([true, true]);
+        let lines = trace_implicit(&Plain(|x: f64, y: f64| x * y - 10.0), &vp);
+        assert_eq!(lines.len(), 1);
+        for p in &lines[0] {
+            let w = vp.to_world(p[0] as f64, p[1] as f64);
+            assert!((w[0] * w[1] / 10.0 - 1.0).abs() < 0.01, "{w:?}");
+        }
     }
 
     #[test]

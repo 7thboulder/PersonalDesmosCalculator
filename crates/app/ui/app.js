@@ -3490,6 +3490,7 @@
   var graphSettings = {
     polarMode: false, showGrid: true, minorGridlines: true, showXAxis: true,
     showYAxis: true, xAxisNumbers: true, yAxisNumbers: true, degreeMode: false,
+    xAxisScale: 'linear', yAxisScale: 'linear',
     xStep: '', yStep: '', xCenter: '', normal: Object.assign({}, NORMAL_DEFAULTS)
   };
   var settingsMenu = document.getElementById('settings-menu');
@@ -3530,6 +3531,9 @@
     ['xStep', 'yStep', 'xCenter'].forEach(function (k) {
       graphSettings[k] = typeof s[k] === 'string' ? s[k] : '';
     });
+    ['xAxisScale', 'yAxisScale'].forEach(function (k) {
+      graphSettings[k] = s[k] === 'logarithmic' ? 'logarithmic' : 'linear';
+    });
     graphSettings.normal = Object.assign({}, NORMAL_DEFAULTS, s.normal || {});
     var g = graphSettings;
     settingsMenu.querySelectorAll('[data-grid]').forEach(function (b) {
@@ -3538,6 +3542,18 @@
     settingsMenu.querySelectorAll('[data-degrees]').forEach(function (b) {
       b.classList.toggle('on', (b.dataset.degrees === 'true') === g.degreeMode);
     });
+    // Linear or logarithmic per axis; the polar grid is always linear.
+    settingsMenu.querySelectorAll('[data-axis-scale]').forEach(function (box) {
+      var key = box.dataset.axisScale;
+      box.classList.toggle('off', g.polarMode);
+      box.title = g.polarMode ? 'The polar grid has linear axes'
+        : 'How the ' + key.charAt(0) + ' axis is spaced';
+      box.querySelectorAll('button').forEach(function (b) {
+        b.classList.toggle('on', b.dataset.scale === g[key]);
+      });
+    });
+    var xLog = g.xAxisScale === 'logarithmic' && !g.polarMode;
+    var yLog = g.yAxisScale === 'logarithmic' && !g.polarMode;
     settingsMenu.querySelectorAll('input[data-set]').forEach(function (box) {
       box.checked = g[box.dataset.set];
     });
@@ -3569,6 +3585,9 @@
     stepFields.xStep.el().parentNode.classList.toggle('covered', n.on);
     stepFields.xCenter.el().parentNode.classList.toggle('covered', n.on);
     stepFields.yStep.el().parentNode.classList.toggle('covered', n.on && n.yAuto);
+    stepFields.xStep.el().parentNode.classList.toggle('logged', xLog);
+    stepFields.xCenter.el().parentNode.classList.toggle('logged', xLog);
+    stepFields.yStep.el().parentNode.classList.toggle('logged', yLog);
     settingsMenu.querySelector('.auto-note').style.display = n.yAuto ? '' : 'none';
     settingsMenu.querySelector('.shade-line').classList.toggle('off', !n.shade);
     settingsMenu.querySelector('.shade-note').style.display = n.shade ? '' : 'none';
@@ -3622,6 +3641,13 @@
     if (!b) return;
     if (b.dataset.grid) changeSettings({ polarMode: b.dataset.grid === 'polar', showGrid: true });
     else if (b.dataset.degrees) changeSettings({ degreeMode: b.dataset.degrees === 'true' });
+    else if (b.dataset.scale) {
+      var box = b.closest('[data-axis-scale]');
+      if (graphSettings.polarMode) return;
+      var change = {};
+      change[box.dataset.axisScale] = b.dataset.scale;
+      changeSettings(change);
+    }
     else if (b.dataset.labels) changeNormal({ sigmaLabels: b.dataset.labels === 'sigma' });
     else if (b.dataset.normalAction === 'fit') send({ type: 'fitNormal' });
     else if (b.dataset.normalAction === 'curve') {

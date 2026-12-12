@@ -1106,10 +1106,17 @@ impl Engine {
 
     /// What the GPU draws for this frame: the fill inside every inequality
     /// it can evaluate, and the boundary of every solid-styled one.
-    /// `origin` is the world position of the target's pixel (0, 0), and
-    /// `units` the world units per pixel across and up, and `scale` the
-    /// display's DPI scale.
-    pub fn shadings(&self, origin: [f64; 2], units: [f64; 2], scale: f32) -> Vec<Shading> {
+    /// `origin` is the paper position of the target's pixel (0, 0), and
+    /// `units` the paper units per pixel across and up (as the viewport has
+    /// them: powers of ten along a log axis, which `log` names), and
+    /// `scale` the display's DPI scale.
+    pub fn shadings(
+        &self,
+        origin: [f64; 2],
+        units: [f64; 2],
+        log: [bool; 2],
+        scale: f32,
+    ) -> Vec<Shading> {
         let origin = [origin[0] as f32, origin[1] as f32];
         let [units_per_px, y_units_per_px] = units;
         // Complex colorings go first, so inequalities shade over them.
@@ -1125,6 +1132,7 @@ impl Engine {
                 origin,
                 units_per_px: units_per_px as f32,
                 y_units_per_px: y_units_per_px as f32,
+                log,
                 complex: true,
             })
         });
@@ -1154,6 +1162,7 @@ impl Engine {
                 origin,
                 units_per_px: units_per_px as f32,
                 y_units_per_px: y_units_per_px as f32,
+                log,
                 complex: false,
             })
         });
@@ -1661,7 +1670,7 @@ mod tests {
         assert_eq!(reply[0]["complex"], true);
         assert_eq!(reply[0]["graphed"], true);
         // The coloring goes first, so the inequality shades over it.
-        let shadings = engine.shadings([-10.0, 10.0], [0.02, 0.02], 1.0);
+        let shadings = engine.shadings([-10.0, 10.0], [0.02, 0.02], [false; 2], 1.0);
         assert_eq!(shadings.len(), 2);
         assert!(shadings[0].complex && !shadings[1].complex);
         assert!(shadings[0].body.contains("vec2<f32>"));
@@ -1672,7 +1681,9 @@ mod tests {
         engine.update(&json!([
             {"id": 1, "latex": "z^2", "color": "#c74440", "complex": "grid"},
         ]));
-        assert!(engine.shadings([-10.0, 10.0], [0.02, 0.02], 1.0).is_empty());
+        assert!(engine
+            .shadings([-10.0, 10.0], [0.02, 0.02], [false; 2], 1.0)
+            .is_empty());
         engine.with_plot(&vp, 1.0, |plot| {
             // -10 to 10 each way at the minor spacing, 0.5.
             assert_eq!(plot.parametrics.len(), 2 * 41);
@@ -1690,7 +1701,9 @@ mod tests {
             &json!([{"id": 1, "latex": "z+\\left(\\operatorname{real}\\left(z\\right)\\right)!"}]),
         );
         assert!(engine.complex[0].shader.is_none());
-        assert!(engine.shadings([-10.0, 10.0], [0.02, 0.02], 1.0).is_empty());
+        assert!(engine
+            .shadings([-10.0, 10.0], [0.02, 0.02], [false; 2], 1.0)
+            .is_empty());
         engine.with_plot(&vp, 1.0, |plot| assert!(!plot.parametrics.is_empty()));
     }
 
@@ -1708,7 +1721,7 @@ mod tests {
 
         // The circle and the parabola are drawn entirely by the GPU: the
         // equation as a line, the inequality as a line and a fill.
-        let shadings = engine.shadings([-10.0, 10.0], [0.02, 0.02], 1.0);
+        let shadings = engine.shadings([-10.0, 10.0], [0.02, 0.02], [false; 2], 1.0);
         assert_eq!(shadings.len(), 2);
         assert_eq!(shadings[0].test, None, "an equation has no inside");
         assert!(shadings[0].line_px > 0.0);
@@ -1732,7 +1745,7 @@ mod tests {
             {"id": 1, "latex": "x^2+y^2<4", "color": "#c74440", "style": "dashed"},
         ]));
         assert_eq!(
-            engine.shadings([-10.0, 10.0], [0.02, 0.02], 1.0)[0].line_px,
+            engine.shadings([-10.0, 10.0], [0.02, 0.02], [false; 2], 1.0)[0].line_px,
             0.0
         );
         engine.with_plot(&Viewport::new(800.0, 600.0), 1.0, |plot| {

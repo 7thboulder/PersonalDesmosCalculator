@@ -73,7 +73,7 @@ enum Mode {
 /// The selected row's points of interest, remembered until the view or the
 /// rows change.
 struct PoiCache {
-    key: (u64, Option<u64>, [u64; 5]),
+    key: (u64, Option<u64>, [u64; 6]),
     pois: Vec<Poi>,
 }
 
@@ -122,7 +122,8 @@ fn dragged_to(vp: &Viewport, at: [f64; 2]) -> [f64; 2] {
         (v * k).round() / k
     };
     let [x, y] = vp.to_world(at[0], at[1]);
-    [round(x, vp.units_per_px), round(y, vp.y_units_per_px())]
+    let [ux, uy] = vp.local_units(x, y);
+    [round(x, ux), round(y, uy)]
 }
 
 /// The LaTeX of a row's initial points with the one at `index` moved to
@@ -154,6 +155,7 @@ impl Interaction {
             vp.center[0].to_bits(),
             vp.center[1].to_bits(),
             vp.units_per_px.to_bits(),
+            vp.y_scale.to_bits() ^ u64::from(vp.log[0]) ^ u64::from(vp.log[1]) << 1,
             vp.width_px.to_bits(),
             vp.height_px.to_bits(),
         ];
@@ -400,7 +402,7 @@ impl Interaction {
     pub fn marks(&mut self, engine: &Engine, vp: &Viewport) -> Vec<Mark> {
         let hot = self.hover_poi(engine, vp);
         let pinned = self.pinned;
-        let label = |p: [f64; 2]| Some(point_text(p, [vp.units_per_px, vp.y_units_per_px()]));
+        let label = |p: [f64; 2]| Some(point_text(p, vp.local_units(p[0], p[1])));
         let mut marks: Vec<Mark> = self
             .pois(engine, vp)
             .iter()
@@ -497,7 +499,12 @@ fn parametric_point(p: &GraphParametric, vp: &Viewport, at: [f64; 2]) -> Option<
 /// steps along the gradient. None when it does not settle on the curve.
 fn implicit_point(program: &Program, vp: &Viewport, w: [f64; 2]) -> Option<[f64; 2]> {
     let f = |p: [f64; 2]| program.eval2(p[0], p[1]);
-    let h = vp.units_per_px * 1e-3;
+    // A pixel's worth of world here, which a log axis makes vary.
+    let unit = {
+        let [ux, uy] = vp.local_units(w[0], w[1]);
+        ux.min(uy)
+    };
+    let h = unit * 1e-3;
     let gradient = |p: [f64; 2]| {
         [
             (f([p[0] + h, p[1]]) - f([p[0] - h, p[1]])) / (2.0 * h),
@@ -513,14 +520,14 @@ fn implicit_point(program: &Program, vp: &Viewport, w: [f64; 2]) -> Option<[f64;
         }
         let k = v / g2;
         p = [p[0] - k * g[0], p[1] - k * g[1]];
-        if (k * g2.sqrt()).abs() < vp.units_per_px * 1e-6 {
+        if (k * g2.sqrt()).abs() < unit * 1e-6 {
             break;
         }
     }
     // On the curve to well within a pixel.
     let (v, g) = (f(p), gradient(p));
     let off = v.abs() / (g[0] * g[0] + g[1] * g[1]).sqrt();
-    (off < vp.units_per_px * 0.1).then_some(p)
+    (off < unit * 0.1).then_some(p)
 }
 
 #[cfg(test)]

@@ -69,6 +69,9 @@ pub struct Shading {
     /// World units per physical pixel up, which differs from across when
     /// the wrench menu's axis steps stretch the graph.
     pub y_units_per_px: f32,
+    /// Whether x and y are logarithmic: `origin` and the units are then
+    /// powers of ten along that axis, and the shader raises 10 to them.
+    pub log: [bool; 2],
     /// Set when `body` is a complex function to color the plane by: the
     /// body of `fn complex_value(x: f32, y: f32) -> vec2<f32>`. `test`,
     /// `color` and `line_px` are then unused and `fill_opacity` is how
@@ -86,7 +89,8 @@ struct Uniforms {
     fill_opacity: f32,
     line_px: f32,
     y_units_per_px: f32,
-    _pad: f32,
+    /// 1 for a log x axis plus 2 for a log y axis.
+    log: f32,
     /// The relation's numbers, four to a vec4 as WGSL lays out arrays.
     k: [[f32; 4]; MAX_CONSTANTS / 4],
 }
@@ -230,7 +234,7 @@ impl ShadingRenderer {
                 },
                 line_px: s.line_px,
                 y_units_per_px: s.y_units_per_px,
-                _pad: 0.0,
+                log: (s.log[0] as u8 + 2 * s.log[1] as u8) as f32,
                 k,
             };
             gpu.queue.write_buffer(
@@ -330,12 +334,25 @@ struct Uniforms {{
     fill_opacity: f32,
     line_px: f32,
     y_units_per_px: f32,
-    pad: f32,
+    log: f32,
     k: array<vec4<f32>, {constants}>,
 }};
 @group(0) @binding(0) var<uniform> u: Uniforms;
 
 {prelude}
+
+// Paper to world: a log axis's paper position is a power of ten.
+fn world_at(pos: vec2<f32>) -> vec2<f32> {{
+    var p = vec2<f32>(u.origin.x + pos.x * u.units_per_px, u.origin.y - pos.y * u.y_units_per_px);
+    let flags = u32(u.log);
+    if ((flags & 1u) != 0u) {{
+        p.x = exp2(p.x * 3.3219281);
+    }}
+    if ((flags & 2u) != 0u) {{
+        p.y = exp2(p.y * 3.3219281);
+    }}
+    return p;
+}}
 
 fn to_linear(c: vec3<f32>) -> vec3<f32> {{
     let lo = c / 12.92;
@@ -369,9 +386,8 @@ fn hue_rgb(h: f32) -> vec3<f32> {{
 
 @fragment
 fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
-    let x = u.origin.x + pos.x * u.units_per_px;
-    let y = u.origin.y - pos.y * u.y_units_per_px;
-    let w = complex_value(x, y);
+    let p = world_at(pos.xy);
+    let w = complex_value(p.x, p.y);
     if (w.x != w.x || w.y != w.y) {{
         discard; // Undefined here.
     }}
@@ -414,9 +430,8 @@ fn relation(x: f32, y: f32) -> f32 {{
 @fragment
 fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
     // Screen pixels to world coordinates; y grows upwards on the graph.
-    let x = u.origin.x + pos.x * u.units_per_px;
-    let y = u.origin.y - pos.y * u.y_units_per_px;
-    let v = relation(x, y);
+    let p = world_at(pos.xy);
+    let v = relation(p.x, p.y);
     if (v != v) {{
         discard; // Undefined here: neither inside the region nor on it.
     }}
