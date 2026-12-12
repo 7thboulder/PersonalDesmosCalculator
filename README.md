@@ -56,6 +56,18 @@ on the right. What you type is graphed as you type it:
   a 3D graph `F(x, y, z) = (P, Q, R)` draws arrows through the box (flow
   lines with Streamlines on), `curl(F)` is a field of its own, and
   `div(F)` shows on a slice plane moved by the row's **slice** control.
+- Calculus tools, each a row of its own (or **+ → calculus tool**, which
+  adds one wired to sliders): `taylor(f, a, n)` draws the Taylor
+  polynomial, shown exactly, with the error shaded; `riemann(f, a, b, n)`
+  draws the strips (hold the colour circle for left, right, mid,
+  trapezoid, Simpson, upper or lower) and shows the sum, the integral and
+  the error; `secant(f, a, h)`; `newton(f, x_0, n)`; `epsilondelta(f, a,
+  ε)` (typed as ε δ) draws the ε band and the widest δ band. In 3D,
+  `revolve(f, a, b)` or `revolve(f, g, a, b)` turns the region about an
+  axis y = k or x = k (row menu: axis, angle, disc/washer or shell slices)
+  and shows the exact volume, and `riemann(f, a, b, c, d, n)` stacks boxes
+  under z = f(x, y). f is a function defined on its own row or an
+  expression in x.
 - Piecewise definitions `{x < 0: -x, x}` and restrictions `y = x^2 {x > 0}`.
 - Recursive functions, as in Desmos: `f(n) = {n = 0: 1, n f(n-1)}` or
   Fibonacci `F(n) = {n ≤ 1: n, F(n-1) + F(n-2)}`, and functions that call

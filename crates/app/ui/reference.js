@@ -931,6 +931,25 @@
       { m: [op('curl') + P('F'), '=', P(pd('R', 'y') + '-' + pd('Q', 'z') + ',\\ ' + pd('P', 'z') + '-' + pd('R', 'x') + ',\\ ' + pd('Q', 'x') + '-' + pd('P', 'y'))], n: 'In space' }] }
   ];
 
+  // The calculus tool rows, each also in the + menu's calculus tool list.
+  var TOOLS_CALC = [
+    { h: 'Taylor polynomial', type: 'taylor(f, a, n), or + → calculus tool', domain: 'The degree-n polynomial about x = a, shown exactly; the error between it and f is shaded', k: 'taylor maclaurin polynomial approximation remainder', items: [
+      { m: [op('taylor') + P('f,a,n'), '=', '\\sum_{k=0}^{n}' + F('f^{\\left(k\\right)}' + P('a'), 'k!') + P('x-a') + '^k'] }] },
+    { h: 'Riemann sum', type: 'riemann(f, a, b, n)', domain: 'n strips from a to b. Hold the colour circle for left, right, mid, trapezoid, Simpson, upper or lower; the row shows the sum, the integral and the error. In 3D, riemann(f, a, b, c, d, n) stacks n×n boxes under z = f(x, y)', k: 'riemann sum rectangles trapezoid simpson upper lower integral boxes double', items: [
+      { m: ['L_n', '=', '\\sum_{i=0}^{n-1}f' + P('x_i') + '\\Delta x'], n: 'Left; Δx = (b − a)/n, x_i = a + iΔx' },
+      { m: ['T_n', '=', F('\\Delta x', '2') + B('f' + P('x_0') + '+2f' + P('x_1') + '+\\cdots+f' + P('x_n'))], n: 'Trapezoids' },
+      { m: ['S_n', '=', F('\\Delta x', '3') + B('f' + P('x_0') + '+4f' + P('x_1') + '+2f' + P('x_2') + '+\\cdots+f' + P('x_n'))], n: "Simpson's rule, n even" }] },
+    { h: 'Secant to tangent', type: 'secant(f, a, h)', domain: 'The line through x = a and x = a + h; slide h to 0 for the tangent', k: 'secant tangent difference quotient derivative', items: [
+      { m: [F('f' + P('a+h') + '-f' + P('a'), 'h'), '\\to', "f'" + P('a')], n: 'As h → 0' }] },
+    { h: "Newton's method", type: 'newton(f, x_0, n)', domain: 'n steps, each down the tangent to the x axis', k: 'newton raphson root iteration', items: [
+      { m: ['x_{n+1}', '=', 'x_n-' + F('f' + P('x_n'), "f'" + P('x_n'))] }] },
+    { h: 'ε-δ limit', type: 'Type epsilondelta(f, a, ε)', domain: 'The band f(a) ± ε, and the widest band a ± δ inside which f stays in it', k: 'epsilon delta limit continuity band', items: [
+      { m: ['0<' + A('x-a') + '<\\delta', '\\Rightarrow', A('f' + P('x') + '-L') + '<\\varepsilon'] }] },
+    { h: 'Solid of revolution', type: 'revolve(f, a, b) or revolve(f, g, a, b), in 3D', domain: 'Hold the colour circle for the axis (y = k or x = k), the angle and the slices. The row shows the exact volume', k: 'revolve solid revolution volume disc washer shell', items: [
+      { m: ['V', '=', '\\pi' + DI('a', 'b', B('R' + P('x')) + '^2-' + B('r' + P('x')) + '^2', 'x')], n: 'Discs and washers, about a horizontal axis' },
+      { m: ['V', '=', '2\\pi' + DI('a', 'b', A('x-k') + B('f' + P('x') + '-g' + P('x')), 'x')], n: 'Shells, about x = k' }] }
+  ];
+
   var SECTIONS = [
     { title: 'Trig basics', groups: TRIG },
     { title: 'Trig identities', groups: IDENTITIES },
@@ -946,6 +965,7 @@
     { title: 'Special functions', groups: SPECIAL },
     { title: 'Vectors & multivariable', groups: VECTORS },
     { title: 'Vector fields', groups: FIELDS },
+    { title: 'Calculus tools', groups: TOOLS_CALC },
     { title: 'Statistics', groups: STATISTICS },
     { title: 'Statistics tools', groups: TOOLS },
     { title: 'Proof symbols', groups: proofGroups }

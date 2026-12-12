@@ -119,7 +119,9 @@
       // Special functions, beyond Desmos. Γ, ψ, ζ, B, W, K, E, F, Π, the
       // Bessel J_n, Y_n, I_n, K_n and Struve H_n, L_n are letters, so they
       // need no name here; sn, cn, dn are the Jacobi elliptic functions.
-      'erf erfc erfi Si Ci Ei li Li Ai Bi sn cn dn div curl'
+      'erf erfc erfi Si Ci Ei li Li Ai Bi sn cn dn div curl ' +
+      // Calculus tools; epsilondelta types as ε then δ, which the engine joins.
+      'taylor riemann secant newton revolve'
   };
 
   // Whether a subscript block is the one under lim, as in lim_{x→0}.
@@ -266,7 +268,7 @@
       color: t.color, hidden: t.hidden, style: t.style, width: t.width,
       opacity: t.opacity, pointStyle: t.pointStyle, pointSize: t.pointSize,
       dots: t.dots, connect: t.connect, fillOpacity: t.fillOpacity, complex: t.complex,
-      field: t.vfield || undefined, slice: t.sliceAt || undefined
+      field: t.vfield || undefined, slice: t.sliceAt || undefined, tool: t.toolOptions || undefined
     };
   }
 
@@ -767,6 +769,8 @@
       if (t.dataset.style) menuRow.style = t.dataset.style;
       if (t.dataset.point) menuRow.pointStyle = t.dataset.point;
       if (t.dataset.complex) menuRow.complex = t.dataset.complex;
+      if (t.dataset.method) toolOf(menuRow).method = t.dataset.method;
+      if (t.dataset.axis) toolOf(menuRow).axis = t.dataset.axis;
       if (t.dataset.fieldShow) fieldOf(menuRow).show = t.dataset.fieldShow;
       if (t.dataset.fieldLength) fieldOf(menuRow).length = t.dataset.fieldLength;
       paintTarget(menuRow);
@@ -792,6 +796,24 @@
     menu.querySelector('.fill-opacity').addEventListener('input', function (e) {
       if (!menuRow) return;
       menuRow.fillOpacity = Number(e.target.value);
+      sendRows();
+    });
+    menu.querySelector('.revolve-at').addEventListener('input', function (e) {
+      if (!menuRow) return;
+      var v = Number(e.target.value);
+      if (!isFinite(v)) return;
+      toolOf(menuRow).at = v;
+      sendRows();
+    });
+    menu.querySelector('.revolve-at').addEventListener('keydown', function (e) { e.stopPropagation(); });
+    menu.querySelector('.revolve-angle').addEventListener('input', function (e) {
+      if (!menuRow) return;
+      toolOf(menuRow).angle = Number(e.target.value);
+      sendRows();
+    });
+    menu.querySelector('.revolve-slices').addEventListener('input', function (e) {
+      if (!menuRow) return;
+      toolOf(menuRow).slices = Number(e.target.value);
       sendRows();
     });
     menu.querySelector('.field-density').addEventListener('input', function (e) {
@@ -829,6 +851,20 @@
     menu.querySelectorAll('[data-complex]').forEach(function (b) {
       b.classList.toggle('chosen', b.dataset.complex === menuRow.complex);
     });
+    // A calculus tool's settings: a Riemann sum's method, a solid's axis.
+    var tool = menuRow.toolOptions || {};
+    menu.querySelectorAll('[data-method]').forEach(function (b) {
+      b.classList.toggle('chosen', b.dataset.method === (tool.method || (document.querySelector('#mode button[data-mode="3d"].on') ? 'mid' : 'left')));
+    });
+    menu.querySelectorAll('[data-axis]').forEach(function (b) {
+      b.classList.toggle('chosen', b.dataset.axis === (tool.axis || 'x'));
+    });
+    menu.querySelector('.axis-name').textContent = (tool.axis || 'x') === 'x' ? 'y' : 'x';
+    if (document.activeElement !== menu.querySelector('.revolve-at')) {
+      menu.querySelector('.revolve-at').value = String(tool.at || 0);
+    }
+    menu.querySelector('.revolve-angle').value = String(tool.angle == null ? 360 : tool.angle);
+    menu.querySelector('.revolve-slices').value = String(tool.slices || 0);
     // A vector field's arrows and flow lines.
     var field = menuRow.vfield || {};
     menu.querySelectorAll('[data-field-show]').forEach(function (b) {
@@ -861,6 +897,8 @@
     // A complex plot is drawn as colors or as a warped grid.
     menu.classList.toggle('has-complex', !!r.complex);
     menu.classList.toggle('has-field', !!r.field);
+    menu.classList.toggle('has-riemann', r.tool === 'riemann');
+    menu.classList.toggle('has-revolve', r.tool === 'revolve');
     menu.querySelector('.fill-opacity').value = String(menuRow.fillOpacity);
   }
 
@@ -898,6 +936,12 @@
       range.max = String(Math.max(10, s.at || 0));
       range.value = String(s.at || 0);
     };
+  }
+
+  // A calculus tool row's settings, made on first change.
+  function toolOf(t) {
+    if (!t.toolOptions) t.toolOptions = {};
+    return t.toolOptions;
   }
 
   // A vector field row's settings, made on first change.
@@ -2861,7 +2905,8 @@
     ['GEOMETRY', named('polygon distance midpoint')],
     ['COMPLEX', named('real imag conj arg')],
     ['MATRICES', named('det inv transpose rref trace rank eigenvalues eigenvectors identity')],
-    ['FRACTALS', named('mandelbrot julia cobweb bifurcation')]
+    ['FRACTALS', named('mandelbrot julia cobweb bifurcation')],
+    ['CALCULUS TOOLS', named('taylor riemann secant newton revolve')]
   ];
 
   var keypad = document.getElementById('keypad');
@@ -3177,6 +3222,13 @@
       ['\\operatorname{identity}\\left(3\\right)', 'Identity matrix'],
       ['B=\\begin{bmatrix}1&2\\\\3&4\\end{bmatrix}', 'Type matrix anywhere for one in place: Enter for the next row, Shift+Enter adds a row, Shift+Space a column'],
       ['V\\to V+aA', 'An action can set a matrix to a new one']]],
+    ['CALCULUS TOOLS (+ THEN CALCULUS TOOL ADDS ONE WITH SLIDERS)', [
+      ['\\operatorname{taylor}\\left(f,0,5\\right)', 'Taylor polynomial of f about 0, degree 5, with the error shaded'],
+      ['\\operatorname{riemann}\\left(f,0,2,10\\right)', 'Riemann sum, 10 strips; hold the colour circle for left, right, mid, trapezoid, Simpson, upper, lower'],
+      ['\\operatorname{secant}\\left(f,1,h\\right)', 'Secant through x = 1 and 1 + h; the tangent as h \u2192 0'],
+      ['\\operatorname{newton}\\left(f,1,5\\right)', "Newton's method from 1, 5 steps"],
+      ['\\varepsilon\\delta\\left(f,2,0.5\\right)', 'Type epsilondelta: the band f(2) \u00b1 \u03b5 and the \u03b4 that keeps f inside it'],
+      ['\\operatorname{revolve}\\left(f,0,4\\right)', 'In 3D: the solid made by turning f about an axis, with slices and the exact volume']]],
     ['FRACTALS AND ITERATION', [
       ['\\operatorname{mandelbrot}\\left(\\right)', 'Mandelbrot set, sharp however far you zoom; mandelbrot(n) sets the iterations'],
       ['\\operatorname{julia}\\left(-0.8+0.156i\\right)', 'Julia set of z^2+c; julia(c, n) sets the iterations'],
@@ -3333,11 +3385,125 @@
     } else if (b.dataset.add === 'matrix') {
       matrixFocus(addMatrix(at), 0, 0);
       sendRows();
+    } else if (b.dataset.add === 'calculus') {
+      var box = b.getBoundingClientRect();
+      calcTools.style.top = box.top + 'px';
+      calcTools.style.left = (box.right + 4) + 'px';
+      calcTools.classList.add('open');
     } else {
       addRow('', at).field.focus();
     }
   });
-  document.addEventListener('mousedown', function () { addMenu.classList.remove('open'); });
+  document.addEventListener('mousedown', function () {
+    addMenu.classList.remove('open');
+    calcTools.classList.remove('open');
+  });
+
+  // ---- Calculus tools ---------------------------------------------------------
+
+  // Each tool adds its function, sliders for what it depends on, and the
+  // tool row itself, with names no other row uses. {f} is the function,
+  // other braces the sliders.
+  var calcTools = document.getElementById('calc-tools');
+  var CALC_TOOLS = {
+    taylor: {
+      rows: ['{f}\\left(x\\right)=\\sin x', '{a}=0', '{n}=3',
+        '\\operatorname{taylor}\\left({f},{a},{n}\\right)'],
+      sliders: { a: [-5, 5, null], n: [0, 15, 1] }
+    },
+    riemann: {
+      rows: ['{f}\\left(x\\right)=\\sin x+1.5', '{n}=8',
+        '\\operatorname{riemann}\\left({f},0,6,{n}\\right)'],
+      sliders: { n: [1, 60, 1] }
+    },
+    secant: {
+      rows: ['{f}\\left(x\\right)=x^{2}', '{a}=1', '{h}=1',
+        '\\operatorname{secant}\\left({f},{a},{h}\\right)'],
+      sliders: { a: [-5, 5, null], h: [-2, 2, null] }
+    },
+    newton: {
+      rows: ['{f}\\left(x\\right)=x^{3}-2x-5', '{x}=1', '{n}=4',
+        '\\operatorname{newton}\\left({f},{x},{n}\\right)'],
+      sliders: { x: [-5, 5, null], n: [0, 10, 1] }
+    },
+    epsilondelta: {
+      rows: ['{f}\\left(x\\right)=x^{2}', '{a}=2', '{e}=0.5',
+        '\\varepsilon\\delta\\left({f},{a},{e}\\right)'],
+      sliders: { a: [-5, 5, null], e: [0.01, 2, null] }
+    },
+    revolve: {
+      threeD: true,
+      rows: ['{f}\\left(x\\right)=\\sqrt{x}', '\\operatorname{revolve}\\left({f},0,4\\right)'],
+      tool: { slices: 6 }
+    },
+    double: {
+      threeD: true,
+      rows: ['{g}\\left(x,y\\right)=4-\\frac{x^{2}+y^{2}}{2}', '{n}=6',
+        '\\operatorname{riemann}\\left({g},-2,2,-2,2,{n}\\right)'],
+      sliders: { n: [1, 30, 1] }
+    }
+  };
+  // The first of these each placeholder can use without clashing.
+  var CANDIDATES = {
+    f: ['f', 'g', 'h', 'p', 'q', 'f_{1}', 'f_{2}', 'f_{3}'],
+    g: ['g', 'h', 'p', 'q', 'g_{1}', 'g_{2}'],
+    a: ['a', 'c', 'a_{1}', 'a_{2}', 'a_{3}'],
+    n: ['n', 'm', 'n_{1}', 'n_{2}', 'n_{3}'],
+    h: ['h', 'k', 'h_{1}', 'h_{2}'],
+    x: ['x_{0}', 'x_{1}', 'x_{2}', 'x_{3}'],
+    e: ['\\varepsilon', '\\varepsilon_{1}', '\\varepsilon_{2}']
+  };
+  function usedNames() {
+    var used = {};
+    rows.forEach(function (r) {
+      if (!r.field || !r.field.latex) return;
+      var m = /^((?:\\[a-zA-Z]+|[a-zA-Z])(?:_\{[^}]*\})?)(?:=|\\left\()/.exec(r.field.latex());
+      if (m) used[m[1]] = true;
+    });
+    return used;
+  }
+  calcTools.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+  calcTools.addEventListener('click', function (e) {
+    var b = e.target.closest('button');
+    if (!b) return;
+    calcTools.classList.remove('open');
+    var spec = CALC_TOOLS[b.dataset.tool];
+    if (!spec) return;
+    if (spec.threeD && !document.querySelector('#mode button[data-mode="3d"].on')) {
+      showMode(true);
+      send({ type: 'mode', mode: '3d' });
+    }
+    var used = usedNames();
+    var names = {};
+    Object.keys(CANDIDATES).forEach(function (k) {
+      names[k] = CANDIDATES[k].filter(function (c) { return !used[c]; })[0] || CANDIDATES[k][0];
+    });
+    // An empty row where the cursor is gets replaced.
+    var at = activeIndex();
+    if (at >= 0 && rows[at].field && rows[at].field.latex && rows[at].field.latex() === '' && rows.length > 1) {
+      removeRow(rows[at]);
+    } else {
+      at = at >= 0 ? at + 1 : rows.length;
+    }
+    if (at < 0 || at > rows.length) at = rows.length;
+    var last = null;
+    loading = true;
+    spec.rows.forEach(function (template, i) {
+      var latex = template.replace(/\{([a-z])\}/g, function (m, k) { return names[k]; });
+      var row = addRow(latex, at + i);
+      var slider = /^\{([a-z])\}=/.exec(template);
+      if (slider && spec.sliders && spec.sliders[slider[1]]) {
+        var s = spec.sliders[slider[1]];
+        row.slider = { min: s[0], max: s[1], step: s[2] };
+      }
+      last = row;
+    });
+    if (spec.tool && last) last.toolOptions = JSON.parse(JSON.stringify(spec.tool));
+    loading = false;
+    renumber();
+    sendRows();
+    if (last) last.field.focus();
+  });
   list.addEventListener('mousedown', function (e) {
     // Clicking the empty space under the rows adds a row, like Desmos.
     if (e.target === list) { e.preventDefault(); addRow('', rows.length).field.focus(); }
@@ -3481,6 +3647,7 @@
     // A vector field's settings and a slice plane's place.
     if (saved.field && typeof saved.field === 'object') target.vfield = saved.field;
     if (saved.slice && typeof saved.slice === 'object') target.sliceAt = saved.slice;
+    if (saved.tool && typeof saved.tool === 'object') target.toolOptions = saved.tool;
   }
 
   function loadTransform(row, saved) {
@@ -3889,6 +4056,11 @@
     showListWidth(w);
     send({ type: 'listWidth', width: w, done: true });
   });
+
+  // Formulas shown but not edited (values, steps, the reference panel)
+  // write the app's own operator names (div, curl, taylor …) upright too,
+  // as the rows do.
+  MQ.config({ autoOperatorNames: MATH_OPTIONS.autoOperatorNames });
 
   // The document view (doc.js) types with the same editor settings.
   window.panel = {

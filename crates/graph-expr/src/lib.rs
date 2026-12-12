@@ -30,7 +30,8 @@ pub use analyze::{
     analyze, analyze_angles, analyze_cached, analyze_mode, set_random_seed, Axis, Cache,
     ColumnAnalysis, ColumnInput, Compare, ComplexPlot, Curve, Curve3, Fit, Fractal, Implicit3,
     Mode, NewValue, Ode, ParamSurface, Parameter, Parametric, Region, RowAnalysis, RowInput,
-    RowKind, Seed, StatKind, StatOptions, StatsOut, Surface, Value, MAX_ODE_ORDER,
+    RowKind, Seed, StatKind, StatOptions, StatsOut, Surface, ToolOptions, Value, MAX_ODE_ORDER,
+    RIEMANN_METHODS,
 };
 pub use compile::Program;
 pub use interval::Interval;

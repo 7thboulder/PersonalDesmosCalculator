@@ -930,6 +930,20 @@ button.icon:disabled { color: #bbb; cursor: default; }
 #style-menu .fill-options { display: none; }
 #style-menu.has-fill .fill-options { display: block; }
 #style-menu .complex-options { display: none; }
+#style-menu .riemann-options, #style-menu .revolve-options { display: none; }
+#style-menu.has-riemann .riemann-options, #style-menu.has-revolve .revolve-options { display: block; }
+#style-menu .riemann-options .styles button, #style-menu .revolve-options .styles button { width: auto; flex: 1; font: inherit; font-size: 12px; }
+#style-menu .revolve-options .revolve-at { width: 60px; }
+#calc-tools {
+  display: none; position: fixed; z-index: 21; top: 40px; left: 200px; padding: 4px 0;
+  border: 1px solid #ccc; border-radius: 6px; background: #fff; box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18);
+}
+#calc-tools.open { display: block; }
+#calc-tools button {
+  display: block; width: 210px; padding: 7px 12px; border: 0; background: transparent;
+  text-align: left; font-size: 14px; color: #333; cursor: pointer;
+}
+#calc-tools button:hover { background: #eef3fc; }
 #style-menu .field-options { display: none; }
 #style-menu.has-field .field-options { display: block; }
 #style-menu .field-options .styles button { width: auto; flex: 1; font: inherit; font-size: 12px; }

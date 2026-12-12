@@ -231,6 +231,8 @@ pub enum Shape {
         u: (f64, f64),
         v: (f64, f64),
     },
+    /// Flat pieces filled without outlines, such as a solid's slices.
+    Facets(Vec<Vec<[f64; 3]>>),
     /// A number over space shown on the plane where coordinate `axis` is
     /// `at`, blue below 0 and red above.
     Slice {
@@ -395,6 +397,7 @@ impl Engine {
                 }),
                 transform: r["transform"].as_f64(),
                 stats: stat_options(&r["stats"]),
+                tool: tool_options(&r["tool"]),
                 seeds: r["seeds"].as_str().map(str::to_owned),
                 axes: crate::solve::ode_axes(&r["axes"]),
                 start: crate::solve::ode_start(&r["start"]),
@@ -530,6 +533,23 @@ impl Engine {
                     width,
                 });
             }
+            if !result.facets3.is_empty() {
+                let fill = row["fillOpacity"]
+                    .as_f64()
+                    .unwrap_or(POLYGON_FILL)
+                    .clamp(0.0, 1.0) as f32;
+                let key = result
+                    .facets3
+                    .iter()
+                    .flatten()
+                    .flatten()
+                    .fold(7, |k, c| mix(k, c.to_bits()));
+                self.surfaces.push(GraphSurface {
+                    shape: Shape::Facets(result.facets3.clone()),
+                    key,
+                    color: [color[0], color[1], color[2], color[3] * fill],
+                });
+            }
             for program in &result.slices {
                 let slice = &row["slice"];
                 let axis = match slice["axis"].as_str() {
@@ -600,6 +620,15 @@ impl Engine {
                     }
                 });
             }
+            // A solid of revolution is see-through, more so with its
+            // slices showing inside.
+            let surface_color = match (result.tool, row["tool"]["slices"].as_u64()) {
+                (Some("revolve"), Some(n)) if n > 0 => {
+                    [color[0], color[1], color[2], color[3] * 0.25]
+                }
+                (Some("revolve"), _) => [color[0], color[1], color[2], color[3] * 0.6],
+                _ => color,
+            };
             for s in &result.param_surfaces {
                 let bits = [s.u.0, s.u.1, s.v.0, s.v.1]
                     .iter()
@@ -616,7 +645,7 @@ impl Engine {
                         mix(s.x.fingerprint(), s.y.fingerprint()),
                         mix(s.z.fingerprint(), bits),
                     ),
-                    color,
+                    color: surface_color,
                 });
             }
             if !result.points3.is_empty() {
@@ -1141,6 +1170,16 @@ impl Engine {
                         three::solid_mesh(view, &f, s.color, three::IMPLICIT_SAMPLES)
                     }
                     Shape::Polygon(corners) => three::polygon_mesh(view, corners, s.color),
+                    Shape::Facets(facets) => {
+                        let mut mesh = Mesh::default();
+                        for corners in facets {
+                            let piece = three::polygon_mesh(view, corners, s.color);
+                            let base = mesh.vertices.len() as u32;
+                            mesh.vertices.extend(piece.vertices);
+                            mesh.indices.extend(piece.indices.iter().map(|i| i + base));
+                        }
+                        mesh
+                    }
                     Shape::Slice { program, axis, at } => {
                         let f = |x: f64, y: f64, z: f64| program.eval3(x, y, z);
                         three::slice_mesh(view, &f, *axis, *at, s.color[3], three::SURFACE_SAMPLES)
@@ -1488,6 +1527,17 @@ fn heat_scale(program: &Program, [x0, x1, y0, y1]: [f64; 4]) -> f64 {
     }
 }
 
+/// A calculus tool row's menu settings.
+fn tool_options(tool: &Value) -> graph_expr::ToolOptions {
+    graph_expr::ToolOptions {
+        method: tool["method"].as_str().map(str::to_owned),
+        axis: tool["axis"].as_str().map(str::to_owned),
+        at: tool["at"].as_f64().unwrap_or(0.0),
+        angle: tool["angle"].as_f64(),
+        slices: tool["slices"].as_u64().map(|n| n as usize),
+    }
+}
+
 /// Seconds since the program started, for animated particles.
 fn clock() -> f64 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
@@ -1703,6 +1753,8 @@ fn row_json(r: &RowAnalysis, defined: &HashMap<&str, u64>, degrees: bool) -> Val
         // A vector field row's style menu offers arrows, flow lines and
         // their settings.
         "field": r.vector_field,
+        // A calculus tool's style menu shows its settings.
+        "tool": r.tool,
         // A number over space, shown on a plane the row moves.
         "slice": !r.slices.is_empty(),
         "ode": r.ode.map(|order| json!({
