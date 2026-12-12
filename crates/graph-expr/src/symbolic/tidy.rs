@@ -124,6 +124,61 @@ fn shorter(old: &Sym, new: &Sym) -> bool {
 /// a step that names the rule it uses. Never trades an exact answer for a
 /// decimal.
 pub fn final_form(value: &Sym, st: &mut Steps) -> Sym {
+    final_form_within(value, st, &|s| s.clone())
+}
+
+/// The form an answer was asked for, which the final pass must keep: a
+/// factorization stays a product, an expansion or a partial fraction
+/// decomposition stays a sum of its terms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// Factor: simplify each factor, never multiply them back out.
+    Product,
+    /// Expand or partial fractions: simplify each term, never put them
+    /// back over one denominator or factor them.
+    Sum,
+}
+
+/// [`final_form`] that keeps `shape`: each factor (or term) of `value` is
+/// put in its simplest form on its own, and the pieces are put back
+/// together as they were. Each step shows the whole answer.
+pub fn final_form_in(value: &Sym, shape: Shape, st: &mut Steps) -> Sym {
+    let pieces: Vec<Sym> = match (shape, value) {
+        (Shape::Product, Sym::Mul(xs)) | (Shape::Sum, Sym::Add(xs)) => xs.clone(),
+        _ => vec![value.clone()],
+    };
+    let join = |xs: Vec<Sym>| match shape {
+        Shape::Product => mul(xs),
+        Shape::Sum => add(xs),
+    };
+    let mut done = pieces.clone();
+    for k in 0..pieces.len() {
+        // In a product, a power of a factor keeps its power: (x-1)^2 has
+        // its bracket simplified, not multiplied out.
+        let (inner, power) = match (shape, &pieces[k]) {
+            (Shape::Product, Sym::Pow(b, e)) if e.as_q().is_some() => {
+                ((**b).clone(), Some((**e).clone()))
+            }
+            (_, p) => (p.clone(), None),
+        };
+        let rebuild = |x: &Sym| match &power {
+            Some(e) => pow(x.clone(), e.clone()),
+            None => x.clone(),
+        };
+        let before = done.clone();
+        let whole = |x: &Sym| {
+            let mut ys = before.clone();
+            ys[k] = rebuild(x);
+            join(ys)
+        };
+        let best = final_form_within(&inner, st, &whole);
+        done[k] = rebuild(&best);
+    }
+    join(done)
+}
+
+/// [`final_form`], each step showing `wrap` of the piece being simplified.
+fn final_form_within(value: &Sym, st: &mut Steps, wrap: &dyn Fn(&Sym) -> Sym) -> Sym {
     let rules: [(Rewrite, Keep); 13] = [
         (cancel_poly, shorter),
         (root_of_fraction, |old, new| len(new) <= len(old)),
@@ -164,7 +219,7 @@ pub fn final_form(value: &Sym, st: &mut Steps) -> Sym {
             if (exact && has_real(&next)) || !keep(&best, &next) || !same(&next, &best) {
                 continue;
             }
-            st.push(note, latex(&next));
+            st.push(note, latex(&wrap(&next)));
             best = next;
             changed = true;
         }

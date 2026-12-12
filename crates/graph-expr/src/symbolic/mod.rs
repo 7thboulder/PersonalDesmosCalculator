@@ -1100,6 +1100,7 @@ pub fn polish(report: &mut Report, others: &[String]) {
         return;
     }
     let defs = Defs::from_rows(others);
+    let shape = requested_shape(&report.op);
     let parts: Vec<&str> = result.split("\\quad\\text{or}\\quad").collect();
     let mut out = Vec::new();
     let mut changed = false;
@@ -1133,10 +1134,23 @@ pub fn polish(report: &mut Report, others: &[String]) {
             continue;
         };
         let mut quiet = Steps::new();
-        let best = tidy::final_form(&value, &mut quiet);
+        let best = match shape {
+            Some(shape) => tidy::final_form_in(&value, shape, &mut quiet),
+            None => tidy::final_form(&value, &mut quiet),
+        };
         let shown_lhs = lhs.map(|l| format!("{l}=")).unwrap_or_default();
         for step in quiet.into_steps() {
             steps.push(step.note, format!("{shown_lhs}{}", step.latex));
+        }
+        // Giac writes ½/(x − 1) as a fraction over a fraction: one bar
+        // reads better, 1/(2(x − 1)).
+        let nested = |t: &str| t.contains("\\frac{\\frac") || t.contains("}{\\frac");
+        let flatten = nested(rhs_body) && !nested(&latex(&best));
+        if flatten && best == value {
+            steps.push(
+                "Write each fraction with a single fraction bar",
+                format!("{shown_lhs}{}", latex(&best)),
+            );
         }
         let tail = if plus_c { "+C" } else { "" };
         let rewritten = format!("{shown_lhs}{}{tail}", with_approx(&best));
@@ -1144,7 +1158,7 @@ pub fn polish(report: &mut Report, others: &[String]) {
             changed = true;
         }
         out.push(
-            if best == value && !part.contains("\\approx") && approx(&best).is_none() {
+            if best == value && !flatten && !part.contains("\\approx") && approx(&best).is_none() {
                 part.to_owned()
             } else {
                 rewritten
@@ -1187,6 +1201,16 @@ pub fn polish(report: &mut Report, others: &[String]) {
         }
     }
     report.result = Some(new_result);
+}
+
+/// The form an operation asks for, which [`polish`] must not undo:
+/// Factor keeps a product, Expand and Partial fractions keep a sum.
+fn requested_shape(op: &str) -> Option<tidy::Shape> {
+    match op.strip_prefix("giac:").unwrap_or(op) {
+        "factor" => Some(tidy::Shape::Product),
+        "expand" | "partfrac" => Some(tidy::Shape::Sum),
+        _ => None,
+    }
 }
 
 /// One answer `x = root` in its simplest form, each rule a step.

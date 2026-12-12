@@ -942,3 +942,80 @@ fn simplification_shows_each_rule() {
     let r = run("\\frac{\\Gamma\\left(\\frac{1}{4}\\right)\\sqrt{\\pi}}{\\Gamma\\left(\\frac{3}{4}\\right)}", &[], Some("simplify"));
     assert!(!exact_part(&r.result.unwrap()).contains('.'));
 }
+
+/// Polishes `result` as the answer of `op`, as the app does to every Solve.
+fn polished_as(op: &str, result: &str) -> Report {
+    let mut r = Report {
+        op: op.into(),
+        result: Some(result.into()),
+        answer: Some(result.into()),
+        ..Default::default()
+    };
+    polish(&mut r, &[]);
+    r
+}
+
+#[test]
+fn polish_keeps_factored_answers() {
+    // Rust's own Factor: the product is not multiplied back out.
+    for (input, factored) in [
+        ("x^2-5x+6", "\\left(x-2\\right)\\left(x-3\\right)"),
+        ("x^3-1", "\\left(x^{2}+x+1\\right)\\left(x-1\\right)"),
+        ("x^4-2x^2+1", "\\left(x-1\\right)^{2}\\left(x+1\\right)^{2}"),
+    ] {
+        let mut r = run(input, &[], Some("factor"));
+        polish(&mut r, &[]);
+        assert_eq!(r.result.as_deref(), Some(factored), "{input}");
+        let last = r.steps.last().unwrap();
+        assert_eq!(last.latex, factored, "{input}: {:?}", r.steps);
+    }
+    // Giac's Factor, as its answer comes back.
+    for factored in [
+        "x\\left(x-\\sqrt{2}\\right)\\left(x+\\sqrt{2}\\right)",
+        "\\left(x-\\sqrt{2}\\right)\\left(x+\\sqrt{2}\\right)\\left(x^{2}+2\\right)",
+        "\\frac{x-1}{x+2}",
+    ] {
+        let r = polished_as("giac:factor", factored);
+        assert_eq!(r.result.as_deref(), Some(factored));
+    }
+}
+
+#[test]
+fn polish_keeps_partial_fractions() {
+    for (giac, kept) in [
+        (
+            "\\frac{\\frac{1}{2}}{x-1}-\\frac{\\frac{1}{2}}{x+1}",
+            "\\frac{1}{2\\left(x-1\\right)}-\\frac{1}{2\\left(x+1\\right)}",
+        ),
+        (
+            "x+3+\\frac{9}{x-2}-\\frac{2}{x-1}",
+            "x+3+\\frac{9}{x-2}-\\frac{2}{x-1}",
+        ),
+        (
+            "\\frac{1}{x}-\\frac{x}{x^{2}+1}",
+            "\\frac{1}{x}-\\frac{x}{x^{2}+1}",
+        ),
+    ] {
+        let r = polished_as("giac:partfrac", giac);
+        let result = r.result.unwrap();
+        assert_eq!(result, kept);
+        // Every step still shows the answer as separate fractions.
+        for s in &r.steps {
+            assert!(
+                s.latex.matches("\\frac").count() >= 2 || !s.latex.contains("\\frac"),
+                "{s:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn polish_keeps_expanded_answers() {
+    let r = polished_as("giac:expand", "x^{2}-5x+6");
+    assert_eq!(r.result.as_deref(), Some("x^{2}-5x+6"));
+    let r = polished_as("expand", "x^{3}-3x^{2}+3x-1");
+    assert_eq!(r.result.as_deref(), Some("x^{3}-3x^{2}+3x-1"));
+    // Anything else still gets the shorter of factored and expanded.
+    let r = polished_as("simplify", "\\left(x-2\\right)\\left(x-3\\right)");
+    assert_eq!(r.result.as_deref(), Some("x^{2}-5x+6"));
+}
