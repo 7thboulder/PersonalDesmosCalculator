@@ -950,6 +950,44 @@
       { m: ['V', '=', '2\\pi' + DI('a', 'b', A('x-k') + B('f' + P('x') + '-g' + P('x')), 'x')], n: 'Shells, about x = k' }] }
   ];
 
+  // Complex analysis: what Solve does with complex letters (z, w, or the
+  // letters the wrench menu names).
+  var OI = function (c, body) { return '\\oint_{' + c + '}' + body + '\\ dz'; };
+  var COMPLEX = [
+    { h: 'Complex letters', type: 'z and w are complex in Solve. Change the letters in the wrench menu (graphs) or the ℂ button (documents)', domain: 'Write {x∈ℝ} on a row to keep a letter real, or w∈ℂ to make one complex. Answers come as a + bi, then re^{iθ}', k: 'complex letters z w real imaginary settings', items: [
+      { m: ['z', '=', 'x+iy'], n: 'x = Re z, y = Im z' },
+      { m: ['\\overline{z}', '=', 'x-iy'], n: 'Type zbar' },
+      { m: [A('z'), '=', R('x^2+y^2')] }] },
+    { h: 'Polar form', domain: 'r = |z|, θ = arg z in (−π, π]', k: 'polar euler modulus argument de moivre', items: [
+      { m: ['z', '=', 're^{i\\theta}'] },
+      { m: ['e^{i\\theta}', '=', cos(t) + '+i' + sin(t)], n: "Euler's formula" },
+      { m: [P('re^{i\\theta}') + '^n', '=', 'r^ne^{in\\theta}'], n: "De Moivre's theorem" },
+      { m: ['z^n=w', '\\Rightarrow', 'z=' + A('w') + '^{\\frac{1}{n}}e^{i' + F('\\arg w+2\\pi k', 'n') + '}'], n: 'k = 0, 1, …, n − 1' }] },
+    { h: 'Logarithms and powers', domain: 'Log and the principal value take k = 0', k: 'complex logarithm principal branch power', items: [
+      { m: [op('Log') + 'z', '=', ln(A('z')) + '+i\\arg z'] },
+      { m: [op('log') + 'z', '=', ln(A('z')) + '+i' + P('\\arg z+2\\pi k')], n: 'Every branch, k ∈ ℤ' },
+      { m: ['z^w', '=', 'e^{w\\operatorname{Log}z}'] },
+      { m: ['i^i', '=', 'e^{-\\frac{\\pi}{2}}'] }] },
+    { h: 'Cauchy–Riemann equations', type: 'Solve on f(z) → Cauchy–Riemann', domain: 'f = u + iv is analytic where these hold and the partials are continuous', k: 'cauchy riemann analytic holomorphic differentiable', items: [
+      { m: ['u_x', '=', 'v_y'] },
+      { m: ['u_y', '=', '-v_x'] },
+      { m: ["f'" + P('z'), '=', 'u_x+iv_x'] }] },
+    { h: 'Laurent series', type: 'Solve on f(z) → Laurent series at a point', domain: 'Valid in an annulus 0 < |z − a| < R out to the nearest other singular point', k: 'laurent series principal part pole essential removable singularity', items: [
+      { m: ['f' + P('z'), '=', '\\sum_{n=-\\infty}^{\\infty}c_n' + P('z-a') + '^n'] },
+      { m: ['c_n', '=', F('1', '2\\pi i') + OI('C', F('f' + P('z'), P('z-a') + '^{n+1}'))] },
+      { m: ['e^{\\frac{1}{z}}', '=', '\\sum_{n=0}^{\\infty}' + F('1', 'n!z^n')], n: 'An essential singularity at 0' }] },
+    { h: 'Residues', type: 'Solve on f(z) → Residues', domain: 'The coefficient of 1/(z − a) in the Laurent series', k: 'residue pole simple order', items: [
+      { m: [op('Res') + '_{z=a}f', '=', '\\lim_{z\\to a}' + P('z-a') + 'f' + P('z')], n: 'Simple pole' },
+      { m: [op('Res') + '_{z=a}' + F('P', 'Q'), '=', F('P' + P('a'), "Q'" + P('a'))], n: 'Simple zero of Q' },
+      { m: [op('Res') + '_{z=a}f', '=', F('1', P('m-1') + '!') + '\\lim_{z\\to a}' + F('d^{m-1}', 'dz^{m-1}') + B(P('z-a') + '^mf' + P('z'))], n: 'Pole of order m' }] },
+    { h: 'Contour integrals', type: 'Type oint, put the contour below: |z−1|=2, or C with C(t) = … {a ≤ t ≤ b} on another row', domain: 'Circles go once anticlockwise. Solve uses residues for closed paths and F(end) − F(start) or z = z(t) for open ones, then checks numerically', k: 'contour integral oint residue theorem cauchy integral formula', items: [
+      { m: [OI('C', 'f' + P('z')), '=', '2\\pi i\\sum ' + op('Res') + 'f'], n: 'Residue theorem: singular points inside C' },
+      { m: [OI('C', F('f' + P('z'), 'z-a')), '=', '2\\pi if' + P('a')], n: 'Cauchy integral formula, a inside C' },
+      { m: [OI('C', F('f' + P('z'), P('z-a') + '^{n+1}')), '=', F('2\\pi i', 'n!') + 'f^{' + P('n') + '}' + P('a')] },
+      { m: ['\\int_C f' + P('z') + '\\ dz', '=', DI('a', 'b', 'f' + P('z' + P('t')) + "z'" + P('t'), 't')] },
+      { m: [OI(A('z') + '=1', F('1', 'z')), '=', '2\\pi i'] }] }
+  ];
+
   var SECTIONS = [
     { title: 'Trig basics', groups: TRIG },
     { title: 'Trig identities', groups: IDENTITIES },
@@ -963,6 +1001,7 @@
     { title: 'Convergence tests', groups: CONVERGENCE },
     { title: 'Laplace transforms', groups: LAPLACE },
     { title: 'Special functions', groups: SPECIAL },
+    { title: 'Complex analysis', groups: COMPLEX },
     { title: 'Vectors & multivariable', groups: VECTORS },
     { title: 'Vector fields', groups: FIELDS },
     { title: 'Calculus tools', groups: TOOLS_CALC },

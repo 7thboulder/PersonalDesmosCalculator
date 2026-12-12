@@ -107,12 +107,21 @@ pub fn normalize(doc: &Value) -> Result<Value, String> {
             }
         });
     }
-    Ok(json!({
+    let mut file = json!({
         "format": FORMAT,
         "version": VERSION,
         "title": doc["title"].as_str().unwrap_or_default(),
         "lines": out,
-    }))
+    });
+    // Solve's complex letters for this document, when it chose them.
+    let complex = &doc["complex"];
+    if let Some(letters) = complex["letters"].as_str() {
+        file["complex"] = json!({
+            "letters": letters,
+            "all": complex["all"].as_bool().unwrap_or(false),
+        });
+    }
+    Ok(file)
 }
 
 /// Line ids are short words, as MathQuill's embed data allows.
@@ -287,6 +296,9 @@ pub struct State {
     pub pdf: Value,
     /// The expression list's width as last dragged, in logical pixels.
     pub panel_width: Option<f64>,
+    /// Solve's complex letters as last chosen ({letters, all}), for graphs
+    /// and documents that haven't chosen their own.
+    pub complex: Value,
 }
 
 pub fn read_state() -> State {
@@ -300,6 +312,7 @@ pub fn read_state() -> State {
         library: value["library"].as_str().map(PathBuf::from),
         pdf: value["pdf"].clone(),
         panel_width: value["panelWidth"].as_f64().filter(|w| w.is_finite()),
+        complex: value["complex"].clone(),
     }
 }
 
@@ -311,6 +324,7 @@ pub fn write_state(state: &State) {
         "library": state.library,
         "pdf": state.pdf,
         "panelWidth": state.panel_width,
+        "complex": state.complex,
     });
     // Losing this only means starting in the graph view.
     let _ = write(&path, &value.to_string());

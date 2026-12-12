@@ -4,6 +4,20 @@
 (function () {
   'use strict';
 
+  // Solve's complex letters as last chosen in any graph or document: what a
+  // new one starts with (z and w at first). The document side's init
+  // brings the remembered choice.
+  window.complexDefaultValue = null;
+  window.complexDefault = function () {
+    var c = window.complexDefaultValue;
+    if (c && typeof c.letters === 'string') return { letters: c.letters, all: !!c.all };
+    return { letters: 'z, w', all: false };
+  };
+  window.rememberComplex = function (c) {
+    window.complexDefaultValue = { letters: c.letters, all: !!c.all };
+    if (window.ipc) window.ipc.postMessage(JSON.stringify({ type: 'complexDefault', value: window.complexDefaultValue }));
+  };
+
   var MQ = MathQuill.getInterface(2);
   var COLORS = ['#c74440', '#2d70b3', '#388c46', '#6042a6', '#fa7e19', '#000000'];
   var DEFAULT_WIDTH = 2.5;
@@ -102,11 +116,11 @@
     // bar and vec make that letter n̂, x̄ or v⃗, one character (z̄ is the
     // conjugate); typed first, they go over what is typed next. Typing
     // and / or joins restrictions, as in Desmos: {0≤x≤2π and y≥0}.
-    autoCommands: 'sqrt sum prod int nthroot infinity infty pi tau matrix abs floor ceil partial nabla hat bar vec ' + GREEK_LETTERS,
+    autoCommands: 'sqrt sum prod int oint nthroot infinity infty pi tau matrix abs floor ceil partial nabla hat bar vec ' + GREEK_LETTERS,
     autoOperatorNames: 'sin cos tan sec csc cot arcsin arccos arctan arcsec arccsc arccot ' +
       'sinh cosh tanh sech csch coth arcsinh arccosh arctanh ' +
       'ln log exp min max round sign sgn mod mean median total length ' +
-      'gcd lcm nCr nPr for and or polygon join sort unique distance midpoint real imag conj arg Re Im Arg ' +
+      'gcd lcm nCr nPr for and or polygon join sort unique distance midpoint real imag conj arg Re Im Arg Log Res ' +
       'det inv transpose rref trace rank eigenvalues eigenvectors identity ' +
       'mandelbrot julia cobweb bifurcation lim ' +
       // Statistics, as in Desmos, and the tests and distributions beyond it.
@@ -2045,7 +2059,7 @@
     row.el.classList.add('has-steps', 'solving');
     row.el.classList.remove('steps-stale');
     if (!row.stepsEl.firstChild) row.stepsEl.innerHTML = '<div class="steps-wait">Solving…</div>';
-    send({ type: 'solve', id: row.id, latex: latex, op: op });
+    send({ type: 'solve', id: row.id, latex: latex, op: op, complex: complexChoice() });
   }
 
   function closeSteps(row) {
@@ -3799,7 +3813,8 @@
     polarMode: false, showGrid: true, minorGridlines: true, showXAxis: true,
     showYAxis: true, xAxisNumbers: true, yAxisNumbers: true, degreeMode: false,
     xAxisScale: 'linear', yAxisScale: 'linear',
-    xStep: '', yStep: '', xCenter: '', normal: Object.assign({}, NORMAL_DEFAULTS)
+    xStep: '', yStep: '', xCenter: '', normal: Object.assign({}, NORMAL_DEFAULTS),
+    complexLetters: null, allComplex: false
   };
   var settingsMenu = document.getElementById('settings-menu');
   var normalBox = settingsMenu.querySelector('.normal');
@@ -3843,7 +3858,13 @@
       graphSettings[k] = s[k] === 'logarithmic' ? 'logarithmic' : 'linear';
     });
     graphSettings.normal = Object.assign({}, NORMAL_DEFAULTS, s.normal || {});
+    graphSettings.complexLetters = typeof s.complexLetters === 'string' ? s.complexLetters : null;
     var g = graphSettings;
+    // A graph that never chose its complex letters shows the last choice.
+    var cx = complexChoice();
+    var cxField = settingsMenu.querySelector('.complex-field');
+    if (document.activeElement !== cxField) cxField.value = cx.letters;
+    settingsMenu.querySelector('.complex-all').checked = cx.all;
     settingsMenu.querySelectorAll('[data-grid]').forEach(function (b) {
       b.classList.toggle('on', (b.dataset.grid === 'polar') === g.polarMode);
     });
@@ -3900,11 +3921,36 @@
     settingsMenu.querySelector('.shade-line').classList.toggle('off', !n.shade);
     settingsMenu.querySelector('.shade-note').style.display = n.shade ? '' : 'none';
   }
+  // The letters Solve takes as complex: the graph's own, or else the last
+  // choice made in any graph or document (z and w at first).
+  function complexChoice() {
+    if (typeof graphSettings.complexLetters === 'string') {
+      return { letters: graphSettings.complexLetters, all: !!graphSettings.allComplex };
+    }
+    return window.complexDefault();
+  }
+  settingsMenu.querySelector('.complex-field').addEventListener('input', function (e) {
+    var choice = { letters: e.target.value, all: settingsMenu.querySelector('.complex-all').checked };
+    window.rememberComplex(choice);
+    changeSettings({ complexLetters: choice.letters, allComplex: choice.all });
+  });
+  settingsMenu.querySelector('.complex-field').addEventListener('keydown', function (e) {
+    e.stopPropagation();
+    if (e.key === 'Enter' || e.key === 'Escape') e.target.blur();
+  });
+  settingsMenu.querySelector('.complex-all').addEventListener('change', function (e) {
+    var choice = { letters: settingsMenu.querySelector('.complex-field').value, all: e.target.checked };
+    window.rememberComplex(choice);
+    changeSettings({ complexLetters: choice.letters, allComplex: choice.all });
+    e.stopPropagation();
+  });
   function changeSettings(change) {
     var next = Object.assign({}, graphSettings, change);
     showSettings(next);
     send({ type: 'settings', settings: Object.assign({}, graphSettings) });
   }
+  // Once the remembered choice arrives, a graph without its own shows it.
+  window.showComplexDefault = function () { showSettings(graphSettings); };
   function changeNormal(change) {
     changeSettings({ normal: Object.assign({}, graphSettings.normal, change) });
   }

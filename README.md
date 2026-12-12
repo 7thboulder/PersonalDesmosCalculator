@@ -425,6 +425,31 @@ The plan for this mode is in the
   every block's rows, so the file stands on its own. Blocks print in the
   PDF.
 
+### Complex letters in Solve
+
+z and w are complex numbers in Solve (graphs and documents). The wrench
+menu's **Complex letters** field (or the ℂ button in a document) names
+other letters, or makes every letter complex; the last choice is what a
+new graph or document starts with. `{x∈ℝ}` on a row keeps a letter real
+and `w∈ℂ` makes one complex.
+
+- Equations in z: answers as a + bi, then re^{iθ}, with ≈ decimals. Roots
+  by De Moivre, quadratics with complex coefficients, e^z, ln z, sin z,
+  cos z, tan z and the hyperbolic ones by exponentials, giving the general
+  solution in k ∈ ℤ and the principal value. Conjugates, |z|, Re and Im
+  are solved by writing z = x + iy.
+- A number such as i^i, (1+i)^{10} or Log(1+i): a + bi and polar form,
+  with every branch of many-valued powers and logs.
+- f(z): **Residues** at each singular point (simple poles, poles of order
+  m, essential singularities), **Laurent series** about each one with
+  where it holds, **Roots in ℂ** and **Cauchy–Riemann** (u, v, the
+  partials, and where f is analytic). `Res_{z=a} f(z)` typed on a row
+  works too.
+- Contour integrals: type `oint` and put the contour below, `|z−1|=2` or
+  the name of a curve `C(t) = … {a ≤ t ≤ b}` on another row (`\int_C`
+  for an open path). Closed paths go by the residue theorem; open ones by
+  F(end) − F(start) or z = z(t). Every answer is checked numerically.
+
 ### Special functions
 
 These work in the graphing calculator and in live lines, and graph like any

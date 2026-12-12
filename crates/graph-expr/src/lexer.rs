@@ -388,6 +388,8 @@ fn complex_alias(name: &str) -> &str {
         "Re" => "real",
         "Im" => "imag",
         "Arg" => "arg",
+        // The principal logarithm.
+        "Log" => "ln",
         other => other,
     }
 }
@@ -665,7 +667,7 @@ fn command(name: &str, chars: &[char], mut i: usize, toks: &mut Vec<Tok>) -> Res
         "overline" | "bar" => {
             // x̄ over one letter that isn't complex: a name of its own.
             if let Ok((letter, end)) = accented_letter(chars, i) {
-                if !COMPLEX_LETTERS.contains(&letter.as_str()) {
+                if !crate::symbolic::cplx::is_complex(&letter) {
                     toks.push(Tok::Letter(format!("{letter}{BAR}")));
                     return Ok(end);
                 }

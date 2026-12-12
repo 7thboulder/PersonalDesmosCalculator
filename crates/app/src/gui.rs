@@ -883,6 +883,12 @@ impl Running {
             // The divider on the list's edge was dragged (or double-clicked
             // back to the default). The graph follows live; the width is
             // remembered once the drag ends.
+            // Solve's complex letters were chosen: the default for graphs
+            // and documents that haven't chosen their own.
+            Some("complexDefault") => {
+                self.docs.complex = value["value"].clone();
+                self.remember_docs();
+            }
             Some("listWidth") => {
                 if let Some(width) = value["width"].as_f64().filter(|w| w.is_finite()) {
                     self.docs.panel_width = Some(list_width(&self.window, Some(width)));
@@ -980,7 +986,9 @@ impl Running {
                 let latex = value["latex"].as_str().unwrap_or_default().to_owned();
                 let op = value["op"].as_str().map(str::to_owned);
                 let rows = crate::solve::doc_rows(&value["lines"]);
+                let complex = crate::solve::complex_letters(&value["complex"]);
                 self.in_background(move || {
+                    graph_expr::symbolic::cplx::set_complex_letters(complex);
                     let reply = crate::solve::reply(&rows, 0, &latex, op.as_deref());
                     let reply = serde_json::json!({ "token": token, "reply": reply });
                     format!("window.daily.solved({reply})")
@@ -1004,7 +1012,9 @@ impl Running {
                 let op = value["op"].as_str().map(str::to_owned);
                 let rows = self.rows.clone();
                 let degrees = self.engine.grid.degrees;
+                let complex = crate::solve::complex_letters(&value["complex"]);
                 self.in_background(move || {
+                    graph_expr::symbolic::cplx::set_complex_letters(complex);
                     let reply = crate::solve::reply_in(&rows, id, &latex, op.as_deref(), degrees);
                     format!("window.engine.solved({reply})")
                 });
@@ -1014,7 +1024,9 @@ impl Running {
                 let latex = value["latex"].as_str().unwrap_or_default().to_owned();
                 let op = value["op"].as_str().map(str::to_owned);
                 let rows = crate::solve::doc_rows(&value["lines"]);
+                let complex = crate::solve::complex_letters(&value["complex"]);
                 self.in_background(move || {
+                    graph_expr::symbolic::cplx::set_complex_letters(complex);
                     let reply = crate::solve::reply(&rows, 0, &latex, op.as_deref());
                     let reply = serde_json::json!({ "token": token, "reply": reply });
                     format!("window.doc.solved({reply})")
@@ -1562,6 +1574,7 @@ impl Running {
                 "view": if view { "doc" } else { "graph" },
                 "shortcuts": docs::read_shortcuts(),
                 "pdf": self.docs.pdf,
+                "complex": self.docs.complex,
             }),
         );
         self.doc_list();

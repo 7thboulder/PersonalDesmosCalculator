@@ -1121,6 +1121,9 @@ impl Parser {
             Tok::Prod => self.repeat(Repeat::Product),
             Tok::Int => self.integral(),
             Tok::Lim => self.limit(),
+            Tok::Unsupported(name) if name == "oint" => {
+                Err("A contour integral: press Solve to work it out".into())
+            }
             Tok::Unsupported(name) => Err(format!("'\\{name}' isn't supported yet")),
             Tok::EmptySet => Ok(Expr::List(Vec::new())),
             Tok::NumSet(_) => {

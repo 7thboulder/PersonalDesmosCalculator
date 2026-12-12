@@ -1082,6 +1082,43 @@
     return chunks.map(function (c) { return c.rows; });
   }
 
+  // ---- Complex letters ----------------------------------------------------
+
+  // The letters Solve takes as complex in this document: its own choice,
+  // or the last one made anywhere.
+  var docComplex = null;
+  var complexBox = document.getElementById('doc-complex');
+  var complexField = complexBox.querySelector('.complex-field');
+  var complexAll = complexBox.querySelector('.complex-all');
+  function complexChoice() {
+    return docComplex ? { letters: docComplex.letters, all: docComplex.all } : window.complexDefault();
+  }
+  function showComplex() {
+    if (!complexField) return;
+    var c = complexChoice();
+    if (document.activeElement !== complexField) complexField.value = c.letters;
+    complexAll.checked = c.all;
+  }
+  function chooseComplex() {
+    docComplex = { letters: complexField.value, all: complexAll.checked };
+    window.rememberComplex(docComplex);
+    changed();
+  }
+  document.getElementById('doc-complex-btn').addEventListener('mousedown', function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    showComplex();
+    complexBox.classList.toggle('open');
+  });
+  complexBox.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+  complexField.addEventListener('input', chooseComplex);
+  complexField.addEventListener('keydown', function (e) {
+    e.stopPropagation();
+    if (e.key === 'Enter' || e.key === 'Escape') complexBox.classList.remove('open');
+  });
+  complexAll.addEventListener('change', chooseComplex);
+  document.addEventListener('mousedown', function () { complexBox.classList.remove('open'); });
+
   // ---- Checking steps ------------------------------------------------------
 
   var checkSeq = 0;
@@ -1365,7 +1402,8 @@
     };
     tick();
     job.timer = setInterval(tick, 500);
-    send({ type: 'docSolve', token: job.token, latex: latex, op: job.op, lines: others });
+    send({ type: 'docSolve', token: job.token, latex: latex, op: job.op, lines: others,
+      complex: complexChoice() });
   }
 
   function solveBox(line) {
@@ -1811,7 +1849,7 @@
   }
 
   function serialize() {
-    return {
+    var out = {
       format: 'graphcalc-document',
       version: 1,
       title: titleEl.value,
@@ -1834,12 +1872,17 @@
         return { type: 'text', text: text };
       })
     };
+    if (docComplex) out.complex = docComplex;
+    return out;
   }
 
   function build(doc) {
     loading++;
     lines.slice().forEach(removeLine);
     titleEl.value = doc.title || '';
+    docComplex = doc.complex && typeof doc.complex.letters === 'string'
+      ? { letters: doc.complex.letters, all: !!doc.complex.all } : null;
+    showComplex();
     (doc.lines || []).forEach(function (l, i) {
       if (l.type === 'text' && ENV_NAMES[l.env]) setEnv(newText(l.text, 'text', 1, i), l.env);
       else if (l.type === 'end') makeEnd(ENV_NAMES[l.env] ? l.env : 'proof', i);
@@ -2734,6 +2777,10 @@
     graphRendered: graphRendered,
     graphEdited: graphEdited,
     init: function (info) {
+      if (info.complex && typeof info.complex.letters === 'string') {
+        window.complexDefaultValue = info.complex;
+        if (window.showComplexDefault) window.showComplexDefault();
+      }
       library.folder = info.library || '';
       root.querySelector('.side-foot .folder').textContent = library.folder;
       root.querySelector('.side-foot .folder').title = library.folder;
