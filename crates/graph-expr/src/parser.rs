@@ -1511,6 +1511,19 @@ impl Parser {
             }
             return Ok(Expr::Shape(shape, self.paren_args()?));
         }
+        // div(F) and curl(F) of a vector field: worked out once every
+        // row's definitions are known (see `analyze::vector_ops`).
+        if name == "div" || name == "curl" {
+            let args = if self.peek() == Some(&Tok::LParen) {
+                self.paren_args()?
+            } else {
+                vec![self.bare_argument(name)?]
+            };
+            if args.len() != 1 {
+                return Err(format!("{name} takes one vector field, like {name}(F)"));
+            }
+            return Ok(Expr::Apply(name.to_owned(), args));
+        }
         // Matrix functions are worked out before anything else, by name.
         if crate::matrix::is_function(name) {
             if self.peek() != Some(&Tok::LParen) {

@@ -913,6 +913,24 @@
       { m: ['\\bar{z}', '=', op('conj') + P('z')], n: 'For a complex letter' }] }
   ];
 
+  // Vector fields as rows: arrows, flow lines, div and curl.
+  var pd = function (top, v) { return '\\frac{\\partial ' + top + '}{\\partial ' + v + '}'; };
+  var FIELDS = [
+    { h: 'Drawing a vector field', type: 'A point in x and y: (y, -x), or F(x,y) = (P, Q)', domain: 'Arrows over the plane. Hold the colour circle for arrows, flow lines or both, density, equal or true length, colour by size, streamlines and particles', k: 'vector field arrows flow lines streamlines particles quiver direction field', items: [
+      { m: [P('y,-x')], n: 'A rotation: arrows round the origin' },
+      { m: ['F' + P('x,y'), '=', P('x^2-y,\\ xy')], n: 'Named, so div(F) and curl(F) can use it' },
+      { m: ['F' + P('x,y,z'), '=', P('-y,x,z')], n: 'In a 3D graph: arrows through the box' }] },
+    { h: 'Flow lines through points', type: 'Type points in the row\u2019s through box, or drag them', domain: 'Each flow line follows the field both ways from its point; it is the solution of x\u2032 = P, y\u2032 = Q through it', k: 'flow line integral curve trajectory phase portrait', items: [
+      { m: ['\\frac{dx}{dt}', '=', 'P' + P('x,y')] },
+      { m: ['\\frac{dy}{dt}', '=', 'Q' + P('x,y')] }] },
+    { h: 'Divergence', type: 'div(F)', domain: 'Shown as a colour map: red where the field spreads out (sources), blue where it gathers (sinks). In 3D it shows on a slice plane the row moves', k: 'div divergence source sink colour map heat', items: [
+      { m: [op('div') + P('F'), '=', pd('P', 'x') + '+' + pd('Q', 'y')], n: 'In the plane' },
+      { m: [op('div') + P('F'), '=', pd('P', 'x') + '+' + pd('Q', 'y') + '+' + pd('R', 'z')], n: 'In space' }] },
+    { h: 'Curl', type: 'curl(F)', domain: 'In the plane a number (colour map): red where the field turns anticlockwise. In space a field of its own, drawn with arrows', k: 'curl rotation vorticity circulation', items: [
+      { m: [op('curl') + P('F'), '=', pd('Q', 'x') + '-' + pd('P', 'y')], n: 'In the plane' },
+      { m: [op('curl') + P('F'), '=', P(pd('R', 'y') + '-' + pd('Q', 'z') + ',\\ ' + pd('P', 'z') + '-' + pd('R', 'x') + ',\\ ' + pd('Q', 'x') + '-' + pd('P', 'y'))], n: 'In space' }] }
+  ];
+
   var SECTIONS = [
     { title: 'Trig basics', groups: TRIG },
     { title: 'Trig identities', groups: IDENTITIES },
@@ -927,6 +945,7 @@
     { title: 'Laplace transforms', groups: LAPLACE },
     { title: 'Special functions', groups: SPECIAL },
     { title: 'Vectors & multivariable', groups: VECTORS },
+    { title: 'Vector fields', groups: FIELDS },
     { title: 'Statistics', groups: STATISTICS },
     { title: 'Statistics tools', groups: TOOLS },
     { title: 'Proof symbols', groups: proofGroups }

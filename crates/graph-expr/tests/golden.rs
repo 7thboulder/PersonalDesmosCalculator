@@ -327,7 +327,8 @@ fn points() {
         one("\\left(1,2\\right)+3").error.as_deref(),
         Some("Points can't be added to numbers")
     );
-    assert!(one("\\left(x,2\\right)").error.is_some());
+    // A point that reads x or y is a vector field, drawn as arrows.
+    assert!(one("\\left(x,2\\right)").vector_field);
 }
 
 #[test]

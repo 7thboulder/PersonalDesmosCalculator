@@ -462,6 +462,24 @@ impl Expr {
         }
     }
 
+    /// Whether this is written as a point (2D or 3D), or a list of them.
+    pub fn is_point_like(&self) -> bool {
+        match self {
+            Expr::Point(..) | Expr::Point3(..) => true,
+            Expr::List(items) => !items.is_empty() && items.iter().all(Expr::is_point_like),
+            _ => false,
+        }
+    }
+
+    /// Whether this is written as a point in space, or a list of them.
+    pub fn is_point3_like(&self) -> bool {
+        match self {
+            Expr::Point3(..) => true,
+            Expr::List(items) => !items.is_empty() && items.iter().all(Expr::is_point3_like),
+            _ => false,
+        }
+    }
+
     pub fn mentions(&self, name: &str) -> bool {
         let mut found = false;
         self.visit_names(&mut |n, _| found |= n == name);

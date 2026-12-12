@@ -561,6 +561,14 @@ button.icon:disabled { color: #bbb; cursor: default; }
 .row .derivs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: 8px; }
 .row .derivs .bound { min-width: 28px; }
 .row .derivs.bad .bound { border-bottom-color: #e0832e; }
+/* div F's slice plane in space: slice z = 0. */
+.row .slice { display: none; align-items: center; gap: 6px; padding: 0 0 8px 12px; color: #666; font-size: 13px; }
+.row.has-slice .slice { display: flex; }
+.row .slice select, .row .slice .slice-at {
+  font: inherit; font-size: 14px; color: #333; border: none; border-bottom: 1px solid #ccc; background: transparent;
+}
+.row .slice .slice-at { width: 3.5em; }
+.row .slice .slice-range { flex: 1; min-width: 60px; }
 /* Which quantity each axis shows: horizontal y, vertical y'. */
 .row .phase {
   display: none;
@@ -922,6 +930,10 @@ button.icon:disabled { color: #bbb; cursor: default; }
 #style-menu .fill-options { display: none; }
 #style-menu.has-fill .fill-options { display: block; }
 #style-menu .complex-options { display: none; }
+#style-menu .field-options { display: none; }
+#style-menu.has-field .field-options { display: block; }
+#style-menu .field-options .styles button { width: auto; flex: 1; font: inherit; font-size: 12px; }
+#style-menu .field-options .toggles { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 8px; }
 #style-menu.has-complex .complex-options { display: flex; }
 #style-menu .complex-options button { width: auto; flex: 1; font: inherit; font-size: 12px; }
 

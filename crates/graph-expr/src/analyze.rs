@@ -393,6 +393,19 @@ pub struct RowAnalysis {
     /// For a statement such as `∀n∈ℕ: n>0`: true or false, with a
     /// counterexample or witness, as LaTeX shown after `=`.
     pub verdict: Option<String>,
+    /// Set for a vector field `(P, Q)` in x and y (or `F(x, y) = (P, Q)`):
+    /// its `odes` are the autonomous systems x' = P, y' = Q, whose
+    /// solutions through the `seeds` are its flow lines.
+    pub vector_field: bool,
+    /// Vector fields in space, `(P, Q, R)` in x, y and z: each component
+    /// reads x, y, z as `Arg::X`, `Arg::Y`, `Arg::Z`.
+    pub fields3: Vec<[Program; 3]>,
+    /// Scalar functions of x and y to color the plane by, such as div(F):
+    /// one per list element.
+    pub heat: Vec<Program>,
+    /// Scalar functions of x, y and z, such as div(F) for a field in
+    /// space, shown colored on a slice plane the row's menu moves.
+    pub slices: Vec<Program>,
 }
 
 /// What a regression found.
@@ -452,6 +465,10 @@ impl RowAnalysis {
             ode_autonomous: true,
             stats: None,
             verdict: None,
+            vector_field: false,
+            fields3: Vec::new(),
+            heat: Vec::new(),
+            slices: Vec::new(),
         }
     }
 
@@ -1401,6 +1418,32 @@ pub fn analyze_angles(
         for grid in grids.iter().flatten().flatten() {
             defined.insert(grid.name.clone());
         }
+        // div(F) and curl(F), with F's parameters known.
+        let field_params: HashMap<String, usize> = parsed
+            .iter()
+            .filter_map(|p| match p {
+                Some(Ok(statement)) => definition(statement),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|d| match d {
+                Def::Func(name, f) => Some((name, f.params.len())),
+                _ => None,
+            })
+            .collect();
+        for statement in parsed.iter_mut().flatten().flatten() {
+            let fix = |e: &mut Expr| {
+                *e = vector_ops(std::mem::replace(e, Expr::Num(0.0)), &field_params);
+            };
+            match statement {
+                Statement::Expr(e) => fix(e),
+                Statement::Relation(a, _, b) | Statement::Regression(a, b) => {
+                    fix(a);
+                    fix(b);
+                }
+                Statement::Chain(c) => c.operands.iter_mut().for_each(fix),
+            }
+        }
         for statement in parsed.iter_mut().flatten().flatten() {
             special_calls(statement, &defined);
             if degrees {
@@ -1732,7 +1775,7 @@ pub fn analyze_angles(
                     point = Some(expr.clone());
                     env.variable_row(row.id, &name, &expr)
                 }
-                (Some(Ok(_)), Some(Ok(Def::Func(name, f)))) => env.function_row(row.id, &name, &f),
+                (Some(Ok(_)), Some(Ok(Def::Func(name, f)))) => env.function_row(row, &name, &f),
                 (Some(Ok(Statement::Regression(_, rhs))), None) => {
                     let fit = fits.remove(&row.id).expect("fitted above");
                     env.regression_row(row.id, &rhs, fit)
@@ -1992,6 +2035,52 @@ fn special_calls(statement: &mut Statement, defined: &HashSet<String>) {
         }
         Statement::Chain(c) => c.operands.iter_mut().for_each(fix),
     }
+}
+
+/// div(F) and curl(F) written out as partial derivatives: F a vector
+/// field function of (x, y) or (x, y, z), or a point written in place.
+/// In the plane, curl is the scalar ∂Q/∂x − ∂P/∂y.
+fn vector_ops(e: Expr, params: &HashMap<String, usize>) -> Expr {
+    use crate::ast::Coord;
+    units::rewrite(e, &mut |e| match e {
+        Expr::Apply(op, mut args) if (op == "div" || op == "curl") && args.len() == 1 => {
+            let arg = vector_ops(args.pop().unwrap(), params);
+            let comps: Vec<Expr> = match &arg {
+                Expr::Point(a, b) => vec![(**a).clone(), (**b).clone()],
+                Expr::Point3(a, b, c) => vec![(**a).clone(), (**b).clone(), (**c).clone()],
+                Expr::Var(f) if matches!(params.get(f), Some(2 | 3)) => {
+                    let n = params[f];
+                    let vars: Vec<Expr> = ["x", "y", "z"][..n]
+                        .iter()
+                        .map(|v| Expr::Var((*v).to_owned()))
+                        .collect();
+                    let call = Expr::Apply(f.clone(), vars);
+                    [Coord::X, Coord::Y, Coord::Z][..n]
+                        .iter()
+                        .map(|c| Expr::Coord(Box::new(call.clone()), *c))
+                        .collect()
+                }
+                _ => return Err(Expr::Apply(op, vec![arg])),
+            };
+            let d = |v: &str, e: &Expr| Expr::Derivative(v.to_owned(), Box::new(e.clone()));
+            let sub = |a: Expr, b: Expr| Expr::bin(Expr::Sub, a, b);
+            Ok(match (op.as_str(), comps.len()) {
+                ("div", 2) => Expr::bin(Expr::Add, d("x", &comps[0]), d("y", &comps[1])),
+                ("div", _) => Expr::bin(
+                    Expr::Add,
+                    Expr::bin(Expr::Add, d("x", &comps[0]), d("y", &comps[1])),
+                    d("z", &comps[2]),
+                ),
+                ("curl", 2) => sub(d("x", &comps[1]), d("y", &comps[0])),
+                _ => Expr::Point3(
+                    Box::new(sub(d("y", &comps[2]), d("z", &comps[1]))),
+                    Box::new(sub(d("z", &comps[0]), d("x", &comps[2]))),
+                    Box::new(sub(d("x", &comps[1]), d("y", &comps[0]))),
+                ),
+            })
+        }
+        e => Err(e),
+    })
 }
 
 fn special_expr(e: Expr, skip: &dyn Fn(&str) -> bool) -> Expr {
@@ -2642,8 +2731,12 @@ impl Env {
         row
     }
 
-    fn function_row(&mut self, id: u64, name: &str, f: &FuncDef) -> RowAnalysis {
+    fn function_row(&mut self, input: &RowInput, name: &str, f: &FuncDef) -> RowAnalysis {
+        let id = input.id;
         let mut row = RowAnalysis::new(id, RowKind::Function(name.to_owned()));
+        if self.mode == Mode::ThreeD && f.params == ["x", "y", "z"] && f.body.is_point_like() {
+            return self.vector_field_3d_row(id, &f.body, Some(RowKind::Function(name.to_owned())));
+        }
         // In a 3D graph, f(x, y) = … is also drawn as the surface z = f(x, y).
         let surface = self.mode == Mode::ThreeD && f.params == ["x", "y"];
         if surface {
@@ -2661,6 +2754,11 @@ impl Env {
                 row.surfaces = compile_all(&val, &mut row.error, |program| Surface { program });
             }
             return row;
+        }
+        // F(x, y) = (P, Q) is a vector field, and F(x, y, z) = (P, Q, R) one
+        // in space.
+        if self.mode == Mode::Flat && f.params == ["x", "y"] && f.body.is_point_like() {
+            return self.vector_field_row(input, &f.body, Some(RowKind::Function(name.to_owned())));
         }
         let graph_param = f.params.len() == 1 && f.params[0] == "x";
         let mut problems = Problems::default();
@@ -3002,6 +3100,22 @@ impl Env {
                 self.surface_row(id, lhs)
             }
             Statement::Relation(lhs, Relation::Eq, rhs) => self.implicit3_row(id, lhs, rhs),
+            Statement::Expr(e)
+                if e.is_point3_like()
+                    && !e.mentions("t")
+                    && ["x", "y", "z"].iter().any(|v| e.mentions(v)) =>
+            {
+                self.vector_field_3d_row(id, e, None)
+            }
+            // div F of a field in space: colored on a movable slice plane.
+            Statement::Expr(e)
+                if e.mentions("z")
+                    && !spherical(e)
+                    && !e.is_point3_like()
+                    && input.latex.contains("operatorname{div}") =>
+            {
+                self.slice_row(id, e)
+            }
             Statement::Expr(e) if e.mentions("z") || spherical(e) => RowAnalysis {
                 kind: RowKind::NotYet,
                 ..RowAnalysis::error(id, "Try writing this as an equation, such as z = …")
@@ -3206,11 +3320,21 @@ impl Env {
         let val = self.lower(e, &HashMap::new(), &probe_free, &mut probe);
         if val.has_points() && probe.errors.is_empty() {
             if probe.uses("x") || probe.uses("y") {
-                return RowAnalysis::error(id, "Points can't depend on x or y; try t for a curve");
+                if probe.uses("t") {
+                    return RowAnalysis::error(
+                        id,
+                        "A vector field reads x and y only; for a curve use t alone",
+                    );
+                }
+                return self.vector_field_row(input, e, None);
             }
             if probe.uses("t") {
                 return self.parametric_row(input, e);
             }
+        }
+        // A number at every point of the plane, such as div(F): a heat map.
+        if !val.has_points() && probe.errors.is_empty() && probe.uses("y") && probe.uses("x") {
+            return self.heat_row(id, e);
         }
         if !val.has_points() && probe.uses("y") && !probe.uses("x") {
             return RowAnalysis::error(id, "Try writing this as x = …");
@@ -3219,6 +3343,110 @@ impl Env {
             return self.curve_row(id, e, Axis::X);
         }
         self.value_row(id, e)
+    }
+
+    /// A vector field: `e` is a point (or list of points) in x and y, the
+    /// arrow at each point of the plane. Drawn as the autonomous system
+    /// x' = P, y' = Q, whose solutions are the flow lines. `bindings` maps
+    /// a definition's parameters to x and y.
+    fn vector_field_row(
+        &mut self,
+        input: &RowInput,
+        e: &Expr,
+        kind: Option<RowKind>,
+    ) -> RowAnalysis {
+        let mut row = RowAnalysis::new(input.id, kind.unwrap_or(RowKind::Curve));
+        let mut problems = Problems::default();
+        let free = [("x", Arg::X), ("y", Arg::Y)];
+        let val = self.lower(e, &HashMap::new(), &free, &mut problems);
+        row.missing = slider_names(&problems.missing);
+        row.error = problems.first_message();
+        for item in &val.items {
+            if row.error.is_some() {
+                break;
+            }
+            let Item::Point(a, b) = item else {
+                row.error = Some("A vector field is a point at each (x, y), like (y, -x)".into());
+                break;
+            };
+            match (Program::compile(a), Program::compile(b)) {
+                (Ok(f), Ok(g)) => row.odes.push(Ode::System { f, g }),
+                (Err(e), _) | (_, Err(e)) => row.error = Some(e),
+            }
+        }
+        if row.error.is_some() {
+            row.odes.clear();
+        }
+        row.vector_field = true;
+        row.ode = Some(1);
+        row.ode_names = ["t", "x", "y"].map(String::from).to_vec();
+        row.ode_axes = [1, 2];
+        row.ode_autonomous = true;
+        self.read_seeds(input, &mut row);
+        row
+    }
+
+    /// A vector field in space, `(P, Q, R)` in x, y and z.
+    fn vector_field_3d_row(&mut self, id: u64, e: &Expr, kind: Option<RowKind>) -> RowAnalysis {
+        let mut row = RowAnalysis::new(id, kind.unwrap_or(RowKind::Curve));
+        let mut problems = Problems::default();
+        let free = [("x", Arg::X), ("y", Arg::Y), ("z", Arg::Z)];
+        let val = self.lower(e, &HashMap::new(), &free, &mut problems);
+        row.missing = slider_names(&problems.missing);
+        row.error = problems.first_message();
+        for item in &val.items {
+            if row.error.is_some() {
+                break;
+            }
+            let Item::Point3(a, b, c) = item else {
+                row.error = Some(
+                    "A vector field in space is a point at each (x, y, z), like (-y, x, z)".into(),
+                );
+                break;
+            };
+            match (
+                Program::compile(a),
+                Program::compile(b),
+                Program::compile(c),
+            ) {
+                (Ok(p), Ok(q), Ok(r)) => row.fields3.push([p, q, r]),
+                (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => row.error = Some(e),
+            }
+        }
+        if row.error.is_some() {
+            row.fields3.clear();
+        }
+        row.vector_field = true;
+        row
+    }
+
+    /// A number at every point of space, colored on a slice plane.
+    fn slice_row(&mut self, id: u64, e: &Expr) -> RowAnalysis {
+        let mut row = RowAnalysis::new(id, RowKind::Curve);
+        let mut problems = Problems::default();
+        let free = [("x", Arg::X), ("y", Arg::Y), ("z", Arg::Z)];
+        let val = self.lower(e, &HashMap::new(), &free, &mut problems);
+        row.missing = slider_names(&problems.missing);
+        row.error = problems.first_message();
+        if row.error.is_none() {
+            row.slices = compile_all(&val, &mut row.error, |p| p);
+        }
+        row
+    }
+
+    /// A number at every point of the plane, colored blue below 0 and red
+    /// above it.
+    fn heat_row(&mut self, id: u64, e: &Expr) -> RowAnalysis {
+        let mut row = RowAnalysis::new(id, RowKind::Curve);
+        let mut problems = Problems::default();
+        let free = [("x", Arg::X), ("y", Arg::Y)];
+        let val = self.lower(e, &HashMap::new(), &free, &mut problems);
+        row.missing = slider_names(&problems.missing);
+        row.error = problems.first_message();
+        if row.error.is_none() {
+            row.heat = compile_all(&val, &mut row.error, |p| p);
+        }
+        row
     }
 
     /// A bare expression in z, such as `z^2 + 1`, colors the plane by its
