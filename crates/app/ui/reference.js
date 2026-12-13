@@ -992,6 +992,41 @@
       { m: ['V', '=', '2\\pi' + DI('a', 'b', A('x-k') + B('f' + P('x') + '-g' + P('x')), 'x')], n: 'Shells, about x = k' }] }
   ];
 
+  // Geometry: the functions geometry mode's toolbar writes, which work in
+  // any graph, as in desmos.com/geometry.
+  var GEOMETRY = [
+    { h: 'Geometry mode', type: 'Press Geo beside 2D and 3D', domain: 'A toolbar like desmos.com/geometry: pick a tool, then click points (or objects) on the graph. Clicking an object for a point makes a glider. Drag points and gliders to move everything built on them. Esc goes back to Select', k: 'geometry mode toolbar construction tools compass straightedge', items: [
+      { m: ['A', '=', P('1,2')], n: 'Points are named A, B, C… and drag in geometry' },
+      { m: ['G', '=', op('glider') + P('c_1,0.25')], n: 'A point on an object: 0 at its start, 1 at its end (once round a circle)' }] },
+    { h: 'Segments, lines, rays and vectors', type: 'segment(A, B), line(A, B), ray(A, B), vector(A, B)', domain: 'A segment or vector shows its length under the row; length(s) and midpoint(s) work too', k: 'segment line ray vector length midpoint', items: [
+      { m: [op('segment') + P('A,B')] },
+      { m: [op('line') + P('A,B')] },
+      { m: [op('ray') + P('A,B')], n: 'From A through B' },
+      { m: [op('vector') + P('A,B')], n: 'From A to B, with an arrowhead' },
+      { m: [op('length') + P('s'), '=', A('B-A')] }] },
+    { h: 'Circles and arcs', type: 'circle(C, r), circle(C, P), circle(C, s), arc(A, B, C)', domain: 'A radius, a point on the circle, or a segment as long as the radius (the compass). An arc runs from A through B to C', k: 'circle compass arc radius center', items: [
+      { m: [op('circle') + P('C,r')] },
+      { m: [op('arc') + P('A,B,C')] },
+      { m: [op('radius') + P('c')], n: 'And center(c)' }] },
+    { h: 'Angles', type: 'angle(A, B, C), directedangle(A, B, C)', domain: 'The angle at B, shown in degrees in geometry (the wrench menu switches). A directed angle turns counterclockwise from BA to BC, 0° to 360°. Angles work as numbers: 2θ, sin θ', k: 'angle directed degrees measure bisector supplement coterminal', items: [
+      { m: ['\\alpha', '=', op('angle') + P('A,B,C')] },
+      { m: [op('anglebisector') + P('\\alpha')], n: 'Or anglebisector(A, B, C)' },
+      { m: [op('supplement') + P('\\alpha')], n: 'And coterminal(α), the rest of the turn' }] },
+    { h: 'Constructions', type: 'parallel(l, P), perpendicular(l, P), intersection(a, b)', domain: 'Lines through P. Where two lines meet is a point; a line and a circle, or two circles, give a list of the points', k: 'parallel perpendicular intersection meet construction', items: [
+      { m: [op('parallel') + P('l,P')] },
+      { m: [op('perpendicular') + P('l,P')] },
+      { m: [op('intersection') + P('l,c')] }] },
+    { h: 'Polygons', type: 'polygon(A, B, C, …)', domain: 'area, perimeter and the polygon’s parts', k: 'polygon area perimeter vertices segments angles', items: [
+      { m: [op('area') + P('p'), '=', F('1', '2') + A('\\sum_{i}x_iy_{i+1}-x_{i+1}y_i')], n: 'The shoelace formula; area(c) for a circle' },
+      { m: [op('perimeter') + P('p')] },
+      { m: [op('vertices') + P('p')], n: 'Also segments(p), angles(p), directedangles(p)' }] },
+    { h: 'Transformations', type: 'translate, reflect, rotate, dilate', domain: 'Each moves a point, polygon or object', k: 'transformation translate reflect rotate dilate image', items: [
+      { m: [op('translate') + P('o,A,B')], n: 'By the vector from A to B; or translate(o, v)' },
+      { m: [op('reflect') + P('o,l')], n: 'In a line; reflect(o, P) is a half turn about P' },
+      { m: [op('rotate') + P('o,C,90')], n: 'Counterclockwise about C (degrees in degree mode), or by an angle' },
+      { m: [op('dilate') + P('o,C,2')], n: 'From C by a scale factor' }] }
+  ];
+
   // Complex analysis: what Solve does with complex letters (z, w, or the
   // letters the wrench menu names).
   var OI = function (c, body) { return '\\oint_{' + c + '}' + body + '\\ dz'; };
@@ -1047,6 +1082,7 @@
     { title: 'Vectors & multivariable', groups: VECTORS },
     { title: 'Vector fields', groups: FIELDS },
     { title: 'Calculus tools', groups: TOOLS_CALC },
+    { title: 'Geometry', groups: GEOMETRY },
     { title: 'Statistics', groups: STATISTICS },
     { title: 'Statistics tools', groups: TOOLS },
     { title: 'Proof symbols', groups: proofGroups }

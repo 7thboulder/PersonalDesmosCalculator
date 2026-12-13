@@ -47,6 +47,9 @@ const GRAPH_MIN_WIDTH: f64 = 200.0;
 const REFERENCE_WIDTH: f64 = 400.0;
 /// Zoom factor for one scroll-wheel notch.
 const WHEEL_ZOOM: f64 = 1.2;
+/// How near (in logical pixels) a geometry tool's click must be to a
+/// point or object to use it.
+const GEO_REACH_PX: f64 = 12.0;
 /// How often frame timings are pushed to the panel.
 const STATS_INTERVAL: Duration = Duration::from_millis(250);
 /// How long after a change the session is autosaved.
@@ -152,6 +155,8 @@ struct Running {
     view3: View3,
     cursor: Option<PhysicalPosition<f64>>,
     dragging: bool,
+    /// A geometry tool is chosen in the panel, so clicks build objects.
+    geo_tool: bool,
     panel_ready: bool,
     engine: Engine,
     /// Works out the document's live lines, apart from the graph.
@@ -410,6 +415,7 @@ impl Running {
             view3: View3::new(1.0, 1.0),
             cursor: None,
             dragging: false,
+            geo_tool: false,
             panel_ready: false,
             engine: Engine::default(),
             doc_engine: Engine::default(),
@@ -520,6 +526,7 @@ impl Running {
     fn space(&self) -> Space {
         Space {
             three_d: self.three_d(),
+            geometry: self.engine.geometry,
             view: Some(BoxView::of(&self.view3)),
             settings: self.engine.grid.clone(),
         }
@@ -528,10 +535,23 @@ impl Running {
     /// Switches between a flat graph and a 3D one. The rows stay as they
     /// are and are read again for the new mode.
     fn set_mode(&mut self, three_d: bool) {
+        self.set_mode_named(if three_d { "3d" } else { "2d" });
+    }
+
+    /// Switches to "2d", "3d" or "geometry" (a flat graph with geometry's
+    /// tools, as desmos.com/geometry).
+    fn set_mode_named(&mut self, mode: &str) {
+        let three_d = mode == "3d";
+        let geometry = mode == "geometry";
         self.engine.mode = if three_d { Mode::ThreeD } else { Mode::Flat };
+        self.engine.geometry = geometry;
+        if !geometry {
+            self.geo_tool = false;
+        }
         self.doc.mode_changed(three_d);
+        self.doc.geometry_changed(geometry);
         self.update_title();
-        self.run_script(&format!("window.engine.mode({three_d})"));
+        self.run_script(&format!("window.engine.mode('{mode}')"));
         if self.rows_received {
             let results = self.engine.update(&self.rows);
             self.show_analysis(results);
@@ -547,7 +567,13 @@ impl Running {
             view.apply(&mut self.view3);
         }
         self.show_settings(space.settings);
-        self.set_mode(space.three_d);
+        self.set_mode_named(if space.three_d {
+            "3d"
+        } else if space.geometry {
+            "geometry"
+        } else {
+            "2d"
+        });
     }
 
     /// Takes the wrench menu's settings and shows them in the panel. The
@@ -629,6 +655,26 @@ impl Running {
             return;
         }
         self.interact.scale = self.window.scale_factor();
+        // A geometry tool builds objects from clicks instead.
+        if self.geo_tool && self.engine.geometry {
+            let reach = GEO_REACH_PX * self.window.scale_factor();
+            let hit = self.engine.geometry_hit(&self.viewport, [x, y], reach);
+            // Round to about a pixel, as dragged points are.
+            let [ux, uy] = self.viewport.local_units(hit.at[0], hit.at[1]);
+            let round = |v: f64, units: f64| {
+                let k = 10f64.powi((-units.log10()).ceil().clamp(0.0, 12.0) as i32);
+                (v * k).round() / k
+            };
+            let reply = serde_json::json!({
+                "x": round(hit.at[0], ux),
+                "y": round(hit.at[1], uy),
+                "point": hit.point,
+                "object": hit.object,
+                "t": hit.t.map(|t| (t * 1e4).round() / 1e4),
+            });
+            self.run_script(&format!("window.engine.geoClick({reply})"));
+            return;
+        }
         let effect = self.interact.press(&self.engine, &self.viewport, [x, y]);
         self.dragging = true;
         self.apply(effect);
@@ -657,6 +703,12 @@ impl Running {
                     .map(|(row, v)| format!("[{row},{v}]"))
                     .collect();
                 self.run_script(&format!("window.engine.setSliders([{}])", pairs.join(",")));
+            }
+            Effect::MovePoint(row, [x, y]) => {
+                self.run_script(&format!("window.engine.movePoint({row},{x},{y})"));
+            }
+            Effect::Glide(row, t) => {
+                self.run_script(&format!("window.engine.glide({row},{t})"));
             }
             Effect::SetSeeds(row, latex) => {
                 let latex = serde_json::Value::String(latex).to_string();
@@ -829,10 +881,22 @@ impl Running {
                 let text = value["text"].as_str().unwrap_or_default().to_owned();
                 self.paste(&text);
             }
+            // A geometry tool is chosen (or Select, which is none): clicks
+            // on the graph go to the panel to build objects.
+            Some("geoTool") => {
+                self.geo_tool = value["on"].as_bool().unwrap_or(false);
+            }
             Some("mode") => {
-                let three_d = value["mode"] == "3d";
-                if three_d != self.three_d() {
-                    self.set_mode(three_d);
+                let mode = value["mode"].as_str().unwrap_or("2d");
+                let now = if self.three_d() {
+                    "3d"
+                } else if self.engine.geometry {
+                    "geometry"
+                } else {
+                    "2d"
+                };
+                if mode != now {
+                    self.set_mode_named(mode);
                     if !self.smoke_test && self.autosave_due.is_none() {
                         self.autosave_due = Some(Instant::now() + AUTOSAVE_DELAY);
                     }
@@ -1256,6 +1320,7 @@ impl Running {
         // A new graph keeps the mode, with the box as it starts.
         self.apply_space(Space {
             three_d: self.three_d(),
+            geometry: self.engine.geometry,
             view: None,
             settings: Default::default(),
         });

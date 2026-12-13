@@ -45,6 +45,62 @@ html, body {
   color: #33507a;
 }
 #block-bar[hidden] { display: none; }
+/* Geometry's toolbar, under the top bar in geometry mode. */
+#geo-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 6px;
+  background: #fafafa;
+  border-bottom: 1px solid #ddd;
+}
+#geo-bar[hidden] { display: none; }
+.geo-group { position: relative; }
+.geo-tool {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 44px;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #444;
+  font: 11px "Segoe UI", Arial, sans-serif;
+  cursor: pointer;
+}
+.geo-tool:hover { background: #ececec; }
+.geo-tool.on { background: #e3edf9; border-color: #9dbbe3; color: #1f4f8a; }
+.geo-icon { font-size: 17px; line-height: 20px; }
+.geo-name { white-space: nowrap; max-width: 62px; overflow: hidden; text-overflow: ellipsis; }
+.geo-menu {
+  display: none;
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 30;
+  min-width: 130px;
+  padding: 4px 0;
+  background: #fff;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  box-shadow: 0 2px 8px rgba(0,0,0,.15);
+}
+.geo-group.open .geo-menu { display: block; }
+.geo-menu button {
+  display: block;
+  width: 100%;
+  padding: 5px 12px;
+  border: 0;
+  background: none;
+  text-align: left;
+  font: 13px "Segoe UI", Arial, sans-serif;
+  cursor: pointer;
+}
+.geo-menu button:hover { background: #eef4fd; }
+.geo-menu button.on { font-weight: 600; color: #1f4f8a; }
+.geo-hint { flex-basis: 100%; padding: 2px 4px 0; font-size: 12px; color: #666; }
 #block-bar .what { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #block-bar button {
   padding: 3px 12px;
@@ -64,7 +120,7 @@ html, body {
 }
 #mode button {
   border: 0;
-  padding: 4px 9px;
+  padding: 4px 7px;
   background: #fff;
   color: #555;
   font: 600 12px "Segoe UI", Arial, sans-serif;
