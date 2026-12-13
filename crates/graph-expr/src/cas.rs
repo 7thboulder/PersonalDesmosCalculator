@@ -822,6 +822,22 @@ pub fn plan(latex: &str, others: &[String], op: Option<&str>) -> Result<Plan, St
                 };
                 let (ga, gb) = (w.expr(&a)?, w.expr(&b)?);
                 if let Some(dep) = has_prime {
+                    // Giac reads ⌊x⌋ as a constant here and answers wrongly.
+                    let mut steps_fn = false;
+                    both.walk(&mut |e| {
+                        if matches!(
+                            e,
+                            Expr::Call(
+                                crate::builtins::Builtin::Floor | crate::builtins::Builtin::Ceil,
+                                _
+                            )
+                        ) {
+                            steps_fn = true;
+                        }
+                    });
+                    if steps_fn {
+                        return Err("Solve can't solve a differential equation with ⌊x⌋ or ⌈x⌉ in it exactly yet; the graph still draws it numerically".into());
+                    }
                     let others: Vec<String> = used.iter().filter(|n| **n != dep).cloned().collect();
                     let var = main_var(&others);
                     let (gv, gd) = (w.names.var(&var), w.names.var(&dep));
@@ -1283,6 +1299,8 @@ impl Printer<'_> {
                 let base = match &**a {
                     G::Num(n) if !n.contains('.') => n.clone(),
                     G::Sym(_) => self.latex(a)?,
+                    // exp(u)^3 is (e^u)^3, not e^{u}^{3}.
+                    G::Call(f, _) if f == "exp" => self.paren(a)?,
                     G::Call(..) => self.latex(a)?,
                     _ => self.paren(a)?,
                 };

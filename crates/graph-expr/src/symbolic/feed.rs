@@ -897,3 +897,98 @@ mod tests {
         );
     }
 }
+
+/// `Σ_{n=K}^{∞} y^{(n)} = g`: the operator D^K/(1 − D) applied to y, so
+/// multiplying through by 1 − D leaves D^K y = g − g′, an ordinary
+/// differential equation. The new row and its working; an error when
+/// y^{(n)} has a letter for n anywhere else (it is never a power).
+pub fn operator_series(
+    source: &str,
+    others: &[String],
+) -> Option<Result<(String, Vec<Step>), String>> {
+    let compact: String = source.chars().filter(|c| !c.is_whitespace()).collect();
+    let compact = compact.replace("\\left(", "(").replace("\\right)", ")");
+    // y^{(n)} with a letter n.
+    let find_nth = |s: &str| -> Option<(usize, usize, char)> {
+        let k = s.find("y^{(")?;
+        let rest = &s[k + 4..];
+        let mut it = rest.chars();
+        let c = it.next()?;
+        (c.is_ascii_alphabetic() && rest[1..].starts_with(")}")).then_some((k, k + 4 + 3, c))
+    };
+    let (start, end, letter) = find_nth(&compact)?;
+    let prefix = &compact[..start];
+    // The sum in front: \sum_{n=K}^{\infty}
+    let head = format!("\\sum_{{{letter}=");
+    let Some(sum_at) = prefix.rfind(&head) else {
+        return Some(Err(format!(
+            "y^{{({letter})}} is the {letter}-th derivative of y; Solve can only use it inside a sum over {letter} out to ∞"
+        )));
+    };
+    let after_head = &prefix[sum_at + head.len()..];
+    let (k_text, tail) = after_head.split_once('}')?;
+    let Ok(k) = k_text.parse::<usize>() else {
+        return Some(Err("The sum must start at a whole number".into()));
+    };
+    if !(tail == "^{\\infty}" || tail == "^\\infty") || k > 3 {
+        return Some(Err(format!(
+            "Solve can only use y^{{({letter})}} in a sum from a whole number up to 3 out to ∞"
+        )));
+    }
+    let sum_text = &compact[sum_at..end];
+    let mut depth = 0i32;
+    let eq = compact.char_indices().find(|&(_, c)| {
+        match c {
+            '{' | '(' | '[' => depth += 1,
+            '}' | ')' | ']' => depth -= 1,
+            _ => {}
+        }
+        c == '=' && depth == 0
+    })?;
+    let (lhs, rhs) = (&compact[..eq.0], &compact[eq.0 + 1..]);
+    let other = if lhs == sum_text {
+        rhs
+    } else if rhs == sum_text {
+        lhs
+    } else {
+        return Some(Err(
+            "Solve can only use a sum of derivatives when it is one whole side of the equation"
+                .into(),
+        ));
+    };
+    let defs = Defs::from_rows(others);
+    let g = match crate::parse(other) {
+        Ok(Statement::Expr(e)) => match convert::to_sym(&e, &defs) {
+            Ok(g) => nice(&g),
+            Err(e) => return Some(Err(e)),
+        },
+        _ => return Some(Err("The other side must be an expression in x".into())),
+    };
+    let dg = nice(&super::diff::derivative(&g, "x"));
+    let right = nice(&sub(g.clone(), dg.clone()));
+    let left = format!("y{}", "'".repeat(k));
+    let left = if k == 0 { "y".to_owned() } else { left };
+    let row = format!("{left}={}", latex(&right));
+    let x = letter;
+    let steps = vec![
+        Step {
+            note: format!(
+                "Write $D$ for $\\frac{{d}}{{dx}}$: the sum is $\\sum_{{{x}={k}}}^{{\\infty}}D^{{{x}}}y=\\frac{{D^{{{k}}}}}{{1-D}}y$ (a geometric series in $D$)"
+            ),
+            latex: format!("\\frac{{D^{{{k}}}}}{{1-D}}y={}", latex(&g)),
+        },
+        Step {
+            note: "Apply $1-D$ to both sides: $(1-D)g=g-g'$".into(),
+            latex: format!(
+                "D^{{{k}}}y={}-\\left({}\\right)",
+                latex(&g),
+                latex(&dg)
+            ),
+        },
+        Step {
+            note: "So the equation is an ordinary differential equation".into(),
+            latex: row.clone(),
+        },
+    ];
+    Some(Ok((row, steps)))
+}

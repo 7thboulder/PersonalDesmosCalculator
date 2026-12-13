@@ -1275,12 +1275,31 @@ fn numeric(f: &Sym, v: &str, st: &mut Steps) -> Outcome {
                     return t;
                 }
             }
+            // A simple fraction or a known constant (1 + √2, …): kept
+            // exact when putting it in gives 0 exactly.
+            let mut cands: Vec<Sym> = (1..=12i128)
+                .map(|d| frac((r * d as f64).round() as i128, d))
+                .collect();
+            cands.extend(super::identify(r));
+            for c in cands {
+                let scale = 1e-6 * (1.0 + r.abs());
+                let slope = (g(r + scale) - g(r - scale)).abs() / (2.0 * scale);
+                if (c.value() - r).abs() < 1e-9 * (1.0 + r.abs())
+                    && (super::nice(&f.subs_var(v, &c)).is_zero()
+                        || (slope.is_finite()
+                            && slope > 0.0
+                            && g(c.value()).abs() < 1e-13 * slope * (1.0 + r.abs())))
+                {
+                    exact += 1;
+                    return c;
+                }
+            }
             Sym::Real(r)
         })
         .collect();
     if exact > 0 {
         st.push(
-            "The ones that are fractions of $\\pi$ to full precision are written exactly (and checked in the equation)",
+            "The ones that are simple numbers to full precision are written exactly: putting each one in gives 0 (to full precision)",
             "",
         );
     }

@@ -1028,6 +1028,25 @@ pub fn pow(b: Sym, e: Sym) -> Sym {
         if let Sym::Fn(Func::Ln, u) = &e {
             return (**u).clone();
         }
+        // Euler: e^{iπq} = i^{2q} for a whole or half q (e^{iπ} = −1).
+        let euler = |t: &Sym| -> Option<i128> {
+            let (c, rest) = split_coef(t);
+            let q = c.as_q()?;
+            let two_q = q.mul(Q::int(2))?;
+            (two_q.is_int() && rest == mul2(pi(), var("i"))).then_some(two_q.n)
+        };
+        let terms = e.terms();
+        if terms.iter().any(|t| euler(t).is_some()) {
+            let mut k = 0i128;
+            let mut rest = Vec::new();
+            for t in terms {
+                match euler(&t) {
+                    Some(m) => k += m,
+                    None => rest.push(t),
+                }
+            }
+            return mul2(pow(var("i"), n(k)), pow(b, add(rest)));
+        }
         // e^(2 ln 2 − 1) = 4/e: a rational multiple of the log of a
         // positive number comes out as a power.
         let log_part = |t: &Sym| -> Option<Sym> {
