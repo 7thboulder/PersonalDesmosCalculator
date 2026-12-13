@@ -4,6 +4,7 @@
 
 pub mod complex;
 pub(crate) mod convert;
+pub mod cplx;
 pub mod diff;
 pub mod feed;
 pub(crate) mod infinite;
@@ -675,6 +676,7 @@ pub fn run_row(latex_in: &str, others: &[String], op: Option<&str>, initial: &In
     let report = run_inner(latex_in, others, op, initial);
     DEADLINE.with(|d| d.set(None));
     sets::set_domains(Vec::new());
+    cplx::clear_marks();
     report
 }
 
@@ -722,6 +724,9 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
         report.error = Some("Type an expression or equation first".into());
         return report;
     }
+    // `{x∈ℝ}` and `w∈ℂ` say which letters are real and which complex.
+    let marked = cplx::take_marks(source, others);
+    let source = marked.as_str();
     // `x^2 = 4, x \in \mathbb{N}` (or a row saying x ∈ ℕ) keeps the
     // answers in ℕ.
     let (stripped, domains) = match sets::split(source, others, &defs) {
@@ -743,6 +748,10 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
         };
     }
     sets::set_domains(domains);
+    // Complex letters: answers in ℂ, residues, contour integrals.
+    if let Some(r) = cplx::run(source, others, &defs, op) {
+        return r;
+    }
     // The engine works limits out numerically; Giac finds them exactly.
     if source.contains("\\lim") {
         report.op = "limit".into();
@@ -1097,7 +1106,8 @@ pub fn polish(report: &mut Report, others: &[String]) {
     let Some(result) = report.result.clone() else {
         return;
     };
-    if report.error.is_some() || result.contains("\\text{every") {
+    if report.error.is_some() || result.contains("\\text{every") || cplx::is_complex_op(&report.op)
+    {
         return;
     }
     let defs = Defs::from_rows(others);

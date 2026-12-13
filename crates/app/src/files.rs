@@ -179,6 +179,13 @@ pub fn settings_json(s: &GridSettings) -> Value {
             v[key] = json!("logarithmic");
         }
     }
+    // Solve's complex letters, this app's own.
+    if let Some(letters) = &s.complex_letters {
+        v["complexLetters"] = json!(letters);
+    }
+    if s.all_complex {
+        v["allComplex"] = json!(true);
+    }
     // The axis steps and the normal helper are this app's own, and only
     // written when used.
     let a = &s.axes;
@@ -233,6 +240,8 @@ pub fn settings_from(v: &Value) -> GridSettings {
             }),
             _ => 0,
         },
+        complex_letters: v["complexLetters"].as_str().map(str::to_owned),
+        all_complex: flag("allComplex", false),
     }
 }
 

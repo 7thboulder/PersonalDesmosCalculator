@@ -192,6 +192,21 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
     })
 }
 
+/// The letters Solve takes as complex, from a request's `complex`
+/// ({letters: "z, w", all: false}); z and w when it has none.
+#[cfg_attr(not(gui), allow(dead_code))]
+pub fn complex_letters(v: &Value) -> symbolic::cplx::ComplexLetters {
+    match v["letters"].as_str() {
+        Some(text) => {
+            symbolic::cplx::ComplexLetters::parse(text, v["all"].as_bool().unwrap_or(false))
+        }
+        None => symbolic::cplx::ComplexLetters {
+            all: v["all"].as_bool().unwrap_or(false),
+            ..Default::default()
+        },
+    }
+}
+
 /// `x' = f` (or `y' = g`) on row `id` with `y' = g` (or `x' = f`) on
 /// another row: the system `(x', y') = (f, g)`, its start (x(0), y(0)) when
 /// both rows start at t = 0, and the other row's LaTeX.
@@ -477,6 +492,10 @@ fn solve(
         })
     };
     if !giac {
+        return ours;
+    }
+    // Complex Solve's answers are its own: Giac takes letters as real.
+    if symbolic::cplx::is_complex_op(&ours.op) {
         return ours;
     }
     if ours.error.is_some() && op.is_none() {

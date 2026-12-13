@@ -91,6 +91,12 @@
   <div class="angle-kinds">
     <button data-degrees="false">Radians</button><button data-degrees="true">Degrees</button>
   </div>
+  <div class="complex-letters" title="Letters Solve takes as complex numbers">
+    <div class="set-head">Complex letters <span class="set-sub">in Solve</span></div>
+    <input type="text" class="complex-field" spellcheck="false" placeholder="z, w">
+    <label><input type="checkbox" class="complex-all"> Every letter is complex</label>
+    <div class="set-note">A row's {x&isin;&#8477;} keeps x real; w&isin;&#8450; makes w complex.</div>
+  </div>
 </div>
 <div id="import" class="overlay">
   <div class="box">
@@ -132,6 +138,13 @@
     <button id="doc-redo" class="icon" title="Redo (Ctrl+Y)" disabled>&#x21B7;</button>
     <button id="doc-check" title="Check that each step follows from the one above (F9)">Check steps</button>
     <label id="doc-check-type" title="Check a group of steps each time you leave one of its lines"><input type="checkbox"> Check as I type</label>
+    <span id="doc-complex-wrap"><button id="doc-complex-btn" title="Complex letters: which letters Solve takes as complex numbers in this document">&#8450;</button>
+      <div id="doc-complex" class="complex-letters">
+        <div class="set-head">Complex letters <span class="set-sub">in Solve</span></div>
+        <input type="text" class="complex-field" spellcheck="false" placeholder="z, w">
+        <label><input type="checkbox" class="complex-all"> Every letter is complex</label>
+        <div class="set-note">A line's {x&isin;&#8477;} keeps x real; w&isin;&#8450; makes w complex.</div>
+      </div></span>
     <button id="doc-pdf-btn" title="Save this document as a PDF (Ctrl+P)">Export PDF</button>
     <button id="doc-copy-btn" title="Copy the whole document as LaTeX or as plain text">Copy as&hellip;</button>
     <button id="doc-shortcuts-btn" title="Make and change typing shortcuts">Shortcuts</button>

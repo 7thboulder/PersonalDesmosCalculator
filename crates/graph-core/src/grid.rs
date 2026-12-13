@@ -23,6 +23,11 @@ pub struct GridSettings {
     pub axes: AxisText,
     /// Where random draws start from; re-randomizing changes it.
     pub random_seed: u64,
+    /// The letters Solve takes as complex, as typed ("z, w"); None until
+    /// chosen, when the last choice made applies.
+    pub complex_letters: Option<String>,
+    /// Every letter is complex in Solve.
+    pub all_complex: bool,
 }
 
 /// The wrench menu's axis steps, as typed: LaTeX that may name slider
@@ -182,6 +187,8 @@ impl Default for GridSettings {
             y_log: false,
             axes: AxisText::default(),
             random_seed: 0,
+            complex_letters: None,
+            all_complex: false,
         }
     }
 }
