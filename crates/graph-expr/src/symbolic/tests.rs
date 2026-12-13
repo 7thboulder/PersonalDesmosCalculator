@@ -942,3 +942,45 @@ fn simplification_shows_each_rule() {
     let r = run("\\frac{\\Gamma\\left(\\frac{1}{4}\\right)\\sqrt{\\pi}}{\\Gamma\\left(\\frac{3}{4}\\right)}", &[], Some("simplify"));
     assert!(!exact_part(&r.result.unwrap()).contains('.'));
 }
+
+#[test]
+fn derivative_at_a_removable_point_is_its_limit() {
+    // f′(−1) of the Li₂ geometric series is 0/0 once simplified.
+    let f = "f\\left(x\\right)=\\sum_{n=1}^{\\infty}\\left(\\operatorname{Li}_{2}\\left(\\frac{1+x}{1-x}\\right)-\\operatorname{Li}_{2}\\left(\\frac{1}{1-x}\\right)\\right)^{n}";
+    let (r, notes) = with_rows("f'\\left(-1\\right)", &[f]);
+    assert!(
+        r.starts_with("\\frac{72-72\\ln\\left(2\\right)}{\\left(\\pi ^{2}-6\\ln^{2}\\left(2\\right)+12\\right)^{2}}"),
+        "{r}"
+    );
+    assert!(notes.iter().any(|n| n.contains("L'Hôpital")), "{notes:?}");
+    assert!((value_of(&r) - 0.0612851303672).abs() < 1e-9, "{r}");
+    // Inside a sum, through the tower's Lambert W form: 1 + 2.
+    let w =
+        "f\\left(x\\right)=-\\frac{W\\left(-\\ln\\left(x\\right)\\right)}{\\ln\\left(x\\right)}";
+    assert_eq!(
+        with_rows("f'\\left(1\\right)+f''\\left(1\\right)", &[w]).0,
+        "3"
+    );
+}
+
+#[test]
+fn telescoping_arctan_sums() {
+    for (sum, want) in [
+        (
+            "\\sum_{n=1}^{\\infty}\\arctan\\left(\\frac{1}{n^{2}+n+1}\\right)",
+            "\\frac{\\pi }{4}",
+        ),
+        (
+            "\\sum_{n=1}^{\\infty}\\arctan\\left(\\frac{1}{2n^{2}}\\right)",
+            "\\frac{\\pi }{4}",
+        ),
+        (
+            "\\sum_{n=0}^{\\infty}\\arctan\\left(\\frac{1}{n^{2}+n+1}\\right)",
+            "\\frac{\\pi }{2}",
+        ),
+    ] {
+        let (r, notes) = with_rows(sum, &[]);
+        assert!(r.starts_with(want), "{sum}: {r}");
+        assert!(notes.iter().any(|n| n.contains("telescopes")), "{notes:?}");
+    }
+}
