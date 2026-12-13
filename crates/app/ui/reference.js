@@ -1027,6 +1027,38 @@
       { m: [op('dilate') + P('o,C,2')], n: 'From C by a scale factor' }] }
   ];
 
+  // Python script rows: a guide, and examples to add to a graph.
+  var PYTHON = [
+    { h: 'Getting started', type: '+ → python script', domain: 'Python 3.12 with numpy (as np) and scipy, inside the app; the first run unpacks it (a few seconds, once). Ctrl+Enter or ▶ Run runs the script. Auto runs it again whenever another row or a slider changes; Ticker runs it on each tick of the ticker. What it prints shows under it; an error names its line', k: 'python script code numpy scipy run ctrl enter auto ticker print', items: [
+      { code: "print('hello from Python')\nprint(np.pi, math.sqrt(2))" }] },
+    { h: 'Reading the graph', type: 'Sliders and rows are Python names', domain: 'a = 3 is the number a; a list is a numpy array; a point is a tuple (x, y); a function row f(x) = … is a Python function that takes numbers or numpy arrays. calc.eval works out anything the calculator can, with the graph’s definitions. x, y, r and θ are graph letters, so r = 3 is a polar circle, not a number', k: 'read slider variable list point function eval values', items: [
+      { code: "print(a, L.mean())          # a slider and a list\nx, y = P                     # a point\nprint(f(np.linspace(0, 1, 5)))  # a function row, on an array\nprint(calc.eval(r'\\int_0^1 f(x) dx'))\nprint(calc.values)           # every value, by name" }] },
+    { h: 'Writing to the graph', type: 'calc.row, calc.define, calc.point, calc.points, calc.curve, calc.polygon, calc.set', domain: 'Rows a script makes appear right under it, marked, and the next run replaces them. Each takes style words: color=\'#c74440\', hidden, style (\'dashed\', \'dotted\'), width, pointSize, fillOpacity. calc.set moves a slider', k: 'write row curve points polygon define set slider color style output', items: [
+      { code: "calc.row('y=x^2')                     # any row, as LaTeX\ncalc.define('b', 2.5)                 # b = 2.5\ncalc.point(1, 2)\nxs = np.linspace(0, 2*np.pi, 100)\ncalc.curve(xs, np.sin(xs), color='#2d70b3')\ncalc.points(xs[::10], np.cos(xs[::10]))\ncalc.polygon([(0, 0), (1, 0), (0, 1)])\ncalc.set('a', 4)                       # move slider a" }] },
+    { h: 'Solve from a script', type: 'calc.solve(latex, op)', domain: 'Solve, as the Solve button does: the answer as LaTeX, with .steps (the working) and .error. op is optional, as the Solve menu names it: solve:x, factor, simplify, diff:x, int:x …', k: 'solve algebra symbolic steps answer op', items: [
+      { code: "r = calc.solve('x^2-5x+6=0')\nprint(r)              # x=[2,3]\nfor s in r.steps:\n    print(s['note'])\nprint(calc.solve(r'\\sin(x)^2', 'diff:x'))" }] },
+    { h: 'numpy and scipy', type: 'np, scipy.integrate, scipy.optimize, scipy.stats …', domain: 'Import any part of scipy. Numbers come back as numpy values, which calc.define and calc.row write as decimals', k: 'scipy integrate quad optimize fsolve minimize curve_fit odeint solve_ivp fft linalg stats interpolate', items: [
+      { code: "from scipy.integrate import quad\nfrom scipy.optimize import brentq\nv, err = quad(lambda t: np.exp(-t**2), 0, a)\nroot = brentq(lambda x: np.cos(x) - x, 0, 1)\ncalc.define('I', v)\ncalc.point(root, np.cos(root))" }] },
+    { h: 'Animation', type: 'Ticker on: calc.tick counts the ticks', domain: 'Add a ticker (+ → ticker), press play, and tick Ticker on the script. Each tick runs the script with calc.tick one higher', k: 'animation ticker tick frame time', items: [
+      { code: "t = calc.tick * 0.05\nangles = np.linspace(0, 2*np.pi, 7) + t\ncalc.points(np.cos(angles), np.sin(angles))" }] },
+    { h: 'Examples', type: 'Add to graph puts the rows and the script at the end of this graph', k: 'example examples demo', items: [
+      { example: { title: '1. Plotting with numpy', rows: [],
+        code: "xs = np.linspace(-6, 6, 400)\ncalc.curve(xs, np.sin(xs) * np.exp(-xs**2 / 10), color='#c74440')\ncalc.curve(xs, np.exp(-xs**2 / 10), color='#2d70b3', style='dashed')\ncalc.curve(xs, -np.exp(-xs**2 / 10), color='#2d70b3', style='dashed')",
+        n: 'A damped wave and its envelope' } },
+      { example: { title: '2. An integral with a slider', rows: ['a=2', 'f\\left(x\\right)=e^{-x^2}'], auto: true,
+        code: "from scipy.integrate import quad\nv, err = quad(f, 0, a)\nprint(f'integral from 0 to {a} = {v:.6f} (error {err:.1e})')\ncalc.define('I', v)\nxs = np.linspace(0, a, 60)\ncalc.polygon(list(zip(xs, f(xs))) + [(a, 0), (0, 0)], fillOpacity=0.3)",
+        n: 'Auto is on: drag a and the area and I follow' } },
+      { example: { title: '3. A pendulum with solve_ivp', rows: ['g=9.8', 'L=2'], auto: true,
+        code: "from scipy.integrate import solve_ivp\ndef pend(t, s):\n    th, w = s\n    return [w, -(g / L) * np.sin(th)]\nsol = solve_ivp(pend, [0, 10], [2.5, 0], max_step=0.02)\ncalc.curve(sol.t, sol.y[0], color='#388c46')\nprint('period about', round(2 * np.pi * np.sqrt(L / g), 3), 's for small swings')",
+        n: 'The angle against time, without the small-angle approximation' } },
+      { example: { title: '4. Fitting a curve to data', rows: ['X=\\left[0,1,2,3,4,5,6\\right]', 'Y=\\left[1.1,1.9,3.2,5.1,8.3,13.2,21.4\\right]', '\\left(X,Y\\right)'],
+        code: "from scipy.optimize import curve_fit\nmodel = lambda x, A, k: A * np.exp(k * x)\n(A, k), cov = curve_fit(model, X, Y, p0=[1, 0.5])\nprint(f'y = {A:.4f} e^({k:.4f} x)')\ncalc.row(f'y={A:.6f}e^{{{k:.6f}x}}')",
+        n: 'scipy.optimize.curve_fit, then the fitted curve as a row' } },
+      { example: { title: '5. A spinning star on the ticker', rows: ['R=3'], tick: true,
+        code: "t = calc.tick * 0.04\nk = np.arange(11)\nrad = np.where(k % 2 == 0, R, R / 2.5)\nang = k * np.pi / 5 + t\ncalc.polygon(list(zip(rad * np.cos(ang), rad * np.sin(ang)))[:-1], color='#fa7e19')",
+        n: 'Add a ticker (+ → ticker) and press its play button' } }] }
+  ];
+
   // Complex analysis: what Solve does with complex letters (z, w, or the
   // letters the wrench menu names).
   var OI = function (c, body) { return '\\oint_{' + c + '}' + body + '\\ dz'; };
@@ -1083,6 +1115,7 @@
     { title: 'Vector fields', groups: FIELDS },
     { title: 'Calculus tools', groups: TOOLS_CALC },
     { title: 'Geometry', groups: GEOMETRY },
+    { title: 'Python scripts', groups: PYTHON },
     { title: 'Statistics', groups: STATISTICS },
     { title: 'Statistics tools', groups: TOOLS },
     { title: 'Proof symbols', groups: proofGroups }
@@ -1154,6 +1187,46 @@
       });
       el.appendChild(table);
       return { el: el, text: text };
+    }
+    // Python: code to read, with a button that puts it in a script row.
+    if (item.code || item.example) {
+      el.className = 'ref-code';
+      var ex = item.example;
+      var code = ex ? ex.code : item.code;
+      if (ex) {
+        var title = document.createElement('div');
+        title.className = 'ref-code-title';
+        title.textContent = ex.title;
+        el.appendChild(title);
+        if (ex.rows && ex.rows.length) {
+          var given = document.createElement('div');
+          given.className = 'ref-code-rows';
+          ex.rows.forEach(function (r) { given.appendChild(mathSpan(r, 'ref-static')); });
+          el.appendChild(given);
+        }
+      }
+      var pre = document.createElement('pre');
+      pre.textContent = code;
+      el.appendChild(pre);
+      var put = document.createElement('button');
+      put.className = 'ref-code-add';
+      put.textContent = ex ? 'Add to graph' : 'Insert';
+      put.title = ex ? 'Adds these rows and the script to the end of the graph' :
+        'Types this into the Python script you used last (or a new one)';
+      put.addEventListener('mousedown', function (e) { e.preventDefault(); });
+      put.addEventListener('click', function () {
+        if (!window.scriptRows) return;
+        if (ex) window.scriptRows.example(ex); else window.scriptRows.insertCode(code);
+      });
+      el.appendChild(put);
+      var about = item.n || (ex && ex.n);
+      if (about) {
+        var n = document.createElement('div');
+        n.className = 'ref-note';
+        n.textContent = about;
+        el.appendChild(n);
+      }
+      return { el: el, text: code + ' ' + (about || '') + ' ' + (ex ? ex.title : '') };
     }
     el.className = 'ref-item';
     var line = document.createElement('div');
@@ -1313,7 +1386,14 @@
 
   function isOpen() { return document.body.classList.contains('ref-open'); }
 
-  function show(open) {
+  // `section` (optional) is searched for once open, such as 'Python'.
+  function show(open, section) {
+    if (open && section) {
+      if (!isOpen()) show(true);
+      search.value = section;
+      filter();
+      return;
+    }
     if (open === isOpen()) return;
     if (open && !built) build();
     document.body.classList.toggle('ref-open', open);

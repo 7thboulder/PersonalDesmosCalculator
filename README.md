@@ -81,6 +81,18 @@ on the right. What you type is graphed as you type it:
   segments angles directedangles radius center reflect rotate translate
   dilate coterminal supplement`, plus `length(s)` and `midpoint(s)`. Angles
   act as numbers (2θ, sin θ).
+- Python scripts: **+ → python script** adds a row of Python 3.12 with
+  numpy and scipy. Ctrl+Enter (or Run) runs it. Sliders, lists, points and
+  function rows are Python names (`a`, `L`, `P`, `f(xs)`), and `calc` reads
+  and writes the graph: `calc.eval`, `calc.solve` (Solve with its steps),
+  `calc.row`, `calc.define`, `calc.point(s)`, `calc.curve`, `calc.polygon`
+  and `calc.set` (moves a slider). Rows a script writes appear under it,
+  marked, and the next run replaces them. **Auto** re-runs when the graph
+  changes; **Ticker** runs on each tick of a ticker (`calc.tick`). The
+  reference panel's *Python scripts* section (the **?** on a script row)
+  is the guide, with five examples that add themselves to the graph.
+  Python is inside the exe and unpacks (about 300 MB) the first time a
+  script runs. On a Mac it comes with Apple-chip builds only.
 - Piecewise definitions `{x < 0: -x, x}` and restrictions `y = x^2 {x > 0}`.
 - Recursive functions, as in Desmos: `f(n) = {n = 0: 1, n f(n-1)}` or
   Fibonacci `F(n) = {n ≤ 1: n, F(n-1) + F(n-2)}`, and functions that call
@@ -648,6 +660,12 @@ graphcalc --dump-panel-html panel.html          # the panel page, for testing in
 cargo check -p app --target x86_64-pc-windows-msvc   # type-check the window code from Linux or macOS
 cargo check -p app --target aarch64-apple-darwin     # type-check the Mac window code (CC_aarch64_apple_darwin=clang on Linux)
 ```
+
+Builds include Python (with numpy and scipy) when `PYTHON_ZIP` names the
+zip `python python/pack.py TARGET python.zip` makes; `GRAPHCALC_PYTHON`
+points a build at a `python3` at run time instead.
+`graphcalc --run-python [IN.json [OUT.json]]` runs a script row as the panel
+does (`{"rows": [...], "code": "..."}`).
 
 Builds include Giac when `GIAC_WORKER` names a built `giac-worker.exe`;
 without it Solve uses only its own algebra. `GRAPHCALC_GIAC` points a

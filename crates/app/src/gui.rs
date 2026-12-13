@@ -1070,6 +1070,19 @@ impl Running {
                 self.remember_docs();
             }
             // Solving runs off the UI thread, so the window never freezes.
+            // A Python script row's Run (python.rs), off the UI thread.
+            Some("runScript") => {
+                let id = value["id"].as_u64().unwrap_or(0);
+                let code = value["code"].as_str().unwrap_or_default().to_owned();
+                let tick = value["tick"].as_u64().unwrap_or(0);
+                let rows = self.rows.clone();
+                let degrees = self.engine.grid.degrees;
+                self.in_background(move || {
+                    let reply = crate::python::run_script(&rows, id, &code, tick, degrees);
+                    format!("window.engine.scriptDone({reply})")
+                });
+            }
+            Some("stopScript") => crate::python::cancel(),
             Some("solve") => {
                 let id = value["id"].as_u64().unwrap_or(0);
                 let latex = value["latex"].as_str().unwrap_or_default().to_owned();

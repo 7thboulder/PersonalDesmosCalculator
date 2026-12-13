@@ -13,6 +13,7 @@ mod graphs;
 mod gui;
 mod headless;
 mod interact;
+mod python;
 mod solve;
 mod ui;
 mod update;
@@ -158,6 +159,37 @@ fn run(args: &[String]) -> Result<(), String> {
             let rows = solve::doc_rows(&request["lines"]);
             let reply = solve::reply(&rows, 0, latex, request["op"].as_str());
             println!("{reply:#}");
+            Ok(())
+        }
+        Some("--run-python") => {
+            // Runs a script row as the panel does: stdin is
+            // {"rows": [...], "code": "...", "tick"?, "degrees"?}, or that
+            // JSON in the file named next (the Windows exe has no console
+            // stdin). Prints the reply, to the file after that if named.
+            let input = match args.get(1) {
+                Some(path) => std::fs::read_to_string(path).map_err(|e| e.to_string())?,
+                None => {
+                    let mut input = String::new();
+                    std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)
+                        .map_err(|e| e.to_string())?;
+                    input
+                }
+            };
+            let ask: serde_json::Value =
+                serde_json::from_str(&input).map_err(|e| format!("bad JSON: {e}"))?;
+            let reply = python::run_script(
+                &ask["rows"],
+                0,
+                ask["code"].as_str().unwrap_or(""),
+                ask["tick"].as_u64().unwrap_or(0),
+                ask["degrees"].as_bool().unwrap_or(false),
+            );
+            match args.get(2) {
+                Some(out) => {
+                    std::fs::write(out, format!("{reply:#}")).map_err(|e| e.to_string())?
+                }
+                None => println!("{reply:#}"),
+            }
             Ok(())
         }
         Some("--solve-rows") => {

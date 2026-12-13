@@ -17,6 +17,8 @@ graph-expr.workspace = true
 wgpu.workspace = true
 png = "0.18"
 serde_json = "1"
+# Unpacks the Python that ships inside the app.
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 # The calculator window, on Windows and macOS.
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]

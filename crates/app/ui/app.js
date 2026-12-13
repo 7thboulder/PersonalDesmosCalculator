@@ -297,6 +297,7 @@
     if (loading) return;
     var sent = rows.map(function (r) {
         if (r.kind === 'note') return { id: r.id, latex: '', note: r.text.value };
+        if (r.kind === 'script') return window.scriptRows.saved(r);
         if (r.kind === 'matrix') {
           return Object.assign(styleOf(r), {
             id: r.id, latex: r.field.latex(),
@@ -321,7 +322,9 @@
           seeds: r.seeds, derivs: r.derivs,
           axes: r.axes || undefined,
           start: r.start[0] || r.start[1] ? r.start : undefined,
-          stats: statsSent(r)
+          stats: statsSent(r),
+          // Made by the Python script above; the next run replaces it.
+          generated: r.generated || undefined
         });
       });
     // The ticker goes first, as a hidden row the engine analyzes like any
@@ -335,6 +338,7 @@
     if (ticker) ticker.waiting = true;
     send({ type: 'rows', rows: sent });
     remember(sent);
+    if (window.scriptRows) window.scriptRows.rowsChanged();
   }
 
   // ---- Undo and redo -------------------------------------------------------
@@ -443,6 +447,10 @@
       var f = fromBelow ? row.cells[row.cells.length - 1][0] : row.field;
       f.focus();
       if (atEnd === false) f.moveToLeftEnd(); else f.moveToRightEnd();
+      return;
+    }
+    if (row.kind === 'script') {
+      row.text.focus();
       return;
     }
     if (row.kind === 'note') {
@@ -2227,6 +2235,13 @@
     return note;
   }
 
+  // A row made by a Python script: marked, and replaced by the next run.
+  function markGenerated(row) {
+    row.generated = true;
+    row.el.classList.add('generated');
+    row.el.title = 'Made by the Python script above; running it again replaces this row';
+  }
+
   // ---- Tables --------------------------------------------------------------
 
   function activeIndex() {
@@ -2904,9 +2919,13 @@
     if (!ticker || !ticker.playing) return;
     if (!ticker.waiting && now - ticker.last >= tickerStep()) {
       var r = ticker.result;
-      if (r && r.kind === 'action' && !r.error) {
+      var acts = r && r.kind === 'action' && !r.error;
+      // Python scripts set to run on the ticker run each tick too.
+      var scripts = window.scriptRows && window.scriptRows.ticking();
+      if (acts || scripts) {
         ticker.last = now;
-        runUpdates(r.updates);
+        if (acts) runUpdates(r.updates);
+        if (scripts) window.scriptRows.tick();
       }
     }
     requestAnimationFrame(tickerFrame);
@@ -3463,6 +3482,9 @@
     } else if (b.dataset.add === 'note') {
       addNote(at, '').text.focus();
       sendRows();
+    } else if (b.dataset.add === 'script' && window.scriptRows) {
+      window.scriptRows.add(at, null).text.focus();
+      sendRows();
     } else if (b.dataset.add === 'table') {
       var t = addTable(at);
       tableFocus(t, 0, 0);
@@ -3761,6 +3783,10 @@
         addNote(i, s.note);
         return;
       }
+      if (s.script && typeof s.script === 'object' && window.scriptRows) {
+        window.scriptRows.add(i, s.script);
+        return;
+      }
       if (s.matrix) {
         var m = addMatrix(i, s.latex || '', s.matrix);
         applyStyle(m, s);
@@ -3786,6 +3812,7 @@
       if (Array.isArray(s.axes) && s.axes.length === 2) row.axes = s.axes.map(Number);
       if (Array.isArray(s.start)) row.start = [String(s.start[0] || ''), String(s.start[1] || '')];
       if (s.stats && typeof s.stats === 'object') row.stats = s.stats;
+      if (s.generated) markGenerated(row);
       paintRow(row);
     });
     if (rows.length === 0) addRow('', 0);
@@ -4107,7 +4134,7 @@
       if (ticker) showTickerResult(byId[ticker.id]);
       rows.forEach(function (row) {
         var r = byId[row.id];
-        if (!r || row.kind === 'note') return;
+        if (!r || row.kind === 'note' || row.kind === 'script') return;
         if (row.kind === 'table') showTableResult(row, r);
         else if (row.kind === 'matrix') showMatrixResult(row, r);
         else showResult(row, r);
@@ -4229,6 +4256,11 @@
     // For the geometry tools (geometry.js).
     rows: function () { return rows; }, addRow: addRow, sendRows: sendRows,
     focusRow: focusRow, indexOf: indexOf, formatNumber: formatNumber,
+    // For Python script rows (script.js).
+    list: list, newId: function () { return nextId++; }, renumber: renumber,
+    removeRow: removeRow, setActive: setActive, leaveDown: leaveDown,
+    applyStyle: applyStyle, paintRow: paintRow, markGenerated: markGenerated,
+    isLoading: function () { return loading; },
     mode: function () { return currentMode; }
   };
   document.getElementById('block-done').addEventListener('click', function () {
