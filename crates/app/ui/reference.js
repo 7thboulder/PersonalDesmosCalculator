@@ -910,7 +910,49 @@
       { m: ['\\bar{x}', '\\text{ from }', '\\text{xbar}'] },
       { m: ['\\vec{v}', '\\text{ from }', '\\text{vvec}'] },
       { m: ['\\hat{\\theta}', '\\text{ from }', '\\text{thetahat}'] },
-      { m: ['\\bar{z}', '=', op('conj') + P('z')], n: 'For a complex letter' }] }
+      { m: ['\\bar{z}', '=', op('conj') + P('z')], n: 'For a complex letter' }] },
+    { h: 'Writing vectors', type: '(a, b, c), \u27e8a, b, c\u27e9 (type langle) or aî + bĵ + ck̂', domain: 'Solve answers in the form you typed. Name one on another row: v⃗ = (1, 2, 3) or F(x, y, z) = (P, Q, R)', k: 'vector components angle brackets unit vectors i j k', items: [
+      { m: ['\\left\\langle 1,2,3\\right\\rangle', '=', '\\hat{i}+2\\hat{j}+3\\hat{k}'] },
+      { m: [A('\\vec{v}'), '=', R('v_1^2+v_2^2+v_3^2')], n: 'Length (Solve → Length)' },
+      { m: ['\\hat{v}', '=', F('\\vec{v}', A('\\vec{v}'))], n: 'Unit vector' }] },
+    { h: 'Dot and cross products', type: 'a \u00b7 b (type *) and a \u00d7 b (type cross or \\times) in Solve', domain: 'Solve shows each component; on a · b it can also give the angle between them', k: 'dot product cross product scalar vector angle orthogonal', items: [
+      { m: ['\\vec{a}\\cdot\\vec{b}', '=', 'a_1b_1+a_2b_2+a_3b_3'] },
+      { m: ['\\vec{a}\\cdot\\vec{b}', '=', A('\\vec{a}') + A('\\vec{b}') + '\\cos\\theta'] },
+      { m: ['\\vec{a}\\times\\vec{b}', '=', P('a_2b_3-a_3b_2,\\ a_3b_1-a_1b_3,\\ a_1b_2-a_2b_1')] },
+      { m: [A('\\vec{a}\\times\\vec{b}'), '=', A('\\vec{a}') + A('\\vec{b}') + '\\sin\\theta'], n: 'The area of the parallelogram' }] },
+    { h: 'Projections', type: 'proj_b a or proj(a, b), comp_b a', k: 'projection component scalar vector', items: [
+      { m: [op('proj') + '_{\\vec{b}}\\vec{a}', '=', F('\\vec{a}\\cdot\\vec{b}', '\\vec{b}\\cdot\\vec{b}') + '\\vec{b}'] },
+      { m: [op('comp') + '_{\\vec{b}}\\vec{a}', '=', F('\\vec{a}\\cdot\\vec{b}', A('\\vec{b}'))] }] },
+    { h: 'Gradient, divergence, curl and Laplacian', type: '\u2207f, \u2207\u00b7F, \u2207\u00d7F, \u2207\u00b2f (type nabla), or Solve on a field', domain: 'In Solve these work symbolically with steps; div(F) and curl(F) as rows are drawn as colour maps', k: 'gradient divergence curl laplacian nabla del operator', items: [
+      { m: ['\\nabla f', '=', P('f_x,f_y,f_z')] },
+      { m: ['\\nabla\\cdot F', '=', 'P_x+Q_y+R_z'] },
+      { m: ['\\nabla\\times F', '=', P('R_y-Q_z,\\ P_z-R_x,\\ Q_x-P_y')] },
+      { m: ['\\nabla^2f', '=', 'f_{xx}+f_{yy}+f_{zz}'] },
+      { m: ['\\nabla\\times' + P('\\nabla f'), '=', '\\vec{0}'], n: 'Every gradient has no curl' },
+      { m: ['\\nabla\\cdot' + P('\\nabla\\times F'), '=', '0'] }] },
+    { h: 'Directional derivative', type: 'D_u f, or D_u f(1, 2) at a point', domain: 'u is made a unit vector first', k: 'directional derivative gradient steepest', items: [
+      { m: ['D_{\\vec{u}}f', '=', '\\nabla f\\cdot\\hat{u}'] },
+      { m: ['\\max D_{\\vec{u}}f', '=', A('\\nabla f')], n: 'In the direction of ∇f' }] },
+    { h: 'Jacobians and changes of coordinates', type: '\\frac{\u2202(x,y)}{\u2202(r,\u03b8)}, or Solve on F(u, v) → Jacobian', domain: 'x, y (and z) come from other rows, or the usual polar, cylindrical and spherical formulas', k: 'jacobian determinant change of variables polar cylindrical spherical coordinates', items: [
+      { m: [F('\\partial' + P('x,y'), '\\partial' + P('r,\\theta')), '=', 'r'], n: 'Polar: dA = r dr dθ' },
+      { m: [F('\\partial' + P('x,y,z'), '\\partial' + P('r,\\theta,z')), '=', 'r'], n: 'Cylindrical' },
+      { m: [F('\\partial' + P('x,y,z'), '\\partial' + P('\\rho,\\phi,\\theta')), '=', '\\rho^2\\sin\\phi'], n: 'Spherical, φ down from the z-axis' },
+      { m: ['\\rho', '=', R('x^2+y^2+z^2')], n: 'Solve on a point → Spherical coordinates' }] },
+    { h: 'Hessian and critical points', type: 'Solve on f(x, y) → Hessian matrix, or Critical points', k: 'hessian second derivative test critical point saddle maximum minimum', items: [
+      { m: ['H', '=', '\\begin{bmatrix}f_{xx}&f_{xy}\\\\f_{yx}&f_{yy}\\end{bmatrix}'] },
+      { m: ['D', '=', 'f_{xx}f_{yy}-f_{xy}^2'], n: 'D > 0, f_xx > 0: minimum; D > 0, f_xx < 0: maximum; D < 0: saddle' }] },
+    { h: 'Lagrange multipliers', type: 'f, g = c in one row, like xy, x^2+y^2=1', domain: 'Solve finds every point where ∇f = λ∇g on the constraint and names the largest and smallest values', k: 'lagrange multiplier constraint optimization maximum minimum', items: [
+      { m: ['\\nabla f', '=', '\\lambda\\nabla g'] },
+      { m: ['g' + P('x,y'), '=', 'c'] }] },
+    { h: 'Line integrals', type: 'Type int or oint, C below, then F*drvec; C(t) = \u2026 {a \u2264 t \u2264 b} goes on another row', domain: 'Solve shows the working, then a second method: the fundamental theorem when F is conservative, or Green\u2019s or Stokes\u2019 theorem for a closed curve', k: 'line integral work circulation conservative potential path independence', items: [
+      { m: ['\\int_CF\\cdot d\\vec{r}', '=', DI('a', 'b', 'F' + P('\\vec{r}' + P('t')) + "\\cdot\\vec{r}'" + P('t'), 't')] },
+      { m: ['\\int_Cf\\ ds', '=', DI('a', 'b', 'f' + P('\\vec{r}' + P('t')) + A("\\vec{r}'" + P('t')), 't')], n: 'In arc length' },
+      { m: ['\\int_C\\nabla\\phi\\cdot d\\vec{r}', '=', '\\phi' + P('\\vec{r}' + P('b')) + '-\\phi' + P('\\vec{r}' + P('a'))], n: 'Fundamental theorem of line integrals' }] },
+    { h: 'Flux and the big theorems', type: 'Type iint, S below, then F*dSvec; S(u, v) = \u2026 {a \u2264 u \u2264 b}{c \u2264 v \u2264 d} goes on another row', domain: 'The normal is S_u × S_v. For a closed surface Solve checks with the divergence theorem', k: 'flux surface integral divergence theorem gauss stokes green normal', items: [
+      { m: ['\\iint_SF\\cdot d\\vec{S}', '=', '\\iint_DF' + P('S') + '\\cdot' + P('S_u\\times S_v') + '\\ dA'] },
+      { m: ['\\oint_CP\\ dx+Q\\ dy', '=', '\\iint_D' + P('Q_x-P_y') + '\\ dA'], n: "Green's theorem" },
+      { m: ['\\oint_CF\\cdot d\\vec{r}', '=', '\\iint_S' + P('\\nabla\\times F') + '\\cdot d\\vec{S}'], n: "Stokes' theorem" },
+      { m: ['\\oiint_SF\\cdot d\\vec{S}', '=', '\\iiint_V\\nabla\\cdot F\\ dV'], n: 'Divergence theorem' }] }
   ];
 
   // Vector fields as rows: arrows, flow lines, div and curl.

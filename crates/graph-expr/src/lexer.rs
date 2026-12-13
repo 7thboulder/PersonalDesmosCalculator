@@ -62,6 +62,10 @@ pub enum Tok {
     MatrixClose,
     Amp,
     RowBreak,
+    /// `\times` and `\cdot` while Solve reads vectors: the cross and dot
+    /// products, which are otherwise both a product.
+    Cross,
+    VDot,
     /// A number system written `\mathbb{R}` (or pasted as ℝ): the letter.
     NumSet(char),
     /// `\in` and `\notin`.
@@ -260,6 +264,24 @@ const GREEK_CHARS: &[(char, &str)] = &[
 /// The name of a Greek letter typed as a character, such as `ω` for omega.
 pub fn greek_name(c: char) -> Option<&'static str> {
     GREEK_CHARS.iter().find(|(g, _)| *g == c).map(|(_, n)| *n)
+}
+
+thread_local! {
+    static VECTOR_OPS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether `\times`, `\cdot` and ⟨⟩ are read as vector operations.
+pub fn vector_ops() -> bool {
+    VECTOR_OPS.with(|v| v.get())
+}
+
+/// Reads with `\times` as the cross product, `\cdot` as the dot product
+/// and ⟨a, b⟩ as a vector, as vector Solve does.
+pub fn with_vector_ops<T>(f: impl FnOnce() -> T) -> T {
+    let before = VECTOR_OPS.with(|v| v.replace(true));
+    let out = f();
+    VECTOR_OPS.with(|v| v.set(before));
+    out
 }
 
 pub fn tokenize(src: &str) -> Result<Vec<Tok>, String> {
@@ -592,6 +614,19 @@ fn command(name: &str, chars: &[char], mut i: usize, toks: &mut Vec<Tok>) -> Res
                             toks.push(Tok::OpName(name.into()));
                             Tok::LParen
                         }
+                        // ⟨a, b⟩ while Solve reads vectors.
+                        _ if word_at(chars, i - 1, "langle") => {
+                            i += 5;
+                            if vector_ops() {
+                                Tok::LParen
+                            } else {
+                                Tok::Unsupported("langle".into())
+                            }
+                        }
+                        _ if vector_ops() && word_at(chars, i - 1, "rangle") => {
+                            i += 5;
+                            Tok::RParen
+                        }
                         _ if word_at(chars, i - 1, "rfloor") || word_at(chars, i - 1, "rceil") => {
                             i += if chars[i] == 'f' { 5 } else { 4 };
                             Tok::RParen
@@ -680,6 +715,10 @@ fn command(name: &str, chars: &[char], mut i: usize, toks: &mut Vec<Tok>) -> Res
             toks.push(Tok::RParen);
             return Ok(end);
         }
+        "times" if vector_ops() => Tok::Cross,
+        "cdot" if vector_ops() => Tok::VDot,
+        "langle" if vector_ops() => Tok::LParen,
+        "rangle" if vector_ops() => Tok::RParen,
         "cdot" | "times" | "ast" => Tok::Mul,
         "div" => Tok::Div,
         "le" | "leq" => Tok::Le,

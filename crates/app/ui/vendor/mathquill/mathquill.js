@@ -4119,7 +4119,7 @@ var Equality = P(BinaryOperator, function(_, super_) {
 });
 LatexCmds['='] = Equality;
 
-LatexCmds['\u00d7'] = LatexCmds.times = bind(BinaryOperator, '\\times ', '&times;', '[x]');
+LatexCmds['\u00d7'] = LatexCmds.times = LatexCmds.cross = bind(BinaryOperator, '\\times ', '&times;', '[x]');
 
 LatexCmds['\u00f7'] = LatexCmds.div = LatexCmds.divide = LatexCmds.divides =
   bind(BinaryOperator,'\\div ','&divide;', '[/]');
@@ -4576,6 +4576,30 @@ LatexCmds.oint = P(SummationNotation, function(_, super_) {
   _.createLeftOf = MathCommand.p.createLeftOf;
 });
 
+// ∬ and ∯ for surface integrals, laid out like ∫ (the bottom names the
+// surface).
+function surfaceIntegral(latex, html) {
+  return P(SummationNotation, function(_, super_) {
+    _.init = function() {
+      var htmlTemplate =
+        '<span class="mq-int mq-non-leaf">'
+      +   '<big>' + html + '</big>'
+      +   '<span class="mq-supsub mq-non-leaf">'
+      +     '<span class="mq-sup"><span class="mq-sup-inner">&1</span></span>'
+      +     '<span class="mq-sub">&0</span>'
+      +     '<span style="display:inline-block;width:0">&#8203</span>'
+      +   '</span>'
+      + '</span>'
+      ;
+      Symbol.prototype.init.call(this, latex, htmlTemplate);
+    };
+    _.createLeftOf = MathCommand.p.createLeftOf;
+  });
+}
+LatexCmds['\u222c'] = LatexCmds.iint = surfaceIntegral('\\iint ', '&#8748;');
+LatexCmds['\u222f'] = LatexCmds.oiint = surfaceIntegral('\\oiint ', '&#8751;');
+LatexCmds['\u222d'] = LatexCmds.iiint = surfaceIntegral('\\iiint ', '&#8749;');
+
 var Fraction =
 LatexCmds.frac =
 LatexCmds.dfrac =
@@ -5002,7 +5026,8 @@ LatexCmds.ceil = bind(Bracket, L, '&lceil;', '&rceil;', '\\lceil ', '\\rceil ');
 // \left\lfloor and friends, as the brackets above write themselves.
 var NAMED_DELIMS = {
   '\\lfloor': ['&lfloor;', '\\lfloor '], '\\rfloor': ['&rfloor;', '\\rfloor '],
-  '\\lceil': ['&lceil;', '\\lceil '], '\\rceil': ['&rceil;', '\\rceil ']
+  '\\lceil': ['&lceil;', '\\lceil '], '\\rceil': ['&rceil;', '\\rceil '],
+  '\\langle': ['&lang;', '\\langle '], '\\rangle': ['&rang;', '\\rangle ']
 };
 
 LatexCmds.left = P(MathCommand, function(_) {
@@ -5012,13 +5037,13 @@ LatexCmds.left = P(MathCommand, function(_) {
     var succeed = Parser.succeed;
     var optWhitespace = Parser.optWhitespace;
 
-    return optWhitespace.then(regex(/^(?:[([|]|\\\{|\\l(?:floor|ceil)(?![a-zA-Z]))/))
+    return optWhitespace.then(regex(/^(?:[([|]|\\\{|\\l(?:floor|ceil|angle)(?![a-zA-Z]))/))
       .then(function(ctrlSeq) { // TODO: \langle, \rangle
         var open = (ctrlSeq.charAt(0) === '\\' ? ctrlSeq.slice(1) : ctrlSeq);
         if (NAMED_DELIMS[ctrlSeq]) { open = NAMED_DELIMS[ctrlSeq][0]; ctrlSeq = NAMED_DELIMS[ctrlSeq][1]; }
         return latexMathParser.then(function (block) {
           return string('\\right').skip(optWhitespace)
-            .then(regex(/^(?:[\])|]|\\\}|\\r(?:floor|ceil)(?![a-zA-Z]))/)).map(function(end) {
+            .then(regex(/^(?:[\])|]|\\\}|\\r(?:floor|ceil|angle)(?![a-zA-Z]))/)).map(function(end) {
               var close = (end.charAt(0) === '\\' ? end.slice(1) : end);
               if (NAMED_DELIMS[end]) { close = NAMED_DELIMS[end][0]; end = NAMED_DELIMS[end][1]; }
               var cmd = Bracket(0, open, close, ctrlSeq, end);

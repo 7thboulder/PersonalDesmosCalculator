@@ -495,7 +495,7 @@ fn solve(
         return ours;
     }
     // Complex Solve's answers are its own: Giac takes letters as real.
-    if symbolic::cplx::is_complex_op(&ours.op) {
+    if symbolic::cplx::is_complex_op(&ours.op) || symbolic::vecalc::is_vector_op(&ours.op) {
         return ours;
     }
     if ours.error.is_some() && op.is_none() {

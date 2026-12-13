@@ -450,6 +450,33 @@ and `w∈ℂ` makes one complex.
   for an open path). Closed paths go by the residue theorem; open ones by
   F(end) − F(start) or z = z(t). Every answer is checked numerically.
 
+### Vectors and multivariable calculus in Solve
+
+Type vectors as `(1,2,3)`, `⟨1,2,3⟩` (type `langle`) or `2î+3ĵ−k̂`
+(type `ihat`); Solve answers in the same form. Name them on other rows:
+`v⃗ = (1,2,3)` (type `vvec`) or `F(x,y,z) = (yz, xz, xy)`.
+
+- `a·b` (type `*`), `a×b` (type `cross`), `|v|`, `proj_b a`, `comp_b a`,
+  with the length, unit vector, angle between two vectors and polar,
+  cylindrical or spherical coordinates as Solve choices.
+- `∇f` (type `nabla`), `∇·F`, `∇×F`, `∇²f`; on a field F, Solve also
+  offers the **Jacobian** and **Is it conservative?** (a potential φ). On a
+  function of x and y (or x, y, z) it adds the **Laplacian**, the
+  **Hessian matrix** and **Critical points** with the second derivative
+  test.
+- `D_u f(1,2)`: the directional derivative, u made a unit vector first.
+- `∂(x,y,z)/∂(ρ,φ,θ)`: the Jacobian of a change of coordinates, from x, y
+  and z on other rows or the usual polar, cylindrical and spherical ones.
+- `xy, x^2+y^2=1`: Lagrange multipliers, every point where ∇f = λ∇g and
+  the largest and smallest values.
+- `∫_C F·dr` or `∮_C F·dr` with `C(t) = … {a ≤ t ≤ b}` on another row
+  (0 to 2π when no range is given), `∫_C f ds`, and `∬_S F·dS` (type
+  `iint`) with `S(u,v) = … {a ≤ u ≤ b}{c ≤ v ≤ d}` (0 to 1 when no range
+  is given). Each is worked out directly, then a second way where a
+  theorem applies: the fundamental theorem for a conservative field,
+  Green's or Stokes' theorem for a closed curve, the divergence theorem
+  for a closed surface.
+
 ### Special functions
 
 These work in the graphing calculator and in live lines, and graph like any

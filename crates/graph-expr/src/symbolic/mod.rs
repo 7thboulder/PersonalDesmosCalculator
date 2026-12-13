@@ -23,6 +23,7 @@ mod stepfn;
 pub mod sym;
 pub mod tidy;
 pub(crate) mod trigint;
+pub mod vecalc;
 pub mod worked;
 
 use std::cell::Cell;
@@ -596,6 +597,7 @@ fn choices(form: &Form) -> Vec<Choice> {
                 }
                 out.push(choice("grad", "Gradient ∇"));
                 out.push(choice("differential", "Total differential"));
+                out.extend(vecalc::scalar_choices(&names));
             } else {
                 out.push(choice(&format!("diff:{v}"), &format!("d/d{x}")));
             }
@@ -748,6 +750,10 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
         };
     }
     sets::set_domains(domains);
+    // Vectors, fields, line and flux integrals, Lagrange multipliers.
+    if let Some(r) = vecalc::run(source, others, &defs, op) {
+        return r;
+    }
     // Complex letters: answers in ℂ, residues, contour integrals.
     if let Some(r) = cplx::run(source, others, &defs, op) {
         return r;
@@ -1106,7 +1112,10 @@ pub fn polish(report: &mut Report, others: &[String]) {
     let Some(result) = report.result.clone() else {
         return;
     };
-    if report.error.is_some() || result.contains("\\text{every") || cplx::is_complex_op(&report.op)
+    if report.error.is_some()
+        || result.contains("\\text{every")
+        || cplx::is_complex_op(&report.op)
+        || vecalc::is_vector_op(&report.op)
     {
         return;
     }
