@@ -73,6 +73,13 @@ pub fn parse_with_units(latex: &str) -> Result<Statement, String> {
     Ok(statement)
 }
 
+/// The cross product, `a \times b` while Solve reads vectors.
+pub const CROSS: &str = "×";
+/// The dot product, `a \cdot b` while Solve reads vectors.
+pub const DOT: &str = "·";
+/// ∇²f, the Laplacian, while Solve reads vectors.
+pub const LAPLACIAN: &str = "∇²";
+
 /// `\nabla f`: the partial derivatives of `f` as a point: in x and y (and
 /// z when it reads z), or else in the two or three letters it reads.
 fn gradient(body: Expr) -> Expr {
@@ -777,6 +784,10 @@ impl Parser {
         loop {
             if self.eat(&Tok::Mul) {
                 e = Expr::bin(Expr::Mul, e, self.unary()?);
+            } else if self.eat(&Tok::Cross) {
+                e = Expr::Apply(CROSS.into(), vec![e, self.unary()?]);
+            } else if self.eat(&Tok::VDot) {
+                e = Expr::Apply(DOT.into(), vec![e, self.unary()?]);
             } else if self.eat(&Tok::Div) {
                 e = Expr::bin(Expr::Div, e, self.unary()?);
             } else if self.starts_factor() {
@@ -959,6 +970,31 @@ impl Parser {
             Tok::Num(v) => Ok(Expr::Num(v)),
             Tok::Unit(text) => Ok(Expr::Unit(Box::new(crate::units::parse_unit(&text)?))),
             Tok::Letter(letter) if letter == "nabla" => {
+                // ∇·F, ∇×F and ∇²f while Solve reads vectors.
+                if self.eat(&Tok::VDot) {
+                    return Ok(Expr::Apply("div".into(), vec![self.unary()?]));
+                }
+                if self.eat(&Tok::Cross) {
+                    return Ok(Expr::Apply("curl".into(), vec![self.unary()?]));
+                }
+                if crate::lexer::vector_ops() && self.peek() == Some(&Tok::Caret) {
+                    let two = |t: Option<&Tok>| matches!(t, Some(Tok::Num(v)) if *v == 2.0);
+                    let at = |k: usize| self.toks.get(self.pos + k);
+                    let used = if two(at(1)) {
+                        2
+                    } else if at(1) == Some(&Tok::LBrace)
+                        && two(at(2))
+                        && at(3) == Some(&Tok::RBrace)
+                    {
+                        4
+                    } else {
+                        0
+                    };
+                    if used > 0 {
+                        self.pos += used;
+                        return Ok(Expr::Apply(LAPLACIAN.into(), vec![self.term()?]));
+                    }
+                }
                 // `\nabla f`: the gradient, a point of partial derivatives.
                 if !(self.starts_factor() || self.peek() == Some(&Tok::Minus)) {
                     return Err("∇ needs something to take the gradient of".into());
@@ -1121,6 +1157,12 @@ impl Parser {
             Tok::Prod => self.repeat(Repeat::Product),
             Tok::Int => self.integral(),
             Tok::Lim => self.limit(),
+            Tok::Unsupported(name) if name == "langle" => {
+                Err("⟨a, b⟩ is a vector for Solve; on the graph write it as a point, (a, b)".into())
+            }
+            Tok::Unsupported(name) if name == "iint" || name == "oiint" => {
+                Err("A surface integral: press Solve to work it out".into())
+            }
             Tok::Unsupported(name) if name == "oint" => {
                 Err("A contour integral: press Solve to work it out".into())
             }
@@ -1525,6 +1567,27 @@ impl Parser {
             if args.len() != 1 {
                 return Err(format!("{name} takes one vector field, like {name}(F)"));
             }
+            return Ok(Expr::Apply(name.to_owned(), args));
+        }
+        // proj, comp and grad while Solve reads vectors: proj(a, b) or
+        // proj_b a, the projection of a onto b.
+        if crate::lexer::vector_ops() && matches!(name, "proj" | "comp" | "grad") {
+            if name != "grad" && self.eat(&Tok::Underscore) {
+                let onto = if self.eat(&Tok::LBrace) {
+                    let e = self.expr()?;
+                    self.expect(&Tok::RBrace)?;
+                    e
+                } else {
+                    self.primary()?
+                };
+                let of = self.term()?;
+                return Ok(Expr::Apply(name.to_owned(), vec![of, onto]));
+            }
+            let args = if self.peek() == Some(&Tok::LParen) {
+                self.paren_args()?
+            } else {
+                vec![self.bare_argument(name)?]
+            };
             return Ok(Expr::Apply(name.to_owned(), args));
         }
         // Matrix functions are worked out before anything else, by name.

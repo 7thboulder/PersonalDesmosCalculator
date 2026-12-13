@@ -116,7 +116,7 @@
     // bar and vec make that letter n̂, x̄ or v⃗, one character (z̄ is the
     // conjugate); typed first, they go over what is typed next. Typing
     // and / or joins restrictions, as in Desmos: {0≤x≤2π and y≥0}.
-    autoCommands: 'sqrt sum prod int oint nthroot infinity infty pi tau matrix abs floor ceil partial nabla hat bar vec ' + GREEK_LETTERS,
+    autoCommands: 'sqrt sum prod int oint iint oiint langle cross nthroot infinity infty pi tau matrix abs floor ceil partial nabla hat bar vec ' + GREEK_LETTERS,
     autoOperatorNames: 'sin cos tan sec csc cot arcsin arccos arctan arcsec arccsc arccot ' +
       'sinh cosh tanh sech csch coth arcsinh arccosh arctanh ' +
       'ln log exp min max round sign sgn mod mean median total length ' +
@@ -133,7 +133,7 @@
       // Special functions, beyond Desmos. Γ, ψ, ζ, B, W, K, E, F, Π, the
       // Bessel J_n, Y_n, I_n, K_n and Struve H_n, L_n are letters, so they
       // need no name here; sn, cn, dn are the Jacobi elliptic functions.
-      'erf erfc erfi Si Ci Ei li Li Ai Bi sn cn dn div curl ' +
+      'erf erfc erfi Si Ci Ei li Li Ai Bi sn cn dn div curl proj comp grad ' +
       // Calculus tools; epsilondelta types as ε then δ, which the engine joins.
       'taylor riemann secant newton revolve'
   };
