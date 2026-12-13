@@ -792,12 +792,16 @@ fn with_giac(latex: &str, others: &[String], op: Option<&str>, giac: bool) -> sy
     // an answer.
     let junk = |s: &Option<String>| {
         s.as_deref()
-            .is_some_and(|r| r.contains("function\\_diff") || r.contains("function_diff"))
+            .is_some_and(|r| {
+                r.contains("function\\_diff")
+                    || r.contains("function_diff")
+                    || r.contains("\\operatorname{undef}")
+            })
     };
     if report.error.is_none() && (junk(&report.result) || junk(&report.answer)) {
         report = symbolic::Report {
             error: Some(
-                "Solve couldn't work this out: Giac left a derivative it couldn't evaluate (a function defined from a list or a sum Solve can't expand)"
+                "Solve couldn't work this out: Giac left it undefined or unevaluated (a 0/0 point, or a function defined from a list or a sum Solve can't expand)"
                     .into(),
             ),
             ..Default::default()
