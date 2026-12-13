@@ -126,6 +126,19 @@ fn value_at(s: &Sym, v: &str, a: &Sym) -> Option<Sym> {
     x.is_finite().then_some(t)
 }
 
+/// The two-sided limit of `body` at x = a as a finite value, with working;
+/// None when the working here can't reach it.
+pub(crate) fn finite_limit(body: &Sym, v: &str, a: &Sym, st: &mut Steps) -> Option<Sym> {
+    let mark = st.mark();
+    match at_point(body, v, a, 0, st) {
+        Some(Answer::Value(s)) => Some(s),
+        _ => {
+            st.undo(mark);
+            None
+        }
+    }
+}
+
 fn at_point(body: &Sym, v: &str, a: &Sym, side: i8, st: &mut Steps) -> Option<Answer> {
     let x = name(v);
     let mut f = body.clone();

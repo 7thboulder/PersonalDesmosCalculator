@@ -193,11 +193,28 @@ const BUDGET: Duration = Duration::from_millis(2000);
 #[cfg(test)]
 const BUDGET: Duration = Duration::from_millis(30_000);
 
+/// A longer budget set by another crate's unit tests (the app's run this
+/// code unoptimized too, without `cfg(test)` here); 0 for the default.
+static BUDGET_OVERRIDE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Gives every Solve `ms` milliseconds instead of the normal budget. For
+/// unit tests, which check answers rather than speed.
+pub fn set_test_budget(ms: u64) {
+    BUDGET_OVERRIDE_MS.store(ms, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn budget() -> Duration {
+    match BUDGET_OVERRIDE_MS.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => BUDGET,
+        ms => Duration::from_millis(ms),
+    }
+}
+
 /// Runs `f` with Solve's time budget, unless one is already running.
 pub(crate) fn with_budget<T>(f: impl FnOnce() -> T) -> T {
     let outer = DEADLINE.with(|d| d.get());
     if outer.is_none() {
-        DEADLINE.with(|d| d.set(Some(Instant::now() + BUDGET)));
+        DEADLINE.with(|d| d.set(Some(Instant::now() + budget())));
     }
     let r = f();
     if outer.is_none() {
@@ -674,7 +691,7 @@ pub struct Initial {
 
 /// Like `run`, with the row's initial conditions for differential equations.
 pub fn run_row(latex_in: &str, others: &[String], op: Option<&str>, initial: &Initial) -> Report {
-    DEADLINE.with(|d| d.set(Some(Instant::now() + BUDGET)));
+    DEADLINE.with(|d| d.set(Some(Instant::now() + budget())));
     let report = run_inner(latex_in, others, op, initial);
     DEADLINE.with(|d| d.set(None));
     sets::set_domains(Vec::new());
@@ -934,7 +951,8 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
             roots(body.clone(), &v, &mut st)
         }
         (Form::Function { body, .. }, k) | (Form::Expr(body), k) => {
-            let original = source.split_once('=').map(|(_, r)| r).unwrap_or(source);
+            // The right of `f(x) = …`, not of the = in a sum's lower bound.
+            let original = top_level_eq(source).map_or(source, |k| &source[k + 1..]);
             let v = match (&form, v.is_empty()) {
                 (Form::Function { var, .. }, true) => var.clone(),
                 (_, true) => main_var(body).unwrap_or_default(),
@@ -1020,6 +1038,20 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
 
 pub(crate) type Done = Result<(String, Option<String>), String>;
 
+/// Where the `=` outside every brace and bracket is in `latex`.
+pub(crate) fn top_level_eq(latex: &str) -> Option<usize> {
+    let mut depth = 0i32;
+    for (k, c) in latex.char_indices() {
+        match c {
+            '{' | '(' | '[' => depth += 1,
+            '}' | ')' | ']' => depth -= 1,
+            '=' if depth == 0 => return Some(k),
+            _ => {}
+        }
+    }
+    None
+}
+
 fn simplify(s: &Sym, original: &str, st: &mut Steps) -> Done {
     st.push("Start with", original.to_owned());
     let mut best = s.clone();
@@ -1065,6 +1097,14 @@ fn simplify(s: &Sym, original: &str, st: &mut Steps) -> Done {
 pub(crate) fn simplify_first(s: &Sym, what: &str, st: &mut Steps) -> Sym {
     if !st.on() || s.size() > 200 {
         return s.clone();
+    }
+    if let Some(r) = tidy::imaginary_arguments(s) {
+        st.push(format!("Simplify the {what} first"), latex(s));
+        st.push(
+            "Trig of an imaginary argument is hyperbolic: $\\sin(iz)=i\\sinh z$, $\\cos(iz)=\\cosh z$",
+            latex(&r),
+        );
+        return simplify_first(&r, what, st);
     }
     // x²(eˣ − e⁻ˣ)/e²ˣ is x²e⁻ˣ − x²e⁻³ˣ: terms of xᵏeᵃˣ (times sin or
     // cos), each done by parts on its own.
@@ -1412,27 +1452,61 @@ fn derivative_at(f: &str, body: &Sym, v: &str, k: usize, at: &Sym, st: &mut Step
         d
     };
     let raw = d.subs_var(v, at);
-    let value = nice(&raw);
-    st.push(
-        format!("Put in ${x}={}$", latex(at)),
-        format!("{fk}\\left({}\\right)={}", latex(at), latex(&raw)),
-    );
-    if value != raw {
-        st.push("Simplify", format!("={}", latex(&value)));
-    }
+    // The simplified derivative can be 0/0 at the point (a factor that
+    // cancels in f itself): its value there is the limit as x → a.
+    let (_, bottom) = num_den(&d);
+    let gap = at.is_constant() && nice(&bottom.subs_var(v, at)).value() == 0.0;
+    let value = match gap.then(|| {
+        st.push(
+            format!(
+                "Putting ${x}={}$ in gives $\\frac{{0}}{{0}}$, so the value there is the limit as ${x}\\to {}$ (the derivative is continuous there)",
+                latex(at),
+                latex(at)
+            ),
+            "",
+        );
+        limits::finite_limit(&d, v, at, st).or_else(|| {
+            let l = convert::recognized_limit(&d, v, at.value())?;
+            st.push(
+                format!(
+                    "Solve's limit rules don't reach this one; the limit matches ${}$ numerically (recognized from the number, not derived)",
+                    latex(&l)
+                ),
+                "",
+            );
+            Some(l)
+        })
+    }) {
+        Some(Some(l)) => l,
+        Some(None) => {
+            return Err(
+                "Putting the point into the derivative gives 0/0, and Solve couldn't take the limit there with steps"
+                    .into(),
+            )
+        }
+        None => {
+            let value = nice(&raw);
+            st.push(
+                format!("Put in ${x}={}$", latex(at)),
+                format!("{fk}\\left({}\\right)={}", latex(at), latex(&raw)),
+            );
+            if value != raw {
+                st.push("Simplify", format!("={}", latex(&value)));
+            }
+            value
+        }
+    };
     let value = tidy::final_form(&value, st);
     if out_of_time() {
         return Err("This took too long, so Solve stopped".into());
     }
-    if let Some(ok) = derivative_check(body, v, k, at, &value) {
-        st.push(
-            if ok {
-                "Checked numerically"
-            } else {
-                "The numeric check doesn't agree with this answer, so treat it with care"
-            },
-            "",
-        );
+    match derivative_check(body, v, k, at, &value) {
+        Some(true) => st.push("Checked numerically", ""),
+        // Never show an exact answer the numbers reject.
+        Some(false) => {
+            return Err("Solve's working didn't match the numeric value of the derivative".into())
+        }
+        None => {}
     }
     Ok((with_approx(&value), Some(latex(&value))))
 }
@@ -1849,8 +1923,36 @@ fn integral_with(
     match (f, finite(&lo), finite(&hi)) {
         (Some(f), Some(a), Some(b)) => {
             let f = nice(&f);
-            let at_b = f.subs_var(v, &b);
-            let at_a = f.subs_var(v, &a);
+            // Where the antiderivative isn't defined at a bound (sec at
+            // π/2), its value there is the limit from inside the interval.
+            let inside = |at: &Sym, side: f64, st: &mut Steps| -> Sym {
+                let put = f.subs_var(v, at);
+                let direct = nice(&put);
+                if !at.is_constant() || (direct.value().is_finite() && !has_pole(&put)) {
+                    return direct;
+                }
+                let Some(l) = one_sided_value(&f, v, at.value(), side) else {
+                    return direct;
+                };
+                st.push(
+                    format!(
+                        "The antiderivative isn't defined at ${}={}$, so use its limit from inside the interval",
+                        name(v),
+                        latex(at)
+                    ),
+                    format!(
+                        "\\lim_{{{}\\to {}^{{{}}}}}{}={}",
+                        name(v),
+                        latex(at),
+                        if side < 0.0 { "-" } else { "+" },
+                        latex(&f),
+                        latex(&l)
+                    ),
+                );
+                l
+            };
+            let at_b = inside(&b, -1.0, st);
+            let at_a = inside(&a, 1.0, st);
             st.push(
                 "Evaluate the antiderivative at the top bound minus the bottom bound",
                 format!(
@@ -1890,6 +1992,47 @@ fn integral_with(
             finish_numeric(num, st)
         }
     }
+}
+
+/// Whether a constant expression has sec, tan, csc or cot at a pole, or
+/// ln of 0, in it (which floating point can hide as a huge number).
+fn has_pole(s: &Sym) -> bool {
+    let mut found = false;
+    trigint::walk(s, &mut |t| {
+        if let Sym::Fn(f, a) = t {
+            if !a.is_constant() {
+                return;
+            }
+            let x = a.value();
+            found |= match f {
+                Func::Sec | Func::Tan => x.cos().abs() < 1e-12,
+                Func::Csc | Func::Cot => x.sin().abs() < 1e-12,
+                Func::Ln => x.abs() < 1e-300,
+                _ => false,
+            };
+        }
+    });
+    found
+}
+
+/// The limit of `f` at a from one side (side −1: from below), when the
+/// values settle on a whole number or a known constant.
+fn one_sided_value(f: &Sym, v: &str, a: f64, side: f64) -> Option<Sym> {
+    let vals: Vec<f64> = (2..=7)
+        .map(|k| f.at(v, a + side * 10f64.powi(-k) * a.abs().max(1.0)))
+        .collect();
+    if !vals.iter().all(|x| x.is_finite()) {
+        return None;
+    }
+    let last = vals[vals.len() - 1];
+    let gaps: Vec<f64> = vals.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
+    if gaps[gaps.len() - 1] > 1e-9 * (1.0 + last.abs()) {
+        return None;
+    }
+    if (last - last.round()).abs() < 1e-9 {
+        return Some(n(last.round() as i128));
+    }
+    identify(last)
 }
 
 /// Where an improper integral's pieces start and end.

@@ -507,7 +507,34 @@ fn convert(e: &Expr, defs: &Defs, depth: usize) -> Result<Sym, String> {
                 }
                 body = super::diff::derivative(&body, &params[0]);
             }
-            substitute(&body, params, &[c(&args[0])?])
+            let at = c(&args[0])?;
+            // 0/0 at the point (a factor that cancels in f itself): the
+            // derivative's value there is its limit.
+            let (_, bottom) = num_den(&body);
+            if at.is_constant() && super::nice(&bottom.subs_var(&params[0], &at)).value() == 0.0 {
+                return super::limits::finite_limit(
+                    &body,
+                    &params[0],
+                    &at,
+                    &mut super::Steps::quiet(),
+                )
+                .or_else(|| {
+                    let exact = recognized_limit(&body, &params[0], at.value())?;
+                    note(
+                        format!(
+                            "${}'$ is $\\frac{{0}}{{0}}$ at that point; its limit there matches ${}$ (recognized from the number, not derived)",
+                            super::latex::name(name),
+                            super::latex::latex(&exact)
+                        ),
+                        String::new(),
+                    );
+                    Some(exact)
+                })
+                .ok_or_else(|| {
+                    format!("{name}' gives 0/0 at that point, and Solve couldn't take the limit there")
+                });
+            }
+            substitute(&body, params, &[at])
         }
         Expr::Integral(v, lo, _, body) if is_indefinite(lo) => {
             let body = c(body)?;
@@ -845,4 +872,32 @@ fn index_value(sub: &str, m: &str, value: i128) -> Option<i128> {
         (-1, rest.strip_prefix('-')?)
     };
     Some(value + sign * k.parse::<i128>().ok()?)
+}
+
+/// The value a function heads to at a removable 0/0 point a, from both
+/// sides (symmetric averages, Richardson twice), when both sides settle on
+/// the same number.
+pub(crate) fn removable_value(f: &Sym, v: &str, a: f64) -> Option<f64> {
+    let avg = |h: f64| (f.at(v, a + h) + f.at(v, a - h)) / 2.0;
+    let h = 2e-2 * a.abs().max(1.0);
+    let (s1, s2) = (f.at(v, a + h / 8.0), f.at(v, a - h / 8.0));
+    // Both one-sided values must be heading to the same place.
+    if !(s1.is_finite() && s2.is_finite()) || (s1 - s2).abs() > 0.2 * (1.0 + s1.abs()) {
+        return None;
+    }
+    let r1 = |h: f64| (4.0 * avg(h / 2.0) - avg(h)) / 3.0;
+    let r2 = |h: f64| (16.0 * r1(h / 2.0) - r1(h)) / 15.0;
+    let (x, y) = (r2(h), r2(h / 2.0));
+    (x.is_finite() && (x - y).abs() < 1e-9 * (1.0 + y.abs())).then_some(y)
+}
+
+/// An exact value for a removable 0/0 point, recognized from the number.
+pub(crate) fn recognized_limit(f: &Sym, v: &str, a: f64) -> Option<Sym> {
+    let x = removable_value(f, v, a)?;
+    let exact = if (x - x.round()).abs() < 1e-8 {
+        n(x.round() as i128)
+    } else {
+        super::identify(x)?
+    };
+    ((exact.value() - x).abs() < 1e-8 * (1.0 + x.abs())).then_some(exact)
 }
