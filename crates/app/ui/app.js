@@ -902,6 +902,60 @@
     menu.querySelector('.fill-opacity').value = String(menuRow.fillOpacity);
   }
 
+  // A step of working (a row starting with =, < or >) checked against the
+  // rows above it: red with the likely mistake when it doesn't follow, and
+  // the correct step for the first wrong one, hidden until asked for.
+  var fixSeq = 0;
+  function showCheck(row, check) {
+    var el = row.el;
+    var box = el.querySelector('.check');
+    var status = check ? check.status : null;
+    el.classList.toggle('step', !!check);
+    el.classList.toggle('check-bad', status === 'bad');
+    el.classList.toggle('check-carried', status === 'carried');
+    el.classList.toggle('check-ok', status === 'ok');
+    var reason = status === 'bad' ? check.reason
+      : status === 'carried' ? 'Follows the row above, but carries its mistake forward' : '';
+    box.querySelector('.check-reason').textContent = reason;
+    var fixButton = box.querySelector('.show-fix');
+    var fixKey = status === 'bad' && check.first && check.source ? check.source + '|' + !!check.equation : null;
+    fixButton.style.display = fixKey && row.fixKey !== fixKey ? '' : 'none';
+    if (row.fixKey !== fixKey) {
+      box.querySelector('.fix-math').innerHTML = '';
+      row.fixKey = null;
+    }
+    fixButton.disabled = false;
+    fixButton.textContent = 'Show correct step';
+    fixButton.onclick = function () {
+      fixButton.disabled = true;
+      fixButton.textContent = 'Working it out\u2026';
+      row.fixToken = ++fixSeq;
+      row.fixPending = fixKey;
+      var context = rows.filter(function (x) {
+        return x.field && x.field.latex && !x.el.classList.contains('step') && x.field.latex().trim();
+      }).map(function (x) { return x.field.latex(); });
+      send({ type: 'checkFix', token: row.fixToken, source: check.source, equation: !!check.equation, context: context });
+    };
+  }
+
+  function fixed(reply) {
+    var row = rows.filter(function (x) { return x.fixToken === reply.token; })[0];
+    if (!row) return;
+    var box = row.el.querySelector('.check');
+    var out = box.querySelector('.fix-math');
+    box.querySelector('.show-fix').style.display = 'none';
+    row.fixKey = row.fixPending;
+    if (reply.fix) {
+      out.textContent = '';
+      var span = document.createElement('span');
+      out.appendChild(document.createTextNode('Correct step: '));
+      out.appendChild(span);
+      MQ.StaticMath(span).latex(reply.fix);
+    } else {
+      out.textContent = 'Solve can\u2019t work this step out';
+    }
+  }
+
   // The slice plane of a number over space, such as div F: which axis
   // it crosses and where, typed or dragged.
   function bindSlice(row) {
@@ -1105,6 +1159,8 @@
       derivsEl.title = ode.derivsError || '';
     }
 
+    showCheck(row, r.check);
+
     // div F of a field in space shows on a plane the row moves.
     var hadSlice = el.classList.contains('has-slice');
     el.classList.toggle('has-slice', !!r.slice);
@@ -1292,6 +1348,8 @@
       '<span class="derivs"></span></div>' +
       '<div class="phase" title="Choose what each axis shows, as angle against angular velocity for a pendulum">' +
       'horizontal <select class="ax-h"></select> vertical <select class="ax-v"></select></div>' +
+      '<div class="check"><span class="check-reason"></span> <button class="show-fix">Show correct step</button>' +
+      '<span class="fix-math"></span></div>' +
       '<div class="slice" title="Move the plane that shows this number across space">' +
       'slice <select class="slice-axis"><option>x</option><option>y</option><option selected>z</option></select>' +
       ' = <input class="slice-at" size="4" value="0"><input class="slice-range" type="range" min="-10" max="10" step="0.1" value="0"></div>' +
@@ -3999,6 +4057,8 @@
         setSlider(row, p[1], true);
       });
     },
+    // The correct step for a wrong step row, after Show correct step.
+    fixed: fixed,
     // The working for a row, after its Solve button was pressed.
     solved: function (r) {
       var row = rows.filter(function (x) { return x.id === r.id; })[0];

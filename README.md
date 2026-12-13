@@ -405,6 +405,15 @@ The plan for this mode is in the
   be live. Lines the check can't work out, such as `f(x)` with no `f` or a
   line with words, are left unmarked. **Check as I type** rechecks a group
   each time you leave one of its lines. Editing a line clears its mark.
+  The reason names the likely mistake when the check can tell: a wrong
+  sign, a factor or constant term off, a power off by one (power rule), an
+  inequality that should have flipped, or the kind of step that loses or
+  adds solutions. Lines that only follow a wrong line are marked in amber
+  (the mistake carried forward), and the first wrong line of a group has
+  **Show correct step**, which asks Solve for the step it should have been.
+  The calculator checks working too: a row that starts with `=`, `<` or
+  `>` is a step after the row above it, marked green, red or amber as you
+  type.
 - Graph blocks: a live line that draws a curve gets a **Graph** button
   (or Ctrl+Shift+G), which puts it in a graph block under the line. More
   lines can go in the same block. The block is drawn by the calculator's

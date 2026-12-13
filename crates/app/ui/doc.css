@@ -662,6 +662,11 @@ body.doc-view #doc {
   background-position: left bottom;
   padding-bottom: 4px;
 }
+.dline .dcheck.carried { color: #9a6700; background: #fdf3dc; }
+.dline .dcheck .dfix {
+  font: inherit; color: #2f72dc; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline;
+}
+.dline .dcheck .dfix-math { color: #1b6e2d; }
 .dline .dcheck {
   display: inline-block;
   max-width: 22em;

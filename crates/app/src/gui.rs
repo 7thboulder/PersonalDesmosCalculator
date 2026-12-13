@@ -1028,6 +1028,20 @@ impl Running {
                     format!("window.doc.checked({reply})")
                 });
             }
+            // Show correct step: the step a wrong line should have been,
+            // worked out by Solve off the UI thread.
+            Some("checkFix") => {
+                let request = value.clone();
+                let target = if value["doc"].as_bool().unwrap_or(false) {
+                    "window.doc.fixed"
+                } else {
+                    "window.engine.fixed"
+                };
+                self.in_background(move || {
+                    let reply = crate::solve::fix_reply(&request);
+                    format!("{target}({reply})")
+                });
+            }
             // Esc while solving: Giac stops; the answer is dropped.
             Some("docCancel") => crate::giac::cancel(),
             // The live lines, in chunks: a name defined again starts a new
