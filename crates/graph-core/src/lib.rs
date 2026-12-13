@@ -3,6 +3,7 @@
 
 pub mod grid;
 pub mod implicit;
+pub mod loggrid;
 pub mod ode;
 pub mod poi;
 pub mod sample;

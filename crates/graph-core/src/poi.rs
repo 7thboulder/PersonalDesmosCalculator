@@ -41,6 +41,33 @@ fn samples(f: &dyn Fn(f64) -> f64, lo: f64, hi: f64, n: usize) -> Vec<(f64, f64)
         .collect()
 }
 
+/// `n + 1` samples across the view along x (or y with `swap`), evenly
+/// spaced on screen, so a log axis is sampled evenly in its powers of ten.
+fn view_samples(f: &dyn Fn(f64) -> f64, vp: &Viewport, swap: bool, n: usize) -> Vec<(f64, f64)> {
+    let i = usize::from(swap);
+    if !vp.log[i] {
+        let (lo, hi) = if swap { vp.y_range() } else { vp.x_range() };
+        return samples(f, lo, hi, n);
+    }
+    let [a, b] = if swap {
+        [
+            vp.screen_to_paper(0.0, vp.height_px)[1],
+            vp.screen_to_paper(0.0, 0.0)[1],
+        ]
+    } else {
+        [
+            vp.screen_to_paper(0.0, 0.0)[0],
+            vp.screen_to_paper(vp.width_px, 0.0)[0],
+        ]
+    };
+    (0..=n)
+        .map(|k| {
+            let t = vp.from_paper(i, a + (b - a) * k as f64 / n as f64);
+            (t, f(t))
+        })
+        .collect()
+}
+
 /// Where `f` crosses zero between samples, excluding jumps across a pole
 /// (tan x), where `f` grows instead of shrinking as the gap narrows.
 fn crossings(f: &dyn Fn(f64) -> f64, s: &[(f64, f64)]) -> Vec<f64> {
@@ -144,7 +171,7 @@ pub fn curve_pois(f: &dyn Fn(f64) -> f64, vp: &Viewport, swap: bool) -> Vec<Poi>
         (vp.x_range(), vp.width_px)
     };
     let n = n.ceil().max(2.0) as usize;
-    let s = samples(f, lo, hi, n);
+    let s = view_samples(f, vp, swap, n);
     let point = |t: f64, kind| Poi {
         at: if swap { [f(t), t] } else { [t, f(t)] },
         kind,
@@ -167,7 +194,11 @@ pub fn intersections(f: &dyn Fn(f64) -> f64, g: &dyn Fn(f64) -> f64, vp: &Viewpo
     let (lo, hi) = vp.x_range();
     let n = vp.width_px.ceil().max(2.0) as usize;
     let h = |x: f64| f(x) - g(x);
-    let s = samples(&h, lo, hi, n);
+    let s = if vp.log[0] {
+        view_samples(&h, vp, false, n)
+    } else {
+        samples(&h, lo, hi, n)
+    };
     let out = crossings(&h, &s)
         .into_iter()
         .map(|x| Poi {
@@ -303,9 +334,21 @@ pub fn dedupe(points: Vec<Poi>, vp: &Viewport) -> Vec<Poi> {
         if !(p.at[0].is_finite() && p.at[1].is_finite()) {
             continue;
         }
-        let dup = out
-            .iter()
-            .any(|q| (q.at[0] - p.at[0]).abs() < close && (q.at[1] - p.at[1]).abs() < close);
+        let dup = if vp.any_log() {
+            // Half a pixel apart on screen; nothing at all where a log
+            // axis has no place for it.
+            let s = vp.to_screen(p.at[0], p.at[1]);
+            if !(s[0].is_finite() && s[1].is_finite()) {
+                continue;
+            }
+            out.iter().any(|q| {
+                let t = vp.to_screen(q.at[0], q.at[1]);
+                (s[0] - t[0]).abs() < 0.5 && (s[1] - t[1]).abs() < 0.5
+            })
+        } else {
+            out.iter()
+                .any(|q| (q.at[0] - p.at[0]).abs() < close && (q.at[1] - p.at[1]).abs() < close)
+        };
         if !dup {
             out.push(p);
         }

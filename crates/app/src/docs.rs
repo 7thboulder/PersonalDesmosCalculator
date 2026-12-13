@@ -64,8 +64,16 @@ pub fn normalize(doc: &Value) -> Result<Value, String> {
                     .collect();
                 let num = |v: &Value| v.as_f64().filter(|n| n.is_finite());
                 let view = &line["view"];
+                let ys = num(&view["ys"]).filter(|v| *v > 0.0);
                 let view = match (num(&view["x"]), num(&view["y"]), num(&view["w"])) {
-                    (Some(x), Some(y), Some(w)) if w > 0.0 => json!({ "x": x, "y": y, "w": w }),
+                    (Some(x), Some(y), Some(w)) if w > 0.0 => {
+                        let mut v = json!({ "x": x, "y": y, "w": w });
+                        // A log graph's scale up, as a ratio to across.
+                        if let Some(ys) = ys {
+                            v["ys"] = json!(ys);
+                        }
+                        v
+                    }
                     _ => json!({ "x": 0.0, "y": 0.0, "w": 20.0 }),
                 };
                 let height = num(&line["height"]).unwrap_or(320.0).clamp(120.0, 1200.0);

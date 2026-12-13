@@ -56,6 +56,22 @@ impl Equation<'_> {
     }
 }
 
+/// A log graph's view as a linear one over the same stretch of the world,
+/// which is what the fields and solution steps are laid out on: their
+/// lattice and step sizes stay a screen's worth of work however many
+/// powers of ten the view spans.
+fn linear(vp: &Viewport) -> Viewport {
+    if !vp.any_log() {
+        return *vp;
+    }
+    let mut flat = Viewport {
+        log: [false; 2],
+        ..*vp
+    };
+    flat.show_range(vp.x_range(), vp.y_range());
+    flat
+}
+
 /// The marks of the field over the view, in world coordinates: short
 /// segments showing the slope of a first-order equation (one per root for
 /// an implicit one), or arrows showing which way an autonomous system
@@ -63,6 +79,7 @@ impl Equation<'_> {
 /// 1-2-5 lattice so they line up with the grid and stay put while the view
 /// pans.
 pub fn field_marks(eq: &Equation, vp: &Viewport, scale: f64) -> Vec<[[f64; 2]; 2]> {
+    let vp = &linear(vp);
     let step = grid_spacing(vp.units_per_px, FIELD_SPACING_LOGICAL * scale.max(0.5)).major;
     let half = step * MARK_LENGTH / 2.0;
     let (x0, x1) = vp.x_range();
@@ -203,6 +220,7 @@ fn newton(f: &dyn Fn(f64) -> f64, guess: f64) -> Option<f64> {
 /// infinity. An implicit equation has one curve for each root at the
 /// starting point.
 pub fn solutions(eq: &Equation, start: &[f64], vp: &Viewport) -> Vec<Vec<[f64; 2]>> {
+    let vp = &linear(vp);
     if start.len() < 2 || !start.iter().all(|v| v.is_finite()) {
         return Vec::new();
     }
@@ -617,6 +635,7 @@ pub fn phase_field_marks(
     vp: &Viewport,
     scale: f64,
 ) -> Vec<[[f64; 2]; 2]> {
+    let vp = &linear(vp);
     if axes == eq.default_axes() && !matches!(eq, Equation::System { .. }) {
         return field_marks(eq, vp, scale);
     }
@@ -677,6 +696,7 @@ pub fn phase_solutions(
     start: &[f64],
     vp: &Viewport,
 ) -> Vec<Vec<[f64; 2]>> {
+    let vp = &linear(vp);
     let m = eq.quantities();
     if start.len() != m || !start.iter().all(|v| v.is_finite()) || axes.iter().any(|&k| k >= m) {
         return Vec::new();

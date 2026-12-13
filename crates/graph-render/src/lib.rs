@@ -749,6 +749,7 @@ mod tests {
             ],
             units_per_px: vp.units_per_px as f32,
             y_units_per_px: vp.y_units_per_px() as f32,
+            log: [false; 2],
             complex: false,
             heat: false,
         };
@@ -875,6 +876,7 @@ mod tests {
             ],
             units_per_px: vp.units_per_px as f32,
             y_units_per_px: vp.y_units_per_px() as f32,
+            log: [false; 2],
             complex: true,
             heat: false,
         };
