@@ -46,6 +46,16 @@ on the right. What you type is graphed as you type it:
   second-order equation, or a system without t). The **through** points
   are then (θ, θ') pairs, and a box under the row holds each starting value
   the axes leave off. Changing the axes keeps where each solution starts.
+- Vector fields: a point that reads x and y, such as `(y, -x)`, or a
+  named field `F(x, y) = (P, Q)`, draws arrows over the plane and a flow
+  line through each **through** point (drag them). Hold the colour circle
+  for arrows, flow lines or both, density, equal or true length, colour by
+  size (blue weak, red strong), streamlines spread evenly over the view,
+  and particles that drift along the lines. `div(F)` and `curl(F)` (or of
+  a point written in place) colour the plane: red above 0, blue below. In
+  a 3D graph `F(x, y, z) = (P, Q, R)` draws arrows through the box (flow
+  lines with Streamlines on), `curl(F)` is a field of its own, and
+  `div(F)` shows on a slice plane moved by the row's **slice** control.
 - Piecewise definitions `{x < 0: -x, x}` and restrictions `y = x^2 {x > 0}`.
 - Recursive functions, as in Desmos: `f(n) = {n = 0: 1, n f(n-1)}` or
   Fibonacci `F(n) = {n ≤ 1: n, F(n-1) + F(n-2)}`, and functions that call

@@ -756,6 +756,10 @@ impl Running {
             &mut self.shader,
         );
         self.present(frame, start, scene_time, scene.vertices.len());
+        // Particles drift along vector fields' flow lines.
+        if self.engine.animating() {
+            self.window.request_redraw();
+        }
     }
 
     /// Shows a drawn frame and, now and then, its timings in the panel.

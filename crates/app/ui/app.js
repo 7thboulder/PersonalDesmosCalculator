@@ -119,7 +119,7 @@
       // Special functions, beyond Desmos. Γ, ψ, ζ, B, W, K, E, F, Π, the
       // Bessel J_n, Y_n, I_n, K_n and Struve H_n, L_n are letters, so they
       // need no name here; sn, cn, dn are the Jacobi elliptic functions.
-      'erf erfc erfi Si Ci Ei li Li Ai Bi sn cn dn'
+      'erf erfc erfi Si Ci Ei li Li Ai Bi sn cn dn div curl'
   };
 
   // Whether a subscript block is the one under lim, as in lim_{x→0}.
@@ -265,7 +265,8 @@
     return {
       color: t.color, hidden: t.hidden, style: t.style, width: t.width,
       opacity: t.opacity, pointStyle: t.pointStyle, pointSize: t.pointSize,
-      dots: t.dots, connect: t.connect, fillOpacity: t.fillOpacity, complex: t.complex
+      dots: t.dots, connect: t.connect, fillOpacity: t.fillOpacity, complex: t.complex,
+      field: t.vfield || undefined, slice: t.sliceAt || undefined
     };
   }
 
@@ -766,6 +767,8 @@
       if (t.dataset.style) menuRow.style = t.dataset.style;
       if (t.dataset.point) menuRow.pointStyle = t.dataset.point;
       if (t.dataset.complex) menuRow.complex = t.dataset.complex;
+      if (t.dataset.fieldShow) fieldOf(menuRow).show = t.dataset.fieldShow;
+      if (t.dataset.fieldLength) fieldOf(menuRow).length = t.dataset.fieldLength;
       paintTarget(menuRow);
       refreshMenu();
       sendRows();
@@ -791,6 +794,18 @@
       menuRow.fillOpacity = Number(e.target.value);
       sendRows();
     });
+    menu.querySelector('.field-density').addEventListener('input', function (e) {
+      if (!menuRow) return;
+      fieldOf(menuRow).density = Number(e.target.value);
+      sendRows();
+    });
+    ['magnitude', 'streamlines', 'particles'].forEach(function (key) {
+      menu.querySelector('.field-' + key).addEventListener('change', function (e) {
+        if (!menuRow) return;
+        fieldOf(menuRow)[key] = e.target.checked;
+        sendRows();
+      });
+    });
     ['dots', 'connect'].forEach(function (key) {
       menu.querySelector('.' + key).addEventListener('change', function (e) {
         if (!menuRow) return;
@@ -814,6 +829,18 @@
     menu.querySelectorAll('[data-complex]').forEach(function (b) {
       b.classList.toggle('chosen', b.dataset.complex === menuRow.complex);
     });
+    // A vector field's arrows and flow lines.
+    var field = menuRow.vfield || {};
+    menu.querySelectorAll('[data-field-show]').forEach(function (b) {
+      b.classList.toggle('chosen', b.dataset.fieldShow === (field.show || 'both'));
+    });
+    menu.querySelectorAll('[data-field-length]').forEach(function (b) {
+      b.classList.toggle('chosen', b.dataset.fieldLength === (field.length || 'equal'));
+    });
+    menu.querySelector('.field-density').value = String(field.density || 1);
+    menu.querySelector('.field-magnitude').checked = !!field.magnitude;
+    menu.querySelector('.field-streamlines').checked = !!field.streamlines;
+    menu.querySelector('.field-particles').checked = !!field.particles;
     menu.querySelectorAll('[data-point]').forEach(function (b) {
       b.classList.toggle('chosen', b.dataset.point === menuRow.pointStyle);
       b.style.color = menuRow.color;
@@ -833,7 +860,50 @@
     menu.classList.toggle('has-fill', !!r.polygons);
     // A complex plot is drawn as colors or as a warped grid.
     menu.classList.toggle('has-complex', !!r.complex);
+    menu.classList.toggle('has-field', !!r.field);
     menu.querySelector('.fill-opacity').value = String(menuRow.fillOpacity);
+  }
+
+  // The slice plane of a number over space, such as div F: which axis
+  // it crosses and where, typed or dragged.
+  function bindSlice(row) {
+    var box = row.el.querySelector('.slice');
+    var axis = box.querySelector('.slice-axis');
+    var at = box.querySelector('.slice-at');
+    var range = box.querySelector('.slice-range');
+    var set = function (value, from) {
+      var v = Number(value);
+      if (!isFinite(v)) return;
+      row.sliceAt = { axis: axis.value, at: v };
+      if (from !== at) at.value = String(v);
+      if (from !== range) {
+        range.min = String(Math.min(-10, v));
+        range.max = String(Math.max(10, v));
+        range.value = String(v);
+      }
+      sendRows();
+    };
+    axis.addEventListener('change', function () { set(at.value, null); });
+    at.addEventListener('input', function () { set(at.value, at); });
+    range.addEventListener('input', function () { set(range.value, range); });
+    [axis, at, range].forEach(function (c) {
+      c.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+      c.addEventListener('keydown', function (e) { e.stopPropagation(); });
+    });
+    row.showSlice = function () {
+      var s = row.sliceAt || { axis: 'z', at: 0 };
+      axis.value = s.axis || 'z';
+      at.value = String(s.at || 0);
+      range.min = String(Math.min(-10, s.at || 0));
+      range.max = String(Math.max(10, s.at || 0));
+      range.value = String(s.at || 0);
+    };
+  }
+
+  // A vector field row's settings, made on first change.
+  function fieldOf(t) {
+    if (!t.vfield) t.vfield = {};
+    return t.vfield;
   }
 
   function openMenu(target) {
@@ -991,6 +1061,11 @@
       derivsEl.title = ode.derivsError || '';
     }
 
+    // div F of a field in space shows on a plane the row moves.
+    var hadSlice = el.classList.contains('has-slice');
+    el.classList.toggle('has-slice', !!r.slice);
+    if (r.slice && !hadSlice) row.showSlice();
+
     var missing = r.missing || [];
     el.classList.toggle('has-missing', missing.length > 0);
     row.missingButtons.innerHTML = '';
@@ -1019,7 +1094,7 @@
   function showPhaseAxes(row, ode) {
     var names = ode.names || [];
     var box = row.el.querySelector('.phase');
-    box.style.display = names.length > 2 ? '' : 'none';
+    box.style.display = names.length > 2 && !ode.field ? '' : 'none';
     var key = names.join('|');
     var selects = [box.querySelector('.ax-h'), box.querySelector('.ax-v')];
     if (row.axesKey !== key) {
@@ -1173,6 +1248,9 @@
       '<span class="derivs"></span></div>' +
       '<div class="phase" title="Choose what each axis shows, as angle against angular velocity for a pendulum">' +
       'horizontal <select class="ax-h"></select> vertical <select class="ax-v"></select></div>' +
+      '<div class="slice" title="Move the plane that shows this number across space">' +
+      'slice <select class="slice-axis"><option>x</option><option>y</option><option selected>z</option></select>' +
+      ' = <input class="slice-at" size="4" value="0"><input class="slice-range" type="range" min="-10" max="10" step="0.1" value="0"></div>' +
       STATS_HTML +
       '<div class="missing">add slider: <span class="buttons"></span></div>' +
       '<div class="steps"></div>' +
@@ -1259,6 +1337,7 @@
     rows.splice(at, 0, row);
     row.field = MQ.MathField(el.querySelector('.field'), options);
     row.valueMath = MQ.StaticMath(el.querySelector('.value-math'));
+    bindSlice(row);
     // MathQuill keeps and rewrites the options it is given, so each field
     // needs an object of its own.
     var domainOptions = function () {
@@ -3399,6 +3478,9 @@
     ['color', 'hidden', 'style', 'width', 'opacity', 'fillOpacity', 'pointStyle', 'pointSize',
       'dots', 'connect', 'complex']
       .forEach(function (k) { if (saved[k] !== undefined && saved[k] !== null) target[k] = saved[k]; });
+    // A vector field's settings and a slice plane's place.
+    if (saved.field && typeof saved.field === 'object') target.vfield = saved.field;
+    if (saved.slice && typeof saved.slice === 'object') target.sliceAt = saved.slice;
   }
 
   function loadTransform(row, saved) {

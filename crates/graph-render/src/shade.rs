@@ -74,6 +74,11 @@ pub struct Shading {
     /// `color` and `line_px` are then unused and `fill_opacity` is how
     /// opaque the coloring is.
     pub complex: bool,
+    /// Set, with `complex`, when `body` is a real function of x and y to
+    /// color the plane by, as for div F: the body of `fn relation`, shown
+    /// blue where it is negative and red where it is positive, at full
+    /// strength from `line_px` (a value, not pixels) on.
+    pub heat: bool,
 }
 
 #[repr(C)]
@@ -109,7 +114,7 @@ struct Pipeline {
 pub struct ShadingRenderer {
     layout: wgpu::BindGroupLayout,
     /// By whether the body is a complex function, and the body.
-    pipelines: HashMap<(bool, String), Pipeline>,
+    pipelines: HashMap<(bool, bool, String), Pipeline>,
     uniforms: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     capacity: u64,
@@ -200,7 +205,7 @@ impl ShadingRenderer {
             self.bind_group = bind_group;
         }
         for (i, s) in shadings.iter().enumerate() {
-            let key = (s.complex, s.body.clone());
+            let key = (s.complex, s.heat, s.body.clone());
             if !self.pipelines.contains_key(&key) {
                 let pipeline = self.compile(gpu, format, samples, s);
                 self.pipelines.insert(
@@ -251,7 +256,7 @@ impl ShadingRenderer {
             if s.complex != complex {
                 continue;
             }
-            let Some(p) = self.pipelines.get(&(s.complex, s.body.clone())) else {
+            let Some(p) = self.pipelines.get(&(s.complex, s.heat, s.body.clone())) else {
                 continue;
             };
             pass.set_pipeline(&p.pipeline);
@@ -267,7 +272,9 @@ impl ShadingRenderer {
         samples: u32,
         shading: &Shading,
     ) -> wgpu::RenderPipeline {
-        let source = if shading.complex {
+        let source = if shading.heat {
+            heat_source(&shading.body, format.is_srgb())
+        } else if shading.complex {
             complex_source(&shading.body, format.is_srgb())
         } else {
             shader_source(&shading.body, format.is_srgb())
@@ -397,6 +404,35 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
         rgb = to_linear(rgb);
     }}
     return vec4<f32>(rgb, u.fill_opacity);
+}}
+"#,
+        common = common(),
+        body = body,
+        linearize = if srgb { "true" } else { "false" },
+    )
+}
+
+fn heat_source(body: &str, srgb: bool) -> String {
+    format!(
+        r#"{common}
+fn relation(x: f32, y: f32) -> f32 {{
+{body}}}
+
+@fragment
+fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
+    let x = u.origin.x + pos.x * u.units_per_px;
+    let y = u.origin.y - pos.y * u.y_units_per_px;
+    let v = relation(x, y);
+    if (v != v) {{
+        discard; // Undefined here.
+    }}
+    // Blue below zero, clear at zero, red above, full from line_px on.
+    let t = clamp(v / max(u.line_px, 1e-30), -1.0, 1.0);
+    var rgb = select(vec3<f32>(0.17, 0.4, 0.85), vec3<f32>(0.85, 0.22, 0.2), t > 0.0);
+    if ({linearize}) {{
+        rgb = to_linear(rgb);
+    }}
+    return vec4<f32>(rgb, u.fill_opacity * pow(abs(t), 0.7));
 }}
 "#,
         common = common(),

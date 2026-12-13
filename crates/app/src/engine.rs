@@ -4,8 +4,10 @@
 //! window code so it is tested on every platform.
 
 use graph_core::grid::{grid_spacing, line_indices, GridSettings};
+use graph_core::scene::VectorDraw;
 use graph_core::scene::{DEFAULT_CURVE_WIDTH, DEFAULT_POINT_SIZE, MAJOR_SPACING_LOGICAL};
 use graph_core::three::{self, Mesh, View3};
+use graph_core::vector::{self, VectorStyle};
 use graph_core::{
     Axis, Curve, Equation, Field, Implicit, LineStyle, Mark, Parametric, Plot, PointStyle, Points,
     Polygon, SlopeField, TextAtlas, Vertex, Viewport,
@@ -113,6 +115,17 @@ pub struct GraphOde {
     pub color: [f32; 4],
     pub width: f32,
     pub style: LineStyle,
+    /// For a vector field row like `(y, -x)`: how its arrows and flow
+    /// lines look, from the row's field menu.
+    pub vector: Option<VectorStyle>,
+}
+
+/// A number over the plane, such as div F, colored blue where it is
+/// negative and red where it is positive.
+pub struct GraphHeat {
+    pub program: Program,
+    pub shader: Option<wgsl::Shader>,
+    pub opacity: f32,
 }
 
 /// One polygon ready to draw.
@@ -218,6 +231,13 @@ pub enum Shape {
         u: (f64, f64),
         v: (f64, f64),
     },
+    /// A number over space shown on the plane where coordinate `axis` is
+    /// `at`, blue below 0 and red above.
+    Slice {
+        program: Program,
+        axis: usize,
+        at: f64,
+    },
 }
 
 /// One surface ready to draw in a 3D graph.
@@ -226,6 +246,15 @@ pub struct GraphSurface {
     pub color: [f32; 4],
     /// As [`GraphCurve::key`].
     pub key: u64,
+}
+
+/// A vector field in space: arrows on a lattice through the box, and
+/// flow lines when the row asks for them.
+pub struct GraphField3 {
+    pub f: [Program; 3],
+    pub style: VectorStyle,
+    pub color: [f32; 4],
+    pub width: f32,
 }
 
 /// A row's points in a 3D graph.
@@ -285,6 +314,8 @@ pub struct Engine {
     pub points: Vec<GraphPoints>,
     pub polygons: Vec<GraphPolygon>,
     pub odes: Vec<GraphOde>,
+    pub heats: Vec<GraphHeat>,
+    pub fields3: Vec<GraphField3>,
     pub surfaces: Vec<GraphSurface>,
     pub points3: Vec<GraphPoints3>,
     pub curves3: Vec<GraphCurve3>,
@@ -315,6 +346,11 @@ pub struct Engine {
     cache_seed: u64,
     /// The wrench menu's axis steps and normal curve, worked out.
     pub axes: crate::axes::Resolved,
+    /// Evenly spread flow lines of vector fields, by field and view.
+    streamlines: std::sync::Mutex<Vec<(u64, std::sync::Arc<Vec<Vec<[f64; 2]>>>)>>,
+    /// The x and y ranges last plotted, which heat maps scale their
+    /// colors to.
+    last_view: std::sync::Mutex<Option<[f64; 4]>>,
 }
 
 impl Engine {
@@ -408,6 +444,8 @@ impl Engine {
         self.points.clear();
         self.polygons.clear();
         self.odes.clear();
+        self.heats.clear();
+        self.fields3.clear();
         self.surfaces.clear();
         self.points3.clear();
         self.curves3.clear();
@@ -442,6 +480,7 @@ impl Engine {
                     color,
                     width,
                     style,
+                    vector: result.vector_field.then(|| vector_style(&row["field"])),
                 });
             }
             // Each initial point is a dot of its own, so it can be dragged.
@@ -481,6 +520,44 @@ impl Engine {
                     color,
                     width,
                     style,
+                });
+            }
+            for f in &result.fields3 {
+                self.fields3.push(GraphField3 {
+                    f: f.clone(),
+                    style: vector_style(&row["field"]),
+                    color,
+                    width,
+                });
+            }
+            for program in &result.slices {
+                let slice = &row["slice"];
+                let axis = match slice["axis"].as_str() {
+                    Some("x") => 0,
+                    Some("y") => 1,
+                    _ => 2,
+                };
+                let at = slice["at"].as_f64().unwrap_or(0.0);
+                let opacity = row["opacity"]
+                    .as_f64()
+                    .map_or(1.0, |o| o.clamp(0.0, 1.0) as f32);
+                self.surfaces.push(GraphSurface {
+                    shape: Shape::Slice {
+                        program: program.clone(),
+                        axis,
+                        at,
+                    },
+                    key: mix(mix(program.fingerprint(), axis as u64), at.to_bits()),
+                    color: [1.0, 1.0, 1.0, opacity * 0.8],
+                });
+            }
+            for program in &result.heat {
+                self.heats.push(GraphHeat {
+                    shader: wgsl::body(program),
+                    program: program.clone(),
+                    opacity: row["opacity"]
+                        .as_f64()
+                        .map_or(1.0, |o| o.clamp(0.0, 1.0) as f32),
                 });
             }
             for c in &result.complex {
@@ -720,6 +797,8 @@ impl Engine {
         marks: &[Mark],
         draw: impl FnOnce(&Plot) -> R,
     ) -> R {
+        let ((x0, x1), (y0, y1)) = (vp.x_range(), vp.y_range());
+        *self.last_view.lock().unwrap_or_else(|e| e.into_inner()) = Some([x0, x1, y0, y1]);
         let fns: Vec<_> = self
             .curves
             .iter()
@@ -850,11 +929,35 @@ impl Engine {
             });
         }
         let fns: Vec<OdeFns> = self.odes.iter().map(|o| OdeFns::of(&o.ode)).collect();
+        // A vector field's arrows read it at t = 0.
+        let planes: Vec<Option<_>> = self
+            .odes
+            .iter()
+            .map(|o| match (&o.vector, &o.ode) {
+                (Some(_), Ode::System { f, g }) => {
+                    Some(move |x: f64, y: f64| (f.eval3(x, y, 0.0), g.eval3(x, y, 0.0)))
+                }
+                _ => None,
+            })
+            .collect();
+        let spread: Vec<std::sync::Arc<Vec<Vec<[f64; 2]>>>> = self
+            .odes
+            .iter()
+            .zip(&planes)
+            .map(|(o, plane)| match (&o.vector, plane) {
+                (Some(style), Some(plane)) if style.streamlines && style.flow => {
+                    self.spread_lines(o, plane, vp, scale, style)
+                }
+                _ => Default::default(),
+            })
+            .collect();
+        let time = clock();
         let fields: Vec<SlopeField> = self
             .odes
             .iter()
             .zip(&fns)
-            .map(|(o, fns)| SlopeField {
+            .zip(planes.iter().zip(&spread))
+            .map(|((o, fns), (plane, spread))| SlopeField {
                 equation: fns.equation(&o.ode),
                 axes: o.axes,
                 autonomous: o.autonomous,
@@ -862,6 +965,15 @@ impl Engine {
                 color: o.color,
                 width: o.width,
                 style: o.style,
+                vector: match (&o.vector, plane) {
+                    (Some(style), Some(plane)) => Some(VectorDraw {
+                        f: plane,
+                        style: *style,
+                        streamlines: spread.as_slice(),
+                        time,
+                    }),
+                    _ => None,
+                },
             })
             .collect();
         draw(&Plot {
@@ -879,6 +991,51 @@ impl Engine {
                 Default::default()
             },
         })
+    }
+
+    /// The evenly spread flow lines of a vector field over `vp`, kept
+    /// while the view and the field stay the same (particles redraw the
+    /// graph every frame).
+    fn spread_lines(
+        &self,
+        o: &GraphOde,
+        plane: &(dyn Fn(f64, f64) -> (f64, f64) + Sync),
+        vp: &Viewport,
+        scale: f32,
+        style: &VectorStyle,
+    ) -> std::sync::Arc<Vec<Vec<[f64; 2]>>> {
+        let fingerprint = match &o.ode {
+            Ode::System { f, g } => mix(f.fingerprint(), g.fingerprint()),
+            _ => 0,
+        };
+        let (x0, x1) = vp.x_range();
+        let (y0, y1) = vp.y_range();
+        let mut key = mix(fingerprint, style.density.to_bits());
+        for v in [x0, x1, y0, y1, vp.width_px, vp.height_px, scale as f64] {
+            key = mix(key, v.to_bits());
+        }
+        let mut cache = self.streamlines.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, lines)) = cache.iter().find(|(k, _)| *k == key) {
+            return lines.clone();
+        }
+        let lines =
+            std::sync::Arc::new(vector::streamlines(plane, vp, scale as f64, style.density));
+        cache.push((key, lines.clone()));
+        if cache.len() > 16 {
+            cache.remove(0);
+        }
+        lines
+    }
+
+    /// Whether any vector field shows moving particles, so the graph has
+    /// to keep redrawing.
+    #[cfg_attr(not(gui), allow(dead_code))]
+    pub fn animating(&self) -> bool {
+        self.mode == Mode::Flat
+            && self
+                .odes
+                .iter()
+                .any(|o| o.vector.is_some_and(|v| v.particles))
     }
 
     /// The grid lines of the view that complex rows drawn as grids carry
@@ -984,6 +1141,10 @@ impl Engine {
                         three::solid_mesh(view, &f, s.color, three::IMPLICIT_SAMPLES)
                     }
                     Shape::Polygon(corners) => three::polygon_mesh(view, corners, s.color),
+                    Shape::Slice { program, axis, at } => {
+                        let f = |x: f64, y: f64, z: f64| program.eval3(x, y, z);
+                        three::slice_mesh(view, &f, *axis, *at, s.color[3], three::SURFACE_SAMPLES)
+                    }
                     Shape::Box(b) => three::box_mesh(view, *b, s.color),
                     Shape::Parametric { x, y, z, u, v } => {
                         let f = |a: f64, b: f64| [x.eval2(a, b), y.eval2(a, b), z.eval2(a, b)];
@@ -1015,6 +1176,9 @@ impl Engine {
             }
             for p in &self.points3 {
                 three::points_3d(view, &p.points, p.size * scale, p.color, &mut lines);
+            }
+            for field in &self.fields3 {
+                field_3d(view, field, scale, &mut lines);
             }
             self.lines3 = Some((lines_key, lines));
         }
@@ -1126,6 +1290,7 @@ impl Engine {
                 units_per_px: units_per_px as f32,
                 y_units_per_px: y_units_per_px as f32,
                 complex: true,
+                heat: false,
             })
         });
         let regions = self.regions.iter().filter_map(|r| {
@@ -1155,9 +1320,36 @@ impl Engine {
                 units_per_px: units_per_px as f32,
                 y_units_per_px: y_units_per_px as f32,
                 complex: false,
+                heat: false,
             })
         });
-        colorings.chain(regions).collect()
+        let view = self
+            .last_view
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or([
+                origin[0] as f64,
+                origin[0] as f64 + units_per_px * 800.0,
+                origin[1] as f64 - y_units_per_px * 600.0,
+                origin[1] as f64,
+            ]);
+        let heats = self.heats.iter().filter_map(|h| {
+            let shader = h.shader.as_ref()?;
+            Some(Shading {
+                body: shader.body.clone(),
+                constants: shader.constants.clone(),
+                test: None,
+                color: [0.0; 4],
+                fill_opacity: h.opacity * HEAT_OPACITY,
+                line_px: heat_scale(&h.program, view) as f32,
+                origin,
+                units_per_px: units_per_px as f32,
+                y_units_per_px: y_units_per_px as f32,
+                complex: true,
+                heat: true,
+            })
+        });
+        heats.chain(colorings).chain(regions).collect()
     }
 }
 
@@ -1216,6 +1408,107 @@ impl<'a> OdeFns<'a> {
             },
             _ => unreachable!("made by OdeFns::of"),
         }
+    }
+}
+
+/// A vector field in space as lines: its arrows, and its flow lines
+/// when the row's menu shows flow without arrows or turns streamlines on.
+fn field_3d(view: &View3, field: &GraphField3, scale: f32, out: &mut Vec<three::LineVertex>) {
+    let [p, q, r] = &field.f;
+    let f = |x: f64, y: f64, z: f64| [p.eval3(x, y, z), q.eval3(x, y, z), r.eval3(x, y, z)];
+    let style = &field.style;
+    let width = field.width * scale * 0.6;
+    let [cr, cg, cb, ca] = field.color;
+    let tint = |share: f64| {
+        if style.magnitude {
+            vector::strength_color(share, ca)
+        } else {
+            [cr, cg, cb, ca]
+        }
+    };
+    if style.arrows {
+        for a in vector::arrows_3d(&f, view, style) {
+            let color = tint(a.strength);
+            three::path_3d(view, &[a.tail, a.head], width, &|_| color, out);
+            for w in a.wings {
+                three::path_3d(view, &[a.head, w], width, &|_| color, out);
+            }
+        }
+    }
+    if style.flow && (style.streamlines || !style.arrows) {
+        let lines = vector::streamlines_3d(&f, view, style.density);
+        let strongest = lines
+            .iter()
+            .flatten()
+            .map(|p| {
+                let v = f(p[0], p[1], p[2]);
+                (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+            })
+            .filter(|m| m.is_finite())
+            .fold(0.0, f64::max);
+        for line in &lines {
+            let color = |k: usize| {
+                if !style.magnitude || strongest <= 0.0 {
+                    return [cr, cg, cb, ca * 0.8];
+                }
+                let v = f(line[k][0], line[k][1], line[k][2]);
+                tint((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt() / strongest)
+            };
+            three::path_3d(view, line, width, &color, out);
+        }
+    }
+}
+
+/// How opaque a heat map is at its strongest.
+const HEAT_OPACITY: f32 = 0.7;
+
+/// The value a heat map shows at full color: the size most of the view's
+/// values stay under, so one spike does not wash the rest out.
+fn heat_scale(program: &Program, [x0, x1, y0, y1]: [f64; 4]) -> f64 {
+    let mut sizes = Vec::with_capacity(625);
+    for i in 0..25 {
+        for j in 0..25 {
+            let x = x0 + (x1 - x0) * (i as f64 + 0.5) / 25.0;
+            let y = y0 + (y1 - y0) * (j as f64 + 0.5) / 25.0;
+            let v = program.eval2(x, y).abs();
+            if v.is_finite() {
+                sizes.push(v);
+            }
+        }
+    }
+    if sizes.is_empty() {
+        return 1.0;
+    }
+    sizes.sort_by(f64::total_cmp);
+    let s = sizes[sizes.len() * 9 / 10];
+    if s > 0.0 {
+        s
+    } else {
+        1.0
+    }
+}
+
+/// Seconds since the program started, for animated particles.
+fn clock() -> f64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f64()
+}
+
+/// A vector field row's look, from its `field` settings: `show` is
+/// "arrows", "flow" or "both"; `length` is "equal" or "true".
+fn vector_style(field: &Value) -> VectorStyle {
+    let show = field["show"].as_str().unwrap_or("both");
+    VectorStyle {
+        arrows: show != "flow",
+        flow: show != "arrows",
+        true_length: field["length"].as_str() == Some("true"),
+        magnitude: field["magnitude"].as_bool().unwrap_or(false),
+        density: field["density"].as_f64().unwrap_or(1.0).clamp(0.25, 4.0),
+        streamlines: field["streamlines"].as_bool().unwrap_or(false),
+        particles: field["particles"].as_bool().unwrap_or(false),
     }
 }
 
@@ -1383,7 +1676,8 @@ fn row_json(r: &RowAnalysis, defined: &HashMap<&str, u64>, degrees: bool) -> Val
             && r.odes.is_empty()
             && r.parametrics.is_empty()
             && r.regions.is_empty()
-            && r.curves3.is_empty()),
+            && r.curves3.is_empty()
+            && r.fields3.is_empty()),
         "columns": r.columns.iter().map(|c| json!({
             "error": c.error,
             "missing": c.missing,
@@ -1406,8 +1700,14 @@ fn row_json(r: &RowAnalysis, defined: &HashMap<&str, u64>, degrees: bool) -> Val
         // settings and results under it.
         "stats": r.stats.as_ref().map(stats_json),
         // A differential equation shows its initial points under it.
+        // A vector field row's style menu offers arrows, flow lines and
+        // their settings.
+        "field": r.vector_field,
+        // A number over space, shown on a plane the row moves.
+        "slice": !r.slices.is_empty(),
         "ode": r.ode.map(|order| json!({
             "order": order,
+            "field": r.vector_field,
             "names": r.ode_names,
             "axes": r.ode_axes,
             "autonomous": r.ode_autonomous,
@@ -1466,6 +1766,41 @@ pub fn parse_color(hex: &str, opacity: f64) -> [f32; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vector_fields_take_their_menu_settings_and_div_shades() {
+        let mut engine = Engine::default();
+        let reply = engine.update(&json!([
+            {"id": 1, "latex": "F\\left(x,y\\right)=\\left(y,-x\\right)",
+             "seeds": "\\left(0,1\\right)",
+             "field": {"show": "flow", "streamlines": true, "density": 2, "particles": true}},
+            {"id": 2, "latex": "\\operatorname{div}\\left(\\left(x^2,y\\right)\\right)"},
+        ]));
+        assert_eq!(reply[0]["field"], true);
+        assert_eq!(reply[0]["ode"]["field"], true);
+        let style = engine.odes[0].vector.expect("a vector field");
+        assert!(!style.arrows && style.flow && style.streamlines && style.particles);
+        assert_eq!(style.density, 2.0);
+        assert!(engine.animating());
+        let vp = Viewport::new(400.0, 300.0);
+        let vertices = engine.with_plot(&vp, 1.0, |plot| {
+            graph_core::build_scene(&vp, 1.0, plot, &mut TextAtlas::system())
+                .vertices
+                .len()
+        });
+        assert!(vertices > 1000, "flow lines drawn: {vertices}");
+        let shadings = engine.shadings(
+            vp.to_world(0.0, 0.0),
+            [vp.units_per_px, vp.units_per_px],
+            1.0,
+        );
+        let heat = shadings
+            .iter()
+            .find(|s| s.heat)
+            .expect("div F shades the plane");
+        // div (x², y) = 2x + 1, about 20 across most of a ±13 view.
+        assert!(heat.complex && heat.line_px > 5.0, "{}", heat.line_px);
+    }
 
     #[test]
     fn fractal_rows_send_reference_orbits_and_cobwebs_draw_as_lines() {

@@ -6,6 +6,7 @@ use crate::tess::{
     disc, fill_polygon, fill_rect, stroke_polyline, stroke_styled, LineStyle, Vertex,
 };
 use crate::text::TextAtlas;
+use crate::vector::{self, VectorStyle};
 use crate::Viewport;
 use std::collections::HashMap;
 
@@ -145,6 +146,20 @@ pub struct SlopeField<'a> {
     /// The solution curves' thickness in logical pixels.
     pub width: f32,
     pub style: LineStyle,
+    /// Set for a vector field row, which draws arrows and flow lines
+    /// instead of slope marks and solutions.
+    pub vector: Option<VectorDraw<'a>>,
+}
+
+/// A vector field: the field itself, how to draw it, the flow lines
+/// spread over the view (worked out once per view by the caller) and the
+/// time in seconds that moves its particles.
+#[derive(Clone, Copy)]
+pub struct VectorDraw<'a> {
+    pub f: &'a (dyn Fn(f64, f64) -> (f64, f64) + Sync),
+    pub style: VectorStyle,
+    pub streamlines: &'a [Vec<[f64; 2]>],
+    pub time: f64,
 }
 
 /// How much of the row's colour the slope marks get, so the solution
@@ -645,6 +660,9 @@ fn draw_polygon(vp: &Viewport, scale: f32, polygon: &Polygon, out: &mut Vec<Vert
 }
 
 fn draw_marks(vp: &Viewport, scale: f32, field: &SlopeField, out: &mut Vec<Vertex>) {
+    if let Some(v) = &field.vector {
+        return draw_arrows(vp, scale, field, v, out);
+    }
     let [r, g, b, a] = field.color;
     let faint = [r, g, b, a * FIELD_OPACITY];
     let to_f32 = |p: [f64; 2]| {
@@ -662,7 +680,153 @@ fn draw_marks(vp: &Viewport, scale: f32, field: &SlopeField, out: &mut Vec<Verte
     }
 }
 
+/// A vector field's arrows, faint in the row's color or colored by
+/// strength.
+fn draw_arrows(
+    vp: &Viewport,
+    scale: f32,
+    field: &SlopeField,
+    v: &VectorDraw,
+    out: &mut Vec<Vertex>,
+) {
+    if !v.style.arrows {
+        return;
+    }
+    let [r, g, b, a] = field.color;
+    let faint = [r, g, b, a * VECTOR_OPACITY];
+    let to_f32 = |p: [f64; 2]| {
+        let s = vp.to_screen(p[0], p[1]);
+        [s[0] as f32, s[1] as f32]
+    };
+    for arrow in vector::arrows(v.f, vp, scale as f64, &v.style) {
+        let color = if v.style.magnitude {
+            vector::strength_color(arrow.strength, a * 0.85)
+        } else {
+            faint
+        };
+        for [p, q] in arrow.strokes {
+            stroke_polyline(&[to_f32(p), to_f32(q)], FIELD_WIDTH * scale, color, out);
+        }
+    }
+}
+
+/// A vector field's flow lines through its points and spread over the
+/// view, and the particles drifting along them.
+fn draw_flow(vp: &Viewport, scale: f32, field: &SlopeField, v: &VectorDraw, out: &mut Vec<Vertex>) {
+    let mut lines: Vec<Vec<[f64; 2]>> = Vec::new();
+    if v.style.flow {
+        lines = std::thread::scope(|s| {
+            let jobs: Vec<_> = field
+                .starts
+                .iter()
+                .filter(|st| st.len() >= 3)
+                .map(|st| s.spawn(move || vector::flow_line(v.f, [st[1], st[2]], vp)))
+                .collect();
+            jobs.into_iter().filter_map(|j| j.join().ok()).collect()
+        });
+    }
+    let auto = if v.style.streamlines {
+        v.streamlines
+    } else {
+        &[]
+    };
+    let to_f32 = |p: [f64; 2]| {
+        let s = vp.to_screen(p[0], p[1]);
+        [s[0] as f32, s[1] as f32]
+    };
+    let [r, g, b, a] = field.color;
+    // Spread-out lines are thinner and lighter than ones through points.
+    let light = [r, g, b, a * 0.7];
+    // Pieces are colored by the field's strength against the strongest
+    // arrow in view.
+    let strongest = if v.style.magnitude {
+        strongest_in_view(v.f, vp)
+    } else {
+        0.0
+    };
+    for (line, through) in lines
+        .iter()
+        .map(|l| (l, true))
+        .chain(auto.iter().map(|l| (l, false)))
+    {
+        if v.style.magnitude {
+            for w in line.windows(2) {
+                let (u, q) = (v.f)(w[0][0], w[0][1]);
+                let share = if strongest > 0.0 {
+                    u.hypot(q) / strongest
+                } else {
+                    0.0
+                };
+                let width = if through {
+                    field.width
+                } else {
+                    field.width * 0.6
+                };
+                stroke_polyline(
+                    &[to_f32(w[0]), to_f32(w[1])],
+                    width * scale,
+                    vector::strength_color(share, a),
+                    out,
+                );
+            }
+        } else if through {
+            draw_points(
+                vp,
+                scale,
+                &Points {
+                    points: line,
+                    color: field.color,
+                    size: 0.0,
+                    style: PointStyle::Filled,
+                    dots: false,
+                    line: Some((field.width, field.style)),
+                },
+                out,
+            );
+        } else {
+            let pts: Vec<[f32; 2]> = line.iter().map(|p| to_f32(*p)).collect();
+            stroke_polyline(&pts, field.width * 0.6 * scale, light, out);
+        }
+    }
+    if v.style.particles {
+        let dark = [r * 0.6, g * 0.6, b * 0.6, a];
+        for line in lines.iter().chain(auto.iter()) {
+            for [p, q] in
+                vector::particles(line, vp, v.time, 36.0 * scale as f64, 40.0 * scale as f64)
+            {
+                stroke_polyline(&[to_f32(p), to_f32(q)], 3.0 * scale, dark, out);
+            }
+        }
+    }
+}
+
+/// The field's largest size over the arrow lattice in view.
+fn strongest_in_view(f: &(dyn Fn(f64, f64) -> (f64, f64) + Sync), vp: &Viewport) -> f64 {
+    let (x0, x1) = vp.x_range();
+    let (y0, y1) = vp.y_range();
+    let mut m: f64 = 0.0;
+    for i in 0..=16 {
+        for j in 0..=16 {
+            let (u, v) = f(
+                x0 + (x1 - x0) * i as f64 / 16.0,
+                y0 + (y1 - y0) * j as f64 / 16.0,
+            );
+            let n = u.hypot(v);
+            if n.is_finite() {
+                m = m.max(n);
+            }
+        }
+    }
+    m
+}
+
+/// How much of the row's colour a vector field's arrows get.
+const VECTOR_OPACITY: f32 = 0.6;
+
 fn draw_solutions(vp: &Viewport, scale: f32, field: &SlopeField, out: &mut Vec<Vertex>) {
+    if let Some(v) = &field.vector {
+        return draw_flow(vp, scale, field, v, out);
+    }
     // Each solution is integrated on its own thread.
     let lines: Vec<Vec<[f64; 2]>> = std::thread::scope(|s| {
         let jobs: Vec<_> = field
@@ -1497,6 +1661,7 @@ mod tests {
             color: DESMOS_COLORS[0],
             width: DEFAULT_CURVE_WIDTH,
             style: LineStyle::Solid,
+            vector: None,
         };
         let plot = Plot {
             fields: &[field],
