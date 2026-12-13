@@ -791,12 +791,11 @@ fn with_giac(latex: &str, others: &[String], op: Option<&str>, giac: bool) -> sy
     // Giac's own unevaluated internals (function_diff(f)(1), …) are not
     // an answer.
     let junk = |s: &Option<String>| {
-        s.as_deref()
-            .is_some_and(|r| {
-                r.contains("function\\_diff")
-                    || r.contains("function_diff")
-                    || r.contains("\\operatorname{undef}")
-            })
+        s.as_deref().is_some_and(|r| {
+            r.contains("function\\_diff")
+                || r.contains("function_diff")
+                || r.contains("\\operatorname{undef}")
+        })
     };
     if report.error.is_none() && (junk(&report.result) || junk(&report.answer)) {
         report = symbolic::Report {
@@ -1184,6 +1183,7 @@ mod tests {
     }
     /// Solves the last row of `rows` (with seeds on any row as (row, seeds)).
     fn solve_rows(rows: &[&str], seeds: &[(usize, &str)]) -> Value {
+        symbolic::set_test_budget(30_000);
         let list: Vec<Value> = rows
             .iter()
             .enumerate()
@@ -1282,6 +1282,7 @@ mod tests {
 
     /// Solves the last of `rows`: (latex, seeds, derivs) like the panel sends them.
     fn solve_with(rows: &[(&str, Option<&str>, &[f64])]) -> Value {
+        symbolic::set_test_budget(30_000);
         let list: Vec<Value> = rows
             .iter()
             .enumerate()

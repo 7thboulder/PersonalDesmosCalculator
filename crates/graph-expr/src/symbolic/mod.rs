@@ -193,11 +193,28 @@ const BUDGET: Duration = Duration::from_millis(2000);
 #[cfg(test)]
 const BUDGET: Duration = Duration::from_millis(30_000);
 
+/// A longer budget set by another crate's unit tests (the app's run this
+/// code unoptimized too, without `cfg(test)` here); 0 for the default.
+static BUDGET_OVERRIDE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Gives every Solve `ms` milliseconds instead of the normal budget. For
+/// unit tests, which check answers rather than speed.
+pub fn set_test_budget(ms: u64) {
+    BUDGET_OVERRIDE_MS.store(ms, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn budget() -> Duration {
+    match BUDGET_OVERRIDE_MS.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => BUDGET,
+        ms => Duration::from_millis(ms),
+    }
+}
+
 /// Runs `f` with Solve's time budget, unless one is already running.
 pub(crate) fn with_budget<T>(f: impl FnOnce() -> T) -> T {
     let outer = DEADLINE.with(|d| d.get());
     if outer.is_none() {
-        DEADLINE.with(|d| d.set(Some(Instant::now() + BUDGET)));
+        DEADLINE.with(|d| d.set(Some(Instant::now() + budget())));
     }
     let r = f();
     if outer.is_none() {
@@ -674,7 +691,7 @@ pub struct Initial {
 
 /// Like `run`, with the row's initial conditions for differential equations.
 pub fn run_row(latex_in: &str, others: &[String], op: Option<&str>, initial: &Initial) -> Report {
-    DEADLINE.with(|d| d.set(Some(Instant::now() + BUDGET)));
+    DEADLINE.with(|d| d.set(Some(Instant::now() + budget())));
     let report = run_inner(latex_in, others, op, initial);
     DEADLINE.with(|d| d.set(None));
     sets::set_domains(Vec::new());
