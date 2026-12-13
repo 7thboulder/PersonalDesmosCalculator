@@ -197,6 +197,9 @@ pub fn render_png(path: &str, width: u32, height: u32, latex: &[String]) -> Resu
     if three_d {
         engine.mode = Mode::ThreeD;
     }
+    // --geometry draws as a geometry graph: points named.
+    engine.geometry = !three_d
+        && (flag("--geometry").is_some() || opened.as_ref().is_some_and(|(_, s)| s.geometry));
     // --polar draws the polar grid, --degrees reads angles in degrees.
     if let Some((_, space)) = &opened {
         engine.grid = space.settings.clone();

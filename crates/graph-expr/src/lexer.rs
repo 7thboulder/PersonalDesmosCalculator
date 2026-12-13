@@ -218,6 +218,14 @@ pub(crate) const GREEK: &[&str] = &[
 /// Greek letters typed or pasted as characters, and the names their
 /// commands have. The two forms of ε, θ and φ are one letter here, since
 /// they look alike on screen.
+/// The Greek letter a name such as "theta" stands for.
+pub fn greek_char(name: &str) -> Option<char> {
+    GREEK_CHARS
+        .iter()
+        .find(|(_, n)| *n == name)
+        .map(|(g, _)| *g)
+}
+
 const GREEK_CHARS: &[(char, &str)] = &[
     ('α', "alpha"),
     ('β', "beta"),

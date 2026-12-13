@@ -181,6 +181,9 @@ pub enum MarkKind {
     /// No point, just its label centred over it, such as the probability
     /// of a shaded part of a normal curve.
     Note,
+    /// A point's name, as geometry shows it: plain text in the point's
+    /// colour, up and to the right.
+    Name,
 }
 
 /// A point drawn over everything else, with an optional coordinate label.
@@ -657,6 +660,10 @@ pub fn build_scene_cached(
         draw_mark(vp, scale, mark, &mut out);
     }
     for mark in marks {
+        if let (MarkKind::Name, Some(label)) = (mark.kind, &mark.label) {
+            draw_name(vp, scale, mark, label, text, &mut out);
+            continue;
+        }
         if let Some(label) = &mark.label {
             let centred = mark.kind == MarkKind::Note;
             draw_mark_label(vp, scale, mark.at, label, centred, text, &mut out);
@@ -1009,8 +1016,30 @@ fn draw_mark(vp: &Viewport, scale: f32, mark: &Mark, out: &mut Vec<Vertex>) {
             disc(c, 7.5 * scale, BACKGROUND, out);
             disc(c, 6.0 * scale, mark.color, out);
         }
-        MarkKind::Note => {}
+        MarkKind::Note | MarkKind::Name => {}
     }
+}
+
+/// A point's name beside it, in its colour, with a white halo so lines
+/// under it don't hide it.
+fn draw_name(
+    vp: &Viewport,
+    scale: f32,
+    mark: &Mark,
+    label: &str,
+    text: &mut TextAtlas,
+    out: &mut Vec<Vertex>,
+) {
+    if !text.has_font() {
+        return;
+    }
+    let [sx, sy] = vp.to_screen(mark.at[0], mark.at[1]);
+    if !(sx.is_finite() && sy.is_finite()) {
+        return;
+    }
+    let size = (16.0 * scale).round();
+    let (x, y) = (sx as f32 + 7.0 * scale, sy as f32 - 7.0 * scale);
+    text.draw(label, size, 2.0 * scale, x, y, mark.color, out);
 }
 
 /// A coordinate label in a white box up and to the right of the point,

@@ -24,6 +24,7 @@ pub struct Document {
     current: String,
     rows: String,
     three_d: bool,
+    geometry: bool,
     /// The wrench menu's settings, when not the defaults.
     settings: String,
     /// The next rows to arrive are the freshly loaded graph, not an edit.
@@ -65,6 +66,12 @@ impl Document {
         self.refresh();
     }
 
+    /// The graph was switched to geometry or back, which is a change too.
+    pub fn geometry_changed(&mut self, geometry: bool) {
+        self.geometry = geometry;
+        self.refresh();
+    }
+
     /// The wrench menu's settings changed, which is a change too.
     pub fn settings_changed(&mut self, settings: &GridSettings) {
         self.settings = if *settings == GridSettings::default() {
@@ -77,9 +84,10 @@ impl Document {
 
     fn refresh(&mut self) {
         self.current = format!(
-            "{}{}{}",
+            "{}{}{}{}",
             self.rows,
             if self.three_d { " 3d" } else { "" },
+            if self.geometry { " geometry" } else { "" },
             self.settings
         );
     }
@@ -133,6 +141,8 @@ pub fn to_file(rows: &Value, vp: &Viewport, space: &Space) -> String {
     }
     if space.three_d {
         file["mode"] = json!("3d");
+    } else if space.geometry {
+        file["mode"] = json!("geometry");
     }
     if space.settings != GridSettings::default() {
         file["settings"] = settings_json(&space.settings);
@@ -152,6 +162,8 @@ pub fn to_file(rows: &Value, vp: &Viewport, space: &Space) -> String {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Space {
     pub three_d: bool,
+    /// A flat graph with geometry's tools, as desmos.com/geometry.
+    pub geometry: bool,
     pub view: Option<BoxView>,
     /// The wrench menu's settings.
     pub settings: GridSettings,
@@ -335,6 +347,7 @@ pub fn space_of(text: &str) -> Space {
     };
     Space {
         three_d: file["mode"] == "3d",
+        geometry: file["mode"] == "geometry",
         view,
         settings: settings_from(&file["settings"]),
     }
@@ -383,6 +396,10 @@ fn desmos_space(state: &Value) -> Space {
     };
     Space {
         three_d,
+        geometry: !three_d
+            && state["product"]
+                .as_str()
+                .is_some_and(|p| p.contains("geometry")),
         view,
         settings: settings_from(g),
     }
@@ -1727,6 +1744,14 @@ mod tests {
         let vp = Viewport::new(100.0, 100.0);
         let text = to_file(&rows, &vp, &space);
         assert_eq!(space_of(&text).settings, settings);
+        // A geometry graph says so, and opens as one.
+        let geo = Space {
+            geometry: true,
+            ..Default::default()
+        };
+        let text = to_file(&rows, &vp, &geo);
+        assert!(text.contains("\"mode\": \"geometry\""));
+        assert!(space_of(&text).geometry && !space_of(&text).three_d);
         // A graph with the default settings writes none.
         let plain = to_file(&rows, &vp, &Space::default());
         assert!(!plain.contains("settings"));

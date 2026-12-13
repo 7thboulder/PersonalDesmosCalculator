@@ -123,6 +123,10 @@
       'gcd lcm nCr nPr for and or polygon join sort unique distance midpoint real imag conj arg Re Im Arg Log Res ' +
       'det inv transpose rref trace rank eigenvalues eigenvectors identity ' +
       'mandelbrot julia cobweb bifurcation lim ' +
+      // Geometry, as desmos.com/geometry names its functions.
+      'segment line ray vector circle arc angle directedangle parallel perpendicular ' +
+      'anglebisector intersection glider area perimeter vertices segments angles ' +
+      'directedangles radius center reflect rotate translate dilate coterminal supplement ' +
       // Statistics, as in Desmos, and the tests and distributions beyond it.
       'stdev stddev stdevp stddevp var variance varp mad count cov covp corr spearman ' +
       'quantile quartile stats random shuffle freq histogram dotplot boxplot ' +
@@ -2974,7 +2978,7 @@
     ['CALCULUS', [['d/dx', 'w:\\frac{d}{dx}'], ['\u2202/\u2202x', 'w:\\frac{\\partial}{\\partial x}'], ['\u2207', 'c:\\nabla'], ['f\u2032', "t:'"], ['\u03a3', 'c:\\sum'], ['\u220f', 'c:\\prod'],
       ['\u222b', 'c:\\int'], ['\u221e', 'c:\\infty'], ['exp', 'f:exp'], ['ln', 'f:ln'], ['log', 'f:log']]],
     ['NUMBER THEORY', named('gcd lcm mod').concat([['floor', 'c:\\floor'], ['ceil', 'c:\\ceil']], named('round'), [['abs', 'c:|']], named('sign nCr nPr'), [['n!', 't:!']])],
-    ['GEOMETRY', named('polygon distance midpoint')],
+    ['GEOMETRY', named('polygon distance midpoint segment line ray vector circle arc angle intersection parallel perpendicular glider area reflect rotate translate dilate')],
     ['COMPLEX', named('real imag conj arg')],
     ['MATRICES', named('det inv transpose rref trace rank eigenvalues eigenvectors identity')],
     ['FRACTALS', named('mandelbrot julia cobweb bifurcation')],
@@ -3301,6 +3305,15 @@
       ['\\operatorname{newton}\\left(f,1,5\\right)', "Newton's method from 1, 5 steps"],
       ['\\varepsilon\\delta\\left(f,2,0.5\\right)', 'Type epsilondelta: the band f(2) \u00b1 \u03b5 and the \u03b4 that keeps f inside it'],
       ['\\operatorname{revolve}\\left(f,0,4\\right)', 'In 3D: the solid made by turning f about an axis, with slices and the exact volume']]],
+    ['GEOMETRY (PRESS GEO FOR THE TOOLBAR)', [
+      ['\\operatorname{segment}\\left(A,B\\right)', 'Segment; also line, ray and vector(A, B). A segment shows its length'],
+      ['\\operatorname{circle}\\left(C,r\\right)', 'Circle by centre and radius, a point on it, or a segment as long as the radius; arc(A, B, C)'],
+      ['\\alpha=\\operatorname{angle}\\left(A,B,C\\right)', 'The angle at B (degrees in degree mode), drawn with a mark; directedangle goes counterclockwise'],
+      ['\\operatorname{intersection}\\left(l,c\\right)', 'Where two lines, segments, circles or arcs meet'],
+      ['\\operatorname{perpendicular}\\left(l,P\\right)', 'The line through P at right angles to l; also parallel and anglebisector'],
+      ['\\operatorname{glider}\\left(c,0.25\\right)', 'A point a quarter of the way round c; drag it along'],
+      ['\\operatorname{area}\\left(p\\right)', 'Area of a polygon or circle; also perimeter, vertices, segments, angles'],
+      ['\\operatorname{rotate}\\left(p,C,90\\right)', 'Also translate(o, A, B), reflect(o, l) and dilate(o, C, k)']]],
     ['FRACTALS AND ITERATION', [
       ['\\operatorname{mandelbrot}\\left(\\right)', 'Mandelbrot set, sharp however far you zoom; mandelbrot(n) sets the iterations'],
       ['\\operatorname{julia}\\left(-0.8+0.156i\\right)', 'Julia set of z^2+c; julia(c, n) sets the iterations'],
@@ -3787,16 +3800,31 @@
   // ---- 2D or 3D ----------------------------------------------------------------
 
   var modeButtons = document.querySelectorAll('#mode button');
-  function showMode(threeD) {
+  // '2d', '3d' or 'geometry' (true and false for 3D and 2D, as before).
+  var currentMode = '2d';
+  function showMode(mode) {
+    if (mode === true) mode = '3d';
+    else if (mode === false || !mode) mode = '2d';
+    currentMode = mode;
     modeButtons.forEach(function (b) {
-      b.classList.toggle('on', (b.dataset.mode === '3d') === threeD);
+      b.classList.toggle('on', b.dataset.mode === mode);
     });
+    if (window.geometry) window.geometry.mode(mode);
   }
   modeButtons.forEach(function (b) {
     b.addEventListener('mousedown', function (e) { e.preventDefault(); });
     b.addEventListener('click', function () {
-      showMode(b.dataset.mode === '3d');
+      var was = currentMode;
+      if (was === b.dataset.mode) return;
+      showMode(b.dataset.mode);
       send({ type: 'mode', mode: b.dataset.mode });
+      // Geometry starts as desmos.com/geometry does: plain paper, angles
+      // in degrees. Leaving it brings the grid and axes back.
+      if (b.dataset.mode === 'geometry') {
+        changeSettings({ showGrid: false, showXAxis: false, showYAxis: false, degreeMode: true });
+      } else if (was === 'geometry') {
+        changeSettings({ showGrid: true, showXAxis: true, showYAxis: true });
+      }
     });
   });
 
@@ -4197,7 +4225,11 @@
   // The document view (doc.js) types with the same editor settings.
   window.panel = {
     mathOptions: MATH_OPTIONS, absBars: absBars, send: send, currentField: currentField,
-    setListWidth: setListWidth
+    setListWidth: setListWidth,
+    // For the geometry tools (geometry.js).
+    rows: function () { return rows; }, addRow: addRow, sendRows: sendRows,
+    focusRow: focusRow, indexOf: indexOf, formatNumber: formatNumber,
+    mode: function () { return currentMode; }
   };
   document.getElementById('block-done').addEventListener('click', function () {
     if (window.doc) window.doc.show(true);

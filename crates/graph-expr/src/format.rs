@@ -88,6 +88,8 @@ pub fn result_latex(v: &crate::Value) -> String {
             &mut zs.iter().map(|z| complex(z[0], z[1], &value_latex)),
         ),
         Value::Dist(d) => d.latex(),
+        Value::Geo(g) => g.latex(&value_latex),
+        Value::Geos(gs) => list(gs.len(), &mut gs.iter().map(|g| g.latex(&value_latex))),
     }
 }
 
@@ -195,6 +197,8 @@ pub fn exact_latex(v: &crate::Value) -> String {
                 .collect(),
         ),
         Value::Dist(d) => d.latex(),
+        Value::Geo(g) => g.latex(&exact_number),
+        Value::Geos(gs) => list(gs.iter().map(|g| g.latex(&exact_number)).collect()),
     }
 }
 

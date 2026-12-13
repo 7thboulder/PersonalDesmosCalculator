@@ -11,6 +11,7 @@ pub mod compile;
 pub mod dots;
 mod fastsum;
 pub mod format;
+pub mod geometry;
 pub mod interval;
 pub mod lexer;
 pub mod limit;
@@ -29,7 +30,7 @@ pub mod wgsl;
 pub use analyze::{
     analyze, analyze_angles, analyze_cached, analyze_mode, set_random_seed, Axis, Cache,
     ColumnAnalysis, ColumnInput, Compare, ComplexPlot, Curve, Curve3, Fit, Fractal, Implicit3,
-    Mode, NewValue, Ode, ParamSurface, Parameter, Parametric, Region, RowAnalysis, RowInput,
+    Mode, Move, NewValue, Ode, ParamSurface, Parameter, Parametric, Region, RowAnalysis, RowInput,
     RowKind, Seed, StatKind, StatOptions, StatsOut, Surface, ToolOptions, Value, MAX_ODE_ORDER,
     RIEMANN_METHODS,
 };

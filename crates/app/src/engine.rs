@@ -80,6 +80,9 @@ pub struct GraphPoints {
     /// numbers: its place among the row's initial points, which dragging
     /// it rewrites.
     pub seed: Option<usize>,
+    /// For a point written with plain numbers or a glider: how dragging
+    /// moves it (the row is rewritten).
+    pub moves: Option<graph_expr::Move>,
 }
 
 impl GraphPoints {
@@ -98,6 +101,7 @@ impl GraphPoints {
                 .then(|| (style_width(style), style_line(style))),
             drag: None,
             seed: None,
+            moves: None,
         }
     }
 }
@@ -129,7 +133,62 @@ pub struct GraphHeat {
 }
 
 /// One polygon ready to draw.
+/// A segment, line, circle, angle mark or other geometric object, drawn
+/// for the current view (lines reach its edges).
+pub struct GraphGeo {
+    pub row: u64,
+    pub geo: graph_expr::geometry::Geo,
+    pub color: [f32; 4],
+    pub width: f32,
+    pub style: LineStyle,
+}
+
+/// What a geometry tool's click landed on; see `Engine::geometry_hit`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GeoHit {
+    pub at: [f64; 2],
+    pub point: Option<u64>,
+    pub object: Option<u64>,
+    /// How far along the object, as `glider` takes it.
+    pub t: Option<f64>,
+}
+
+/// A name as text: `A_1` as A₁ and `theta` as θ.
+fn point_name(name: &str) -> String {
+    let (base, sub) = name.split_once('_').unwrap_or((name, ""));
+    let base: String = match graph_expr::lexer::greek_char(base) {
+        Some(g) => g.to_string(),
+        None => base.to_owned(),
+    };
+    let sub: String = sub
+        .chars()
+        .map(|c| match c.to_digit(10) {
+            Some(d) => char::from_u32(0x2080 + d).unwrap_or(c),
+            None => c,
+        })
+        .collect();
+    base + &sub
+}
+
+/// Whether `p` is inside a polygon, by counting crossings.
+fn inside(poly: &[[f64; 2]], p: [f64; 2]) -> bool {
+    let n = poly.len();
+    let mut odd = false;
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        if (a[1] > p[1]) != (b[1] > p[1]) {
+            let x = a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
+            if p[0] < x {
+                odd = !odd;
+            }
+        }
+    }
+    odd
+}
+
 pub struct GraphPolygon {
+    /// The row that drew it, or None for a matrix picture's shading.
+    pub row: Option<u64>,
     pub points: Vec<[f64; 2]>,
     pub color: [f32; 4],
     pub fill: f32,
@@ -315,6 +374,9 @@ pub struct Engine {
     pub complex: Vec<GraphComplex>,
     pub points: Vec<GraphPoints>,
     pub polygons: Vec<GraphPolygon>,
+    pub geos: Vec<GraphGeo>,
+    /// In geometry, the names of points defined by rows, drawn beside them.
+    pub names: Vec<graph_core::scene::Mark>,
     pub odes: Vec<GraphOde>,
     pub heats: Vec<GraphHeat>,
     pub fields3: Vec<GraphField3>,
@@ -325,6 +387,9 @@ pub struct Engine {
     pub fractals: Vec<GraphFractal>,
     /// Flat or 3D, as the panel last said.
     pub mode: Mode,
+    /// A geometry graph (a flat one with geometry's tools): points written
+    /// with plain numbers can be dragged, and points show their names.
+    pub geometry: bool,
     /// Surface meshes for the current view, by surface and range.
     meshes: Vec<(u64, Mesh)>,
     /// The 3D points' and curves' lines, by rows and range. They are in box
@@ -456,6 +521,8 @@ impl Engine {
         self.complex.clear();
         self.points.clear();
         self.polygons.clear();
+        self.geos.clear();
+        self.names.clear();
         self.odes.clear();
         self.heats.clear();
         self.fields3.clear();
@@ -701,6 +768,7 @@ impl Engine {
             }
             for polygon in &result.polygons {
                 self.polygons.push(GraphPolygon {
+                    row: Some(result.id),
                     points: polygon.clone(),
                     color,
                     fill: row["fillOpacity"]
@@ -708,6 +776,17 @@ impl Engine {
                         .unwrap_or(POLYGON_FILL)
                         .clamp(0.0, 1.0) as f32,
                     width,
+                    style,
+                });
+            }
+            for geo in &result.geo {
+                // Angle marks are thinner, as in Desmos.
+                let thin = matches!(geo, graph_expr::geometry::Geo::Angle { .. });
+                self.geos.push(GraphGeo {
+                    row: result.id,
+                    geo: geo.clone(),
+                    color,
+                    width: if thin { width * 0.6 } else { width },
                     style,
                 });
             }
@@ -734,11 +813,25 @@ impl Engine {
                     line: Some((width, style)),
                     drag: None,
                     seed: None,
+                    moves: None,
                 });
+            }
+            if let (true, RowKind::Variable(name), [p]) =
+                (self.geometry, &result.kind, result.points.as_slice())
+            {
+                if !row["hideLabel"].as_bool().unwrap_or(false) {
+                    self.names.push(graph_core::scene::Mark {
+                        at: *p,
+                        color: style_color(row),
+                        kind: graph_core::scene::MarkKind::Name,
+                        label: Some(point_name(name)),
+                    });
+                }
             }
             if !result.points.is_empty() {
                 let mut points = GraphPoints::styled(result.id, result.points.clone(), row);
                 points.drag = result.drag.clone();
+                points.moves = result.moves.clone();
                 self.points.push(points);
             }
             for stroke in &result.picture {
@@ -802,6 +895,7 @@ impl Engine {
         }
         if stroke.filled {
             self.polygons.push(GraphPolygon {
+                row: None,
                 points: stroke.points.clone(),
                 color,
                 fill,
@@ -826,7 +920,55 @@ impl Engine {
                 )),
                 drag: None,
                 seed: None,
+                moves: None,
             });
+        }
+    }
+
+    /// What a geometry tool's click at `at` (in pixels) lands on: the
+    /// nearest single point within `reach` pixels, and the nearest object
+    /// (a segment, circle, polygon…) with how far along it the click is.
+    pub fn geometry_hit(&self, vp: &Viewport, at: [f64; 2], reach: f64) -> GeoHit {
+        let [x, y] = vp.to_world(at[0], at[1]);
+        let px = |p: [f64; 2]| {
+            let s = vp.to_screen(p[0], p[1]);
+            (s[0] - at[0]).hypot(s[1] - at[1])
+        };
+        let point = self
+            .points
+            .iter()
+            .filter(|p| p.points.len() == 1 && p.dots)
+            .map(|p| (p.row, px(p.points[0])))
+            .filter(|(_, d)| *d <= reach)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(row, _)| row);
+        let units = vp.local_units(x, y)[0].max(1e-300);
+        let object = self
+            .geos
+            .iter()
+            .filter(|g| !matches!(g.geo, graph_expr::geometry::Geo::Angle { .. }))
+            .map(|g| {
+                (
+                    g.row,
+                    g.geo.distance_to([x, y]) / units,
+                    g.geo.param_of([x, y]),
+                )
+            })
+            .filter(|(_, d, _)| *d <= reach)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(row, _, t)| (row, t));
+        // Inside a polygon counts too, after its outline.
+        let polygon = || {
+            self.polygons.iter().rev().find_map(|p| {
+                let row = p.row?;
+                inside(&p.points, [x, y]).then_some(row)
+            })
+        };
+        GeoHit {
+            at: [x, y],
+            point,
+            object: object.map(|o| o.0).or_else(polygon),
+            t: object.and_then(|o| o.1),
         }
     }
 
@@ -935,7 +1077,19 @@ impl Engine {
                 key: Some(r.key),
             })
             .collect();
-        let points: Vec<Points> = self
+        // Geometric objects become polylines for this view.
+        let px = (x1 - x0) / vp.width_px.max(1.0) * scale as f64;
+        let geo_lines: Vec<(Vec<[f64; 2]>, &GraphGeo)> = self
+            .geos
+            .iter()
+            .flat_map(|g| {
+                g.geo
+                    .strokes([x0, x1, y0, y1], px)
+                    .into_iter()
+                    .map(move |line| (line, g))
+            })
+            .collect();
+        let mut points: Vec<Points> = self
             .points
             .iter()
             .map(|p| Points {
@@ -947,6 +1101,14 @@ impl Engine {
                 line: p.line,
             })
             .collect();
+        points.extend(geo_lines.iter().map(|(line, g)| Points {
+            points: line,
+            color: g.color,
+            size: 0.0,
+            style: PointStyle::Filled,
+            dots: false,
+            line: Some((g.width, g.style)),
+        }));
         let mut polygons: Vec<Polygon> = self
             .polygons
             .iter()
@@ -960,6 +1122,7 @@ impl Engine {
             .collect();
         // The normal helper's shading, with its probability written on it.
         let mut marks = marks.to_vec();
+        marks.extend(self.names.iter().cloned());
         if let Some(shade) = &self.axes.shade {
             polygons.push(Polygon {
                 points: &shade.outline,
@@ -1805,10 +1968,16 @@ fn row_json(r: &RowAnalysis, defined: &HashMap<&str, u64>, degrees: bool) -> Val
                 })
             }
         })).collect::<Vec<_>>(),
+        // What geometry objects the row draws, for the geometry tools.
+        "geo": r.geo.iter().map(|g| g.kind())
+            .chain(r.polygons.iter().map(|_| "polygon"))
+            .chain(r.points.iter().take(1).map(|_| "point"))
+            .collect::<Vec<_>>(),
         // A complex plot's style menu offers Colors or Grid.
         "complex": !r.complex.is_empty(),
         "lines": !(r.curves.is_empty()
             && r.paths.is_empty()
+            && r.geo.is_empty()
             && r.odes.is_empty()
             && r.parametrics.is_empty()
             && r.regions.is_empty()

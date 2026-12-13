@@ -117,6 +117,9 @@ pub enum ShapeFn {
     /// Rows that show a statistics table or plot: `histogram(L)`,
     /// `ttest(L, μ₀)`, `stats(L)` and the like. Each is a whole row.
     StatRow(StatRow),
+    /// Geometry, as in desmos.com/geometry: `segment(A, B)`, `circle(C, r)`,
+    /// `intersection(l, m)` and the rest.
+    Geo(crate::geometry::GeoFn),
 }
 
 /// What can follow a distribution after a '.'.
@@ -223,6 +226,9 @@ impl ShapeFn {
             "shuffle" => ShapeFn::Shuffle,
             "freq" => ShapeFn::Freq,
             other => {
+                if let Some(g) = crate::geometry::GeoFn::from_name(other) {
+                    return Some(ShapeFn::Geo(g));
+                }
                 if let Some(kind) = crate::stats::DistKind::from_name(other) {
                     return Some(ShapeFn::Dist(kind));
                 }

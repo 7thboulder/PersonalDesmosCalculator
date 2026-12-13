@@ -68,6 +68,19 @@ on the right. What you type is graphed as you type it:
   and shows the exact volume, and `riemann(f, a, b, c, d, n)` stacks boxes
   under z = f(x, y). f is a function defined on its own row or an
   expression in x.
+- Geometry, as desmos.com/geometry: the **Geo** switch beside 2D and 3D
+  turns a graph into a geometry graph (plain paper, angles in degrees, point
+  names shown) with a toolbar: Select, Point (glider on an object),
+  Midpoint, Intersection, Segment, Line, Ray, Vector, Parallel,
+  Perpendicular, Angle bisector, Circle, Compass, Arc, Angle, Directed
+  angle, Polygon, Translate, Reflect, Rotate and Dilate. Each tool takes
+  clicks on the graph and writes rows such as `A = (1, 2)` and
+  `s_1 = segment(A, B)`; points and gliders drag. The functions work in any
+  graph: `segment line ray vector circle arc angle directedangle parallel
+  perpendicular anglebisector intersection glider area perimeter vertices
+  segments angles directedangles radius center reflect rotate translate
+  dilate coterminal supplement`, plus `length(s)` and `midpoint(s)`. Angles
+  act as numbers (2θ, sin θ).
 - Piecewise definitions `{x < 0: -x, x}` and restrictions `y = x^2 {x > 0}`.
 - Recursive functions, as in Desmos: `f(n) = {n = 0: 1, n f(n-1)}` or
   Fibonacci `F(n) = {n ≤ 1: n, F(n-1) + F(n-2)}`, and functions that call

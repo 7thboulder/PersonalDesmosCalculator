@@ -3684,6 +3684,27 @@ optionProcessors.autoCommands = function(cmds) {
 var Letter = P(Variable, function(_, super_) {
   _.init = function(ch) { return super_.init.call(this, this.letter = ch); };
   _.createLeftOf = function(cursor) {
+    // graphcalc: "intersection" starts with the autocommand "int". Two
+    // letters typed first thing inside a command just made from typed
+    // letters, that carry on an operator name, turn it all back into letters
+    // ("inte" alone may be ∫ from e, so it takes "inter").
+    var blk = cursor.parent, made = blk && blk.parent, first = blk && blk.ends[L];
+    if (made && made.autoTyped && blk === made.ends[L] && first instanceof Letter &&
+        first === blk.ends[R] && cursor[L] === first) {
+      var word = made.autoTyped + first.letter + this.letter, ops = cursor.options.autoOperatorNames;
+      for (var name in ops) {
+        if (name !== '_maxLength' && ops.hasOwnProperty(name) && name.length > word.length && name.indexOf(word) === 0) {
+          cursor.insRightOf(made);
+          made.remove();
+          cursor[L] = made[L];
+          var back = made.autoTyped + first.letter;
+          for (var k = 0; k < back.length; k += 1) {
+            super_.createLeftOf.call(Letter(back.charAt(k)), cursor);
+          }
+          break;
+        }
+      }
+    }
     super_.createLeftOf.apply(this, arguments);
     var autoCmds = cursor.options.autoCommands, maxLength = autoCmds._maxLength;
     if (maxLength > 0) {
@@ -3701,7 +3722,9 @@ var Letter = P(Variable, function(_, super_) {
           for (var i = 1, l = this; i < str.length; i += 1, l = l[L]);
           Fragment(l, this).remove();
           cursor[L] = l[L];
-          return LatexCmds[str](str).createLeftOf(cursor);
+          var made = LatexCmds[str](str);
+          made.autoTyped = str;
+          return made.createLeftOf(cursor);
         }
         str = str.slice(1);
       }
