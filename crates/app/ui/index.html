@@ -265,12 +265,44 @@
   <button data-add="table"><span class="glyph">&#x229E;</span> table</button>
   <button data-add="matrix"><span class="glyph">[&#x2237;]</span> matrix</button>
   <button data-add="ticker"><span class="glyph">&#x23F1;</span> ticker</button>
+  <button data-add="calculus"><span class="glyph">&#x222B;</span> calculus tool &#x25B8;</button>
+</div>
+<div id="calc-tools" title="">
+  <button data-tool="taylor">Taylor polynomial</button>
+  <button data-tool="riemann">Riemann sum</button>
+  <button data-tool="secant">Secant to tangent</button>
+  <button data-tool="newton">Newton's method</button>
+  <button data-tool="epsilondelta">&#x3B5;-&#x3B4; limit</button>
+  <button data-tool="revolve">Solid of revolution (3D)</button>
+  <button data-tool="double">Double integral boxes (3D)</button>
 </div>
 <div id="style-menu">
   <div class="colors"></div>
   <div class="complex-options styles">
     <button data-complex="colors" title="Color the plane by the value of f(z)">Colors</button>
     <button data-complex="grid" title="Draw where the grid lines go under f(z)">Grid</button>
+  </div>
+  <div class="riemann-options">
+    <div class="styles">
+      <button data-method="left" title="Left endpoints">Left</button>
+      <button data-method="right" title="Right endpoints">Right</button>
+      <button data-method="mid" title="Midpoints">Mid</button>
+      <button data-method="trap" title="Trapezoids">Trap</button>
+    </div>
+    <div class="styles">
+      <button data-method="simpson" title="Simpson's rule: parabolas through pairs of strips">Simpson</button>
+      <button data-method="upper" title="Upper sum: the most f reaches on each strip">Upper</button>
+      <button data-method="lower" title="Lower sum: the least f reaches on each strip">Lower</button>
+    </div>
+  </div>
+  <div class="revolve-options">
+    <div class="styles">
+      <button data-axis="x" title="Turn about a horizontal line y = k: discs or washers">Horizontal axis</button>
+      <button data-axis="y" title="Turn about a vertical line x = k: shells">Vertical axis</button>
+    </div>
+    <label><span class="axis-name">y</span> = <input class="revolve-at" size="4" value="0"></label>
+    <label>Angle <input class="revolve-angle" type="range" min="0" max="360" step="5"></label>
+    <label>Slices <input class="revolve-slices" type="range" min="0" max="20" step="1"></label>
   </div>
   <div class="field-options">
     <div class="styles">

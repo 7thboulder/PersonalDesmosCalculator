@@ -21,8 +21,10 @@ use std::sync::Arc;
 
 mod fractal;
 mod statistics;
+mod tools;
 pub use fractal::Fractal;
 pub use statistics::{set_random_seed, StatKind, StatOptions, StatsOut};
+pub use tools::{ToolOptions, RIEMANN_METHODS};
 
 #[derive(Clone, Debug, Default)]
 pub struct RowInput {
@@ -55,6 +57,9 @@ pub struct RowInput {
     pub transform: Option<f64>,
     /// A statistics row's settings: cumulative probability, bins, tails.
     pub stats: StatOptions,
+    /// A calculus tool row's settings: a Riemann sum's method, a solid's
+    /// axis, angle and slices.
+    pub tool: ToolOptions,
 }
 
 /// One column of a table: its header and the LaTeX of each cell.
@@ -403,6 +408,12 @@ pub struct RowAnalysis {
     /// Scalar functions of x and y to color the plane by, such as div(F):
     /// one per list element.
     pub heat: Vec<Program>,
+    /// For a calculus tool row, such as `riemann(f, 0, 1, 10)`: its name,
+    /// so the row's menu shows its settings.
+    pub tool: Option<&'static str>,
+    /// Flat pieces in a 3D graph drawn filled without outlines, such as a
+    /// solid's slices.
+    pub facets3: Vec<Vec<[f64; 3]>>,
     /// Scalar functions of x, y and z, such as div(F) for a field in
     /// space, shown colored on a slice plane the row's menu moves.
     pub slices: Vec<Program>,
@@ -469,6 +480,8 @@ impl RowAnalysis {
             fields3: Vec::new(),
             heat: Vec::new(),
             slices: Vec::new(),
+            tool: None,
+            facets3: Vec::new(),
         }
     }
 
@@ -1873,7 +1886,9 @@ fn into_3d(row: &mut RowAnalysis) {
     for column in &mut row.columns {
         column.points.clear();
     }
-    if row.error.is_none() {
+    // A function of x defined for other rows to use, as by revolve(f, a,
+    // b), only defines it.
+    if row.error.is_none() && !matches!(row.kind, RowKind::Function(_)) {
         row.error = Some("3D graphs can't draw this yet".into());
     }
 }
@@ -3299,6 +3314,9 @@ impl Env {
         if let Expr::Shape(f, args) = e {
             if fractal::draws_row(*f) {
                 return self.fractal_row(id, *f, args);
+            }
+            if tools::draws_row(*f) {
+                return self.tool_row(input, *f, args);
             }
             if let ShapeFn::StatRow(r) = f {
                 return self.stat_row(input, *r, args);
@@ -6097,6 +6115,15 @@ impl Env {
             ShapeFn::Freq => self.freq(args, problems),
             ShapeFn::StatRow(r) => {
                 problems.error(format!("'{}' draws on a row of its own", r.name()));
+                Val::nan()
+            }
+            ShapeFn::Taylor
+            | ShapeFn::Riemann
+            | ShapeFn::Secant
+            | ShapeFn::Newton
+            | ShapeFn::EpsilonDelta
+            | ShapeFn::Revolve => {
+                problems.error(format!("'{}' draws on a row of its own", tools::name(f)));
                 Val::nan()
             }
         }

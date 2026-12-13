@@ -86,6 +86,15 @@ pub enum ShapeFn {
     Julia,
     Cobweb,
     Bifurcation,
+    /// Calculus tools that draw a whole row: Taylor polynomials, Riemann
+    /// sums, secant lines, Newton's method, ε-δ bands and solids of
+    /// revolution.
+    Taylor,
+    Riemann,
+    Secant,
+    Newton,
+    EpsilonDelta,
+    Revolve,
     /// `normaldist(μ, σ)` and the other distributions.
     Dist(crate::stats::DistKind),
     /// `D.pdf(x)`, `D.cdf(a, b)`, `D.random(n)`: the distribution is the
@@ -204,6 +213,12 @@ impl ShapeFn {
             "julia" => ShapeFn::Julia,
             "cobweb" => ShapeFn::Cobweb,
             "bifurcation" => ShapeFn::Bifurcation,
+            "taylor" => ShapeFn::Taylor,
+            "riemann" => ShapeFn::Riemann,
+            "secant" => ShapeFn::Secant,
+            "newton" => ShapeFn::Newton,
+            "epsilondelta" => ShapeFn::EpsilonDelta,
+            "revolve" => ShapeFn::Revolve,
             "random" => ShapeFn::Random,
             "shuffle" => ShapeFn::Shuffle,
             "freq" => ShapeFn::Freq,

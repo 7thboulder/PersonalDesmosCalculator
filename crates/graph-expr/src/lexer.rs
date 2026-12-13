@@ -358,7 +358,28 @@ pub fn tokenize(src: &str) -> Result<Vec<Tok>, String> {
             },
         }
     }
-    Ok(toks)
+    Ok(epsilon_delta(toks))
+}
+
+/// Typing epsilondelta in MathQuill gives ε then δ (each Greek name is
+/// its own command), so ε δ called like a function is the ε-δ tool.
+fn epsilon_delta(toks: Vec<Tok>) -> Vec<Tok> {
+    let mut out = Vec::with_capacity(toks.len());
+    let mut i = 0;
+    while i < toks.len() {
+        if let (Tok::Letter(e), Some(Tok::Letter(d)), Some(Tok::LParen)) =
+            (&toks[i], toks.get(i + 1), toks.get(i + 2))
+        {
+            if (e == "epsilon" || e == "varepsilon") && d == "delta" {
+                out.push(Tok::OpName("epsilondelta".into()));
+                i += 2;
+                continue;
+            }
+        }
+        out.push(toks[i].clone());
+        i += 1;
+    }
+    out
 }
 
 /// Re, Im and Arg are other names for real, imag and arg.

@@ -103,7 +103,12 @@ fn run(args: &[String]) -> Result<(), String> {
                 .map_err(|e| e.to_string())?;
             let rows: serde_json::Value =
                 serde_json::from_str(&input).map_err(|e| format!("bad JSON: {e}"))?;
-            println!("{}", engine::Engine::default().update(&rows));
+            // --3d analyzes the rows as a 3D graph's.
+            let mut engine = engine::Engine::default();
+            if std::env::args().any(|a| a == "--3d") {
+                engine.mode = graph_expr::Mode::ThreeD;
+            }
+            println!("{}", engine.update(&rows));
             Ok(())
         }
         Some("--check") => {
