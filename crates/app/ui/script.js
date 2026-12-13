@@ -156,7 +156,7 @@
     var out = reply.output || '';
     if (err) out += (out && !/\n$/.test(out) ? '\n' : '') + (err.line ? 'Line ' + err.line + ': ' : '') + err.message;
     row.out.hidden = !out;
-    row.out.textContent = out;
+    showOutput(row.out, out);
     row.out.classList.toggle('has-error', !!err);
     row.el.classList.toggle('has-error', !!err);
     row.status.textContent = err ? 'Error' : 'Ran in ' + (reply.ms || 0) + ' ms';
@@ -169,6 +169,20 @@
       delete again[row.id];
       run(row);
     }
+  }
+
+  // Printed output: text, with typeset math wherever the script printed
+  // Solve answers, steps or calc.math (they arrive between \x03 marks).
+  function showOutput(el, out) {
+    el.textContent = '';
+    out.split('\x03').forEach(function (part, i) {
+      if (!part) return;
+      if (i % 2 === 0) { el.appendChild(document.createTextNode(part)); return; }
+      var span = document.createElement('span');
+      span.className = 'script-math';
+      el.appendChild(span);
+      try { MathQuill.getInterface(2).StaticMath(span).latex(part); } catch (e) { span.textContent = part; }
+    });
   }
 
   function selectLine(area, n) {

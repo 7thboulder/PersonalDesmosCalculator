@@ -95,7 +95,7 @@ def _pairs(xs, ys=None):
 def _latex(value):
     """A Python value as calculator LaTeX: numbers, points, lists."""
     if isinstance(value, str):
-        return value
+        return value.replace(MATH, "")
     if np is not None and isinstance(value, np.ndarray):
         value = value.tolist()
     if isinstance(value, complex):
@@ -196,19 +196,77 @@ class _Calc:
         """A value as the calculator's LaTeX."""
         return _latex(value)
 
+    def math(self, value):
+        """Prints as typeset math: print(calc.math(r"\\frac{1}{2}"))."""
+        return Math(_latex(value))
 
-class Solved(str):
-    """Solve's answer as LaTeX; .steps holds the working, .reply all of it."""
+
+# Marks typeset math in printed output: the panel draws what sits between
+# two of these as math.
+MATH = "\x03"
+
+
+class Math(str):
+    """LaTeX that prints as typeset math; otherwise an ordinary string."""
+
+    def __str__(self):
+        return MATH + str.__str__(self) + MATH
+
+    def __format__(self, spec):
+        return str(self) if not spec else format(str.__str__(self), spec)
+
+
+class Note(str):
+    """A step's words; $…$ inside prints as typeset math."""
+
+    def __str__(self):
+        return str.__str__(self).replace("$", MATH)
+
+    def __format__(self, spec):
+        return str(self) if not spec else format(str.__str__(self), spec)
+
+
+class Step(dict):
+    """One line of Solve's working: step['note'] (words) and step['latex']
+    (math). print(step) shows both."""
+
+    def __str__(self):
+        note, math = self.get("note"), self.get("latex")
+        return ": ".join(str(p) for p in (note, math) if p)
+
+    __format__ = lambda self, spec: str(self)
+
+
+def _step(s):
+    if not isinstance(s, dict):
+        return s
+    step = Step(s)
+    if isinstance(step.get("note"), str):
+        step["note"] = Note(step["note"])
+    if isinstance(step.get("latex"), str):
+        step["latex"] = Math(step["latex"])
+    return step
+
+
+class Solved(Math):
+    """Solve's answer as LaTeX (prints as math); .steps holds the working,
+    .reply all of it."""
 
     def __new__(cls, reply):
         answer = ""
         if isinstance(reply, dict):
-            answer = reply.get("answer") or reply.get("error") or ""
+            answer = reply.get("answer") or ""
         s = super().__new__(cls, answer)
         s.reply = reply
-        s.steps = (reply or {}).get("steps", []) if isinstance(reply, dict) else []
+        steps = (reply or {}).get("steps", []) if isinstance(reply, dict) else []
+        s.steps = [_step(x) for x in steps]
         s.error = (reply or {}).get("error") if isinstance(reply, dict) else None
         return s
+
+    def __str__(self):
+        if not str.__str__(self) and self.error:
+            return self.error
+        return Math.__str__(self)
 
 
 def _convert(v):
