@@ -1411,6 +1411,7 @@ impl Engine {
                 origin,
                 units_per_px: units_per_px as f32,
                 y_units_per_px: y_units_per_px as f32,
+                log,
                 complex: true,
                 heat: true,
             })
@@ -1957,6 +1958,7 @@ mod tests {
         let shadings = engine.shadings(
             vp.to_world(0.0, 0.0),
             [vp.units_per_px, vp.units_per_px],
+            [false; 2],
             1.0,
         );
         let heat = shadings
