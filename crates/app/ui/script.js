@@ -36,7 +36,8 @@
       '<span class="script-status"></span>' +
       '<button class="script-help" title="Python guide in the reference panel">?</button>' +
       '</div>' +
-      '<textarea class="script-code" spellcheck="false" wrap="off"></textarea>' +
+      '<div class="script-editor"><pre class="script-lines" aria-hidden="true"></pre>' +
+      '<textarea class="script-code" spellcheck="false" wrap="off"></textarea></div>' +
       '<pre class="script-output" hidden></pre>' +
       '</div>' +
       '<button class="remove" title="Delete">&#x2715;</button>';
@@ -46,6 +47,7 @@
       el: el,
       indexEl: el.querySelector('.index'),
       text: el.querySelector('.script-code'),
+      lines: el.querySelector('.script-lines'),
       out: el.querySelector('.script-output'),
       status: el.querySelector('.script-status'),
       auto: !!saved.auto,
@@ -63,6 +65,7 @@
     fit(row);
 
     area.addEventListener('input', function () { fit(row); panel.sendRows(); });
+    area.addEventListener('scroll', function () { row.lines.scrollTop = area.scrollTop; });
     area.addEventListener('keydown', function (e) {
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
@@ -119,6 +122,18 @@
     var area = row.text;
     area.style.height = 'auto';
     area.style.height = Math.max(60, area.scrollHeight + 2) + 'px';
+    numberLines(row);
+  }
+
+  // The gutter: one number per line, the error's line marked.
+  function numberLines(row) {
+    var n = row.text.value.split('\n').length;
+    var html = '';
+    for (var i = 1; i <= n; i++) {
+      html += (i === row.errorLine ? '<span class="error-line">' + i + '</span>' : i) + '\n';
+    }
+    row.lines.innerHTML = html;
+    row.lines.scrollTop = row.text.scrollTop;
   }
 
   function saved(row) {
@@ -160,6 +175,8 @@
     row.out.classList.toggle('has-error', !!err);
     row.el.classList.toggle('has-error', !!err);
     row.status.textContent = err ? 'Error' : 'Ran in ' + (reply.ms || 0) + ' ms';
+    row.errorLine = err && err.line ? err.line : 0;
+    numberLines(row);
     if (err && err.line) selectLine(row.text, err.line);
     applySets(reply.set || {});
     replaceGenerated(row, reply.rows || []);

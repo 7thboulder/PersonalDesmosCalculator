@@ -57,9 +57,17 @@ html, body {
 .script-row.running .script-run { background: #c74440; border-color: #c74440; }
 .script-status { flex: 1; color: #888; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .script-help { border: 1px solid #ccc; border-radius: 50%; width: 20px; height: 20px; padding: 0; background: #fff; color: #555; cursor: pointer; font-size: 11px; }
+.script-editor { display: flex; }
+.script-lines {
+  margin: 0; padding: 6px 6px 6px 4px; min-width: 1.6em; box-sizing: border-box; overflow: hidden;
+  text-align: right; color: #999; user-select: none; background: #f0f0f0;
+  border: 1px solid #ddd; border-right: none; border-radius: 4px 0 0 4px;
+  font: 13px/1.4 Consolas, "SF Mono", Menlo, monospace;
+}
+.script-lines .error-line { color: #fff; background: #c74440; border-radius: 2px; padding: 0 2px; }
 .script-code {
-  width: 100%; box-sizing: border-box; resize: vertical; min-height: 60px;
-  padding: 6px; border: 1px solid #ddd; border-radius: 4px; background: #fbfbfb;
+  flex: 1; min-width: 0; box-sizing: border-box; resize: vertical; min-height: 60px;
+  padding: 6px; border: 1px solid #ddd; border-radius: 0 4px 4px 0; background: #fbfbfb;
   font: 13px/1.4 Consolas, "SF Mono", Menlo, monospace; tab-size: 4; white-space: pre; overflow-x: auto;
 }
 .script-code:focus { outline: none; border-color: #3572a5; background: #fff; }
