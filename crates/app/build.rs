@@ -11,6 +11,23 @@ fn main() {
     if os == "windows" || os == "macos" {
         println!("cargo::rustc-cfg=gui");
     }
+    // PYTHON_ZIP names python/pack.py's zip (Python, numpy, scipy) to
+    // build in, for script rows.
+    println!("cargo::rustc-check-cfg=cfg(python)");
+    println!("cargo::rerun-if-env-changed=PYTHON_ZIP");
+    if let Some(path) = std::env::var_os("PYTHON_ZIP") {
+        let path = std::path::PathBuf::from(path);
+        if path.is_file() {
+            println!("cargo::rerun-if-changed={}", path.display());
+            println!("cargo::rustc-cfg=python");
+            println!("cargo::rustc-env=PYTHON_ZIP_PATH={}", path.display());
+        } else {
+            println!(
+                "cargo::warning=PYTHON_ZIP is set but {} doesn't exist; building without Python",
+                path.display()
+            );
+        }
+    }
     println!("cargo::rerun-if-env-changed=GIAC_WORKER");
     if let Some(path) = std::env::var_os("GIAC_WORKER") {
         let path = std::path::PathBuf::from(path);

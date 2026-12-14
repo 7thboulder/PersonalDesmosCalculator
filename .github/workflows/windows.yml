@@ -111,8 +111,38 @@ jobs:
           GRAPHCALC_GIAC: ${{ github.workspace }}\giac-build\giac-worker.exe
         run: cargo test -p app giac_answers -- --nocapture
 
+      - name: Cache the Python bundle
+        uses: actions/cache@v4
+        with:
+          path: python.zip
+          key: python-windows-${{ hashFiles('python/pack.py') }}
+
+      - name: Set up Python for packing
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Pack Python, numpy and scipy
+        # The exe carries this zip and unpacks it the first time a script runs.
+        shell: pwsh
+        run: if (-not (Test-Path python.zip)) { python python/pack.py x86_64-pc-windows-msvc python.zip }
+
       - name: Build release exe
+        env:
+          PYTHON_ZIP: ${{ github.workspace }}\python.zip
         run: cargo build --release -p app
+
+      - name: Python script inside the exe
+        # Unpacks the built-in Python and runs a script row that reads a slider
+        # and calls scipy, the way the panel does.
+        shell: pwsh
+        run: |
+          Set-Content py.json '{"rows":[{"id":1,"latex":"a=2"}],"code":"from scipy.integrate import quad\nv, err = quad(lambda t: t*t, 0, a)\nprint(round(v, 4))\ncalc.define(\"b\", v)"}'
+          $p = Start-Process -FilePath ./target/release/graphcalc.exe `
+            -ArgumentList '--run-python','py.json','py-out.json' -Wait -PassThru -NoNewWindow
+          Get-Content py-out.json
+          if ($p.ExitCode -ne 0) { exit 1 }
+          if (-not (Select-String -Path py-out.json -Pattern '2.6667' -Quiet)) { exit 1 }
 
       - name: Offscreen render check
         # Runners have no GPU, so this exercises wgpu's software fallback (WARP).
@@ -304,9 +334,25 @@ jobs:
           GRAPHCALC_GIAC: ${{ github.workspace }}/giac-build-arm64/giac-worker
         run: cargo test -p app giac_answers -- --nocapture
 
+      - name: Cache the Python bundle
+        uses: actions/cache@v4
+        with:
+          path: python-mac.zip
+          key: python-mac-${{ hashFiles('python/pack.py') }}
+
+      - name: Set up Python for packing
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Pack Python, numpy and scipy (Apple chips)
+        run: test -f python-mac.zip || python3 python/pack.py aarch64-apple-darwin python-mac.zip
+
       - name: Build release programs
+        # Python goes in the Apple-chip half only; Intel Macs say scripts
+        # aren't part of their build.
         run: |
-          GIAC_WORKER="$PWD/giac-build-arm64/giac-worker" \
+          GIAC_WORKER="$PWD/giac-build-arm64/giac-worker" PYTHON_ZIP="$PWD/python-mac.zip" \
             cargo build --release -p app --target aarch64-apple-darwin
           GIAC_WORKER="$PWD/giac-build-x86_64/giac-worker" \
             cargo build --release -p app --target x86_64-apple-darwin
@@ -326,6 +372,12 @@ jobs:
       - name: Solve inside the app (built-in Giac)
         run: |
           "dist/Graphing Calculator.app/Contents/MacOS/graphcalc" --solve '\int_{0}^{\infty}e^{-x^2}dx' | head -40
+
+      - name: Python script inside the app
+        run: |
+          echo '{"rows":[{"id":1,"latex":"a=2"}],"code":"from scipy.integrate import quad\nv, err = quad(lambda t: t*t, 0, a)\nprint(round(v, 4))"}' \
+            | "dist/Graphing Calculator.app/Contents/MacOS/graphcalc" --run-python | tee py-out.json
+          grep -q 2.6667 py-out.json
 
       - name: Slider benchmark
         run: '"dist/Graphing Calculator.app/Contents/MacOS/graphcalc" --bench 1600x1000 300'
