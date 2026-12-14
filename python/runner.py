@@ -18,6 +18,11 @@ as a line starting with \\x04, in the same form without "error", so a
 script can animate: output and rows are everything so far, set only what
 changed since the last one.
 
+A line {"type": "stop", "run": n} on stdin stops run n: the script gets
+KeyboardInterrupt at once (or as its time.sleep / calc question ends), and
+the result says "stopped". A thread reads stdin so a stop can come while
+the script is busy.
+
 Anything else the script writes to the real stdout would break this, so
 print() is captured instead.
 """
@@ -25,9 +30,13 @@ print() is captured instead.
 import io
 import json
 import math
+import queue
+import signal
 import sys
+import threading
 import time
 import traceback
+import _thread
 
 _real_stdout = sys.stdout
 _real_stdin = sys.stdin
@@ -56,12 +65,58 @@ def _plain(x):
     raise TypeError(f"{type(x).__name__} can't be sent to the calculator")
 
 
+# Lines from the app other than stops, in order; None when stdin closes.
+_inbox = queue.Queue()
+# Set when the app asks the running script to stop.
+_stop = threading.Event()
+# The run going now (its "run" number), guarded by _lock.
+_lock = threading.Lock()
+_active = {"run": None}
+# True only while a script's own code runs, so an interrupt that lands
+# just after it ends is ignored (only ever read on the main thread).
+_in_script = [False]
+
+
+def _read_stdin():
+    for line in _real_stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            message = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(message, dict) and message.get("type") == "stop":
+            with _lock:
+                if _active["run"] is not None and message.get("run") == _active["run"]:
+                    _stop.set()
+                    _thread.interrupt_main()
+            continue
+        _inbox.put(message)
+    _inbox.put(None)
+
+
+def _on_interrupt(signum, frame):
+    if _in_script[0] and _stop.is_set():
+        raise KeyboardInterrupt
+
+
+def _check_stop():
+    if _stop.is_set():
+        raise KeyboardInterrupt
+
+
 def _ask(obj):
+    _check_stop()
     _send("\x01", obj)
-    line = _real_stdin.readline()
-    if not line:
+    while True:
+        try:
+            reply = _inbox.get(timeout=0.05)
+            break
+        except queue.Empty:
+            _check_stop()
+    if reply is None:
         raise SystemExit(0)
-    reply = json.loads(line)
     if reply.get("error"):
         raise CalcError(reply["error"])
     return reply.get("value")
@@ -316,15 +371,29 @@ def _run(request):
 
     def sleep(seconds):
         flush()
-        _real_sleep(seconds)
+        # In short naps, so a stop comes through at once.
+        end = time.monotonic() + max(0.0, float(seconds))
+        while True:
+            _check_stop()
+            left = end - time.monotonic()
+            if left <= 0:
+                break
+            _real_sleep(min(left, 0.05))
 
     calc._flush = flush
     time.sleep = sleep
     sys.stdout = out
+    stopped = False
     try:
-        exec(compile(request.get("code", ""), "script", "exec"), names)
+        try:
+            _in_script[0] = True
+            exec(compile(request.get("code", ""), "script", "exec"), names)
+        finally:
+            _in_script[0] = False
     except SystemExit:
         pass
+    except KeyboardInterrupt:
+        stopped = True
     except BaseException as e:  # noqa: BLE001 - shown to the user
         tb = traceback.extract_tb(e.__traceback__)
         line = next((f.lineno for f in reversed(tb) if f.filename == "script"), None)
@@ -335,19 +404,38 @@ def _run(request):
         sys.stdout = _real_stdout
         time.sleep = _real_sleep
         calc._flush = None
-    return {"output": out.getvalue(), "rows": calc._rows, "set": calc._set, "error": error}
+    if _stop.is_set():
+        stopped = True
+        error = None
+    return {"output": out.getvalue(), "rows": calc._rows, "set": calc._set, "error": error,
+            "stopped": stopped}
 
 
 def main():
-    for line in _real_stdin:
-        line = line.strip()
-        if not line:
+    signal.signal(signal.SIGINT, _on_interrupt)
+    threading.Thread(target=_read_stdin, daemon=True).start()
+    while True:
+        try:
+            request = _inbox.get()
+            if request is None:
+                return
+            # Anything else is an answer a stopped script no longer wanted.
+            if not isinstance(request, dict) or request.get("type") != "run":
+                continue
+            with _lock:
+                _stop.clear()
+                _active["run"] = request.get("run")
+            try:
+                values = request.get("values", {})
+                request["values"] = {k: _convert(v) for k, v in values.items()}
+                reply = _run(request)
+            finally:
+                with _lock:
+                    _active["run"] = None
+            _send("\x02", reply)
+        except KeyboardInterrupt:
+            # A stop that came as a run was ending.
             continue
-        request = json.loads(line)
-        if request.get("type") == "run":
-            values = request.get("values", {})
-            request["values"] = {k: _convert(v) for k, v in values.items()}
-            _send("\x02", _run(request))
 
 
 if __name__ == "__main__":

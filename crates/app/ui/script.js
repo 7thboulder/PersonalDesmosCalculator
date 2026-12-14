@@ -14,8 +14,10 @@
     'xs = np.linspace(-5, 5, 200)\n' +
     'calc.curve(xs, np.sin(xs))\n';
 
-  var running = {};      // script id → true while it runs
+  var running = {};      // script id → its run number while it runs
   var again = {};        // script id → run once more when this run ends
+  var runCount = 0;
+  var stopSent = {};     // script id → its stop was sent after its row went      // numbers runs, so Stop names the one it means
   var tickCount = 0;
 
   function scripts() {
@@ -30,7 +32,7 @@
       '<div class="tab"><span class="index"></span></div>' +
       '<div class="body">' +
       '<div class="script-bar">' +
-      '<button class="script-run" title="Run (Ctrl+Enter)">▶ Run</button>' +
+      '<button class="script-run" title="Run (Ctrl+Enter); while running, Stop (Esc)">▶ Run</button>' +
       '<label title="Run again whenever another row or a slider changes"><input type="checkbox" class="script-auto"> Auto</label>' +
       '<label title="Run on every tick of the ticker (+ → ticker)"><input type="checkbox" class="script-tick"> Ticker</label>' +
       '<span class="script-status"></span>' +
@@ -68,8 +70,9 @@
     area.addEventListener('scroll', function () { row.lines.scrollTop = area.scrollTop; });
     area.addEventListener('keydown', function (e) {
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        // While it runs: stop it and run the new code.
         e.preventDefault();
-        run(row);
+        if (running[row.id]) { again[row.id] = true; stop(row); } else run(row);
       } else if (e.key === 'Tab' && !e.shiftKey) {
         // Four spaces, as Python is written.
         e.preventDefault();
@@ -83,12 +86,13 @@
         if (/:\s*$/.test(line)) indent += '    ';
         insert(area, '\n' + indent);
       } else if (e.key === 'Escape') {
-        area.blur();
+        // Esc stops a running script; pressed again, it leaves the editor.
+        if (running[row.id]) stop(row); else area.blur();
       }
       e.stopPropagation();
     });
     el.querySelector('.script-run').addEventListener('click', function () {
-      if (running[row.id]) stop(row); else run(row);
+      if (running[row.id]) { delete again[row.id]; stop(row); } else run(row);
     });
     el.querySelector('.script-auto').addEventListener('change', function (e) {
       row.auto = e.target.checked;
@@ -104,6 +108,8 @@
     });
     el.addEventListener('focusin', function () { panel.setActive(row); });
     el.querySelector('.remove').addEventListener('click', function () {
+      delete again[row.id];
+      if (running[row.id]) { stop(row); stopSent[row.id] = true; }
       clearGenerated(row);
       panel.removeRow(row);
     });
@@ -150,22 +156,46 @@
       again[row.id] = true;
       return;
     }
-    running[row.id] = true;
+    runCount += 1;
+    running[row.id] = runCount;
+    row.stopping = false;
     row.el.classList.add('running');
     row.el.querySelector('.script-run').textContent = '■ Stop';
-    row.status.textContent = 'Running…';
-    panel.send({ type: 'runScript', id: row.id, code: row.text.value, tick: tick || tickCount });
+    row.status.textContent = 'Running… (Esc stops)';
+    panel.send({ type: 'runScript', id: row.id, run: runCount, code: row.text.value, tick: tick || tickCount });
   }
 
   function stop(row) {
-    panel.send({ type: 'stopScript', id: row.id });
+    if (!running[row.id] || row.stopping) return;
+    row.stopping = true;
+    if (row.status) row.status.textContent = 'Stopping…';
+    panel.send({ type: 'stopScript', id: row.id, run: running[row.id] });
+  }
+
+  // Scripts whose rows are gone (deleted, or another graph opened) stop.
+  function stopMissing() {
+    var here = {};
+    scripts().forEach(function (r) { here[r.id] = true; });
+    Object.keys(running).forEach(function (id) {
+      if (!here[id] && !stopSent[id]) {
+        stopSent[id] = true;
+        delete again[id];
+        panel.send({ type: 'stopScript', id: Number(id), run: running[id] });
+      }
+    });
   }
 
   // The script so far, while it runs (each time.sleep or calc.update()):
   // its output, its rows and the sliders it has moved since last time.
+  // The app sends the next only once this one is shown (scriptShown), so a
+  // fast animation never queues up more than the window can draw.
   function progress(reply) {
+    try { showProgress(reply); } finally { panel.send({ type: 'scriptShown' }); }
+  }
+
+  function showProgress(reply) {
     var row = scripts().filter(function (r) { return r.id === reply.id; })[0];
-    if (!row || !running[row.id]) return;
+    if (!row || !running[row.id] || row.stopping) return;
     var out = reply.output || '';
     row.out.hidden = !out;
     showOutput(row.out, out);
@@ -183,10 +213,18 @@
   function done(reply) {
     var row = scripts().filter(function (r) { return r.id === reply.id; })[0];
     delete running[reply.id];
+    delete stopSent[reply.id];
     if (!row) return;
     row.progressRows = null;
+    row.stopping = false;
     row.el.classList.remove('running');
     row.el.querySelector('.script-run').textContent = '▶ Run';
+    if (reply.stopped && reply.keep) {
+      // Stopped before it began, or Python had to be ended: what it showed stays.
+      row.status.textContent = 'Stopped';
+      if (again[row.id]) { delete again[row.id]; run(row); }
+      return;
+    }
     var err = reply.error;
     var out = reply.output || '';
     if (err) out += (out && !/\n$/.test(out) ? '\n' : '') + (err.line ? 'Line ' + err.line + ': ' : '') + err.message;
@@ -194,7 +232,7 @@
     showOutput(row.out, out);
     row.out.classList.toggle('has-error', !!err);
     row.el.classList.toggle('has-error', !!err);
-    row.status.textContent = err ? 'Error' : 'Ran in ' + (reply.ms || 0) + ' ms';
+    row.status.textContent = err ? 'Error' : reply.stopped ? 'Stopped after ' + seconds(reply.ms) : 'Ran in ' + (reply.ms || 0) + ' ms';
     row.errorLine = err && err.line ? err.line : 0;
     numberLines(row);
     if (err && err.line) selectLine(row.text, err.line);
@@ -206,6 +244,10 @@
       delete again[row.id];
       run(row);
     }
+  }
+
+  function seconds(ms) {
+    return ((ms || 0) / 1000).toFixed(1) + ' s';
   }
 
   // Printed output: text, with typeset math wherever the script printed
@@ -297,6 +339,7 @@
   var autoTimer = 0;
   function rowsChanged() {
     if (panel.isLoading()) return;
+    stopMissing();
     clearTimeout(autoTimer);
     autoTimer = setTimeout(function () {
       var key = inputsKey();

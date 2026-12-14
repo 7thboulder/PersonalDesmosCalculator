@@ -1075,6 +1075,7 @@ impl Running {
                 let id = value["id"].as_u64().unwrap_or(0);
                 let code = value["code"].as_str().unwrap_or_default().to_owned();
                 let tick = value["tick"].as_u64().unwrap_or(0);
+                let run = value["run"].as_u64().unwrap_or(0);
                 let rows = self.rows.clone();
                 let degrees = self.engine.grid.degrees;
                 // A script that sleeps shows its progress as it goes.
@@ -1086,11 +1087,12 @@ impl Running {
                         )));
                     };
                     let reply =
-                        crate::python::run_script(&rows, id, &code, tick, degrees, &progress);
+                        crate::python::run_script(&rows, id, run, &code, tick, degrees, &progress);
                     format!("window.engine.scriptDone({reply})")
                 });
             }
-            Some("stopScript") => crate::python::cancel(),
+            Some("stopScript") => crate::python::cancel(value["run"].as_u64().unwrap_or(0)),
+            Some("scriptShown") => crate::python::progress_shown(),
             Some("solve") => {
                 let id = value["id"].as_u64().unwrap_or(0);
                 let latex = value["latex"].as_str().unwrap_or_default().to_owned();
