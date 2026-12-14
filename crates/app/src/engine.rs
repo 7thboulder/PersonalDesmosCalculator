@@ -2298,7 +2298,10 @@ mod tests {
         ]);
         let reply = engine.update(&rows);
         assert_eq!(reply[1]["graphed"], true, "the row shows its color circle");
-        assert_eq!(reply[1]["lines"], true, "the style menu offers line options");
+        assert_eq!(
+            reply[1]["lines"], true,
+            "the style menu offers line options"
+        );
         assert_eq!(engine.geos.len(), 1);
         let g = &engine.geos[0];
         assert_eq!(g.color[1], 0x8c as f32 / 255.0);
