@@ -4277,5 +4277,12 @@
   // starts from here, not from the rows being built.
   forgetHistory();
   sendRows();
-  send({ type: 'ready' });
+  // Ready once every script on the page has run: the engine answers by
+  // loading the last session, and rows such as Python scripts need their
+  // own script (loaded after this one) to come back.
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () { send({ type: 'ready' }); });
+  } else {
+    send({ type: 'ready' });
+  }
 })();
