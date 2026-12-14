@@ -9,9 +9,11 @@
 //! answer is what it printed, the rows it made, the sliders it set and any
 //! error.
 //!
-//! Stopping: the panel numbers each run; [`cancel`] with that number sends
-//! Python a stop line, which raises KeyboardInterrupt in the script at
-//! once (a stuck one is killed two seconds later). The progress a running
+//! Stopping: the panel numbers each run; [`cancel`] with that number makes
+//! the run's stop file, which Python watches for and answers by raising
+//! KeyboardInterrupt in the script at once (a stuck one is killed two
+//! seconds later). A file, not a stdin line: a second thread reading
+//! Python's stdin hung on Windows. The progress a running
 //! script shows is sent to the panel one at a time: the next goes only
 //! once the panel says it has shown the last ([`progress_shown`]), so a
 //! fast animation can't bury the window (and its Stop button) in updates.
@@ -47,8 +49,7 @@ struct Worker {
 
 static WORKER: Mutex<Option<Worker>> = Mutex::new(None);
 static PROCESS: Mutex<Option<Child>> = Mutex::new(None);
-/// Python's stdin, apart from the worker so a stop can be sent while a run
-/// holds the worker.
+/// Python's stdin.
 static STDIN: Mutex<Option<ChildStdin>> = Mutex::new(None);
 
 /// Which run is going, and which runs were asked to stop.
@@ -83,8 +84,9 @@ pub fn cancel(run: u64) {
     if runs.current != Some(run) {
         return;
     }
+    // Written under the lock, so the run can't end (and tidy up) first.
+    let _ = std::fs::write(stop_file(run), b"stop");
     drop(runs);
-    let _ = send(&json!({"type": "stop", "run": run}));
     std::thread::spawn(move || {
         std::thread::sleep(STOP_GRACE);
         if lock(&RUNS).current == Some(run) {
@@ -103,6 +105,11 @@ fn kill() {
         let _ = child.kill();
         let _ = child.wait();
     }
+}
+
+/// The file whose appearance stops run `run`.
+fn stop_file(run: u64) -> PathBuf {
+    std::env::temp_dir().join(format!("graphcalc-stop-{}-{run}", std::process::id()))
 }
 
 fn was_stopped(run: u64) -> bool {
@@ -146,6 +153,7 @@ pub fn run_script(
             runs.current = None;
         }
     }
+    let _ = std::fs::remove_file(stop_file(run_number));
     let mut reply = reply;
     reply["id"] = json!(id);
     reply["ms"] = json!(started.elapsed().as_millis() as u64);
@@ -200,6 +208,7 @@ fn run(
         "tick": tick,
         "degrees": degrees,
         "run": run_number,
+        "stop_file": stop_file(run_number),
     });
     let mut slot = lock(&WORKER);
     {

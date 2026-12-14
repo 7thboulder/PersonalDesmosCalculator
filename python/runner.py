@@ -18,10 +18,11 @@ as a line starting with \\x04, in the same form without "error", so a
 script can animate: output and rows are everything so far, set only what
 changed since the last one.
 
-A line {"type": "stop", "run": n} on stdin stops run n: the script gets
-KeyboardInterrupt at once (or as its time.sleep / calc question ends), and
-the result says "stopped". A thread reads stdin so a stop can come while
-the script is busy.
+A run may name a "stop_file": when the app creates that file, the script
+gets KeyboardInterrupt at once (or as its time.sleep / calc question
+ends), and the result says "stopped". A thread watches for the file while
+a script runs. (A file rather than a stdin line: stdin stays read on the
+main thread only, as a second reader thread hung on Windows.)
 
 Anything else the script writes to the real stdout would break this, so
 print() is captured instead.
@@ -30,7 +31,7 @@ print() is captured instead.
 import io
 import json
 import math
-import queue
+import os
 import signal
 import sys
 import threading
@@ -49,8 +50,17 @@ except Exception:  # pragma: no cover - only without numpy
 
 
 def _send(prefix, obj):
-    _real_stdout.write(prefix + json.dumps(obj, default=_plain) + "\n")
-    _real_stdout.flush()
+    # A stop never lands halfway through a line to the app: it waits until
+    # the line is out.
+    was = _in_script[0]
+    _in_script[0] = False
+    try:
+        _real_stdout.write(prefix + json.dumps(obj, default=_plain) + "\n")
+        _real_stdout.flush()
+    finally:
+        _in_script[0] = was
+    if was and _stop.is_set():
+        raise KeyboardInterrupt
 
 
 def _plain(x):
@@ -65,35 +75,27 @@ def _plain(x):
     raise TypeError(f"{type(x).__name__} can't be sent to the calculator")
 
 
-# Lines from the app other than stops, in order; None when stdin closes.
-_inbox = queue.Queue()
 # Set when the app asks the running script to stop.
 _stop = threading.Event()
-# The run going now (its "run" number), guarded by _lock.
+# Set while a script runs, so the watcher sleeps otherwise.
+_running = threading.Event()
+# The running script's stop file, guarded by _lock.
 _lock = threading.Lock()
-_active = {"run": None}
+_active = {"stop_file": None}
 # True only while a script's own code runs, so an interrupt that lands
 # just after it ends is ignored (only ever read on the main thread).
 _in_script = [False]
 
 
-def _read_stdin():
-    for line in _real_stdin:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            message = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(message, dict) and message.get("type") == "stop":
-            with _lock:
-                if _active["run"] is not None and message.get("run") == _active["run"]:
-                    _stop.set()
-                    _thread.interrupt_main()
-            continue
-        _inbox.put(message)
-    _inbox.put(None)
+def _watch_stop():
+    while True:
+        _running.wait()
+        _real_sleep(0.02)
+        with _lock:
+            path = _active["stop_file"]
+            if path and not _stop.is_set() and os.path.exists(path):
+                _stop.set()
+                _thread.interrupt_main()
 
 
 def _on_interrupt(signum, frame):
@@ -109,14 +111,11 @@ def _check_stop():
 def _ask(obj):
     _check_stop()
     _send("\x01", obj)
-    while True:
-        try:
-            reply = _inbox.get(timeout=0.05)
-            break
-        except queue.Empty:
-            _check_stop()
-    if reply is None:
+    line = _real_stdin.readline()
+    if not line:
         raise SystemExit(0)
+    _check_stop()
+    reply = json.loads(line)
     if reply.get("error"):
         raise CalcError(reply["error"])
     return reply.get("value")
@@ -413,28 +412,30 @@ def _run(request):
 
 def main():
     signal.signal(signal.SIGINT, _on_interrupt)
-    threading.Thread(target=_read_stdin, daemon=True).start()
-    while True:
+    threading.Thread(target=_watch_stop, daemon=True).start()
+    for line in _real_stdin:
+        line = line.strip()
+        if not line:
+            continue
         try:
-            request = _inbox.get()
-            if request is None:
-                return
-            # Anything else is an answer a stopped script no longer wanted.
+            request = json.loads(line)
             if not isinstance(request, dict) or request.get("type") != "run":
                 continue
             with _lock:
                 _stop.clear()
-                _active["run"] = request.get("run")
+                _active["stop_file"] = request.get("stop_file")
+            _running.set()
             try:
                 values = request.get("values", {})
                 request["values"] = {k: _convert(v) for k, v in values.items()}
                 reply = _run(request)
             finally:
+                _running.clear()
                 with _lock:
-                    _active["run"] = None
+                    _active["stop_file"] = None
             _send("\x02", reply)
         except KeyboardInterrupt:
-            # A stop that came as a run was ending.
+            # A stop that came as a run was ending (the handler ignores it).
             continue
 
 
