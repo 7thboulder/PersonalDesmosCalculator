@@ -2290,6 +2290,24 @@ mod tests {
     }
 
     #[test]
+    fn segments_get_the_color_circle_and_row_style() {
+        let mut engine = Engine::default();
+        let rows = json!([
+            {"id": 1, "latex": "A=(1,2)", "color": "#2d70b3"},
+            {"id": 2, "latex": "\\operatorname{segment}((0,0),A)", "color": "#388c46", "style": "dotted", "width": 5, "opacity": 0.5},
+        ]);
+        let reply = engine.update(&rows);
+        assert_eq!(reply[1]["graphed"], true, "the row shows its color circle");
+        assert_eq!(reply[1]["lines"], true, "the style menu offers line options");
+        assert_eq!(engine.geos.len(), 1);
+        let g = &engine.geos[0];
+        assert_eq!(g.color[1], 0x8c as f32 / 255.0);
+        assert_eq!(g.color[3], 0.5);
+        assert_eq!(g.style, LineStyle::Dotted);
+        assert_eq!(g.width, 5.0);
+    }
+
+    #[test]
     fn rows_become_curves_and_panel_results() {
         let mut engine = Engine::default();
         let rows = json!([

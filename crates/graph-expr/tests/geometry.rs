@@ -124,3 +124,25 @@ fn midpoint_of_a_segment() {
     ]));
     assert_eq!(r.points, vec![[2.0, 1.5]]);
 }
+
+/// Rows that only draw segments, circles, lines… are graphed, so they get
+/// the color circle (and its style menu) like any other curve.
+#[test]
+fn objects_are_graphed_for_the_color_circle() {
+    for obj in [
+        "\\operatorname{segment}(A,B)",
+        "\\operatorname{segment}((0,0),A)",
+        "\\operatorname{circle}(A,2)",
+        "\\operatorname{line}(A,B)",
+        "\\operatorname{ray}(A,B)",
+        "\\operatorname{polygon}(A,B,C)",
+        "\\operatorname{angle}(B,A,C)",
+        "\\operatorname{arc}(A,B,C)",
+        "\\operatorname{perpendicular}(\\operatorname{line}(A,B),C)",
+        "\\operatorname{parallel}(\\operatorname{line}(A,B),C)",
+    ] {
+        let r = rows(&with(&[obj])).pop().unwrap();
+        assert!(r.error.is_none(), "{obj}: {:?}", r.error);
+        assert!(r.graphed(), "{obj} should be graphed");
+    }
+}
