@@ -364,7 +364,7 @@ fn pair_system(rows: &Value, id: u64, latex: &str) -> Option<(String, Option<Str
 /// The value of `u` at t = 0 typed as a row of its own (`x(0)=1`), for a
 /// system x' = …, y' = …, with the rows it came from.
 fn system_start(u: &str, others: &[String]) -> Option<(String, Vec<String>)> {
-    let (given, rows) = symbolic::feed::conditions_in_rows(u, others)?;
+    let (given, rows) = symbolic::feed::conditions_in_rows(u, "t", others)?;
     let seeds = given.seeds?;
     use graph_expr::ast::{Expr, Statement};
     let Ok(Statement::Expr(Expr::Point(t0, _))) = graph_expr::parse(&seeds) else {
@@ -1030,6 +1030,15 @@ mod tests {
         assert_eq!(
             solve("y''+y=0", &["y(0)=0", "y(\\frac{\\pi}{2})=2"]),
             "y=2\\sin\\left(x\\right)"
+        );
+        // f(L) = 0 with L a letter, and the eigenvalue problem it makes.
+        assert_eq!(
+            solve("X''(x)+\\lambda X(x)=0", &["X(0)=0", "X(L)=0"]),
+            "X\\left(x\\right)=C_{2}\\sin\\left(\\frac{\\pi nx}{L}\\right)"
+        );
+        assert_eq!(
+            solve("f''(x)+f(x)=0", &["f(0)=0", "f(\\pi)=0"]),
+            "f\\left(x\\right)=C_{2}\\sin\\left(x\\right)"
         );
         // The solution through the conditions, used on another line.
         assert!(solve("y(1)", &["y'=2y", "y(0)=3"]).starts_with("3e^{2}"));

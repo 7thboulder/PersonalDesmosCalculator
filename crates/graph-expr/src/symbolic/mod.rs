@@ -752,7 +752,7 @@ pub(crate) fn conditions_of(
     defs: &Defs,
     order: usize,
 ) -> Option<ode::Conditions> {
-    if initial.seeds.is_some() {
+    if initial.seeds.is_some() && initial.at.is_empty() {
         let mut values = initial_values(initial, defs, order + 1)?;
         return Some(ode::Conditions {
             x0: values.remove(0),

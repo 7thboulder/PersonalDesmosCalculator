@@ -1008,6 +1008,28 @@ fn conditions_typed_as_rows() {
     assert_eq!(i.at.len(), 2);
     let r = run_row("y''+y=0", &[], Some("ode"), &i);
     assert_eq!(r.result.as_deref(), Some("y=2\\sin\\left(x\\right)"));
+    // Letters as points, and fewer conditions than constants.
+    let solve = |ode: &str, r: &[&str]| {
+        let (i, _) = conditions_for(ode, &rows(r)).unwrap();
+        run_row(ode, &[], Some("ode"), &i).result.unwrap()
+    };
+    assert_eq!(
+        solve("y''+y=0", &["y(0)=0"]),
+        "y=C_{2}\\sin\\left(x\\right)"
+    );
+    assert_eq!(
+        solve("y''+y=0", &["y(0)=0", "y(\\pi)=0"]),
+        "y=C_{2}\\sin\\left(x\\right)"
+    );
+    // Conditions all 0: nonzero solutions only for some λ (eigenvalues).
+    assert_eq!(
+        solve("y''+\\lambda y=0", &["y(0)=0", "y(L)=0"]),
+        "y=C_{2}\\sin\\left(\\frac{\\pi nx}{L}\\right)"
+    );
+    assert_eq!(
+        solve("y''+k^2y=0", &["y(0)=0", "y(L)=0"]),
+        "y=C_{2}\\sin\\left(\\frac{\\pi nx}{L}\\right)"
+    );
     // Not a condition: x in the value, or not an equation.
     assert!(conditions_for("y'=y", &rows(&["y(0)=x", "y(1)"])).is_none());
     // Not a differential equation.

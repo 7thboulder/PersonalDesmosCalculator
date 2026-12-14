@@ -587,7 +587,10 @@ pub(crate) fn apply_conditions(
 ) -> Option<Sol> {
     let mark = st.mark();
     let n = consts.len();
-    if cond.values.len() < n {
+    // Fewer conditions than constants fix only some of them (a linear
+    // equation's): the rest stay free.
+    let m = cond.values.len().min(n);
+    if m == 0 || (m < n && cond.points.is_empty()) {
         return None;
     }
     let x0 = &cond.x0;
@@ -595,7 +598,7 @@ pub(crate) fn apply_conditions(
     if n == 1 && cond.at(0).0 != 0 {
         return None;
     }
-    let shown: Vec<String> = (0..n)
+    let shown: Vec<String> = (0..m)
         .map(|k| {
             let (order, at) = cond.at(k);
             format!(
@@ -652,7 +655,7 @@ pub(crate) fn apply_conditions(
                 .or_else(|| fs.first().cloned())?;
             let mut eqs: Vec<(Sym, Sym)> = Vec::new();
             let mut ds = vec![f.clone()];
-            for k in 0..n {
+            for k in 0..m {
                 let (order, at) = cond.at(k);
                 while ds.len() <= order {
                     let next = expand(&derivative(ds.last()?, x));
@@ -706,7 +709,7 @@ pub(crate) fn apply_conditions(
                     }
                 }
                 vec![good.cloned().unwrap_or(first)]
-            } else {
+            } else if m == n && cond.points.is_empty() {
                 // The constants appear linearly in a linear equation's solution.
                 let rows: Vec<Vec<Sym>> = eqs
                     .iter()
@@ -719,12 +722,225 @@ pub(crate) fn apply_conditions(
                     })
                     .collect();
                 solve_linear_sym(rows, n)?
+            } else {
+                // Conditions typed as rows: some constants may stay free,
+                // and conditions that are all 0 may only allow nonzero
+                // solutions for some values of a letter (eigenvalues).
+                let Some((fixed, f)) = fit_linear(&f, &eqs, consts, x, st) else {
+                    st.undo(mark);
+                    return None;
+                };
+                let names: Vec<String> = fixed.iter().map(|(c, _)| c.clone()).collect();
+                let values: Vec<Sym> = fixed.into_iter().map(|(_, v)| v).collect();
+                let sol = Sol::Explicit(vec![f]);
+                return finish_conditions(sol, &names, values, cond, dep, x, st, mark);
             };
             let sol = Sol::Explicit(vec![f]);
             return finish_conditions(sol, consts, values, cond, dep, x, st, mark);
         }
     };
     finish_conditions(sol.clone(), consts, values, cond, dep, x, st, mark)
+}
+
+/// Fits the constants of y = f, in which they appear linearly, to the
+/// equations `eqs` (each yᵏ at a point = value): the constants fixed, as
+/// (name, value) with any free constant left in the value, and f (with a
+/// letter put in when only some of its values allow a nonzero solution).
+fn fit_linear(
+    f: &Sym,
+    eqs: &[(Sym, Sym)],
+    consts: &[String],
+    x: &str,
+    st: &mut Steps,
+) -> Option<(Vec<(String, Sym)>, Sym)> {
+    // The constants must appear linearly.
+    let linear = eqs.iter().all(|(l, _)| {
+        consts.iter().all(|c| {
+            let d = nice(&derivative(l, c));
+            consts.iter().all(|c2| !d.has(c2))
+        })
+    });
+    if !linear {
+        return None;
+    }
+    let rows: Vec<Vec<Sym>> = eqs
+        .iter()
+        .map(|(l, r)| {
+            let mut row: Vec<Sym> = consts.iter().map(|c| nice(&derivative(l, c))).collect();
+            let rest = consts.iter().fold(l.clone(), |s, c| s.subs_var(c, &n0()));
+            row.push(nice(&sub(r.clone(), rest)));
+            row
+        })
+        .collect();
+    let homogeneous = rows.iter().all(|r| zero_everywhere(&r[consts.len()]));
+    let (fixed, pivots) = solve_linear_free(rows.clone(), consts)?;
+    let trivial = homogeneous && fixed.len() == consts.len();
+    // Conditions that are all 0 and fix every constant give y = 0, unless
+    // a letter makes a pivot 0: then those values give nonzero solutions.
+    if trivial {
+        for pv in &pivots {
+            // The letter of the equation (λ, k), not one only in the
+            // conditions (L).
+            let letters: Vec<String> = pv
+                .names()
+                .into_iter()
+                .filter(|n| n != x && !consts.contains(n) && !is_constant_name(n) && f.has(n))
+                .collect();
+            let [p] = letters.as_slice() else { continue };
+            let int = if f.has("n") || pv.has("n") { "k" } else { "n" };
+            // c·sin g = 0 when g = nπ; c·cos g = 0 when g = π/2 + nπ.
+            let mut zero_at = None;
+            super::trigint::walk(pv, &mut |t| {
+                if zero_at.is_some() {
+                    return;
+                }
+                if let Sym::Fn(func @ (Func::Sin | Func::Cos), g) = t {
+                    let rest = nice(&div(pv.clone(), t.clone()));
+                    if !rest.has(p) && g.has(p) {
+                        let k = mul2(var(int), pi());
+                        let at = if matches!(func, Func::Sin) {
+                            k
+                        } else {
+                            add(vec![div(pi(), n(2)), k])
+                        };
+                        zero_at = Some(((**g).clone(), nice(&at)));
+                    }
+                }
+            });
+            let Some((g, at)) = zero_at else { continue };
+            let Outcome::Roots(roots) =
+                solve::solve(g.clone(), at.clone(), p, &mut Steps::quiet(), 0)
+            else {
+                continue;
+            };
+            let Some(root) = roots.into_iter().find(|r| r.has(int)) else {
+                continue;
+            };
+            // With g = nπ (or π/2 + nπ) put in, sin g (or cos g) is 0.
+            // The factor of g with the letter in it (√λ in L√λ) is
+            // replaced whole, so √λ = nπ/L rather than √(n²π²/L²).
+            let core = match &g {
+                Sym::Mul(fs) => {
+                    let with: Vec<&Sym> = fs.iter().filter(|f| f.has(p)).collect();
+                    match with.as_slice() {
+                        [one] => (*one).clone(),
+                        _ => g.clone(),
+                    }
+                }
+                _ => g.clone(),
+            };
+            let core_value = nice(&mul2(at.clone(), div(core.clone(), g.clone())));
+            let put = |s: &Sym| {
+                let s = super::tidy::map(s, &|t| (*t == core).then(|| core_value.clone()));
+                let s = nice(&s.subs_var(p, &root));
+                nice(&super::tidy::map(&s, &|t| match t {
+                    Sym::Fn(Func::Sin | Func::Cos, h)
+                        if zero_everywhere(&sub((**h).clone(), at.clone())) =>
+                    {
+                        Some(n(0))
+                    }
+                    _ => None,
+                }))
+            };
+            let rows2: Vec<Vec<Sym>> = rows.iter().map(|r| r.iter().map(put).collect()).collect();
+            let Some((fixed2, _)) = solve_linear_free(rows2, consts) else {
+                continue;
+            };
+            if fixed2.len() == consts.len() {
+                continue;
+            }
+            st.push(
+                format!(
+                    "The conditions are all 0, so every constant is 0 and $y=0$, unless ${}=0$, which leaves a constant free",
+                    latex(pv)
+                ),
+                format!("{}=0", latex(pv)),
+            );
+            st.push(
+                format!("Nonzero solutions need, for whole numbers ${int}$"),
+                format!("{}={}", name(p), latex(&root)),
+            );
+            return Some((fixed2, put(f)));
+        }
+    }
+    // Dividing by a pivot with a letter in it (sin L) assumes it isn't 0.
+    let assumed: Vec<String> = pivots
+        .iter()
+        .filter(|pv| {
+            pv.names()
+                .iter()
+                .any(|n| n != x && !consts.contains(n) && !is_constant_name(n))
+        })
+        .map(|pv| format!("{}\\ne0", latex(pv)))
+        .collect();
+    if !assumed.is_empty() {
+        st.push(
+            "Finding the constants divided by a letter's expression, so this holds when",
+            assumed.join(",\\ "),
+        );
+    }
+    Some((fixed, f.clone()))
+}
+
+/// Solves linear equations in the constants (rows of coefficients, then
+/// the right side), leaving a constant free when no equation fixes it.
+/// Gives the fixed constants with their values (in the free ones) and the
+/// pivots divided by.
+fn solve_linear_free(
+    mut rows: Vec<Vec<Sym>>,
+    consts: &[String],
+) -> Option<(Vec<(String, Sym)>, Vec<Sym>)> {
+    let n = consts.len();
+    let zero = |s: &Sym| zero_everywhere(s);
+    let mut r = 0;
+    let mut pivot_cols: Vec<(usize, usize)> = Vec::new();
+    let mut pivots = Vec::new();
+    for col in 0..n {
+        if r == rows.len() {
+            break;
+        }
+        let Some(p) = (r..rows.len()).find(|&i| !zero(&rows[i][col])) else {
+            continue;
+        };
+        rows.swap(r, p);
+        let pv = rows[r][col].clone();
+        pivots.push(pv.clone());
+        for k in col..=n {
+            rows[r][k] = nice(&div(rows[r][k].clone(), pv.clone()));
+        }
+        for i in 0..rows.len() {
+            if i != r && !zero(&rows[i][col]) {
+                let f = rows[i][col].clone();
+                for k in col..=n {
+                    let v = sub(rows[i][k].clone(), mul2(f.clone(), rows[r][k].clone()));
+                    rows[i][k] = nice(&expand(&v));
+                }
+            }
+        }
+        pivot_cols.push((r, col));
+        r += 1;
+        if out_of_time() {
+            return None;
+        }
+    }
+    // Leftover rows must say 0 = 0.
+    if rows[r..].iter().any(|row| !zero(&row[n])) {
+        return None;
+    }
+    let is_pivot = |c: usize| pivot_cols.iter().any(|&(_, pc)| pc == c);
+    let fixed = pivot_cols
+        .iter()
+        .map(|&(i, col)| {
+            let mut v = rows[i][n].clone();
+            for c in 0..n {
+                if !is_pivot(c) && !zero(&rows[i][c]) {
+                    v = sub(v, mul2(rows[i][c].clone(), var(&consts[c])));
+                }
+            }
+            (consts[col].clone(), nice(&expand(&v)))
+        })
+        .collect();
+    Some((fixed, pivots))
 }
 
 fn n0() -> Sym {
