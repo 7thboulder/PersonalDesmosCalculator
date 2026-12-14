@@ -549,6 +549,11 @@ impl RowAnalysis {
             && self.picture.is_empty()
             && self.complex.is_empty()
             && self.odes.is_empty()
+            && self.geo.is_empty()
+            && self.fields3.is_empty()
+            && self.facets3.is_empty()
+            && self.heat.is_empty()
+            && self.slices.is_empty()
             && self.columns.iter().all(|c| c.points.is_empty()))
     }
 }
