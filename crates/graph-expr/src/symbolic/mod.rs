@@ -687,6 +687,16 @@ pub struct Initial {
     /// when it does not give them.
     pub axes: Option<[usize; 2]>,
     pub start: [String; 2],
+    /// Conditions typed as their own rows, y(0) = 0 and y(π) = 1, when
+    /// they aren't one starting point: (which derivative, x, value).
+    pub at: Vec<(usize, String, String)>,
+}
+
+impl Initial {
+    /// Whether any initial or boundary condition is given.
+    pub fn given(&self) -> bool {
+        self.seeds.is_some() || !self.at.is_empty()
+    }
 }
 
 /// Like `run`, with the row's initial conditions for differential equations.
@@ -733,6 +743,43 @@ fn initial_values(initial: &Initial, defs: &Defs, quantities: usize) -> Option<V
             }
         })
         .collect()
+}
+
+/// The conditions a differential equation of this order must meet: its
+/// starting point and boxes, or conditions typed as rows.
+pub(crate) fn conditions_of(
+    initial: &Initial,
+    defs: &Defs,
+    order: usize,
+) -> Option<ode::Conditions> {
+    if initial.seeds.is_some() && initial.at.is_empty() {
+        let mut values = initial_values(initial, defs, order + 1)?;
+        return Some(ode::Conditions {
+            x0: values.remove(0),
+            values,
+            points: Vec::new(),
+        });
+    }
+    if initial.at.is_empty() {
+        return None;
+    }
+    let sym = |l: &str| -> Option<Sym> {
+        match crate::parse(l) {
+            Ok(Statement::Expr(e)) => to_sym(&e, defs).ok(),
+            _ => None,
+        }
+    };
+    let mut points = Vec::new();
+    let mut values = Vec::new();
+    for (k, x, v) in &initial.at {
+        points.push((*k, sym(x)?));
+        values.push(sym(v)?);
+    }
+    Some(ode::Conditions {
+        x0: points.first()?.1.clone(),
+        values,
+        points,
+    })
 }
 
 fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initial) -> Report {
@@ -972,12 +1019,8 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
         (Form::Ode { order, eq }, _) => {
             st.push("Solve the differential equation", source.to_owned());
             let conditions = (op == "ode")
-                .then(|| initial_values(initial, &defs, order + 1))
-                .flatten()
-                .map(|mut values| ode::Conditions {
-                    x0: values.remove(0),
-                    values,
-                });
+                .then(|| conditions_of(initial, &defs, *order))
+                .flatten();
             ode::solve_ode(eq, *order, conditions.as_ref(), &mut st)
         }
         (Form::System { f, g }, _) => {
@@ -2429,7 +2472,7 @@ fn roots(f: Sym, v: &str, st: &mut Steps) -> Done {
 }
 
 /// Splits on commas that are not inside braces or brackets.
-fn split_top(s: &str) -> Vec<String> {
+pub(crate) fn split_top(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut depth = 0i32;
     let mut cur = String::new();
@@ -2617,7 +2660,7 @@ pub fn solution_definition(
         compact.contains(&format!("{letter}(")) || compact.contains(&format!("{letter}\\left("))
     };
     if ode {
-        if !calls("y") || initial.seeds.is_none() {
+        if !calls("y") || !initial.given() {
             return None;
         }
         let r = run_row(latex, others, Some("ode"), initial);

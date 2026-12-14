@@ -984,3 +984,54 @@ fn telescoping_arctan_sums() {
         assert!(notes.iter().any(|n| n.contains("telescopes")), "{notes:?}");
     }
 }
+
+#[test]
+fn conditions_typed_as_rows() {
+    use super::feed::conditions_for;
+    let rows = |r: &[&str]| r.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    // y(0) and y'(0) on rows of their own are the starting point.
+    let (i, used) = conditions_for(
+        "y''+y=0",
+        &rows(&["y\\left(0\\right)=1", "y'\\left(0\\right)=2", "a=3"]),
+    )
+    .unwrap();
+    assert_eq!(i.seeds.as_deref(), Some("\\left(0,1\\right)"));
+    assert_eq!(i.derivs, ["2"]);
+    assert_eq!(used.len(), 2);
+    // Several on one row, sides either way round, other letters.
+    let (i, _) = conditions_for("x''=-9x", &rows(&["1=x(0), x'(0)=0"])).unwrap();
+    assert_eq!(i.seeds.as_deref(), Some("\\left(0,1\\right)"));
+    assert_eq!(i.derivs, ["0"]);
+    // Values at two points are boundary conditions.
+    let (i, _) = conditions_for("y''+y=0", &rows(&["y(0)=0", "y(\\frac{\\pi}{2})=2"])).unwrap();
+    assert!(i.seeds.is_none());
+    assert_eq!(i.at.len(), 2);
+    let r = run_row("y''+y=0", &[], Some("ode"), &i);
+    assert_eq!(r.result.as_deref(), Some("y=2\\sin\\left(x\\right)"));
+    // Letters as points, and fewer conditions than constants.
+    let solve = |ode: &str, r: &[&str]| {
+        let (i, _) = conditions_for(ode, &rows(r)).unwrap();
+        run_row(ode, &[], Some("ode"), &i).result.unwrap()
+    };
+    assert_eq!(
+        solve("y''+y=0", &["y(0)=0"]),
+        "y=C_{2}\\sin\\left(x\\right)"
+    );
+    assert_eq!(
+        solve("y''+y=0", &["y(0)=0", "y(\\pi)=0"]),
+        "y=C_{2}\\sin\\left(x\\right)"
+    );
+    // Conditions all 0: nonzero solutions only for some λ (eigenvalues).
+    assert_eq!(
+        solve("y''+\\lambda y=0", &["y(0)=0", "y(L)=0"]),
+        "y=C_{2}\\sin\\left(\\frac{\\pi nx}{L}\\right)"
+    );
+    assert_eq!(
+        solve("y''+k^2y=0", &["y(0)=0", "y(L)=0"]),
+        "y=C_{2}\\sin\\left(\\frac{\\pi nx}{L}\\right)"
+    );
+    // Not a condition: x in the value, or not an equation.
+    assert!(conditions_for("y'=y", &rows(&["y(0)=x", "y(1)"])).is_none());
+    // Not a differential equation.
+    assert!(conditions_for("y=x^2", &rows(&["y(0)=1"])).is_none());
+}
