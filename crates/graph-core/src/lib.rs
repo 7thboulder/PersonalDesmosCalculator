@@ -3,6 +3,7 @@
 
 pub mod grid;
 pub mod implicit;
+pub mod loggrid;
 pub mod ode;
 pub mod poi;
 pub mod sample;
@@ -11,6 +12,7 @@ pub mod shader;
 pub mod tess;
 pub mod text;
 pub mod three;
+pub mod vector;
 pub mod viewport;
 
 pub use grid::{AxisSteps, AxisText, GridSettings, NormalText};

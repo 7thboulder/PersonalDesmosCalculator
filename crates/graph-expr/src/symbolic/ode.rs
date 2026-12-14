@@ -306,6 +306,14 @@ fn verify(eq: &Sym, dep: &str, x: &str, order: usize, f: &Sym) -> bool {
     names.retain(|n| n != x && !is_dep(dep, n));
     names.sort();
     names.dedup();
+    // √y in the equation: a squared solution such as y = (x³ + C)² solves
+    // it only where x³ + C ≥ 0, so points on the other branch (where the
+    // equation holds with −√y) are skipped, not failures.
+    let other_branch = super::tidy::map(eq, &|t| match t {
+        Sym::Pow(b, e) if b.has(dep) && e.as_q().is_some_and(|q| q.d == 2) => Some(neg(t.clone())),
+        _ => None,
+    });
+    let branchy = other_branch != *eq;
     let mut passed = 0;
     for (trial, x0) in [0.31, 0.87, 1.43, 2.11, -0.6, 3.3, -1.7]
         .into_iter()
@@ -334,6 +342,18 @@ fn verify(eq: &Sym, dep: &str, x: &str, order: usize, f: &Sym) -> bool {
         }
         let scale = dv.iter().fold(1.0f64, |m, v| m.max(v.abs()));
         if r.abs() > 1e-6 * scale {
+            if branchy {
+                let r2 = other_branch.eval(&|n: &str| {
+                    if is_dep(dep, n) {
+                        dv.get(n.len() - dep.len()).copied()
+                    } else {
+                        base(n)
+                    }
+                });
+                if r2.is_finite() && r2.abs() <= 1e-6 * scale {
+                    continue;
+                }
+            }
             return false;
         }
         passed += 1;
@@ -721,6 +741,43 @@ fn finish_conditions(
         Sol::Explicit(fs) => Sol::Explicit(fs.iter().map(put).collect()),
         Sol::Implicit(l, r) => Sol::Implicit(put(&l), put(&r)),
     };
+    // |g(x)| with g of one sign at x₀: on the interval through the
+    // starting point the bars come off.
+    let x0v = cond.x0.value();
+    let unbar = |s: &Sym| -> Sym {
+        let mut signs: Vec<(Sym, f64)> = Vec::new();
+        super::trigint::walk(s, &mut |t| {
+            if let Sym::Fn(Func::Abs, g) = t {
+                let at = g.at(x, x0v);
+                if g.has(x) && at.is_finite() && at != 0.0 {
+                    signs.push(((**g).clone(), at.signum()));
+                }
+            }
+        });
+        if signs.is_empty() {
+            return s.clone();
+        }
+        super::tidy::map(s, &|t| match t {
+            Sym::Fn(Func::Abs, g) => signs.iter().find(|(h, _)| *h == **g).map(|(h, sg)| {
+                if *sg > 0.0 {
+                    h.clone()
+                } else {
+                    neg(h.clone())
+                }
+            }),
+            _ => None,
+        })
+    };
+    let before = out.clone();
+    let out = match out {
+        Sol::Explicit(fs) => Sol::Explicit(fs.iter().map(|f| nice(&unbar(f))).collect()),
+        Sol::Implicit(l, r) => Sol::Implicit(nice(&unbar(&l)), nice(&unbar(&r))),
+    };
+    let unbarred = match (&before, &out) {
+        (Sol::Explicit(a), Sol::Explicit(b)) => a != b,
+        (Sol::Implicit(a, b), Sol::Implicit(c, d)) => a != c || b != d,
+        _ => false,
+    };
     let shown = match &out {
         Sol::Explicit(fs) => eq_latex(&var(dep), &fs[0]),
         Sol::Implicit(l, r) => eq_latex(l, r),
@@ -733,16 +790,39 @@ fn finish_conditions(
         ),
         shown,
     );
-    let _ = x;
+    if unbarred {
+        st.push(
+            format!(
+                "The solution lives on the interval through ${}={}$, where what is inside each $|\\ |$ keeps the sign it has there, so the bars come off",
+                name(x),
+                latex(&cond.x0)
+            ),
+            "",
+        );
+    }
     Some(out)
 }
 
 fn all_roots(o: Outcome) -> Vec<Sym> {
     match o {
-        Outcome::Roots(rs) => rs
-            .into_iter()
-            .filter(|r| !r.has("k") && !r.has("n"))
-            .collect(),
+        Outcome::Roots(rs) => {
+            // A constant only fixed up to a period (C = kπ in tan(x + C))
+            // gives the same solution for every k: take k = 0.
+            let mut out: Vec<Sym> = Vec::new();
+            for r in rs {
+                let r = if r.has("k") || r.has("n") {
+                    nice(&r.subs_var("k", &n(0)).subs_var("n", &n(0)))
+                } else {
+                    r
+                };
+                if !out.contains(&r) {
+                    out.push(r);
+                }
+            }
+            // Plain values first.
+            out.sort_by_key(|r| !r.is_constant());
+            out
+        }
         _ => Vec::new(),
     }
 }
@@ -794,10 +874,7 @@ pub(crate) fn verify_near(eq: &Sym, dep: &str, x: &str, order: usize, f: &Sym, x
 }
 
 fn pick_root(o: Outcome) -> Option<Sym> {
-    match o {
-        Outcome::Roots(rs) => rs.into_iter().find(|r| !r.has("k") && !r.has("n")),
-        _ => None,
-    }
+    all_roots(o).into_iter().next()
 }
 
 /// Gaussian elimination over symbolic expressions; `rows` are augmented
@@ -882,6 +959,7 @@ fn first_order(eq: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -> O
             exact(&m, &nn, dep, x, ctx, st)
         }),
         Box::new(|st, ctx| homogeneous(&f, dep, x, ctx, st)),
+        Box::new(|st, ctx| linear_combination(&f, dep, x, ctx, st)),
     ];
     for t in tries.iter_mut() {
         if out_of_time() {
@@ -1428,6 +1506,134 @@ fn homogeneous(f: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -> Op
         eq_latex(&l, &rhs),
     );
     Some(explicit(l, rhs, dep, &[c], st).unwrap_or_else(|(l, r)| Sol::Implicit(l, r)))
+}
+
+/// y′ = F(ax + by + c): with v = ax + by + c, v′ = a + bF(v), which
+/// separates.
+fn linear_combination(f: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -> Option<Sol> {
+    if !f.has(x) || free_of_dep(f, dep) {
+        return None;
+    }
+    // A sum inside f that is linear in both x and y.
+    let mut found: Option<(Sym, Sym, Sym, Sym)> = None;
+    super::trigint::walk(f, &mut |t| {
+        if found.is_some() || !matches!(t, Sym::Add(_)) || !t.has(x) || !t.has(dep) {
+            return;
+        }
+        let Some(cx) = poly::coeffs(t, x) else { return };
+        let Some(cy) = poly::coeffs(&cx[0], dep) else {
+            return;
+        };
+        if cx.len() != 2 || cy.len() != 2 || !cx[1].is_constant() || !cy[1].is_constant() {
+            return;
+        }
+        if !cy[0].is_constant() {
+            return;
+        }
+        found = Some((t.clone(), nice(&cx[1]), nice(&cy[1]), nice(&cy[0])));
+    });
+    let v = if dep == "v" { "w" } else { "v" };
+    let vv = var(v);
+    // f in terms of v = ax + by + c, when x drops out.
+    let in_v = |a: &Sym, b: &Sym, c: &Sym| -> Option<Sym> {
+        let y_of = nice(&div(
+            sub(sub(vv.clone(), mul2(a.clone(), var(x))), c.clone()),
+            b.clone(),
+        ));
+        let fv = nice(&f.subs_var(dep, &y_of));
+        (!fv.has(x) && !fv.has(dep)).then_some(fv)
+    };
+    // Multiplied out, (x + y)² hides its sum: try x + ky for small k.
+    let found = found
+        .filter(|(_, a, b, c)| in_v(a, b, c).is_some())
+        .or_else(|| {
+            [1, -1, 2, -2, 3, -3]
+                .iter()
+                .map(|k| (n(1), n(*k), n(0)))
+                .chain([(n(1), frac(1, 2), n(0)), (n(1), frac(-1, 2), n(0))])
+                .find(|(a, b, c)| in_v(a, b, c).is_some())
+                .map(|(a, b, c)| {
+                    (
+                        nice(&add2(mul2(a.clone(), var(x)), mul2(b.clone(), var(dep)))),
+                        a,
+                        b,
+                        c,
+                    )
+                })
+        });
+    let (l, a, b, c) = found?;
+    let fv = in_v(&a, &b, &c)?;
+    let vprime = nice(&add2(a.clone(), mul2(b.clone(), fv)));
+    if vprime.is_zero() || !vprime.has(v) {
+        return None;
+    }
+    st.push(
+        format!(
+            "The right side only depends on ${}$, so substitute ${}={}$: then ${}'={}+{}{}'$",
+            latex(&l),
+            name(v),
+            latex(&l),
+            name(v),
+            latex(&a),
+            paren(&b),
+            name(dep)
+        ),
+        eq_latex(&var(&dname(v, 1)), &vprime),
+    );
+    let left = nice(&div(n(1), vprime));
+    st.push(
+        "Separate the variables",
+        format!("{}\\ d{}=d{}", paren(&left), name(v), name(x)),
+    );
+    let gl = integrate(&left, v, Some("Integrate the left side".into()), st)?;
+    let k = ctx.constant();
+    let rhs = add2(var(x), var(&k));
+    st.push(
+        "Integrate the right side and put them together",
+        eq_latex(&gl, &rhs),
+    );
+    let back = |s: &Sym| nice(&s.subs_var(v, &l));
+    match explicit(
+        gl.clone(),
+        rhs.clone(),
+        v,
+        &[k.clone()],
+        &mut Steps::quiet(),
+    ) {
+        Ok(Sol::Explicit(vs)) => {
+            let ys: Vec<Sym> = vs
+                .iter()
+                .map(|w| {
+                    nice(&div(
+                        sub(sub(w.clone(), mul2(a.clone(), var(x))), c.clone()),
+                        b.clone(),
+                    ))
+                })
+                .collect();
+            st.push(
+                format!(
+                    "Solve for ${}$, then ${}$ from ${}={}$",
+                    name(v),
+                    name(dep),
+                    name(v),
+                    latex(&l)
+                ),
+                ys.iter()
+                    .map(|y| eq_latex(&var(dep), y))
+                    .collect::<Vec<_>>()
+                    .join("\\quad\\text{or}\\quad "),
+            );
+            Some(Sol::Explicit(ys))
+        }
+        _ => {
+            let lhs = back(&gl);
+            st.push(
+                format!("Put ${}={}$ back", name(v), latex(&l)),
+                eq_latex(&lhs, &rhs),
+            );
+            Some(Sol::Implicit(lhs, rhs))
+        }
+    }
 }
 
 // ---- Higher order ------------------------------------------------------------------

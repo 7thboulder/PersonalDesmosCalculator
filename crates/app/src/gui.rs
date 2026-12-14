@@ -47,6 +47,9 @@ const GRAPH_MIN_WIDTH: f64 = 200.0;
 const REFERENCE_WIDTH: f64 = 400.0;
 /// Zoom factor for one scroll-wheel notch.
 const WHEEL_ZOOM: f64 = 1.2;
+/// How near (in logical pixels) a geometry tool's click must be to a
+/// point or object to use it.
+const GEO_REACH_PX: f64 = 12.0;
 /// How often frame timings are pushed to the panel.
 const STATS_INTERVAL: Duration = Duration::from_millis(250);
 /// How long after a change the session is autosaved.
@@ -152,6 +155,8 @@ struct Running {
     view3: View3,
     cursor: Option<PhysicalPosition<f64>>,
     dragging: bool,
+    /// A geometry tool is chosen in the panel, so clicks build objects.
+    geo_tool: bool,
     panel_ready: bool,
     engine: Engine,
     /// Works out the document's live lines, apart from the graph.
@@ -410,6 +415,7 @@ impl Running {
             view3: View3::new(1.0, 1.0),
             cursor: None,
             dragging: false,
+            geo_tool: false,
             panel_ready: false,
             engine: Engine::default(),
             doc_engine: Engine::default(),
@@ -520,6 +526,7 @@ impl Running {
     fn space(&self) -> Space {
         Space {
             three_d: self.three_d(),
+            geometry: self.engine.geometry,
             view: Some(BoxView::of(&self.view3)),
             settings: self.engine.grid.clone(),
         }
@@ -528,10 +535,23 @@ impl Running {
     /// Switches between a flat graph and a 3D one. The rows stay as they
     /// are and are read again for the new mode.
     fn set_mode(&mut self, three_d: bool) {
+        self.set_mode_named(if three_d { "3d" } else { "2d" });
+    }
+
+    /// Switches to "2d", "3d" or "geometry" (a flat graph with geometry's
+    /// tools, as desmos.com/geometry).
+    fn set_mode_named(&mut self, mode: &str) {
+        let three_d = mode == "3d";
+        let geometry = mode == "geometry";
         self.engine.mode = if three_d { Mode::ThreeD } else { Mode::Flat };
+        self.engine.geometry = geometry;
+        if !geometry {
+            self.geo_tool = false;
+        }
         self.doc.mode_changed(three_d);
+        self.doc.geometry_changed(geometry);
         self.update_title();
-        self.run_script(&format!("window.engine.mode({three_d})"));
+        self.run_script(&format!("window.engine.mode('{mode}')"));
         if self.rows_received {
             let results = self.engine.update(&self.rows);
             self.show_analysis(results);
@@ -547,7 +567,13 @@ impl Running {
             view.apply(&mut self.view3);
         }
         self.show_settings(space.settings);
-        self.set_mode(space.three_d);
+        self.set_mode_named(if space.three_d {
+            "3d"
+        } else if space.geometry {
+            "geometry"
+        } else {
+            "2d"
+        });
     }
 
     /// Takes the wrench menu's settings and shows them in the panel. The
@@ -562,6 +588,7 @@ impl Running {
         self.doc.settings_changed(&settings);
         let json = files::settings_json(&settings);
         self.engine.grid = settings;
+        self.sync_axes();
         self.run_script(&format!("window.engine.settings({json})"));
         if reread && self.rows_received {
             let results = self.engine.update(&self.rows);
@@ -628,6 +655,26 @@ impl Running {
             return;
         }
         self.interact.scale = self.window.scale_factor();
+        // A geometry tool builds objects from clicks instead.
+        if self.geo_tool && self.engine.geometry {
+            let reach = GEO_REACH_PX * self.window.scale_factor();
+            let hit = self.engine.geometry_hit(&self.viewport, [x, y], reach);
+            // Round to about a pixel, as dragged points are.
+            let [ux, uy] = self.viewport.local_units(hit.at[0], hit.at[1]);
+            let round = |v: f64, units: f64| {
+                let k = 10f64.powi((-units.log10()).ceil().clamp(0.0, 12.0) as i32);
+                (v * k).round() / k
+            };
+            let reply = serde_json::json!({
+                "x": round(hit.at[0], ux),
+                "y": round(hit.at[1], uy),
+                "point": hit.point,
+                "object": hit.object,
+                "t": hit.t.map(|t| (t * 1e4).round() / 1e4),
+            });
+            self.run_script(&format!("window.engine.geoClick({reply})"));
+            return;
+        }
         let effect = self.interact.press(&self.engine, &self.viewport, [x, y]);
         self.dragging = true;
         self.apply(effect);
@@ -656,6 +703,12 @@ impl Running {
                     .map(|(row, v)| format!("[{row},{v}]"))
                     .collect();
                 self.run_script(&format!("window.engine.setSliders([{}])", pairs.join(",")));
+            }
+            Effect::MovePoint(row, [x, y]) => {
+                self.run_script(&format!("window.engine.movePoint({row},{x},{y})"));
+            }
+            Effect::Glide(row, t) => {
+                self.run_script(&format!("window.engine.glide({row},{t})"));
             }
             Effect::SetSeeds(row, latex) => {
                 let latex = serde_json::Value::String(latex).to_string();
@@ -737,8 +790,9 @@ impl Running {
         // folded into the world position of the target's own first pixel.
         let origin = self.viewport.to_world(-(area.x as f64), 0.0);
         let shadings = self.engine.shadings(
-            origin,
+            self.viewport.screen_to_paper(-(area.x as f64), 0.0),
             [self.viewport.units_per_px, self.viewport.y_units_per_px()],
+            self.viewport.log,
             scale,
         );
         let fractals = self
@@ -756,6 +810,10 @@ impl Running {
             &mut self.shader,
         );
         self.present(frame, start, scene_time, scene.vertices.len());
+        // Particles drift along vector fields' flow lines.
+        if self.engine.animating() {
+            self.window.request_redraw();
+        }
     }
 
     /// Shows a drawn frame and, now and then, its timings in the panel.
@@ -823,10 +881,22 @@ impl Running {
                 let text = value["text"].as_str().unwrap_or_default().to_owned();
                 self.paste(&text);
             }
+            // A geometry tool is chosen (or Select, which is none): clicks
+            // on the graph go to the panel to build objects.
+            Some("geoTool") => {
+                self.geo_tool = value["on"].as_bool().unwrap_or(false);
+            }
             Some("mode") => {
-                let three_d = value["mode"] == "3d";
-                if three_d != self.three_d() {
-                    self.set_mode(three_d);
+                let mode = value["mode"].as_str().unwrap_or("2d");
+                let now = if self.three_d() {
+                    "3d"
+                } else if self.engine.geometry {
+                    "geometry"
+                } else {
+                    "2d"
+                };
+                if mode != now {
+                    self.set_mode_named(mode);
                     if !self.smoke_test && self.autosave_due.is_none() {
                         self.autosave_due = Some(Instant::now() + AUTOSAVE_DELAY);
                     }
@@ -838,6 +908,9 @@ impl Running {
             Some("settings") => {
                 let settings = files::settings_from(&value["settings"]);
                 if settings != self.engine.grid {
+                    // Turning an axis log (or back) keeps about the same
+                    // stretch of the world in view.
+                    self.viewport.set_log(settings.log_axes());
                     self.show_settings(settings);
                     if self.block_edit.is_some() {
                         let reply = serde_json::json!({
@@ -874,6 +947,12 @@ impl Running {
             // The divider on the list's edge was dragged (or double-clicked
             // back to the default). The graph follows live; the width is
             // remembered once the drag ends.
+            // Solve's complex letters were chosen: the default for graphs
+            // and documents that haven't chosen their own.
+            Some("complexDefault") => {
+                self.docs.complex = value["value"].clone();
+                self.remember_docs();
+            }
             Some("listWidth") => {
                 if let Some(width) = value["width"].as_f64().filter(|w| w.is_finite()) {
                     self.docs.panel_width = Some(list_width(&self.window, Some(width)));
@@ -971,7 +1050,9 @@ impl Running {
                 let latex = value["latex"].as_str().unwrap_or_default().to_owned();
                 let op = value["op"].as_str().map(str::to_owned);
                 let rows = crate::solve::doc_rows(&value["lines"]);
+                let complex = crate::solve::complex_letters(&value["complex"]);
                 self.in_background(move || {
+                    graph_expr::symbolic::cplx::set_complex_letters(complex);
                     let reply = crate::solve::reply(&rows, 0, &latex, op.as_deref());
                     let reply = serde_json::json!({ "token": token, "reply": reply });
                     format!("window.daily.solved({reply})")
@@ -989,13 +1070,36 @@ impl Running {
                 self.remember_docs();
             }
             // Solving runs off the UI thread, so the window never freezes.
+            // A Python script row's Run (python.rs), off the UI thread.
+            Some("runScript") => {
+                let id = value["id"].as_u64().unwrap_or(0);
+                let code = value["code"].as_str().unwrap_or_default().to_owned();
+                let tick = value["tick"].as_u64().unwrap_or(0);
+                let rows = self.rows.clone();
+                let degrees = self.engine.grid.degrees;
+                // A script that sleeps shows its progress as it goes.
+                let proxy = self.proxy.clone();
+                self.in_background(move || {
+                    let progress = move |so_far: serde_json::Value| {
+                        let _ = proxy.send_event(UserEvent::Script(format!(
+                            "window.engine.scriptProgress({so_far})"
+                        )));
+                    };
+                    let reply =
+                        crate::python::run_script(&rows, id, &code, tick, degrees, &progress);
+                    format!("window.engine.scriptDone({reply})")
+                });
+            }
+            Some("stopScript") => crate::python::cancel(),
             Some("solve") => {
                 let id = value["id"].as_u64().unwrap_or(0);
                 let latex = value["latex"].as_str().unwrap_or_default().to_owned();
                 let op = value["op"].as_str().map(str::to_owned);
                 let rows = self.rows.clone();
                 let degrees = self.engine.grid.degrees;
+                let complex = crate::solve::complex_letters(&value["complex"]);
                 self.in_background(move || {
+                    graph_expr::symbolic::cplx::set_complex_letters(complex);
                     let reply = crate::solve::reply_in(&rows, id, &latex, op.as_deref(), degrees);
                     format!("window.engine.solved({reply})")
                 });
@@ -1005,7 +1109,9 @@ impl Running {
                 let latex = value["latex"].as_str().unwrap_or_default().to_owned();
                 let op = value["op"].as_str().map(str::to_owned);
                 let rows = crate::solve::doc_rows(&value["lines"]);
+                let complex = crate::solve::complex_letters(&value["complex"]);
                 self.in_background(move || {
+                    graph_expr::symbolic::cplx::set_complex_letters(complex);
                     let reply = crate::solve::reply(&rows, 0, &latex, op.as_deref());
                     let reply = serde_json::json!({ "token": token, "reply": reply });
                     format!("window.doc.solved({reply})")
@@ -1017,6 +1123,20 @@ impl Running {
                 self.in_background(move || {
                     let reply = crate::solve::check_reply(&request);
                     format!("window.doc.checked({reply})")
+                });
+            }
+            // Show correct step: the step a wrong line should have been,
+            // worked out by Solve off the UI thread.
+            Some("checkFix") => {
+                let request = value.clone();
+                let target = if value["doc"].as_bool().unwrap_or(false) {
+                    "window.doc.fixed"
+                } else {
+                    "window.engine.fixed"
+                };
+                self.in_background(move || {
+                    let reply = crate::solve::fix_reply(&request);
+                    format!("{target}({reply})")
                 });
             }
             // Esc while solving: Giac stops; the answer is dropped.
@@ -1060,7 +1180,16 @@ impl Running {
         self.run_script(&format!("window.engine.analysis({results})"));
         let axes = &self.engine.axes.json;
         self.run_script(&format!("window.engine.axes({axes})"));
-        self.viewport.y_scale = self.engine.axes.steps.y_scale();
+        self.sync_axes();
+    }
+
+    /// Gives the viewport the wrench menu's log axes, and on linear axes
+    /// the y scale the axis steps make. A log graph keeps its own.
+    fn sync_axes(&mut self) {
+        self.viewport.log = self.engine.grid.log_axes();
+        if !self.viewport.any_log() {
+            self.viewport.y_scale = self.engine.axes.steps.y_scale();
+        }
     }
 
     /// Zooms to the whole bell of the normal helper's μ and σ.
@@ -1068,6 +1197,9 @@ impl Running {
         let Some(normal) = self.engine.axes.normal else {
             return;
         };
+        if self.viewport.any_log() {
+            return;
+        }
         let area = self.graph_area();
         let y_scale = self.engine.axes.steps.y_scale();
         let (center, units) =
@@ -1107,6 +1239,10 @@ impl Running {
             if w > 0.0 && w.is_finite() {
                 vp.center = [x, y];
                 vp.units_per_px = w / area.width.max(1) as f64;
+                // A log graph's own scale up, as a ratio to across.
+                if let Some(ys) = view["ys"].as_f64().filter(|v| v.is_finite() && *v > 0.0) {
+                    vp.y_scale = ys;
+                }
             }
         }
         self.viewport = vp;
@@ -1130,11 +1266,14 @@ impl Running {
             return;
         };
         let area = self.graph_area();
-        let view = serde_json::json!({
+        let mut view = serde_json::json!({
             "x": self.viewport.center[0],
             "y": self.viewport.center[1],
             "w": self.viewport.units_per_px * area.width as f64,
         });
+        if self.viewport.any_log() {
+            view["ys"] = serde_json::json!(self.viewport.y_scale);
+        }
         let settings = files::settings_json(&self.engine.grid);
         self.doc_reply(
             "graphEdited",
@@ -1202,6 +1341,7 @@ impl Running {
         // A new graph keeps the mode, with the box as it starts.
         self.apply_space(Space {
             three_d: self.three_d(),
+            geometry: self.engine.geometry,
             view: None,
             settings: Default::default(),
         });
@@ -1520,6 +1660,7 @@ impl Running {
                 "view": if view { "doc" } else { "graph" },
                 "shortcuts": docs::read_shortcuts(),
                 "pdf": self.docs.pdf,
+                "complex": self.docs.complex,
             }),
         );
         self.doc_list();

@@ -4,6 +4,20 @@
 (function () {
   'use strict';
 
+  // Solve's complex letters as last chosen in any graph or document: what a
+  // new one starts with (z and w at first). The document side's init
+  // brings the remembered choice.
+  window.complexDefaultValue = null;
+  window.complexDefault = function () {
+    var c = window.complexDefaultValue;
+    if (c && typeof c.letters === 'string') return { letters: c.letters, all: !!c.all };
+    return { letters: 'z, w', all: false };
+  };
+  window.rememberComplex = function (c) {
+    window.complexDefaultValue = { letters: c.letters, all: !!c.all };
+    if (window.ipc) window.ipc.postMessage(JSON.stringify({ type: 'complexDefault', value: window.complexDefaultValue }));
+  };
+
   var MQ = MathQuill.getInterface(2);
   var COLORS = ['#c74440', '#2d70b3', '#388c46', '#6042a6', '#fa7e19', '#000000'];
   var DEFAULT_WIDTH = 2.5;
@@ -98,17 +112,21 @@
     // Every Greek letter Desmos spells out, so typing omega gives ω, and
     // matrix for a matrix in place.
     // Typing abs makes |x| bars, as in Desmos, and floor and ceil make ⌊x⌋
-    // and ⌈x⌉; partial gives ∂ and nabla ∇; hat puts a hat over the
-    // letter typed next, as in k̂; bar puts a bar over what is typed next,
-    // the conjugate z̄. Typing and / or joins restrictions, as in
-    // Desmos: {0≤x≤2π and y≥0}.
-    autoCommands: 'sqrt sum prod int nthroot infinity infty pi tau matrix abs floor ceil partial nabla hat bar ' + GREEK_LETTERS,
+    // and ⌈x⌉; partial gives ∂ and nabla ∇. Typed after a letter, hat,
+    // bar and vec make that letter n̂, x̄ or v⃗, one character (z̄ is the
+    // conjugate); typed first, they go over what is typed next. Typing
+    // and / or joins restrictions, as in Desmos: {0≤x≤2π and y≥0}.
+    autoCommands: 'sqrt sum prod int oint iint oiint langle cross nthroot infinity infty pi tau matrix abs floor ceil partial nabla hat bar vec ' + GREEK_LETTERS,
     autoOperatorNames: 'sin cos tan sec csc cot arcsin arccos arctan arcsec arccsc arccot ' +
       'sinh cosh tanh sech csch coth arcsinh arccosh arctanh ' +
       'ln log exp min max round sign sgn mod mean median total length ' +
-      'gcd lcm nCr nPr for and or polygon join sort unique distance midpoint real imag conj arg Re Im Arg ' +
+      'gcd lcm nCr nPr for and or polygon join sort unique distance midpoint real imag conj arg Re Im Arg Log Res ' +
       'det inv transpose rref trace rank eigenvalues eigenvectors identity ' +
       'mandelbrot julia cobweb bifurcation lim ' +
+      // Geometry, as desmos.com/geometry names its functions.
+      'segment line ray vector circle arc angle directedangle parallel perpendicular ' +
+      'anglebisector intersection glider area perimeter vertices segments angles ' +
+      'directedangles radius center reflect rotate translate dilate coterminal supplement ' +
       // Statistics, as in Desmos, and the tests and distributions beyond it.
       'stdev stddev stdevp stddevp var variance varp mad count cov covp corr spearman ' +
       'quantile quartile stats random shuffle freq histogram dotplot boxplot ' +
@@ -116,9 +134,12 @@
       'tinterval ittinterval zinterval propinterval twopropinterval ' +
       'normaldist tdist binomialdist poissondist uniformdist chisqdist fdist expdist geodist ' +
       'gammadist betadist pdf cdf ' +
-      // Special functions, beyond Desmos. Γ, ψ, ζ, B, W, K, E and the
-      // Bessel J_n, Y_n, I_n, K_n are letters, so they need no name here.
-      'erf erfc erfi Si Ci Ei li Li Ai Bi'
+      // Special functions, beyond Desmos. Γ, ψ, ζ, B, W, K, E, F, Π, the
+      // Bessel J_n, Y_n, I_n, K_n and Struve H_n, L_n are letters, so they
+      // need no name here; sn, cn, dn are the Jacobi elliptic functions.
+      'erf erfc erfi Si Ci Ei li Li Ai Bi sn cn dn div curl proj comp grad ' +
+      // Calculus tools; epsilondelta types as ε then δ, which the engine joins.
+      'taylor riemann secant newton revolve'
   };
 
   // Whether a subscript block is the one under lim, as in lim_{x→0}.
@@ -264,7 +285,8 @@
     return {
       color: t.color, hidden: t.hidden, style: t.style, width: t.width,
       opacity: t.opacity, pointStyle: t.pointStyle, pointSize: t.pointSize,
-      dots: t.dots, connect: t.connect, fillOpacity: t.fillOpacity, complex: t.complex
+      dots: t.dots, connect: t.connect, fillOpacity: t.fillOpacity, complex: t.complex,
+      field: t.vfield || undefined, slice: t.sliceAt || undefined, tool: t.toolOptions || undefined
     };
   }
 
@@ -275,6 +297,7 @@
     if (loading) return;
     var sent = rows.map(function (r) {
         if (r.kind === 'note') return { id: r.id, latex: '', note: r.text.value };
+        if (r.kind === 'script') return window.scriptRows.saved(r);
         if (r.kind === 'matrix') {
           return Object.assign(styleOf(r), {
             id: r.id, latex: r.field.latex(),
@@ -299,7 +322,9 @@
           seeds: r.seeds, derivs: r.derivs,
           axes: r.axes || undefined,
           start: r.start[0] || r.start[1] ? r.start : undefined,
-          stats: statsSent(r)
+          stats: statsSent(r),
+          // Made by the Python script above; the next run replaces it.
+          generated: r.generated || undefined
         });
       });
     // The ticker goes first, as a hidden row the engine analyzes like any
@@ -313,6 +338,7 @@
     if (ticker) ticker.waiting = true;
     send({ type: 'rows', rows: sent });
     remember(sent);
+    if (window.scriptRows) window.scriptRows.rowsChanged();
   }
 
   // ---- Undo and redo -------------------------------------------------------
@@ -421,6 +447,10 @@
       var f = fromBelow ? row.cells[row.cells.length - 1][0] : row.field;
       f.focus();
       if (atEnd === false) f.moveToLeftEnd(); else f.moveToRightEnd();
+      return;
+    }
+    if (row.kind === 'script') {
+      row.text.focus();
       return;
     }
     if (row.kind === 'note') {
@@ -765,6 +795,10 @@
       if (t.dataset.style) menuRow.style = t.dataset.style;
       if (t.dataset.point) menuRow.pointStyle = t.dataset.point;
       if (t.dataset.complex) menuRow.complex = t.dataset.complex;
+      if (t.dataset.method) toolOf(menuRow).method = t.dataset.method;
+      if (t.dataset.axis) toolOf(menuRow).axis = t.dataset.axis;
+      if (t.dataset.fieldShow) fieldOf(menuRow).show = t.dataset.fieldShow;
+      if (t.dataset.fieldLength) fieldOf(menuRow).length = t.dataset.fieldLength;
       paintTarget(menuRow);
       refreshMenu();
       sendRows();
@@ -790,6 +824,36 @@
       menuRow.fillOpacity = Number(e.target.value);
       sendRows();
     });
+    menu.querySelector('.revolve-at').addEventListener('input', function (e) {
+      if (!menuRow) return;
+      var v = Number(e.target.value);
+      if (!isFinite(v)) return;
+      toolOf(menuRow).at = v;
+      sendRows();
+    });
+    menu.querySelector('.revolve-at').addEventListener('keydown', function (e) { e.stopPropagation(); });
+    menu.querySelector('.revolve-angle').addEventListener('input', function (e) {
+      if (!menuRow) return;
+      toolOf(menuRow).angle = Number(e.target.value);
+      sendRows();
+    });
+    menu.querySelector('.revolve-slices').addEventListener('input', function (e) {
+      if (!menuRow) return;
+      toolOf(menuRow).slices = Number(e.target.value);
+      sendRows();
+    });
+    menu.querySelector('.field-density').addEventListener('input', function (e) {
+      if (!menuRow) return;
+      fieldOf(menuRow).density = Number(e.target.value);
+      sendRows();
+    });
+    ['magnitude', 'streamlines', 'particles'].forEach(function (key) {
+      menu.querySelector('.field-' + key).addEventListener('change', function (e) {
+        if (!menuRow) return;
+        fieldOf(menuRow)[key] = e.target.checked;
+        sendRows();
+      });
+    });
     ['dots', 'connect'].forEach(function (key) {
       menu.querySelector('.' + key).addEventListener('change', function (e) {
         if (!menuRow) return;
@@ -813,6 +877,32 @@
     menu.querySelectorAll('[data-complex]').forEach(function (b) {
       b.classList.toggle('chosen', b.dataset.complex === menuRow.complex);
     });
+    // A calculus tool's settings: a Riemann sum's method, a solid's axis.
+    var tool = menuRow.toolOptions || {};
+    menu.querySelectorAll('[data-method]').forEach(function (b) {
+      b.classList.toggle('chosen', b.dataset.method === (tool.method || (document.querySelector('#mode button[data-mode="3d"].on') ? 'mid' : 'left')));
+    });
+    menu.querySelectorAll('[data-axis]').forEach(function (b) {
+      b.classList.toggle('chosen', b.dataset.axis === (tool.axis || 'x'));
+    });
+    menu.querySelector('.axis-name').textContent = (tool.axis || 'x') === 'x' ? 'y' : 'x';
+    if (document.activeElement !== menu.querySelector('.revolve-at')) {
+      menu.querySelector('.revolve-at').value = String(tool.at || 0);
+    }
+    menu.querySelector('.revolve-angle').value = String(tool.angle == null ? 360 : tool.angle);
+    menu.querySelector('.revolve-slices').value = String(tool.slices || 0);
+    // A vector field's arrows and flow lines.
+    var field = menuRow.vfield || {};
+    menu.querySelectorAll('[data-field-show]').forEach(function (b) {
+      b.classList.toggle('chosen', b.dataset.fieldShow === (field.show || 'both'));
+    });
+    menu.querySelectorAll('[data-field-length]').forEach(function (b) {
+      b.classList.toggle('chosen', b.dataset.fieldLength === (field.length || 'equal'));
+    });
+    menu.querySelector('.field-density').value = String(field.density || 1);
+    menu.querySelector('.field-magnitude').checked = !!field.magnitude;
+    menu.querySelector('.field-streamlines').checked = !!field.streamlines;
+    menu.querySelector('.field-particles').checked = !!field.particles;
     menu.querySelectorAll('[data-point]').forEach(function (b) {
       b.classList.toggle('chosen', b.dataset.point === menuRow.pointStyle);
       b.style.color = menuRow.color;
@@ -832,7 +922,112 @@
     menu.classList.toggle('has-fill', !!r.polygons);
     // A complex plot is drawn as colors or as a warped grid.
     menu.classList.toggle('has-complex', !!r.complex);
+    menu.classList.toggle('has-field', !!r.field);
+    menu.classList.toggle('has-riemann', r.tool === 'riemann');
+    menu.classList.toggle('has-revolve', r.tool === 'revolve');
     menu.querySelector('.fill-opacity').value = String(menuRow.fillOpacity);
+  }
+
+  // A step of working (a row starting with =, < or >) checked against the
+  // rows above it: red with the likely mistake when it doesn't follow, and
+  // the correct step for the first wrong one, hidden until asked for.
+  var fixSeq = 0;
+  function showCheck(row, check) {
+    var el = row.el;
+    var box = el.querySelector('.check');
+    var status = check ? check.status : null;
+    el.classList.toggle('step', !!check);
+    el.classList.toggle('check-bad', status === 'bad');
+    el.classList.toggle('check-carried', status === 'carried');
+    el.classList.toggle('check-ok', status === 'ok');
+    var reason = status === 'bad' ? check.reason
+      : status === 'carried' ? 'Follows the row above, but carries its mistake forward' : '';
+    box.querySelector('.check-reason').textContent = reason;
+    var fixButton = box.querySelector('.show-fix');
+    var fixKey = status === 'bad' && check.first && check.source ? check.source + '|' + !!check.equation : null;
+    fixButton.style.display = fixKey && row.fixKey !== fixKey ? '' : 'none';
+    if (row.fixKey !== fixKey) {
+      box.querySelector('.fix-math').innerHTML = '';
+      row.fixKey = null;
+    }
+    fixButton.disabled = false;
+    fixButton.textContent = 'Show correct step';
+    fixButton.onclick = function () {
+      fixButton.disabled = true;
+      fixButton.textContent = 'Working it out\u2026';
+      row.fixToken = ++fixSeq;
+      row.fixPending = fixKey;
+      var context = rows.filter(function (x) {
+        return x.field && x.field.latex && !x.el.classList.contains('step') && x.field.latex().trim();
+      }).map(function (x) { return x.field.latex(); });
+      send({ type: 'checkFix', token: row.fixToken, source: check.source, equation: !!check.equation, context: context });
+    };
+  }
+
+  function fixed(reply) {
+    var row = rows.filter(function (x) { return x.fixToken === reply.token; })[0];
+    if (!row) return;
+    var box = row.el.querySelector('.check');
+    var out = box.querySelector('.fix-math');
+    box.querySelector('.show-fix').style.display = 'none';
+    row.fixKey = row.fixPending;
+    if (reply.fix) {
+      out.textContent = '';
+      var span = document.createElement('span');
+      out.appendChild(document.createTextNode('Correct step: '));
+      out.appendChild(span);
+      MQ.StaticMath(span).latex(reply.fix);
+    } else {
+      out.textContent = 'Solve can\u2019t work this step out';
+    }
+  }
+
+  // The slice plane of a number over space, such as div F: which axis
+  // it crosses and where, typed or dragged.
+  function bindSlice(row) {
+    var box = row.el.querySelector('.slice');
+    var axis = box.querySelector('.slice-axis');
+    var at = box.querySelector('.slice-at');
+    var range = box.querySelector('.slice-range');
+    var set = function (value, from) {
+      var v = Number(value);
+      if (!isFinite(v)) return;
+      row.sliceAt = { axis: axis.value, at: v };
+      if (from !== at) at.value = String(v);
+      if (from !== range) {
+        range.min = String(Math.min(-10, v));
+        range.max = String(Math.max(10, v));
+        range.value = String(v);
+      }
+      sendRows();
+    };
+    axis.addEventListener('change', function () { set(at.value, null); });
+    at.addEventListener('input', function () { set(at.value, at); });
+    range.addEventListener('input', function () { set(range.value, range); });
+    [axis, at, range].forEach(function (c) {
+      c.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+      c.addEventListener('keydown', function (e) { e.stopPropagation(); });
+    });
+    row.showSlice = function () {
+      var s = row.sliceAt || { axis: 'z', at: 0 };
+      axis.value = s.axis || 'z';
+      at.value = String(s.at || 0);
+      range.min = String(Math.min(-10, s.at || 0));
+      range.max = String(Math.max(10, s.at || 0));
+      range.value = String(s.at || 0);
+    };
+  }
+
+  // A calculus tool row's settings, made on first change.
+  function toolOf(t) {
+    if (!t.toolOptions) t.toolOptions = {};
+    return t.toolOptions;
+  }
+
+  // A vector field row's settings, made on first change.
+  function fieldOf(t) {
+    if (!t.vfield) t.vfield = {};
+    return t.vfield;
   }
 
   function openMenu(target) {
@@ -990,6 +1185,13 @@
       derivsEl.title = ode.derivsError || '';
     }
 
+    showCheck(row, r.check);
+
+    // div F of a field in space shows on a plane the row moves.
+    var hadSlice = el.classList.contains('has-slice');
+    el.classList.toggle('has-slice', !!r.slice);
+    if (r.slice && !hadSlice) row.showSlice();
+
     var missing = r.missing || [];
     el.classList.toggle('has-missing', missing.length > 0);
     row.missingButtons.innerHTML = '';
@@ -1018,7 +1220,7 @@
   function showPhaseAxes(row, ode) {
     var names = ode.names || [];
     var box = row.el.querySelector('.phase');
-    box.style.display = names.length > 2 ? '' : 'none';
+    box.style.display = names.length > 2 && !ode.field ? '' : 'none';
     var key = names.join('|');
     var selects = [box.querySelector('.ax-h'), box.querySelector('.ax-v')];
     if (row.axesKey !== key) {
@@ -1172,6 +1374,11 @@
       '<span class="derivs"></span></div>' +
       '<div class="phase" title="Choose what each axis shows, as angle against angular velocity for a pendulum">' +
       'horizontal <select class="ax-h"></select> vertical <select class="ax-v"></select></div>' +
+      '<div class="check"><span class="check-reason"></span> <button class="show-fix">Show correct step</button>' +
+      '<span class="fix-math"></span></div>' +
+      '<div class="slice" title="Move the plane that shows this number across space">' +
+      'slice <select class="slice-axis"><option>x</option><option>y</option><option selected>z</option></select>' +
+      ' = <input class="slice-at" size="4" value="0"><input class="slice-range" type="range" min="-10" max="10" step="0.1" value="0"></div>' +
       STATS_HTML +
       '<div class="missing">add slider: <span class="buttons"></span></div>' +
       '<div class="steps"></div>' +
@@ -1258,6 +1465,7 @@
     rows.splice(at, 0, row);
     row.field = MQ.MathField(el.querySelector('.field'), options);
     row.valueMath = MQ.StaticMath(el.querySelector('.value-math'));
+    bindSlice(row);
     // MathQuill keeps and rewrites the options it is given, so each field
     // needs an object of its own.
     var domainOptions = function () {
@@ -1863,7 +2071,7 @@
     row.el.classList.add('has-steps', 'solving');
     row.el.classList.remove('steps-stale');
     if (!row.stepsEl.firstChild) row.stepsEl.innerHTML = '<div class="steps-wait">Solving…</div>';
-    send({ type: 'solve', id: row.id, latex: latex, op: op });
+    send({ type: 'solve', id: row.id, latex: latex, op: op, complex: complexChoice() });
   }
 
   function closeSteps(row) {
@@ -2025,6 +2233,13 @@
     el.querySelector('.remove').addEventListener('click', function () { removeRow(note); });
     renumber();
     return note;
+  }
+
+  // A row made by a Python script: marked, and replaced by the next run.
+  function markGenerated(row) {
+    row.generated = true;
+    row.el.classList.add('generated');
+    row.el.title = 'Made by the Python script above; running it again replaces this row';
   }
 
   // ---- Tables --------------------------------------------------------------
@@ -2704,9 +2919,13 @@
     if (!ticker || !ticker.playing) return;
     if (!ticker.waiting && now - ticker.last >= tickerStep()) {
       var r = ticker.result;
-      if (r && r.kind === 'action' && !r.error) {
+      var acts = r && r.kind === 'action' && !r.error;
+      // Python scripts set to run on the ticker run each tick too.
+      var scripts = window.scriptRows && window.scriptRows.ticking();
+      if (acts || scripts) {
         ticker.last = now;
-        runUpdates(r.updates);
+        if (acts) runUpdates(r.updates);
+        if (scripts) window.scriptRows.tick();
       }
     }
     requestAnimationFrame(tickerFrame);
@@ -2778,10 +2997,11 @@
     ['CALCULUS', [['d/dx', 'w:\\frac{d}{dx}'], ['\u2202/\u2202x', 'w:\\frac{\\partial}{\\partial x}'], ['\u2207', 'c:\\nabla'], ['f\u2032', "t:'"], ['\u03a3', 'c:\\sum'], ['\u220f', 'c:\\prod'],
       ['\u222b', 'c:\\int'], ['\u221e', 'c:\\infty'], ['exp', 'f:exp'], ['ln', 'f:ln'], ['log', 'f:log']]],
     ['NUMBER THEORY', named('gcd lcm mod').concat([['floor', 'c:\\floor'], ['ceil', 'c:\\ceil']], named('round'), [['abs', 'c:|']], named('sign nCr nPr'), [['n!', 't:!']])],
-    ['GEOMETRY', named('polygon distance midpoint')],
+    ['GEOMETRY', named('polygon distance midpoint segment line ray vector circle arc angle intersection parallel perpendicular glider area reflect rotate translate dilate')],
     ['COMPLEX', named('real imag conj arg')],
     ['MATRICES', named('det inv transpose rref trace rank eigenvalues eigenvectors identity')],
-    ['FRACTALS', named('mandelbrot julia cobweb bifurcation')]
+    ['FRACTALS', named('mandelbrot julia cobweb bifurcation')],
+    ['CALCULUS TOOLS', named('taylor riemann secant newton revolve')]
   ];
 
   var keypad = document.getElementById('keypad');
@@ -3097,6 +3317,22 @@
       ['\\operatorname{identity}\\left(3\\right)', 'Identity matrix'],
       ['B=\\begin{bmatrix}1&2\\\\3&4\\end{bmatrix}', 'Type matrix anywhere for one in place: Enter for the next row, Shift+Enter adds a row, Shift+Space a column'],
       ['V\\to V+aA', 'An action can set a matrix to a new one']]],
+    ['CALCULUS TOOLS (+ THEN CALCULUS TOOL ADDS ONE WITH SLIDERS)', [
+      ['\\operatorname{taylor}\\left(f,0,5\\right)', 'Taylor polynomial of f about 0, degree 5, with the error shaded'],
+      ['\\operatorname{riemann}\\left(f,0,2,10\\right)', 'Riemann sum, 10 strips; hold the colour circle for left, right, mid, trapezoid, Simpson, upper, lower'],
+      ['\\operatorname{secant}\\left(f,1,h\\right)', 'Secant through x = 1 and 1 + h; the tangent as h \u2192 0'],
+      ['\\operatorname{newton}\\left(f,1,5\\right)', "Newton's method from 1, 5 steps"],
+      ['\\varepsilon\\delta\\left(f,2,0.5\\right)', 'Type epsilondelta: the band f(2) \u00b1 \u03b5 and the \u03b4 that keeps f inside it'],
+      ['\\operatorname{revolve}\\left(f,0,4\\right)', 'In 3D: the solid made by turning f about an axis, with slices and the exact volume']]],
+    ['GEOMETRY (PRESS GEO FOR THE TOOLBAR)', [
+      ['\\operatorname{segment}\\left(A,B\\right)', 'Segment; also line, ray and vector(A, B). A segment shows its length'],
+      ['\\operatorname{circle}\\left(C,r\\right)', 'Circle by centre and radius, a point on it, or a segment as long as the radius; arc(A, B, C)'],
+      ['\\alpha=\\operatorname{angle}\\left(A,B,C\\right)', 'The angle at B (degrees in degree mode), drawn with a mark; directedangle goes counterclockwise'],
+      ['\\operatorname{intersection}\\left(l,c\\right)', 'Where two lines, segments, circles or arcs meet'],
+      ['\\operatorname{perpendicular}\\left(l,P\\right)', 'The line through P at right angles to l; also parallel and anglebisector'],
+      ['\\operatorname{glider}\\left(c,0.25\\right)', 'A point a quarter of the way round c; drag it along'],
+      ['\\operatorname{area}\\left(p\\right)', 'Area of a polygon or circle; also perimeter, vertices, segments, angles'],
+      ['\\operatorname{rotate}\\left(p,C,90\\right)', 'Also translate(o, A, B), reflect(o, l) and dilate(o, C, k)']]],
     ['FRACTALS AND ITERATION', [
       ['\\operatorname{mandelbrot}\\left(\\right)', 'Mandelbrot set, sharp however far you zoom; mandelbrot(n) sets the iterations'],
       ['\\operatorname{julia}\\left(-0.8+0.156i\\right)', 'Julia set of z^2+c; julia(c, n) sets the iterations'],
@@ -3246,6 +3482,9 @@
     } else if (b.dataset.add === 'note') {
       addNote(at, '').text.focus();
       sendRows();
+    } else if (b.dataset.add === 'script' && window.scriptRows) {
+      window.scriptRows.add(at, null).text.focus();
+      sendRows();
     } else if (b.dataset.add === 'table') {
       var t = addTable(at);
       tableFocus(t, 0, 0);
@@ -3253,11 +3492,125 @@
     } else if (b.dataset.add === 'matrix') {
       matrixFocus(addMatrix(at), 0, 0);
       sendRows();
+    } else if (b.dataset.add === 'calculus') {
+      var box = b.getBoundingClientRect();
+      calcTools.style.top = box.top + 'px';
+      calcTools.style.left = (box.right + 4) + 'px';
+      calcTools.classList.add('open');
     } else {
       addRow('', at).field.focus();
     }
   });
-  document.addEventListener('mousedown', function () { addMenu.classList.remove('open'); });
+  document.addEventListener('mousedown', function () {
+    addMenu.classList.remove('open');
+    calcTools.classList.remove('open');
+  });
+
+  // ---- Calculus tools ---------------------------------------------------------
+
+  // Each tool adds its function, sliders for what it depends on, and the
+  // tool row itself, with names no other row uses. {f} is the function,
+  // other braces the sliders.
+  var calcTools = document.getElementById('calc-tools');
+  var CALC_TOOLS = {
+    taylor: {
+      rows: ['{f}\\left(x\\right)=\\sin x', '{a}=0', '{n}=3',
+        '\\operatorname{taylor}\\left({f},{a},{n}\\right)'],
+      sliders: { a: [-5, 5, null], n: [0, 15, 1] }
+    },
+    riemann: {
+      rows: ['{f}\\left(x\\right)=\\sin x+1.5', '{n}=8',
+        '\\operatorname{riemann}\\left({f},0,6,{n}\\right)'],
+      sliders: { n: [1, 60, 1] }
+    },
+    secant: {
+      rows: ['{f}\\left(x\\right)=x^{2}', '{a}=1', '{h}=1',
+        '\\operatorname{secant}\\left({f},{a},{h}\\right)'],
+      sliders: { a: [-5, 5, null], h: [-2, 2, null] }
+    },
+    newton: {
+      rows: ['{f}\\left(x\\right)=x^{3}-2x-5', '{x}=1', '{n}=4',
+        '\\operatorname{newton}\\left({f},{x},{n}\\right)'],
+      sliders: { x: [-5, 5, null], n: [0, 10, 1] }
+    },
+    epsilondelta: {
+      rows: ['{f}\\left(x\\right)=x^{2}', '{a}=2', '{e}=0.5',
+        '\\varepsilon\\delta\\left({f},{a},{e}\\right)'],
+      sliders: { a: [-5, 5, null], e: [0.01, 2, null] }
+    },
+    revolve: {
+      threeD: true,
+      rows: ['{f}\\left(x\\right)=\\sqrt{x}', '\\operatorname{revolve}\\left({f},0,4\\right)'],
+      tool: { slices: 6 }
+    },
+    double: {
+      threeD: true,
+      rows: ['{g}\\left(x,y\\right)=4-\\frac{x^{2}+y^{2}}{2}', '{n}=6',
+        '\\operatorname{riemann}\\left({g},-2,2,-2,2,{n}\\right)'],
+      sliders: { n: [1, 30, 1] }
+    }
+  };
+  // The first of these each placeholder can use without clashing.
+  var CANDIDATES = {
+    f: ['f', 'g', 'h', 'p', 'q', 'f_{1}', 'f_{2}', 'f_{3}'],
+    g: ['g', 'h', 'p', 'q', 'g_{1}', 'g_{2}'],
+    a: ['a', 'c', 'a_{1}', 'a_{2}', 'a_{3}'],
+    n: ['n', 'm', 'n_{1}', 'n_{2}', 'n_{3}'],
+    h: ['h', 'k', 'h_{1}', 'h_{2}'],
+    x: ['x_{0}', 'x_{1}', 'x_{2}', 'x_{3}'],
+    e: ['\\varepsilon', '\\varepsilon_{1}', '\\varepsilon_{2}']
+  };
+  function usedNames() {
+    var used = {};
+    rows.forEach(function (r) {
+      if (!r.field || !r.field.latex) return;
+      var m = /^((?:\\[a-zA-Z]+|[a-zA-Z])(?:_\{[^}]*\})?)(?:=|\\left\()/.exec(r.field.latex());
+      if (m) used[m[1]] = true;
+    });
+    return used;
+  }
+  calcTools.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+  calcTools.addEventListener('click', function (e) {
+    var b = e.target.closest('button');
+    if (!b) return;
+    calcTools.classList.remove('open');
+    var spec = CALC_TOOLS[b.dataset.tool];
+    if (!spec) return;
+    if (spec.threeD && !document.querySelector('#mode button[data-mode="3d"].on')) {
+      showMode(true);
+      send({ type: 'mode', mode: '3d' });
+    }
+    var used = usedNames();
+    var names = {};
+    Object.keys(CANDIDATES).forEach(function (k) {
+      names[k] = CANDIDATES[k].filter(function (c) { return !used[c]; })[0] || CANDIDATES[k][0];
+    });
+    // An empty row where the cursor is gets replaced.
+    var at = activeIndex();
+    if (at >= 0 && rows[at].field && rows[at].field.latex && rows[at].field.latex() === '' && rows.length > 1) {
+      removeRow(rows[at]);
+    } else {
+      at = at >= 0 ? at + 1 : rows.length;
+    }
+    if (at < 0 || at > rows.length) at = rows.length;
+    var last = null;
+    loading = true;
+    spec.rows.forEach(function (template, i) {
+      var latex = template.replace(/\{([a-z])\}/g, function (m, k) { return names[k]; });
+      var row = addRow(latex, at + i);
+      var slider = /^\{([a-z])\}=/.exec(template);
+      if (slider && spec.sliders && spec.sliders[slider[1]]) {
+        var s = spec.sliders[slider[1]];
+        row.slider = { min: s[0], max: s[1], step: s[2] };
+      }
+      last = row;
+    });
+    if (spec.tool && last) last.toolOptions = JSON.parse(JSON.stringify(spec.tool));
+    loading = false;
+    renumber();
+    sendRows();
+    if (last) last.field.focus();
+  });
   list.addEventListener('mousedown', function (e) {
     // Clicking the empty space under the rows adds a row, like Desmos.
     if (e.target === list) { e.preventDefault(); addRow('', rows.length).field.focus(); }
@@ -3398,6 +3751,10 @@
     ['color', 'hidden', 'style', 'width', 'opacity', 'fillOpacity', 'pointStyle', 'pointSize',
       'dots', 'connect', 'complex']
       .forEach(function (k) { if (saved[k] !== undefined && saved[k] !== null) target[k] = saved[k]; });
+    // A vector field's settings and a slice plane's place.
+    if (saved.field && typeof saved.field === 'object') target.vfield = saved.field;
+    if (saved.slice && typeof saved.slice === 'object') target.sliceAt = saved.slice;
+    if (saved.tool && typeof saved.tool === 'object') target.toolOptions = saved.tool;
   }
 
   function loadTransform(row, saved) {
@@ -3426,6 +3783,10 @@
         addNote(i, s.note);
         return;
       }
+      if (s.script && typeof s.script === 'object' && window.scriptRows) {
+        window.scriptRows.add(i, s.script);
+        return;
+      }
       if (s.matrix) {
         var m = addMatrix(i, s.latex || '', s.matrix);
         applyStyle(m, s);
@@ -3451,6 +3812,7 @@
       if (Array.isArray(s.axes) && s.axes.length === 2) row.axes = s.axes.map(Number);
       if (Array.isArray(s.start)) row.start = [String(s.start[0] || ''), String(s.start[1] || '')];
       if (s.stats && typeof s.stats === 'object') row.stats = s.stats;
+      if (s.generated) markGenerated(row);
       paintRow(row);
     });
     if (rows.length === 0) addRow('', 0);
@@ -3465,16 +3827,31 @@
   // ---- 2D or 3D ----------------------------------------------------------------
 
   var modeButtons = document.querySelectorAll('#mode button');
-  function showMode(threeD) {
+  // '2d', '3d' or 'geometry' (true and false for 3D and 2D, as before).
+  var currentMode = '2d';
+  function showMode(mode) {
+    if (mode === true) mode = '3d';
+    else if (mode === false || !mode) mode = '2d';
+    currentMode = mode;
     modeButtons.forEach(function (b) {
-      b.classList.toggle('on', (b.dataset.mode === '3d') === threeD);
+      b.classList.toggle('on', b.dataset.mode === mode);
     });
+    if (window.geometry) window.geometry.mode(mode);
   }
   modeButtons.forEach(function (b) {
     b.addEventListener('mousedown', function (e) { e.preventDefault(); });
     b.addEventListener('click', function () {
-      showMode(b.dataset.mode === '3d');
+      var was = currentMode;
+      if (was === b.dataset.mode) return;
+      showMode(b.dataset.mode);
       send({ type: 'mode', mode: b.dataset.mode });
+      // Geometry starts as desmos.com/geometry does: plain paper, angles
+      // in degrees. Leaving it brings the grid and axes back.
+      if (b.dataset.mode === 'geometry') {
+        changeSettings({ showGrid: false, showXAxis: false, showYAxis: false, degreeMode: true });
+      } else if (was === 'geometry') {
+        changeSettings({ showGrid: true, showXAxis: true, showYAxis: true });
+      }
     });
   });
 
@@ -3490,7 +3867,9 @@
   var graphSettings = {
     polarMode: false, showGrid: true, minorGridlines: true, showXAxis: true,
     showYAxis: true, xAxisNumbers: true, yAxisNumbers: true, degreeMode: false,
-    xStep: '', yStep: '', xCenter: '', normal: Object.assign({}, NORMAL_DEFAULTS)
+    xAxisScale: 'linear', yAxisScale: 'linear',
+    xStep: '', yStep: '', xCenter: '', normal: Object.assign({}, NORMAL_DEFAULTS),
+    complexLetters: null, allComplex: false
   };
   var settingsMenu = document.getElementById('settings-menu');
   var normalBox = settingsMenu.querySelector('.normal');
@@ -3530,14 +3909,35 @@
     ['xStep', 'yStep', 'xCenter'].forEach(function (k) {
       graphSettings[k] = typeof s[k] === 'string' ? s[k] : '';
     });
+    ['xAxisScale', 'yAxisScale'].forEach(function (k) {
+      graphSettings[k] = s[k] === 'logarithmic' ? 'logarithmic' : 'linear';
+    });
     graphSettings.normal = Object.assign({}, NORMAL_DEFAULTS, s.normal || {});
+    graphSettings.complexLetters = typeof s.complexLetters === 'string' ? s.complexLetters : null;
     var g = graphSettings;
+    // A graph that never chose its complex letters shows the last choice.
+    var cx = complexChoice();
+    var cxField = settingsMenu.querySelector('.complex-field');
+    if (document.activeElement !== cxField) cxField.value = cx.letters;
+    settingsMenu.querySelector('.complex-all').checked = cx.all;
     settingsMenu.querySelectorAll('[data-grid]').forEach(function (b) {
       b.classList.toggle('on', (b.dataset.grid === 'polar') === g.polarMode);
     });
     settingsMenu.querySelectorAll('[data-degrees]').forEach(function (b) {
       b.classList.toggle('on', (b.dataset.degrees === 'true') === g.degreeMode);
     });
+    // Linear or logarithmic per axis; the polar grid is always linear.
+    settingsMenu.querySelectorAll('[data-axis-scale]').forEach(function (box) {
+      var key = box.dataset.axisScale;
+      box.classList.toggle('off', g.polarMode);
+      box.title = g.polarMode ? 'The polar grid has linear axes'
+        : 'How the ' + key.charAt(0) + ' axis is spaced';
+      box.querySelectorAll('button').forEach(function (b) {
+        b.classList.toggle('on', b.dataset.scale === g[key]);
+      });
+    });
+    var xLog = g.xAxisScale === 'logarithmic' && !g.polarMode;
+    var yLog = g.yAxisScale === 'logarithmic' && !g.polarMode;
     settingsMenu.querySelectorAll('input[data-set]').forEach(function (box) {
       box.checked = g[box.dataset.set];
     });
@@ -3569,15 +3969,43 @@
     stepFields.xStep.el().parentNode.classList.toggle('covered', n.on);
     stepFields.xCenter.el().parentNode.classList.toggle('covered', n.on);
     stepFields.yStep.el().parentNode.classList.toggle('covered', n.on && n.yAuto);
+    stepFields.xStep.el().parentNode.classList.toggle('logged', xLog);
+    stepFields.xCenter.el().parentNode.classList.toggle('logged', xLog);
+    stepFields.yStep.el().parentNode.classList.toggle('logged', yLog);
     settingsMenu.querySelector('.auto-note').style.display = n.yAuto ? '' : 'none';
     settingsMenu.querySelector('.shade-line').classList.toggle('off', !n.shade);
     settingsMenu.querySelector('.shade-note').style.display = n.shade ? '' : 'none';
   }
+  // The letters Solve takes as complex: the graph's own, or else the last
+  // choice made in any graph or document (z and w at first).
+  function complexChoice() {
+    if (typeof graphSettings.complexLetters === 'string') {
+      return { letters: graphSettings.complexLetters, all: !!graphSettings.allComplex };
+    }
+    return window.complexDefault();
+  }
+  settingsMenu.querySelector('.complex-field').addEventListener('input', function (e) {
+    var choice = { letters: e.target.value, all: settingsMenu.querySelector('.complex-all').checked };
+    window.rememberComplex(choice);
+    changeSettings({ complexLetters: choice.letters, allComplex: choice.all });
+  });
+  settingsMenu.querySelector('.complex-field').addEventListener('keydown', function (e) {
+    e.stopPropagation();
+    if (e.key === 'Enter' || e.key === 'Escape') e.target.blur();
+  });
+  settingsMenu.querySelector('.complex-all').addEventListener('change', function (e) {
+    var choice = { letters: settingsMenu.querySelector('.complex-field').value, all: e.target.checked };
+    window.rememberComplex(choice);
+    changeSettings({ complexLetters: choice.letters, allComplex: choice.all });
+    e.stopPropagation();
+  });
   function changeSettings(change) {
     var next = Object.assign({}, graphSettings, change);
     showSettings(next);
     send({ type: 'settings', settings: Object.assign({}, graphSettings) });
   }
+  // Once the remembered choice arrives, a graph without its own shows it.
+  window.showComplexDefault = function () { showSettings(graphSettings); };
   function changeNormal(change) {
     changeSettings({ normal: Object.assign({}, graphSettings.normal, change) });
   }
@@ -3622,6 +4050,13 @@
     if (!b) return;
     if (b.dataset.grid) changeSettings({ polarMode: b.dataset.grid === 'polar', showGrid: true });
     else if (b.dataset.degrees) changeSettings({ degreeMode: b.dataset.degrees === 'true' });
+    else if (b.dataset.scale) {
+      var box = b.closest('[data-axis-scale]');
+      if (graphSettings.polarMode) return;
+      var change = {};
+      change[box.dataset.axisScale] = b.dataset.scale;
+      changeSettings(change);
+    }
     else if (b.dataset.labels) changeNormal({ sigmaLabels: b.dataset.labels === 'sigma' });
     else if (b.dataset.normalAction === 'fit') send({ type: 'fitNormal' });
     else if (b.dataset.normalAction === 'curve') {
@@ -3699,7 +4134,7 @@
       if (ticker) showTickerResult(byId[ticker.id]);
       rows.forEach(function (row) {
         var r = byId[row.id];
-        if (!r || row.kind === 'note') return;
+        if (!r || row.kind === 'note' || row.kind === 'script') return;
         if (row.kind === 'table') showTableResult(row, r);
         else if (row.kind === 'matrix') showMatrixResult(row, r);
         else showResult(row, r);
@@ -3723,6 +4158,8 @@
         setSlider(row, p[1], true);
       });
     },
+    // The correct step for a wrong step row, after Show correct step.
+    fixed: fixed,
     // The working for a row, after its Solve button was pressed.
     solved: function (r) {
       var row = rows.filter(function (x) { return x.id === r.id; })[0];
@@ -3807,10 +4244,24 @@
     send({ type: 'listWidth', width: w, done: true });
   });
 
+  // Formulas shown but not edited (values, steps, the reference panel)
+  // write the app's own operator names (div, curl, taylor …) upright too,
+  // as the rows do.
+  MQ.config({ autoOperatorNames: MATH_OPTIONS.autoOperatorNames });
+
   // The document view (doc.js) types with the same editor settings.
   window.panel = {
     mathOptions: MATH_OPTIONS, absBars: absBars, send: send, currentField: currentField,
-    setListWidth: setListWidth
+    setListWidth: setListWidth,
+    // For the geometry tools (geometry.js).
+    rows: function () { return rows; }, addRow: addRow, sendRows: sendRows,
+    focusRow: focusRow, indexOf: indexOf, formatNumber: formatNumber,
+    // For Python script rows (script.js).
+    list: list, newId: function () { return nextId++; }, renumber: renumber,
+    removeRow: removeRow, setActive: setActive, leaveDown: leaveDown,
+    applyStyle: applyStyle, paintRow: paintRow, markGenerated: markGenerated,
+    isLoading: function () { return loading; },
+    mode: function () { return currentMode; }
   };
   document.getElementById('block-done').addEventListener('click', function () {
     if (window.doc) window.doc.show(true);
@@ -3826,5 +4277,12 @@
   // starts from here, not from the rows being built.
   forgetHistory();
   sendRows();
-  send({ type: 'ready' });
+  // Ready once every script on the page has run: the engine answers by
+  // loading the last session, and rows such as Python scripts need their
+  // own script (loaded after this one) to come back.
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () { send({ type: 'ready' }); });
+  } else {
+    send({ type: 'ready' });
+  }
 })();

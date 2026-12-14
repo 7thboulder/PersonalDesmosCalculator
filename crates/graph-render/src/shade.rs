@@ -69,11 +69,19 @@ pub struct Shading {
     /// World units per physical pixel up, which differs from across when
     /// the wrench menu's axis steps stretch the graph.
     pub y_units_per_px: f32,
+    /// Whether x and y are logarithmic: `origin` and the units are then
+    /// powers of ten along that axis, and the shader raises 10 to them.
+    pub log: [bool; 2],
     /// Set when `body` is a complex function to color the plane by: the
     /// body of `fn complex_value(x: f32, y: f32) -> vec2<f32>`. `test`,
     /// `color` and `line_px` are then unused and `fill_opacity` is how
     /// opaque the coloring is.
     pub complex: bool,
+    /// Set, with `complex`, when `body` is a real function of x and y to
+    /// color the plane by, as for div F: the body of `fn relation`, shown
+    /// blue where it is negative and red where it is positive, at full
+    /// strength from `line_px` (a value, not pixels) on.
+    pub heat: bool,
 }
 
 #[repr(C)]
@@ -86,7 +94,8 @@ struct Uniforms {
     fill_opacity: f32,
     line_px: f32,
     y_units_per_px: f32,
-    _pad: f32,
+    /// 1 for a log x axis plus 2 for a log y axis.
+    log: f32,
     /// The relation's numbers, four to a vec4 as WGSL lays out arrays.
     k: [[f32; 4]; MAX_CONSTANTS / 4],
 }
@@ -109,7 +118,7 @@ struct Pipeline {
 pub struct ShadingRenderer {
     layout: wgpu::BindGroupLayout,
     /// By whether the body is a complex function, and the body.
-    pipelines: HashMap<(bool, String), Pipeline>,
+    pipelines: HashMap<(bool, bool, String), Pipeline>,
     uniforms: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     capacity: u64,
@@ -200,7 +209,7 @@ impl ShadingRenderer {
             self.bind_group = bind_group;
         }
         for (i, s) in shadings.iter().enumerate() {
-            let key = (s.complex, s.body.clone());
+            let key = (s.complex, s.heat, s.body.clone());
             if !self.pipelines.contains_key(&key) {
                 let pipeline = self.compile(gpu, format, samples, s);
                 self.pipelines.insert(
@@ -230,7 +239,7 @@ impl ShadingRenderer {
                 },
                 line_px: s.line_px,
                 y_units_per_px: s.y_units_per_px,
-                _pad: 0.0,
+                log: (s.log[0] as u8 + 2 * s.log[1] as u8) as f32,
                 k,
             };
             gpu.queue.write_buffer(
@@ -251,7 +260,7 @@ impl ShadingRenderer {
             if s.complex != complex {
                 continue;
             }
-            let Some(p) = self.pipelines.get(&(s.complex, s.body.clone())) else {
+            let Some(p) = self.pipelines.get(&(s.complex, s.heat, s.body.clone())) else {
                 continue;
             };
             pass.set_pipeline(&p.pipeline);
@@ -267,7 +276,9 @@ impl ShadingRenderer {
         samples: u32,
         shading: &Shading,
     ) -> wgpu::RenderPipeline {
-        let source = if shading.complex {
+        let source = if shading.heat {
+            heat_source(&shading.body, format.is_srgb())
+        } else if shading.complex {
             complex_source(&shading.body, format.is_srgb())
         } else {
             shader_source(&shading.body, format.is_srgb())
@@ -330,12 +341,25 @@ struct Uniforms {{
     fill_opacity: f32,
     line_px: f32,
     y_units_per_px: f32,
-    pad: f32,
+    log: f32,
     k: array<vec4<f32>, {constants}>,
 }};
 @group(0) @binding(0) var<uniform> u: Uniforms;
 
 {prelude}
+
+// Paper to world: a log axis's paper position is a power of ten.
+fn world_at(pos: vec2<f32>) -> vec2<f32> {{
+    var p = vec2<f32>(u.origin.x + pos.x * u.units_per_px, u.origin.y - pos.y * u.y_units_per_px);
+    let flags = u32(u.log);
+    if ((flags & 1u) != 0u) {{
+        p.x = exp2(p.x * 3.3219281);
+    }}
+    if ((flags & 2u) != 0u) {{
+        p.y = exp2(p.y * 3.3219281);
+    }}
+    return p;
+}}
 
 fn to_linear(c: vec3<f32>) -> vec3<f32> {{
     let lo = c / 12.92;
@@ -369,9 +393,8 @@ fn hue_rgb(h: f32) -> vec3<f32> {{
 
 @fragment
 fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
-    let x = u.origin.x + pos.x * u.units_per_px;
-    let y = u.origin.y - pos.y * u.y_units_per_px;
-    let w = complex_value(x, y);
+    let p = world_at(pos.xy);
+    let w = complex_value(p.x, p.y);
     if (w.x != w.x || w.y != w.y) {{
         discard; // Undefined here.
     }}
@@ -405,6 +428,35 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
     )
 }
 
+fn heat_source(body: &str, srgb: bool) -> String {
+    format!(
+        r#"{common}
+fn relation(x: f32, y: f32) -> f32 {{
+{body}}}
+
+@fragment
+fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
+    let x = u.origin.x + pos.x * u.units_per_px;
+    let y = u.origin.y - pos.y * u.y_units_per_px;
+    let v = relation(x, y);
+    if (v != v) {{
+        discard; // Undefined here.
+    }}
+    // Blue below zero, clear at zero, red above, full from line_px on.
+    let t = clamp(v / max(u.line_px, 1e-30), -1.0, 1.0);
+    var rgb = select(vec3<f32>(0.17, 0.4, 0.85), vec3<f32>(0.85, 0.22, 0.2), t > 0.0);
+    if ({linearize}) {{
+        rgb = to_linear(rgb);
+    }}
+    return vec4<f32>(rgb, u.fill_opacity * pow(abs(t), 0.7));
+}}
+"#,
+        common = common(),
+        body = body,
+        linearize = if srgb { "true" } else { "false" },
+    )
+}
+
 fn shader_source(body: &str, srgb: bool) -> String {
     format!(
         r#"{common}
@@ -414,9 +466,8 @@ fn relation(x: f32, y: f32) -> f32 {{
 @fragment
 fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
     // Screen pixels to world coordinates; y grows upwards on the graph.
-    let x = u.origin.x + pos.x * u.units_per_px;
-    let y = u.origin.y - pos.y * u.y_units_per_px;
-    let v = relation(x, y);
+    let p = world_at(pos.xy);
+    let v = relation(p.x, p.y);
     if (v != v) {{
         discard; // Undefined here: neither inside the region nor on it.
     }}

@@ -1082,6 +1082,43 @@
     return chunks.map(function (c) { return c.rows; });
   }
 
+  // ---- Complex letters ----------------------------------------------------
+
+  // The letters Solve takes as complex in this document: its own choice,
+  // or the last one made anywhere.
+  var docComplex = null;
+  var complexBox = document.getElementById('doc-complex');
+  var complexField = complexBox.querySelector('.complex-field');
+  var complexAll = complexBox.querySelector('.complex-all');
+  function complexChoice() {
+    return docComplex ? { letters: docComplex.letters, all: docComplex.all } : window.complexDefault();
+  }
+  function showComplex() {
+    if (!complexField) return;
+    var c = complexChoice();
+    if (document.activeElement !== complexField) complexField.value = c.letters;
+    complexAll.checked = c.all;
+  }
+  function chooseComplex() {
+    docComplex = { letters: complexField.value, all: complexAll.checked };
+    window.rememberComplex(docComplex);
+    changed();
+  }
+  document.getElementById('doc-complex-btn').addEventListener('mousedown', function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    showComplex();
+    complexBox.classList.toggle('open');
+  });
+  complexBox.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+  complexField.addEventListener('input', chooseComplex);
+  complexField.addEventListener('keydown', function (e) {
+    e.stopPropagation();
+    if (e.key === 'Enter' || e.key === 'Escape') complexBox.classList.remove('open');
+  });
+  complexAll.addEventListener('change', chooseComplex);
+  document.addEventListener('mousedown', function () { complexBox.classList.remove('open'); });
+
   // ---- Checking steps ------------------------------------------------------
 
   var checkSeq = 0;
@@ -1160,7 +1197,7 @@
         x.line.checkedLatex = x.latex;
         if (r.status === 'bad') bad++;
         else if (r.status === 'ok') ok++;
-        markCheck(x.line, r.status === 'bad' ? r.reason : null);
+        markCheck(x.line, r.status === 'bad' ? r.reason : null, r);
       });
     });
     if (sent.report) {
@@ -1170,16 +1207,41 @@
     }
   }
 
-  function markCheck(line, reason) {
+  // A wrong line shows why; the first wrong line of a group also offers
+  // the correct step, hidden until asked for. A line that only follows a
+  // wrong one says the mistake carried forward.
+  function markCheck(line, reason, r) {
+    var carried = !reason && r && r.status === 'carried';
     line.el.classList.toggle('check-bad', !!reason);
+    line.el.classList.toggle('check-carried', !!carried);
+    if (carried) reason = 'Follows the line above, but carries its mistake forward';
     if (reason) {
       if (!line.checkEl) {
         line.checkEl = document.createElement('span');
         line.checkEl.className = 'dcheck';
         line.resEl.insertBefore(line.checkEl, line.resEl.firstChild);
       }
+      line.checkEl.classList.toggle('carried', !!carried);
       line.checkEl.textContent = reason;
       line.checkEl.title = reason;
+      if (r && r.status === 'bad' && r.first && r.source) {
+        var b = document.createElement('button');
+        b.className = 'dfix';
+        b.textContent = 'Show correct step';
+        b.addEventListener('mousedown', function (e) { e.preventDefault(); e.stopPropagation(); });
+        b.addEventListener('click', function (e) {
+          e.stopPropagation();
+          b.disabled = true;
+          b.textContent = 'Working it out…';
+          var token = ++fixSeq;
+          fixWaiting[token] = b;
+          var context = liveLines().map(function (l) { return evalLatex(l.field.latex()); })
+            .filter(function (l) { return l; });
+          send({ type: 'checkFix', doc: true, token: token, source: r.source, equation: !!r.equation, context: context });
+        });
+        line.checkEl.appendChild(document.createTextNode(' '));
+        line.checkEl.appendChild(b);
+      }
       line.el.classList.add('has-res');
     } else if (line.checkEl) {
       line.checkEl.remove();
@@ -1188,9 +1250,28 @@
     }
   }
 
+  var fixSeq = 0;
+  var fixWaiting = {};
+  // The correct step arrived: it replaces its button.
+  function fixed(reply) {
+    var b = fixWaiting[reply.token];
+    delete fixWaiting[reply.token];
+    if (!b || !b.isConnected) return;
+    var span = document.createElement('span');
+    span.className = 'dfix-math';
+    if (reply.fix) {
+      span.textContent = reply.fix;
+      b.replaceWith(span);
+      try { MQ.StaticMath(span); } catch (e) { /* Left as its LaTeX. */ }
+    } else {
+      span.textContent = 'Solve can\u2019t work this step out';
+      b.replaceWith(span);
+    }
+  }
+
   function clearCheck(line) {
     line.checkedLatex = null;
-    if (line.checkEl || line.el.classList.contains('check-bad')) markCheck(line, null);
+    if (line.checkEl || line.el.classList.contains('check-bad') || line.el.classList.contains('check-carried')) markCheck(line, null);
   }
 
   function evaluate() {
@@ -1321,7 +1402,8 @@
     };
     tick();
     job.timer = setInterval(tick, 500);
-    send({ type: 'docSolve', token: job.token, latex: latex, op: job.op, lines: others });
+    send({ type: 'docSolve', token: job.token, latex: latex, op: job.op, lines: others,
+      complex: complexChoice() });
   }
 
   function solveBox(line) {
@@ -1591,7 +1673,8 @@
     window.addEventListener('mousemove', function (e) {
       if (!drag) return;
       var per = drag.view.w / box.clientWidth;
-      line.view = { x: drag.view.x - (e.clientX - drag.x) * per, y: drag.view.y + (e.clientY - drag.y) * per, w: drag.view.w };
+      var ys = drag.view.ys || 1;
+      line.view = Object.assign({}, drag.view, { x: drag.view.x - (e.clientX - drag.x) * per, y: drag.view.y + (e.clientY - drag.y) * per * ys });
       placeImage(line);
       drawGraph(line);
     });
@@ -1604,14 +1687,16 @@
       e.preventDefault();
       var r = box.getBoundingClientRect();
       var per = line.view.w / r.width;
+      // A log graph's paper is stretched up by its own ys.
+      var ys = line.view.ys || 1;
       var px = e.clientX - r.left - r.width / 2;
       var py = e.clientY - r.top - r.height / 2;
       var wx = line.view.x + px * per;
-      var wy = line.view.y - py * per;
+      var wy = line.view.y - py * per * ys;
       var f = Math.pow(1.0015, e.deltaY);
       var w = Math.min(1e12, Math.max(1e-9, line.view.w * f));
       per = w / r.width;
-      line.view = { x: wx - px * per, y: wy + py * per, w: w };
+      line.view = Object.assign({}, line.view, { x: wx - px * per, y: wy + py * per * ys, w: w });
       placeImage(line);
       drawGraph(line);
       clearTimeout(line.wheelTimer);
@@ -1651,7 +1736,7 @@
     var w = line.box.clientWidth;
     var k = s.w / line.view.w;
     var dx = (s.x - line.view.x) / line.view.w * w;
-    var dy = -(s.y - line.view.y) / line.view.w * w;
+    var dy = -(s.y - line.view.y) / (line.view.w * (line.view.ys || 1)) * w;
     line.img.style.transform = 'translate(' + dx + 'px,' + dy + 'px) scale(' + k + ')';
   }
 
@@ -1764,7 +1849,7 @@
   }
 
   function serialize() {
-    return {
+    var out = {
       format: 'graphcalc-document',
       version: 1,
       title: titleEl.value,
@@ -1787,12 +1872,17 @@
         return { type: 'text', text: text };
       })
     };
+    if (docComplex) out.complex = docComplex;
+    return out;
   }
 
   function build(doc) {
     loading++;
     lines.slice().forEach(removeLine);
     titleEl.value = doc.title || '';
+    docComplex = doc.complex && typeof doc.complex.letters === 'string'
+      ? { letters: doc.complex.letters, all: !!doc.complex.all } : null;
+    showComplex();
     (doc.lines || []).forEach(function (l, i) {
       if (l.type === 'text' && ENV_NAMES[l.env]) setEnv(newText(l.text, 'text', 1, i), l.env);
       else if (l.type === 'end') makeEnd(ENV_NAMES[l.env] ? l.env : 'proof', i);
@@ -2687,6 +2777,10 @@
     graphRendered: graphRendered,
     graphEdited: graphEdited,
     init: function (info) {
+      if (info.complex && typeof info.complex.letters === 'string') {
+        window.complexDefaultValue = info.complex;
+        if (window.showComplexDefault) window.showComplexDefault();
+      }
       library.folder = info.library || '';
       root.querySelector('.side-foot .folder').textContent = library.folder;
       root.querySelector('.side-foot .folder').title = library.folder;
@@ -2735,6 +2829,7 @@
     evaluated: evaluated,
     solved: solved,
     checked: checked,
+    fixed: fixed,
     // For the Daily problems page: which file is open, its library, and
     // problems added at the bottom (one step of undo).
     currentPath: function () { return path; },

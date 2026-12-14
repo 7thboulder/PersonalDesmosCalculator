@@ -77,6 +77,11 @@ pub fn solve(
     st: &mut Steps,
 ) -> Result<(String, Option<String>), String> {
     let what = if series.product { "product" } else { "sum" };
+    if !series.product {
+        if let Some(done) = telescoping_arctan(source, others, st) {
+            return Ok(done);
+        }
+    }
     let outcome = crate::series::outcome_of(source, others)
         .ok_or_else(|| format!("Solve can only work out an infinite {what} of real numbers"))?;
     if let Some((note, result)) = divergence(&outcome, series.product, &series.var) {
@@ -125,4 +130,94 @@ fn lower_first(s: &str) -> String {
         Some(f) => f.to_lowercase().collect::<String>() + c.as_str(),
         None => String::new(),
     }
+}
+
+/// Σ_{n=m}^{∞} c·arctan(α / (1 + f(n) f(n+1))) with f(n) = αn + β: each
+/// term is arctan f(n+1) − arctan f(n), so the sum telescopes to
+/// c(±π/2 − arctan f(m)).
+fn telescoping_arctan(
+    source: &str,
+    others: &[String],
+    st: &mut Steps,
+) -> Option<(String, Option<String>)> {
+    use super::latex::{latex, name};
+    use super::sym::*;
+    let Ok(Statement::Expr(Expr::Repeat(Repeat::Sum, v, lo, hi, body))) = crate::parse(source)
+    else {
+        return None;
+    };
+    if super::convert::infinity(&hi)? <= 0.0 {
+        return None;
+    }
+    let defs = super::convert::Defs::from_rows(others);
+    let m = super::convert::to_sym(&lo, &defs)
+        .ok()?
+        .as_q()
+        .filter(|q| q.is_int())?;
+    let body = super::convert::to_sym(&body, &defs).ok()?;
+    let (c, rest) = split_coef(&body);
+    let Sym::Fn(Func::Atan, arg) = &rest else {
+        return None;
+    };
+    // 1/A as a quadratic a n² + b n + k.
+    let inv = super::nice(&div(n(1), (**arg).clone()));
+    let p = super::poly::rational(&super::poly::coeffs(&inv, &v)?)?;
+    if p.len() != 3 || p[2] == Q::ZERO {
+        return None;
+    }
+    let (k, b, a) = (p[0], p[1], p[2]);
+    // α n² + (α + 2β) n + (β² + αβ + 1)/α
+    let alpha = a;
+    let beta = b.sub(a)?.div(Q::int(2))?;
+    let want = beta
+        .mul(beta)?
+        .add(alpha.mul(beta)?)?
+        .add(Q::ONE)?
+        .div(alpha)?;
+    if want != k {
+        return None;
+    }
+    let f = |t: Sym| add2(mul2(Sym::Num(alpha), t), Sym::Num(beta));
+    let x = name(&v);
+    let fx = f(var(&v));
+    let fx1 = super::nice(&f(add2(var(&v), n(1))));
+    st.push(
+        format!(
+            "Each term telescopes: $\\arctan p-\\arctan q=\\arctan\\frac{{p-q}}{{1+pq}}$, with $p={}$ and $q={}$",
+            latex(&fx1),
+            latex(&fx)
+        ),
+        format!(
+            "\\arctan\\left({}\\right)=\\arctan\\left({}\\right)-\\arctan\\left({}\\right)",
+            latex(arg),
+            latex(&fx1),
+            latex(&fx)
+        ),
+    );
+    let first = super::nice(&f(Sym::Num(m)));
+    let end = if alpha > Q::ZERO {
+        div(pi(), n(2))
+    } else {
+        neg(div(pi(), n(2)))
+    };
+    st.push(
+        format!(
+            "So the partial sums are $\\arctan\\left({}\\right)-\\arctan\\left({}\\right)$ for the last term ${x}=N$; as $N\\to\\infty$ the first goes to ${}$",
+            latex(&super::nice(&f(add2(var("N"), n(1))))),
+            latex(&first),
+            latex(&end)
+        ),
+        "",
+    );
+    let total = super::nice(&mul2(c, sub(end, func(Func::Atan, first))));
+    let total = super::tidy::final_form(&total, st);
+    let numeric = crate::series::outcome_of(source, others);
+    if let Some(crate::series::Outcome::Converges { value, .. }) = numeric {
+        if (value - total.value()).abs() > 1e-6 * (1.0 + value.abs()) {
+            return None;
+        }
+        st.push("Checked numerically", "");
+    }
+    st.push("So", format!("{source}={}", latex(&total)));
+    Some((super::with_approx(&total), Some(latex(&total))))
 }

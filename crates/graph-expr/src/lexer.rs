@@ -62,6 +62,10 @@ pub enum Tok {
     MatrixClose,
     Amp,
     RowBreak,
+    /// `\times` and `\cdot` while Solve reads vectors: the cross and dot
+    /// products, which are otherwise both a product.
+    Cross,
+    VDot,
     /// A number system written `\mathbb{R}` (or pasted as ℝ): the letter.
     NumSet(char),
     /// `\in` and `\notin`.
@@ -214,6 +218,14 @@ pub(crate) const GREEK: &[&str] = &[
 /// Greek letters typed or pasted as characters, and the names their
 /// commands have. The two forms of ε, θ and φ are one letter here, since
 /// they look alike on screen.
+/// The Greek letter a name such as "theta" stands for.
+pub fn greek_char(name: &str) -> Option<char> {
+    GREEK_CHARS
+        .iter()
+        .find(|(_, n)| *n == name)
+        .map(|(g, _)| *g)
+}
+
 const GREEK_CHARS: &[(char, &str)] = &[
     ('α', "alpha"),
     ('β', "beta"),
@@ -260,6 +272,24 @@ const GREEK_CHARS: &[(char, &str)] = &[
 /// The name of a Greek letter typed as a character, such as `ω` for omega.
 pub fn greek_name(c: char) -> Option<&'static str> {
     GREEK_CHARS.iter().find(|(g, _)| *g == c).map(|(_, n)| *n)
+}
+
+thread_local! {
+    static VECTOR_OPS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether `\times`, `\cdot` and ⟨⟩ are read as vector operations.
+pub fn vector_ops() -> bool {
+    VECTOR_OPS.with(|v| v.get())
+}
+
+/// Reads with `\times` as the cross product, `\cdot` as the dot product
+/// and ⟨a, b⟩ as a vector, as vector Solve does.
+pub fn with_vector_ops<T>(f: impl FnOnce() -> T) -> T {
+    let before = VECTOR_OPS.with(|v| v.replace(true));
+    let out = f();
+    VECTOR_OPS.with(|v| v.set(before));
+    out
 }
 
 pub fn tokenize(src: &str) -> Result<Vec<Tok>, String> {
@@ -358,7 +388,28 @@ pub fn tokenize(src: &str) -> Result<Vec<Tok>, String> {
             },
         }
     }
-    Ok(toks)
+    Ok(epsilon_delta(toks))
+}
+
+/// Typing epsilondelta in MathQuill gives ε then δ (each Greek name is
+/// its own command), so ε δ called like a function is the ε-δ tool.
+fn epsilon_delta(toks: Vec<Tok>) -> Vec<Tok> {
+    let mut out = Vec::with_capacity(toks.len());
+    let mut i = 0;
+    while i < toks.len() {
+        if let (Tok::Letter(e), Some(Tok::Letter(d)), Some(Tok::LParen)) =
+            (&toks[i], toks.get(i + 1), toks.get(i + 2))
+        {
+            if (e == "epsilon" || e == "varepsilon") && d == "delta" {
+                out.push(Tok::OpName("epsilondelta".into()));
+                i += 2;
+                continue;
+            }
+        }
+        out.push(toks[i].clone());
+        i += 1;
+    }
+    out
 }
 
 /// Re, Im and Arg are other names for real, imag and arg.
@@ -367,6 +418,8 @@ fn complex_alias(name: &str) -> &str {
         "Re" => "real",
         "Im" => "imag",
         "Arg" => "arg",
+        // The principal logarithm.
+        "Log" => "ln",
         other => other,
     }
 }
@@ -472,11 +525,24 @@ fn word_at(chars: &[char], at: usize, word: &str) -> bool {
 /// The combining circumflex that marks a name typed with a hat over it:
 /// `\hat{k}` is the name "k\u{302}", and `\hat{\theta}` "theta\u{302}".
 pub const HAT: char = '\u{302}';
+/// x̄, a name of its own (for letters that aren't complex), written x with
+/// U+0304 after it.
+pub const BAR: char = '\u{304}';
+/// v⃗, written v with U+20D7 after it.
+pub const VEC: char = '\u{20D7}';
+
+/// Whether a name's letter carries a hat, bar or arrow.
+pub fn accented(name: &str) -> bool {
+    name.ends_with([HAT, BAR, VEC])
+}
+
+/// Letters whose bar means the complex conjugate, not a new name.
+pub const COMPLEX_LETTERS: [&str; 2] = ["z", "w"];
 
 /// The letter under an accent such as `\hat`: `{k}`, `k`, `{\theta}` or
 /// `\theta`, and the index after it.
 fn accented_letter(chars: &[char], mut i: usize) -> Result<(String, usize), String> {
-    const ONE_LETTER: &str = "A hat goes over one letter, like \\hat{k}";
+    const ONE_LETTER: &str = "A hat, bar or arrow goes over one letter, like \\hat{k}";
     while chars.get(i) == Some(&' ') {
         i += 1;
     }
@@ -512,7 +578,7 @@ fn accented_letter(chars: &[char], mut i: usize) -> Result<(String, usize), Stri
     };
     match tokenize(&inner)?.as_slice() {
         [Tok::Letter(l)]
-            if !l.ends_with(HAT) && !matches!(l.as_str(), "partial" | "nabla" | "infty") =>
+            if !accented(l) && !matches!(l.as_str(), "partial" | "nabla" | "infty") =>
         {
             Ok((l.clone(), end))
         }
@@ -556,6 +622,19 @@ fn command(name: &str, chars: &[char], mut i: usize, toks: &mut Vec<Tok>) -> Res
                             toks.push(Tok::OpName(name.into()));
                             Tok::LParen
                         }
+                        // ⟨a, b⟩ while Solve reads vectors.
+                        _ if word_at(chars, i - 1, "langle") => {
+                            i += 5;
+                            if vector_ops() {
+                                Tok::LParen
+                            } else {
+                                Tok::Unsupported("langle".into())
+                            }
+                        }
+                        _ if vector_ops() && word_at(chars, i - 1, "rangle") => {
+                            i += 5;
+                            Tok::RParen
+                        }
                         _ if word_at(chars, i - 1, "rfloor") || word_at(chars, i - 1, "rceil") => {
                             i += if chars[i] == 'f' { 5 } else { 4 };
                             Tok::RParen
@@ -590,9 +669,23 @@ fn command(name: &str, chars: &[char], mut i: usize, toks: &mut Vec<Tok>) -> Res
             i = j + 1;
             // Desmos joins restrictions with the words and / or:
             // {0 ≤ x ≤ 2π and y ≥ 0}.
+            // sn, cn and dn are only the Jacobi functions when called, so
+            // dn/dt still reads as d·n over d·t.
+            let called = {
+                let mut k = i;
+                while chars.get(k) == Some(&' ') {
+                    k += 1;
+                }
+                chars.get(k) == Some(&'(')
+                    || chars[k.min(chars.len())..].starts_with(&['\\', 'l', 'e', 'f', 't', '('])
+            };
             match op.trim() {
                 "and" => Tok::And,
                 "or" => Tok::Or,
+                o @ ("sn" | "cn" | "dn") if !called => {
+                    toks.extend(o.chars().map(|c| Tok::Letter(c.to_string())));
+                    return Ok(i);
+                }
                 _ => Tok::OpName(complex_alias(&op).to_owned()),
             }
         }
@@ -615,6 +708,13 @@ fn command(name: &str, chars: &[char], mut i: usize, toks: &mut Vec<Tok>) -> Res
         // ℜ and ℑ, as MathQuill writes them: real and imaginary parts.
         "Re" | "Im" => Tok::OpName(complex_alias(name).to_owned()),
         "overline" | "bar" => {
+            // x̄ over one letter that isn't complex: a name of its own.
+            if let Ok((letter, end)) = accented_letter(chars, i) {
+                if !crate::symbolic::cplx::is_complex(&letter) {
+                    toks.push(Tok::Letter(format!("{letter}{BAR}")));
+                    return Ok(end);
+                }
+            }
             // z̄: the conjugate, conj(z).
             let (inner, end) = braced(chars, i)?;
             toks.push(Tok::OpName("conj".into()));
@@ -623,6 +723,10 @@ fn command(name: &str, chars: &[char], mut i: usize, toks: &mut Vec<Tok>) -> Res
             toks.push(Tok::RParen);
             return Ok(end);
         }
+        "times" if vector_ops() => Tok::Cross,
+        "cdot" if vector_ops() => Tok::VDot,
+        "langle" if vector_ops() => Tok::LParen,
+        "rangle" if vector_ops() => Tok::RParen,
         "cdot" | "times" | "ast" => Tok::Mul,
         "div" => Tok::Div,
         "le" | "leq" => Tok::Le,
@@ -656,6 +760,12 @@ fn command(name: &str, chars: &[char], mut i: usize, toks: &mut Vec<Tok>) -> Res
                 None => Tok::Unit(text.to_owned()),
             };
             toks.push(tok);
+            return Ok(end);
+        }
+        "vec" | "overrightarrow" => {
+            // `\vec{v}`: v⃗, a name of its own.
+            let (letter, end) = accented_letter(chars, i)?;
+            toks.push(Tok::Letter(format!("{letter}{VEC}")));
             return Ok(end);
         }
         "hat" | "widehat" => {
@@ -824,6 +934,19 @@ mod tests {
         );
         assert_eq!(tokenize("\\hat\\omega").unwrap(), vec![hat("omega")]);
         assert!(tokenize("\\hat{xy}").is_err());
+        assert_eq!(
+            tokenize("\\bar{x}+\\overline{z}+\\vec{v}").unwrap(),
+            vec![
+                Letter(format!("x{BAR}")),
+                Plus,
+                OpName("conj".into()),
+                LParen,
+                Letter("z".into()),
+                RParen,
+                Plus,
+                Letter(format!("v{VEC}"))
+            ]
+        );
         assert!(tokenize("\\hat{}").is_err());
     }
 }

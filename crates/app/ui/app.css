@@ -45,6 +45,104 @@ html, body {
   color: #33507a;
 }
 #block-bar[hidden] { display: none; }
+/* Python script rows. */
+.script-row .body { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; min-width: 0; }
+.script-row .tab { background: #eef3f9; }
+.script-bar { display: flex; align-items: center; gap: 8px; font: 12px "Segoe UI", Arial, sans-serif; color: #555; }
+.script-bar label { display: flex; align-items: center; gap: 3px; cursor: pointer; }
+.script-run {
+  padding: 2px 10px; border: 1px solid #3572a5; border-radius: 4px; background: #3572a5;
+  color: #fff; font: 600 12px "Segoe UI", Arial, sans-serif; cursor: pointer;
+}
+.script-row.running .script-run { background: #c74440; border-color: #c74440; }
+.script-status { flex: 1; color: #888; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.script-help { border: 1px solid #ccc; border-radius: 50%; width: 20px; height: 20px; padding: 0; background: #fff; color: #555; cursor: pointer; font-size: 11px; }
+.script-editor { display: flex; }
+.script-lines {
+  margin: 0; padding: 6px 6px 6px 4px; min-width: 1.6em; box-sizing: border-box; overflow: hidden;
+  text-align: right; color: #999; user-select: none; background: #f0f0f0;
+  border: 1px solid #ddd; border-right: none; border-radius: 4px 0 0 4px;
+  font: 13px/1.4 Consolas, "SF Mono", Menlo, monospace;
+}
+.script-lines .error-line { color: #fff; background: #c74440; border-radius: 2px; padding: 0 2px; }
+.script-code {
+  flex: 1; min-width: 0; box-sizing: border-box; resize: vertical; min-height: 60px;
+  padding: 6px; border: 1px solid #ddd; border-radius: 0 4px 4px 0; background: #fbfbfb;
+  font: 13px/1.4 Consolas, "SF Mono", Menlo, monospace; tab-size: 4; white-space: pre; overflow-x: auto;
+}
+.script-code:focus { outline: none; border-color: #3572a5; background: #fff; }
+.script-output {
+  margin: 0; padding: 5px 7px; max-height: 160px; overflow: auto; border-radius: 4px;
+  background: #f4f4f4; font: 12px/1.35 Consolas, "SF Mono", Menlo, monospace; white-space: pre-wrap; color: #333;
+}
+.script-output .script-math { white-space: normal; font-size: 1.1em; vertical-align: middle; }
+.script-output.has-error { background: #fdecec; color: #a12622; }
+.row.generated .tab { background: #eef3f9; }
+.row.generated .tab::after { content: 'py'; display: block; font: 600 9px Consolas, monospace; color: #3572a5; text-align: center; }
+/* Code in the reference panel's Python guide. */
+.ref-code { position: relative; padding: 6px 0 8px; border-bottom: 1px solid #eee; }
+.ref-code pre { margin: 0; padding: 6px 8px; background: #f6f8fa; border-radius: 4px; font: 12px/1.4 Consolas, "SF Mono", Menlo, monospace; white-space: pre-wrap; }
+.ref-code-title { font-weight: 600; font-size: 13px; margin-bottom: 4px; }
+.ref-code-rows { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 4px; }
+.ref-code-add { margin-top: 4px; padding: 2px 10px; border: 1px solid #3572a5; border-radius: 4px; background: #fff; color: #3572a5; font: 12px "Segoe UI", Arial, sans-serif; cursor: pointer; }
+.ref-code-add:hover { background: #3572a5; color: #fff; }
+
+/* Geometry's toolbar, under the top bar in geometry mode. */
+#geo-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 6px;
+  background: #fafafa;
+  border-bottom: 1px solid #ddd;
+}
+#geo-bar[hidden] { display: none; }
+.geo-group { position: relative; }
+.geo-tool {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 44px;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #444;
+  font: 11px "Segoe UI", Arial, sans-serif;
+  cursor: pointer;
+}
+.geo-tool:hover { background: #ececec; }
+.geo-tool.on { background: #e3edf9; border-color: #9dbbe3; color: #1f4f8a; }
+.geo-icon { font-size: 17px; line-height: 20px; }
+.geo-name { white-space: nowrap; max-width: 62px; overflow: hidden; text-overflow: ellipsis; }
+.geo-menu {
+  display: none;
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 30;
+  min-width: 130px;
+  padding: 4px 0;
+  background: #fff;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  box-shadow: 0 2px 8px rgba(0,0,0,.15);
+}
+.geo-group.open .geo-menu { display: block; }
+.geo-menu button {
+  display: block;
+  width: 100%;
+  padding: 5px 12px;
+  border: 0;
+  background: none;
+  text-align: left;
+  font: 13px "Segoe UI", Arial, sans-serif;
+  cursor: pointer;
+}
+.geo-menu button:hover { background: #eef4fd; }
+.geo-menu button.on { font-weight: 600; color: #1f4f8a; }
+.geo-hint { flex-basis: 100%; padding: 2px 4px 0; font-size: 12px; color: #666; }
 #block-bar .what { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #block-bar button {
   padding: 3px 12px;
@@ -64,7 +162,7 @@ html, body {
 }
 #mode button {
   border: 0;
-  padding: 4px 9px;
+  padding: 4px 7px;
   background: #fff;
   color: #555;
   font: 600 12px "Segoe UI", Arial, sans-serif;
@@ -561,6 +659,27 @@ button.icon:disabled { color: #bbb; cursor: default; }
 .row .derivs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: 8px; }
 .row .derivs .bound { min-width: 28px; }
 .row .derivs.bad .bound { border-bottom-color: #e0832e; }
+/* A step of working: a row that starts with =, < or >, checked against
+   the rows above it. */
+.row .check { display: none; padding: 0 12px 8px 12px; font-size: 13px; line-height: 1.4; }
+.row.check-bad .check, .row.check-carried .check { display: block; }
+.row.check-bad .check-reason { color: #c4372f; }
+.row.check-carried .check-reason { color: #9a6700; }
+.row.check-bad .math { box-shadow: inset 3px 0 0 #c4372f; }
+.row.check-carried .math { box-shadow: inset 3px 0 0 #e0a72e; }
+.row.check-ok .math { box-shadow: inset 3px 0 0 #388c46; }
+.row .check .show-fix {
+  font: inherit; color: #2f72dc; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline;
+}
+.row .check .fix-math { display: block; color: #1b6e2d; margin-top: 4px; }
+/* div F's slice plane in space: slice z = 0. */
+.row .slice { display: none; align-items: center; gap: 6px; padding: 0 0 8px 12px; color: #666; font-size: 13px; }
+.row.has-slice .slice { display: flex; }
+.row .slice select, .row .slice .slice-at {
+  font: inherit; font-size: 14px; color: #333; border: none; border-bottom: 1px solid #ccc; background: transparent;
+}
+.row .slice .slice-at { width: 3.5em; }
+.row .slice .slice-range { flex: 1; min-width: 60px; }
 /* Which quantity each axis shows: horizontal y, vertical y'. */
 .row .phase {
   display: none;
@@ -794,6 +913,13 @@ button.icon:disabled { color: #bbb; cursor: default; }
 #settings-menu .normal-body { display: none; padding-left: 22px; }
 #settings-menu .normal.on .normal-body { display: block; }
 #settings-menu .set-note { color: #888; font-size: 12px; padding: 1px 0 4px; }
+.complex-letters { border-top: 1px solid #e4e4e4; margin-top: 8px; padding-top: 8px; }
+.complex-letters .set-head { font-weight: bold; margin-bottom: 6px; }
+.complex-letters .set-sub { font-weight: normal; color: #888; font-size: 12px; }
+.complex-letters .complex-field { width: 100%; box-sizing: border-box; font: 15px "Times New Roman", Symbola, serif; font-style: italic; padding: 3px 6px; border: 1px solid #ccc; border-radius: 4px; margin-bottom: 4px; }
+.complex-letters .complex-field:focus { outline: none; border-color: #2f72dc; }
+.complex-letters label { display: flex; align-items: center; gap: 6px; padding: 3px 0; cursor: pointer; }
+.complex-letters .set-note { color: #888; font-size: 12px; padding: 1px 0 4px; }
 #settings-menu .shade-note { color: #2d70b3; }
 #settings-menu .peak-math { margin: 0 2px; }
 #settings-menu .label-kinds, #settings-menu .normal-buttons { display: flex; margin: 4px 0; }
@@ -810,6 +936,13 @@ button.icon:disabled { color: #bbb; cursor: default; }
 }
 #settings-menu .normal-buttons button:hover { background: #eef3fc; }
 #settings-menu .angle-kinds { display: flex; margin-top: 8px; }
+/* Linear or logarithmic, under each axis. */
+#settings-menu .scale-kinds { display: flex; margin: 3px 0 4px 22px; }
+#settings-menu .scale-kinds.off button { color: #bbb; cursor: default; }
+#settings-menu .scale-kinds.off button.on { background: #ddd; border-color: #ddd; color: #fff; }
+/* A log axis has no step or centre to set. */
+#settings-menu .step-line.logged { display: none; }
+#settings-menu .scale-kinds button,
 #settings-menu .label-kinds button,
 #settings-menu .angle-kinds button {
   flex: 1;
@@ -820,10 +953,13 @@ button.icon:disabled { color: #bbb; cursor: default; }
   font-size: 13px;
   cursor: pointer;
 }
+#settings-menu .scale-kinds button:first-child,
 #settings-menu .label-kinds button:first-child,
 #settings-menu .angle-kinds button:first-child { border-radius: 4px 0 0 4px; }
+#settings-menu .scale-kinds button:last-child,
 #settings-menu .label-kinds button:last-child,
 #settings-menu .angle-kinds button:last-child { border-radius: 0 4px 4px 0; border-left: 0; }
+#settings-menu .scale-kinds button.on,
 #settings-menu .label-kinds button.on,
 #settings-menu .angle-kinds button.on { background: #2f72dc; border-color: #2f72dc; color: #fff; }
 
@@ -922,6 +1058,24 @@ button.icon:disabled { color: #bbb; cursor: default; }
 #style-menu .fill-options { display: none; }
 #style-menu.has-fill .fill-options { display: block; }
 #style-menu .complex-options { display: none; }
+#style-menu .riemann-options, #style-menu .revolve-options { display: none; }
+#style-menu.has-riemann .riemann-options, #style-menu.has-revolve .revolve-options { display: block; }
+#style-menu .riemann-options .styles button, #style-menu .revolve-options .styles button { width: auto; flex: 1; font: inherit; font-size: 12px; }
+#style-menu .revolve-options .revolve-at { width: 60px; }
+#calc-tools {
+  display: none; position: fixed; z-index: 21; top: 40px; left: 200px; padding: 4px 0;
+  border: 1px solid #ccc; border-radius: 6px; background: #fff; box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18);
+}
+#calc-tools.open { display: block; }
+#calc-tools button {
+  display: block; width: 210px; padding: 7px 12px; border: 0; background: transparent;
+  text-align: left; font-size: 14px; color: #333; cursor: pointer;
+}
+#calc-tools button:hover { background: #eef3fc; }
+#style-menu .field-options { display: none; }
+#style-menu.has-field .field-options { display: block; }
+#style-menu .field-options .styles button { width: auto; flex: 1; font: inherit; font-size: 12px; }
+#style-menu .field-options .toggles { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 8px; }
 #style-menu.has-complex .complex-options { display: flex; }
 #style-menu .complex-options button { width: auto; flex: 1; font: inherit; font-size: 12px; }
 
@@ -1645,3 +1799,6 @@ button.update-toggle.has-update::after {
   cursor: pointer;
 }
 #update-box button.primary { border-color: #2f72dc; background: #2f72dc; color: #fff; }
+/* Formulas in the reference panel: an operator with no limits shows no
+   empty boxes for them. */
+#reference .mq-empty { background: transparent !important; }

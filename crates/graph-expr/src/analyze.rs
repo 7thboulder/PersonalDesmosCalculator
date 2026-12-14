@@ -21,8 +21,10 @@ use std::sync::Arc;
 
 mod fractal;
 mod statistics;
+mod tools;
 pub use fractal::Fractal;
 pub use statistics::{set_random_seed, StatKind, StatOptions, StatsOut};
+pub use tools::{ToolOptions, RIEMANN_METHODS};
 
 #[derive(Clone, Debug, Default)]
 pub struct RowInput {
@@ -55,6 +57,9 @@ pub struct RowInput {
     pub transform: Option<f64>,
     /// A statistics row's settings: cumulative probability, bins, tails.
     pub stats: StatOptions,
+    /// A calculus tool row's settings: a Riemann sum's method, a solid's
+    /// axis, angle and slices.
+    pub tool: ToolOptions,
 }
 
 /// One column of a table: its header and the LaTeX of each cell.
@@ -268,6 +273,9 @@ pub enum Value {
     Complexes(Vec<[f64; 2]>),
     /// A probability distribution, such as `normaldist(0, 1)`.
     Dist(crate::stats::Dist),
+    /// A geometric object, such as `segment(A, B)`, and a list of them.
+    Geo(crate::geometry::Geo),
+    Geos(Vec<crate::geometry::Geo>),
 }
 
 /// What an action sets a variable to: a value, or a whole matrix.
@@ -393,6 +401,40 @@ pub struct RowAnalysis {
     /// For a statement such as `∀n∈ℕ: n>0`: true or false, with a
     /// counterexample or witness, as LaTeX shown after `=`.
     pub verdict: Option<String>,
+    /// Set for a vector field `(P, Q)` in x and y (or `F(x, y) = (P, Q)`):
+    /// its `odes` are the autonomous systems x' = P, y' = Q, whose
+    /// solutions through the `seeds` are its flow lines.
+    pub vector_field: bool,
+    /// Vector fields in space, `(P, Q, R)` in x, y and z: each component
+    /// reads x, y, z as `Arg::X`, `Arg::Y`, `Arg::Z`.
+    pub fields3: Vec<[Program; 3]>,
+    /// Scalar functions of x and y to color the plane by, such as div(F):
+    /// one per list element.
+    pub heat: Vec<Program>,
+    /// For a calculus tool row, such as `riemann(f, 0, 1, 10)`: its name,
+    /// so the row's menu shows its settings.
+    pub tool: Option<&'static str>,
+    /// Flat pieces in a 3D graph drawn filled without outlines, such as a
+    /// solid's slices.
+    pub facets3: Vec<Vec<[f64; 3]>>,
+    /// Scalar functions of x, y and z, such as div(F) for a field in
+    /// space, shown colored on a slice plane the row's menu moves.
+    pub slices: Vec<Program>,
+    /// Segments, lines, circles, angle marks and the other geometric
+    /// objects to draw.
+    pub geo: Vec<crate::geometry::Geo>,
+    /// A point written with plain numbers, or a glider, that can be
+    /// dragged: dragging rewrites its numbers.
+    pub moves: Option<Move>,
+}
+
+/// How a point written with plain numbers moves when dragged.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Move {
+    /// Anywhere: `A = (1, 2)` becomes `A = (x, y)`.
+    Point,
+    /// Along an object: `glider(s, 0.3)` changes its number.
+    Glider(crate::geometry::Geo),
 }
 
 /// What a regression found.
@@ -452,6 +494,14 @@ impl RowAnalysis {
             ode_autonomous: true,
             stats: None,
             verdict: None,
+            vector_field: false,
+            fields3: Vec::new(),
+            geo: Vec::new(),
+            moves: None,
+            heat: Vec::new(),
+            slices: Vec::new(),
+            tool: None,
+            facets3: Vec::new(),
         }
     }
 
@@ -506,6 +556,10 @@ impl RowAnalysis {
 /// The error for adding to or scaling a distribution.
 const DIST_ARITHMETIC: &str =
     "Distributions can't be used in arithmetic; try D.pdf(x), D.cdf(x) or D.random(n)";
+
+/// The error for adding to or scaling a segment, circle or other object.
+const GEO_ARITHMETIC: &str =
+    "Segments, lines, circles and other objects can't be used in arithmetic; try length, radius or translate";
 
 /// Names with fixed meanings that rows cannot redefine.
 const CONSTANTS: &[(&str, f64)] = &[
@@ -725,6 +779,12 @@ fn same_value(a: &Result<Value, String>, b: &Result<Value, String>) -> bool {
             Value::Dist(d) => {
                 push(12 + d.kind as u64, &d.p);
             }
+            Value::Geo(g) => push(100, &g.numbers()),
+            Value::Geos(gs) => {
+                for g in gs {
+                    push(101, &g.numbers());
+                }
+            }
         }
         out
     }
@@ -754,6 +814,9 @@ enum Item {
     Complex(Low, Low),
     /// A distribution and its parameters, all of them given.
     Dist(crate::stats::DistKind, Vec<Low>),
+    /// A segment, circle, angle or other geometric object, from constant
+    /// points.
+    Geo(crate::geometry::Geo),
 }
 
 impl Item {
@@ -837,6 +900,21 @@ impl Val {
         if let [Item::Dist(kind, params)] = self.items.as_slice() {
             let params = params.iter().map(num).collect::<Option<Vec<f64>>>()?;
             return crate::stats::Dist::from_args(*kind, &params).map(Value::Dist);
+        }
+        if self.items.iter().any(|i| matches!(i, Item::Geo(_))) {
+            let geos = self
+                .items
+                .iter()
+                .map(|i| match i {
+                    Item::Geo(g) => Some(g.clone()),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()?;
+            return Some(if self.list {
+                Value::Geos(geos)
+            } else {
+                Value::Geo(geos.into_iter().next()?)
+            });
         }
         if self.items.iter().any(|i| matches!(i, Item::Polygon3(_))) {
             let polygons = self
@@ -959,6 +1037,11 @@ impl Val {
                 list: false,
             },
             Value::Polygons3(ps) => Val::list(ps.iter().cloned().map(Item::Polygon3).collect()),
+            Value::Geo(g) => Val {
+                items: vec![Item::Geo(g.clone())],
+                list: false,
+            },
+            Value::Geos(gs) => Val::list(gs.iter().cloned().map(Item::Geo).collect()),
             Value::Complex(a, b) => Val {
                 items: vec![Item::complex(c(*a), c(*b))],
                 list: false,
@@ -1401,6 +1484,32 @@ pub fn analyze_angles(
         for grid in grids.iter().flatten().flatten() {
             defined.insert(grid.name.clone());
         }
+        // div(F) and curl(F), with F's parameters known.
+        let field_params: HashMap<String, usize> = parsed
+            .iter()
+            .filter_map(|p| match p {
+                Some(Ok(statement)) => definition(statement),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|d| match d {
+                Def::Func(name, f) => Some((name, f.params.len())),
+                _ => None,
+            })
+            .collect();
+        for statement in parsed.iter_mut().flatten().flatten() {
+            let fix = |e: &mut Expr| {
+                *e = vector_ops(std::mem::replace(e, Expr::Num(0.0)), &field_params);
+            };
+            match statement {
+                Statement::Expr(e) => fix(e),
+                Statement::Relation(a, _, b) | Statement::Regression(a, b) => {
+                    fix(a);
+                    fix(b);
+                }
+                Statement::Chain(c) => c.operands.iter_mut().for_each(fix),
+            }
+        }
         for statement in parsed.iter_mut().flatten().flatten() {
             special_calls(statement, &defined);
             if degrees {
@@ -1732,7 +1841,7 @@ pub fn analyze_angles(
                     point = Some(expr.clone());
                     env.variable_row(row.id, &name, &expr)
                 }
-                (Some(Ok(_)), Some(Ok(Def::Func(name, f)))) => env.function_row(row.id, &name, &f),
+                (Some(Ok(_)), Some(Ok(Def::Func(name, f)))) => env.function_row(row, &name, &f),
                 (Some(Ok(Statement::Regression(_, rhs))), None) => {
                     let fit = fits.remove(&row.id).expect("fitted above");
                     env.regression_row(row.id, &rhs, fit)
@@ -1748,7 +1857,10 @@ pub fn analyze_angles(
                 env.dist_row(row, d, &mut out);
             }
             if out.error.is_none() && out.points.len() == 1 && out.stats.is_none() {
-                out.drag = point.and_then(|e| env.drag_of(&e));
+                out.drag = point.as_ref().and_then(|e| env.drag_of(e));
+                if out.drag.is_none() {
+                    out.moves = point.as_ref().and_then(|e| env.moves_of(e));
+                }
             }
             show_units(&mut out, shown);
             match mode {
@@ -1808,6 +1920,7 @@ fn into_3d(row: &mut RowAnalysis) {
             .push(p.iter().map(|q| [q[0], q[1], 0.0]).collect());
     }
     row.drag = None;
+    row.moves = None;
     let flat = !(row.curves.is_empty()
         && row.odes.is_empty()
         && row.regions.is_empty()
@@ -1830,7 +1943,9 @@ fn into_3d(row: &mut RowAnalysis) {
     for column in &mut row.columns {
         column.points.clear();
     }
-    if row.error.is_none() {
+    // A function of x defined for other rows to use, as by revolve(f, a,
+    // b), only defines it.
+    if row.error.is_none() && !matches!(row.kind, RowKind::Function(_)) {
         row.error = Some("3D graphs can't draw this yet".into());
     }
 }
@@ -1994,6 +2109,52 @@ fn special_calls(statement: &mut Statement, defined: &HashSet<String>) {
     }
 }
 
+/// div(F) and curl(F) written out as partial derivatives: F a vector
+/// field function of (x, y) or (x, y, z), or a point written in place.
+/// In the plane, curl is the scalar ∂Q/∂x − ∂P/∂y.
+fn vector_ops(e: Expr, params: &HashMap<String, usize>) -> Expr {
+    use crate::ast::Coord;
+    units::rewrite(e, &mut |e| match e {
+        Expr::Apply(op, mut args) if (op == "div" || op == "curl") && args.len() == 1 => {
+            let arg = vector_ops(args.pop().unwrap(), params);
+            let comps: Vec<Expr> = match &arg {
+                Expr::Point(a, b) => vec![(**a).clone(), (**b).clone()],
+                Expr::Point3(a, b, c) => vec![(**a).clone(), (**b).clone(), (**c).clone()],
+                Expr::Var(f) if matches!(params.get(f), Some(2 | 3)) => {
+                    let n = params[f];
+                    let vars: Vec<Expr> = ["x", "y", "z"][..n]
+                        .iter()
+                        .map(|v| Expr::Var((*v).to_owned()))
+                        .collect();
+                    let call = Expr::Apply(f.clone(), vars);
+                    [Coord::X, Coord::Y, Coord::Z][..n]
+                        .iter()
+                        .map(|c| Expr::Coord(Box::new(call.clone()), *c))
+                        .collect()
+                }
+                _ => return Err(Expr::Apply(op, vec![arg])),
+            };
+            let d = |v: &str, e: &Expr| Expr::Derivative(v.to_owned(), Box::new(e.clone()));
+            let sub = |a: Expr, b: Expr| Expr::bin(Expr::Sub, a, b);
+            Ok(match (op.as_str(), comps.len()) {
+                ("div", 2) => Expr::bin(Expr::Add, d("x", &comps[0]), d("y", &comps[1])),
+                ("div", _) => Expr::bin(
+                    Expr::Add,
+                    Expr::bin(Expr::Add, d("x", &comps[0]), d("y", &comps[1])),
+                    d("z", &comps[2]),
+                ),
+                ("curl", 2) => sub(d("x", &comps[1]), d("y", &comps[0])),
+                _ => Expr::Point3(
+                    Box::new(sub(d("y", &comps[2]), d("z", &comps[1]))),
+                    Box::new(sub(d("z", &comps[0]), d("x", &comps[2]))),
+                    Box::new(sub(d("x", &comps[1]), d("y", &comps[0]))),
+                ),
+            })
+        }
+        e => Err(e),
+    })
+}
+
 fn special_expr(e: Expr, skip: &dyn Fn(&str) -> bool) -> Expr {
     units::rewrite(e, &mut |e| match e {
         Expr::Apply(name, args) if !skip(&name) => {
@@ -2010,7 +2171,7 @@ fn special_expr(e: Expr, skip: &dyn Fn(&str) -> bool) -> Expr {
                 }
             }
             // J_n(x): the subscript is the order, a number or a variable.
-            if let Some((letter, sub)) = name.split_once('_') {
+            if let Some((letter, sub)) = name.split_once('_').filter(|(_, sub)| !sub.is_empty()) {
                 if let (Some(b), 1) = (crate::builtins::bessel(letter), args.len()) {
                     let order = sub
                         .parse::<f64>()
@@ -2314,7 +2475,7 @@ fn constant_key(v: &Val, key: &mut Vec<u64>) -> Option<()> {
                     key.push(bits(p)?);
                 }
             }
-            Item::Polygon(_) | Item::Polygon3(_) => return None,
+            Item::Polygon(_) | Item::Polygon3(_) | Item::Geo(_) => return None,
         }
     }
     Some(())
@@ -2476,6 +2637,27 @@ impl Env {
 
     /// The slider variables a point's coordinates are, when it is written
     /// as `(a, b)` or `(a, 3)` with `a` and `b` defined as plain numbers.
+    /// Whether a point is written with plain numbers, or is a glider
+    /// along an object at a plain number, so dragging can rewrite it.
+    fn moves_of(&mut self, e: &Expr) -> Option<Move> {
+        match e {
+            Expr::Point(x, y) if x.as_literal().is_some() && y.as_literal().is_some() => {
+                Some(Move::Point)
+            }
+            Expr::Shape(ShapeFn::Geo(crate::geometry::GeoFn::Glider), args)
+                if args.len() == 2 && args[1].as_literal().is_some() =>
+            {
+                let mut problems = Problems::default();
+                let v = self.lower(&args[0], &HashMap::new(), NO_FREE, &mut problems);
+                match v.constant() {
+                    Some(Value::Geo(g)) if problems.errors.is_empty() => Some(Move::Glider(g)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
     fn drag_of(&self, e: &Expr) -> Option<[Option<String>; 2]> {
         let Expr::Point(x, y) = e else { return None };
         let slider = |c: &Expr| match c {
@@ -2610,6 +2792,33 @@ impl Env {
         }
     }
 
+    /// Draws a row's geometric objects, and shows under it what they
+    /// measure: an angle's size and a segment's or vector's length.
+    fn geo_row(&self, row: &mut RowAnalysis, value: &Value) {
+        let geos = match value {
+            Value::Geo(g) => vec![g.clone()],
+            Value::Geos(gs) => gs.clone(),
+            _ => return,
+        };
+        let unit = if self.degrees {
+            std::f64::consts::PI / 180.0
+        } else {
+            1.0
+        };
+        let measure = |g: &crate::geometry::Geo| match g {
+            crate::geometry::Geo::Angle { .. } => g.measure().map(|m| m / unit),
+            crate::geometry::Geo::Segment(..) | crate::geometry::Geo::Vector(..) => g.length(),
+            _ => None,
+        };
+        let measures: Option<Vec<f64>> = geos.iter().map(measure).collect();
+        row.value = match (value, measures) {
+            (Value::Geo(_), Some(m)) => Some(Value::Number(m[0])),
+            (Value::Geos(_), Some(m)) if !m.is_empty() => Some(Value::Numbers(m)),
+            _ => None,
+        };
+        row.geo = geos;
+    }
+
     fn variable_row(&mut self, id: u64, name: &str, expr: &Expr) -> RowAnalysis {
         let mut row = RowAnalysis::new(id, RowKind::Variable(name.to_owned()));
         match self.value_of(name, &mut HashSet::new()) {
@@ -2633,6 +2842,7 @@ impl Env {
                 if !row.polygons.is_empty() || !row.polygons3.is_empty() {
                     row.value = None;
                 }
+                self.geo_row(&mut row, &value);
             }
             Err(e) => {
                 row.error = Some(e);
@@ -2642,8 +2852,12 @@ impl Env {
         row
     }
 
-    fn function_row(&mut self, id: u64, name: &str, f: &FuncDef) -> RowAnalysis {
+    fn function_row(&mut self, input: &RowInput, name: &str, f: &FuncDef) -> RowAnalysis {
+        let id = input.id;
         let mut row = RowAnalysis::new(id, RowKind::Function(name.to_owned()));
+        if self.mode == Mode::ThreeD && f.params == ["x", "y", "z"] && f.body.is_point_like() {
+            return self.vector_field_3d_row(id, &f.body, Some(RowKind::Function(name.to_owned())));
+        }
         // In a 3D graph, f(x, y) = … is also drawn as the surface z = f(x, y).
         let surface = self.mode == Mode::ThreeD && f.params == ["x", "y"];
         if surface {
@@ -2661,6 +2875,11 @@ impl Env {
                 row.surfaces = compile_all(&val, &mut row.error, |program| Surface { program });
             }
             return row;
+        }
+        // F(x, y) = (P, Q) is a vector field, and F(x, y, z) = (P, Q, R) one
+        // in space.
+        if self.mode == Mode::Flat && f.params == ["x", "y"] && f.body.is_point_like() {
+            return self.vector_field_row(input, &f.body, Some(RowKind::Function(name.to_owned())));
         }
         let graph_param = f.params.len() == 1 && f.params[0] == "x";
         let mut problems = Problems::default();
@@ -3002,6 +3221,22 @@ impl Env {
                 self.surface_row(id, lhs)
             }
             Statement::Relation(lhs, Relation::Eq, rhs) => self.implicit3_row(id, lhs, rhs),
+            Statement::Expr(e)
+                if e.is_point3_like()
+                    && !e.mentions("t")
+                    && ["x", "y", "z"].iter().any(|v| e.mentions(v)) =>
+            {
+                self.vector_field_3d_row(id, e, None)
+            }
+            // div F of a field in space: colored on a movable slice plane.
+            Statement::Expr(e)
+                if e.mentions("z")
+                    && !spherical(e)
+                    && !e.is_point3_like()
+                    && input.latex.contains("operatorname{div}") =>
+            {
+                self.slice_row(id, e)
+            }
             Statement::Expr(e) if e.mentions("z") || spherical(e) => RowAnalysis {
                 kind: RowKind::NotYet,
                 ..RowAnalysis::error(id, "Try writing this as an equation, such as z = …")
@@ -3186,6 +3421,9 @@ impl Env {
             if fractal::draws_row(*f) {
                 return self.fractal_row(id, *f, args);
             }
+            if tools::draws_row(*f) {
+                return self.tool_row(input, *f, args);
+            }
             if let ShapeFn::StatRow(r) = f {
                 return self.stat_row(input, *r, args);
             }
@@ -3206,11 +3444,21 @@ impl Env {
         let val = self.lower(e, &HashMap::new(), &probe_free, &mut probe);
         if val.has_points() && probe.errors.is_empty() {
             if probe.uses("x") || probe.uses("y") {
-                return RowAnalysis::error(id, "Points can't depend on x or y; try t for a curve");
+                if probe.uses("t") {
+                    return RowAnalysis::error(
+                        id,
+                        "A vector field reads x and y only; for a curve use t alone",
+                    );
+                }
+                return self.vector_field_row(input, e, None);
             }
             if probe.uses("t") {
                 return self.parametric_row(input, e);
             }
+        }
+        // A number at every point of the plane, such as div(F): a heat map.
+        if !val.has_points() && probe.errors.is_empty() && probe.uses("y") && probe.uses("x") {
+            return self.heat_row(id, e);
         }
         if !val.has_points() && probe.uses("y") && !probe.uses("x") {
             return RowAnalysis::error(id, "Try writing this as x = …");
@@ -3219,6 +3467,110 @@ impl Env {
             return self.curve_row(id, e, Axis::X);
         }
         self.value_row(id, e)
+    }
+
+    /// A vector field: `e` is a point (or list of points) in x and y, the
+    /// arrow at each point of the plane. Drawn as the autonomous system
+    /// x' = P, y' = Q, whose solutions are the flow lines. `bindings` maps
+    /// a definition's parameters to x and y.
+    fn vector_field_row(
+        &mut self,
+        input: &RowInput,
+        e: &Expr,
+        kind: Option<RowKind>,
+    ) -> RowAnalysis {
+        let mut row = RowAnalysis::new(input.id, kind.unwrap_or(RowKind::Curve));
+        let mut problems = Problems::default();
+        let free = [("x", Arg::X), ("y", Arg::Y)];
+        let val = self.lower(e, &HashMap::new(), &free, &mut problems);
+        row.missing = slider_names(&problems.missing);
+        row.error = problems.first_message();
+        for item in &val.items {
+            if row.error.is_some() {
+                break;
+            }
+            let Item::Point(a, b) = item else {
+                row.error = Some("A vector field is a point at each (x, y), like (y, -x)".into());
+                break;
+            };
+            match (Program::compile(a), Program::compile(b)) {
+                (Ok(f), Ok(g)) => row.odes.push(Ode::System { f, g }),
+                (Err(e), _) | (_, Err(e)) => row.error = Some(e),
+            }
+        }
+        if row.error.is_some() {
+            row.odes.clear();
+        }
+        row.vector_field = true;
+        row.ode = Some(1);
+        row.ode_names = ["t", "x", "y"].map(String::from).to_vec();
+        row.ode_axes = [1, 2];
+        row.ode_autonomous = true;
+        self.read_seeds(input, &mut row);
+        row
+    }
+
+    /// A vector field in space, `(P, Q, R)` in x, y and z.
+    fn vector_field_3d_row(&mut self, id: u64, e: &Expr, kind: Option<RowKind>) -> RowAnalysis {
+        let mut row = RowAnalysis::new(id, kind.unwrap_or(RowKind::Curve));
+        let mut problems = Problems::default();
+        let free = [("x", Arg::X), ("y", Arg::Y), ("z", Arg::Z)];
+        let val = self.lower(e, &HashMap::new(), &free, &mut problems);
+        row.missing = slider_names(&problems.missing);
+        row.error = problems.first_message();
+        for item in &val.items {
+            if row.error.is_some() {
+                break;
+            }
+            let Item::Point3(a, b, c) = item else {
+                row.error = Some(
+                    "A vector field in space is a point at each (x, y, z), like (-y, x, z)".into(),
+                );
+                break;
+            };
+            match (
+                Program::compile(a),
+                Program::compile(b),
+                Program::compile(c),
+            ) {
+                (Ok(p), Ok(q), Ok(r)) => row.fields3.push([p, q, r]),
+                (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => row.error = Some(e),
+            }
+        }
+        if row.error.is_some() {
+            row.fields3.clear();
+        }
+        row.vector_field = true;
+        row
+    }
+
+    /// A number at every point of space, colored on a slice plane.
+    fn slice_row(&mut self, id: u64, e: &Expr) -> RowAnalysis {
+        let mut row = RowAnalysis::new(id, RowKind::Curve);
+        let mut problems = Problems::default();
+        let free = [("x", Arg::X), ("y", Arg::Y), ("z", Arg::Z)];
+        let val = self.lower(e, &HashMap::new(), &free, &mut problems);
+        row.missing = slider_names(&problems.missing);
+        row.error = problems.first_message();
+        if row.error.is_none() {
+            row.slices = compile_all(&val, &mut row.error, |p| p);
+        }
+        row
+    }
+
+    /// A number at every point of the plane, colored blue below 0 and red
+    /// above it.
+    fn heat_row(&mut self, id: u64, e: &Expr) -> RowAnalysis {
+        let mut row = RowAnalysis::new(id, RowKind::Curve);
+        let mut problems = Problems::default();
+        let free = [("x", Arg::X), ("y", Arg::Y)];
+        let val = self.lower(e, &HashMap::new(), &free, &mut problems);
+        row.missing = slider_names(&problems.missing);
+        row.error = problems.first_message();
+        if row.error.is_none() {
+            row.heat = compile_all(&val, &mut row.error, |p| p);
+        }
+        row
     }
 
     /// A bare expression in z, such as `z^2 + 1`, colors the plane by its
@@ -3815,6 +4167,11 @@ impl Env {
                 row.points3 = points3_of(v);
                 row.polygons = polygons_of(v);
                 row.polygons3 = polygons3_of(v);
+                let v = v.clone();
+                self.geo_row(&mut row, &v);
+                if !row.geo.is_empty() {
+                    row.kind = RowKind::Curve;
+                }
                 if !row.points.is_empty()
                     || !row.points3.is_empty()
                     || !row.polygons.is_empty()
@@ -4735,13 +5092,43 @@ impl Env {
         Val { items, list }
     }
 
+    /// Angles used as numbers: their measure, in degrees in degree mode.
+    fn numeric(&self, v: Val) -> Val {
+        if !v.items.iter().any(|i| matches!(i, Item::Geo(_))) {
+            return v;
+        }
+        let unit = if self.degrees {
+            std::f64::consts::PI / 180.0
+        } else {
+            1.0
+        };
+        Val {
+            items: v
+                .items
+                .into_iter()
+                .map(|i| match i {
+                    Item::Geo(g) => match g.measure() {
+                        Some(m) => Item::Num(Low::Const(m / unit)),
+                        None => Item::Geo(g),
+                    },
+                    other => other,
+                })
+                .collect(),
+            list: v.list,
+        }
+    }
+
     fn arithmetic(&self, op: BinOp, a: Val, b: Val, problems: &mut Problems) -> Val {
+        let (a, b) = (self.numeric(a), self.numeric(b));
         self.broadcast(&[a, b], problems, |items| {
             use Item::*;
             let op2 = |a: &Low, b: &Low| bin(op, a.clone(), b.clone());
             let polygon = |i: &Item| matches!(i, Polygon(_) | Polygon3(_));
             if polygon(items[0]) || polygon(items[1]) {
                 return Err("Polygons can't be used in arithmetic".into());
+            }
+            if matches!(items[0], Geo(_)) || matches!(items[1], Geo(_)) {
+                return Err(GEO_ARITHMETIC.into());
             }
             if matches!(items[0], Dist(..)) || matches!(items[1], Dist(..)) {
                 return Err(DIST_ARITHMETIC.into());
@@ -4812,6 +5199,7 @@ impl Env {
             Expr::Var(name) => self.resolve_name(name, bindings, free, problems, visiting),
             Expr::Neg(a) => {
                 let a = go!(a);
+                let a = self.numeric(a);
                 self.broadcast(&[a], problems, |items| {
                     let neg = |l: &Low| shallow(Low::Neg(Box::new(l.clone())));
                     Ok(match items[0] {
@@ -4821,6 +5209,7 @@ impl Env {
                         Item::Polygon(_) | Item::Polygon3(_) => {
                             return Err("Polygons can't be negated".into())
                         }
+                        Item::Geo(_) => return Err(GEO_ARITHMETIC.into()),
                         Item::Dist(..) => return Err(DIST_ARITHMETIC.into()),
                         Item::Complex(a, b) => Item::Complex(neg(a), neg(b)),
                     })
@@ -5601,6 +5990,84 @@ impl Env {
         })
     }
 
+    /// `segment(A, B)`, `circle(C, r)`, `intersection(l, m)` and the
+    /// other geometry functions, element by element over lists.
+    fn geometry(&self, f: crate::geometry::GeoFn, args: Vec<Val>, problems: &mut Problems) -> Val {
+        use crate::geometry::{apply, Arg, Out};
+        let constant = |l: &Low| match l.clone().fold() {
+            Low::Const(v) => Some(v),
+            _ => None,
+        };
+        let fixed = "Geometry is built from points that don't depend on x, y or t";
+        let arg = |i: &Item| -> Result<Arg, String> {
+            Ok(match i {
+                Item::Num(l) => Arg::Num(constant(l).ok_or(fixed)?),
+                Item::Point(a, b) => {
+                    Arg::Point([constant(a).ok_or(fixed)?, constant(b).ok_or(fixed)?])
+                }
+                Item::Geo(g) => Arg::Geo(g.clone()),
+                Item::Polygon(p) => Arg::Polygon(p.clone()),
+                _ => {
+                    return Err(format!(
+                        "Function '{}' takes points, numbers and geometric objects",
+                        f.name()
+                    ))
+                }
+            })
+        };
+        fn item(o: Out) -> Result<Item, String> {
+            Ok(match o {
+                Out::Num(v) => Item::Num(Low::Const(v)),
+                Out::Point(p) => Item::Point(Low::Const(p[0]), Low::Const(p[1])),
+                Out::Geo(g) => Item::Geo(g),
+                Out::Polygon(p) => Item::Polygon(p),
+                Out::List(_) => return Err("Lists of lists aren't supported".into()),
+            })
+        }
+        let degrees = self.degrees;
+        // A function that gives a list, or a list of meeting points, works
+        // on single objects only.
+        if !args.iter().any(|v| v.list) {
+            let one: Result<Vec<Arg>, String> = args.iter().map(|v| arg(&v.items[0])).collect();
+            let out = one.and_then(|a| apply(f, &a, degrees));
+            return match out {
+                Ok(Out::List(items)) => match items.into_iter().map(item).collect() {
+                    Ok(items) => Val::list(items),
+                    Err(e) => {
+                        problems.error(e);
+                        Val::nan()
+                    }
+                },
+                Ok(o) => match item(o) {
+                    Ok(i) => Val {
+                        items: vec![i],
+                        list: false,
+                    },
+                    Err(e) => {
+                        problems.error(e);
+                        Val::nan()
+                    }
+                },
+                Err(e) => {
+                    problems.error(e);
+                    Val::nan()
+                }
+            };
+        }
+        self.broadcast(&args, problems, |items| {
+            let a = items
+                .iter()
+                .map(|i| arg(i))
+                .collect::<Result<Vec<_>, _>>()?;
+            match apply(f, &a, degrees)? {
+                // Meeting points of each pair: the first, as a list holds
+                // one item per element.
+                Out::List(l) => item(l.into_iter().next().unwrap_or(Out::Point([f64::NAN; 2]))),
+                o => item(o),
+            }
+        })
+    }
+
     /// `polygon`, `join`, `sort` and the other functions of whole lists
     /// and points.
     fn shape(&self, f: ShapeFn, args: Vec<Val>, problems: &mut Problems) -> Val {
@@ -5770,6 +6237,7 @@ impl Env {
                                 Some(vec![constant(a)?, constant(b)?, constant(c)?])
                             }
                             Item::Complex(a, b) => Some(vec![constant(a)?, constant(b)?]),
+                            Item::Geo(g) => Some(g.numbers()),
                             Item::Polygon(_) | Item::Polygon3(_) | Item::Dist(..) => None,
                         };
                         let Some(k) = key(item) else {
@@ -5832,6 +6300,22 @@ impl Env {
                 } else {
                     "midpoint"
                 };
+                // midpoint(segment), as in Desmos.
+                if args.len() == 1 {
+                    return self.broadcast(&args, problems, |items| match items[0] {
+                        Item::Geo(crate::geometry::Geo::Segment(p, q)) => {
+                            Ok(if f == ShapeFn::Distance {
+                                Item::Num(Low::Const((p[0] - q[0]).hypot(p[1] - q[1])))
+                            } else {
+                                Item::Point(
+                                    Low::Const((p[0] + q[0]) / 2.0),
+                                    Low::Const((p[1] + q[1]) / 2.0),
+                                )
+                            })
+                        }
+                        _ => Err(format!("Function '{name}' takes 2 points or a segment")),
+                    });
+                }
                 if args.len() != 2 {
                     problems.error(format!("Function '{name}' takes 2 points"));
                     return Val::nan();
@@ -5858,6 +6342,7 @@ impl Env {
                     _ => Err(format!("Function '{name}' takes 2 points")),
                 })
             }
+            ShapeFn::Geo(g) => self.geometry(g, args, problems),
             ShapeFn::Mandelbrot | ShapeFn::Julia | ShapeFn::Cobweb | ShapeFn::Bifurcation => {
                 problems.error(fractal::whole_row(f));
                 Val::nan()
@@ -5869,6 +6354,15 @@ impl Env {
             ShapeFn::Freq => self.freq(args, problems),
             ShapeFn::StatRow(r) => {
                 problems.error(format!("'{}' draws on a row of its own", r.name()));
+                Val::nan()
+            }
+            ShapeFn::Taylor
+            | ShapeFn::Riemann
+            | ShapeFn::Secant
+            | ShapeFn::Newton
+            | ShapeFn::EpsilonDelta
+            | ShapeFn::Revolve => {
+                problems.error(format!("'{}' draws on a row of its own", tools::name(f)));
                 Val::nan()
             }
         }
@@ -6050,6 +6544,20 @@ impl Env {
 
     fn call(&self, f: Builtin, args: Vec<Val>, problems: &mut Problems) -> Val {
         let point_error = || format!("Function '{}' can't take a point", f.name());
+        // length(segment) is how long it is, as in Desmos.
+        if f == Builtin::Length
+            && args.len() == 1
+            && args[0].items.iter().any(|i| matches!(i, Item::Geo(_)))
+        {
+            return self.broadcast(&args, problems, |items| match items[0] {
+                Item::Geo(g) => g
+                    .length()
+                    .map(|l| Item::Num(Low::Const(l)))
+                    .ok_or_else(|| format!("A {} has no length", g.kind())),
+                _ => Err("length takes a segment, vector, arc or circle".into()),
+            });
+        }
+        let args: Vec<Val> = args.into_iter().map(|v| self.numeric(v)).collect();
         if f == Builtin::Length {
             // Counts points and polygons as well as numbers.
             let n: usize = args.iter().map(|v| v.items.len()).sum();
@@ -6153,7 +6661,7 @@ impl Env {
                 Item::Point(a, b) | Item::Complex(a, b) => a.uses_arg() || b.uses_arg(),
                 Item::Point3(a, b, c) => a.uses_arg() || b.uses_arg() || c.uses_arg(),
                 Item::Dist(_, ps) => ps.iter().any(Low::uses_arg),
-                Item::Polygon(_) | Item::Polygon3(_) => false,
+                Item::Polygon(_) | Item::Polygon3(_) | Item::Geo(_) => false,
             });
             if let Some(g) = GRAPH_VARIABLES.iter().find(|g| **g == name) {
                 if reads_plane {
@@ -6241,6 +6749,10 @@ fn numbers_of(v: &Value, rows: usize, error: &mut Option<String>) -> Option<Vec<
         }
         Value::Dist(_) => {
             *error = Some("Table cells hold numbers, not distributions".into());
+            None
+        }
+        Value::Geo(_) | Value::Geos(_) => {
+            *error = Some("Table cells hold numbers, not geometric objects".into());
             None
         }
         Value::Complex(..) | Value::Complexes(_) => {

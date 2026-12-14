@@ -676,6 +676,39 @@
       { m: ['E' + P('1'), '=', '1'] },
       { m: ['\\text{perimeter}', '=', '4aE' + P(R('1-' + F('b^2', 'a^2')))], n: 'Ellipse with semi-axes a ≥ b' },
       { m: ['T', '=', '4' + R(F('L', 'g')) + 'K' + P(sin(F('\\theta_0', '2')))], n: 'Period of a pendulum swinging to angle θ₀' }] },
+    { h: 'Incomplete elliptic integrals F(φ,k), E(φ,k), Π(n,φ,k)', type: 'F(φ,k), E(φ,k), Pi(n,φ,k); Pi(n,k) is the complete third kind (type Pi for Π)', domain: 'Modulus k with k² sin²φ ≤ 1. Π takes its principal value where 1 − n sin²θ crosses 0', k: 'elliptic incomplete amplitude legendre third kind carlson', items: [
+      { m: ['F' + P('\\phi,k'), '=', DI('0', '\\phi', F('1', R('1-k^2' + sq('sin', t))), t)], n: 'First kind' },
+      { m: ['E' + P('\\phi,k'), '=', DI('0', '\\phi', R('1-k^2' + sq('sin', t)), t)], n: 'Second kind' },
+      { m: ['\\Pi' + P('n,\\phi,k'), '=', DI('0', '\\phi', F('1', P('1-n' + sq('sin', t)) + R('1-k^2' + sq('sin', t))), t)], n: 'Third kind' },
+      { m: ['F' + P(F('\\pi', '2') + ',k'), '=', 'K' + P('k')] },
+      { m: ['E' + P(F('\\pi', '2') + ',k'), '=', 'E' + P('k')] },
+      { m: ['\\Pi' + P('n,k'), '=', '\\Pi' + P('n,' + F('\\pi', '2') + ',k')] },
+      { m: ['F' + P('\\phi+m\\pi,k'), '=', 'F' + P('\\phi,k') + '+2mK' + P('k')], n: 'For integer m; the same for E' },
+      { m: [I(F('1', R('a-b' + sq('sin', 'x')))), '=', F('1', R('a')) + 'F' + P('x,' + R(F('b', 'a')))], n: 'Solve recognizes these forms (also with cos²x and √ on top)' },
+      { m: [dx('E' + P('x,k')), '=', R('1-k^2' + sq('sin', 'x'))] }] },
+    { h: 'Jacobi elliptic functions sn, cn, dn', type: 'sn(u,k), cn(u,k), dn(u,k)', domain: 'Every u; modulus k (k > 1 too)', k: 'jacobi elliptic amplitude pendulum', items: [
+      { m: [op('sn') + P('u,k'), '=', sin('\\phi')], n: 'Where u = F(φ, k): φ is the amplitude' },
+      { m: [op('cn') + P('u,k'), '=', cos('\\phi')] },
+      { m: [op('dn') + P('u,k'), '=', R('1-k^2' + sq('sin', '\\phi'))] },
+      { m: [op('sn') + '^2' + P('u,k') + '+' + op('cn') + '^2' + P('u,k'), '=', '1'] },
+      { m: [op('dn') + '^2' + P('u,k') + '+k^2' + op('sn') + '^2' + P('u,k'), '=', '1'] },
+      { m: [F('d', 'du') + op('sn') + P('u,k'), '=', op('cn') + P('u,k') + op('dn') + P('u,k')] },
+      { m: [op('sn') + P('u,0'), '=', sin('u')], n: 'And sn(u, 1) = tanh u' },
+      { m: ['\\theta' + P('t'), '=', '2\\arcsin' + B('k' + op('sn') + P(R(F('g', 'L')) + 't,k'))], n: 'Exact pendulum, k = sin(θ₀/2), starting at the bottom' }] },
+    { h: 'Struve functions Hₙ, Lₙ', type: 'H_n(x), L_n(x) (any real order n; H_{n+1}(x) for an order that is an expression)', domain: 'Every x for whole n; x ≥ 0 otherwise', k: 'struve modified', items: [
+      { m: ['H_n' + P('x'), '=', '\\sum_{m=0}^{\\infty}' + F('\\left(-1\\right)^m', Gam('m+' + F('3', '2')) + Gam('m+n+' + F('3', '2'))) + P(F('x', '2')) + '^{2m+n+1}'], n: 'The definition' },
+      { m: ['L_n' + P('x'), '=', '\\sum_{m=0}^{\\infty}' + F('1', Gam('m+' + F('3', '2')) + Gam('m+n+' + F('3', '2'))) + P(F('x', '2')) + '^{2m+n+1}'], n: 'Modified Struve function' },
+      { m: [dx('H_0' + P('x')), '=', F('2', '\\pi') + '-H_1' + P('x')] },
+      { m: [dx('H_n' + P('x')), '=', '-H_{n+1}' + P('x') + '+' + F('n', 'x') + 'H_n' + P('x') + '+' + F(P(F('x', '2')) + '^n', R('\\pi') + Gam('n+' + F('3', '2')))] },
+      { m: ['H_{' + F('1', '2') + '}' + P('x'), '=', R(F('2', '\\pi x')) + P('1-' + cos('x'))] },
+      { m: ['x^2y\'\'+xy\'+' + P('x^2-n^2') + 'y', '=', F('4' + P(F('x', '2')) + '^{n+1}', R('\\pi') + Gam('n+' + F('1', '2')))], n: 'Struve’s equation: y = Hₙ(x) solves it' }] },
+    { h: 'Mellin transforms', type: 'Solve works ∫₀^∞ xᵃ(ln x)ʲ g(bx) dx with these', domain: 'M(s) = ∫₀^∞ x^{s−1} g(x) dx, in the strip shown', k: 'mellin transform integral log struve bessel', items: [
+      { m: ['e^{-x}', '\\to', Gam('s')], n: 's > 0' },
+      { m: [sin('x'), '\\to', Gam('s') + sin(F('\\pi s', '2'))], n: '−1 < s < 1' },
+      { m: ['J_n' + P('x'), '\\to', F('2^{s-1}' + Gam(F('s+n', '2')), Gam(F('n-s', '2') + '+1'))], n: '−n < s < 3/2' },
+      { m: ['K_n' + P('x'), '\\to', '2^{s-2}' + Gam(F('s-n', '2')) + Gam(F('s+n', '2'))], n: 's > |n|' },
+      { m: ['H_n' + P('x'), '\\to', F('2^{s-1}' + Gam(F('s+n', '2')) + tan(F('\\pi' + P('s+n'), '2')), Gam(F('n-s', '2') + '+1'))], n: '−n − 1 < s < min(1 − n, 3/2), n ≥ 0' },
+      { m: [DI('0', inf, 'x^{s-1}' + ln('x') + 'g' + P('x'), 'x'), '=', "M'" + P('s')], n: 'Each ln x is one derivative in s' }] },
     { h: 'Bessel functions Jₙ, Yₙ', type: 'J_n(x), Y_n(x); J_{n+1}(x) for an order that is an expression', domain: 'J: every x (x ≥ 0 for non-integer n). Y: x > 0. Any real order n', k: 'bessel first second kind', items: [
       { m: ['J_n' + P('x'), '=', '\\sum_{m=0}^{\\infty}' + F('\\left(-1\\right)^m', 'm!' + Gam('m+n+1')) + P(F('x', '2')) + '^{2m+n}'], n: 'The definition' },
       { m: ['J_n' + P('x'), '=', F('1', '\\pi') + DI('0', '\\pi', cos('n\\tau-x' + sin('\\tau')), '\\tau')], n: 'For integer n' },
@@ -870,6 +903,202 @@
     return groups;
   }
 
+  // Vectors and multivariable calculus.
+  var VECTORS = [
+    { h: 'Hats, bars and arrows over letters', type: 'Type the letter, then hat, bar or vec: nhat, xbar, vvec, thetahat', domain: 'Each is one character, a name of its own (î, ĵ, k̂ are unit vectors). A bar over a complex letter (z, w) is the conjugate', k: 'hat bar vec accent unit vector mean conjugate', items: [
+      { m: ['\\hat{n}', '\\text{ from }', '\\text{nhat}'] },
+      { m: ['\\bar{x}', '\\text{ from }', '\\text{xbar}'] },
+      { m: ['\\vec{v}', '\\text{ from }', '\\text{vvec}'] },
+      { m: ['\\hat{\\theta}', '\\text{ from }', '\\text{thetahat}'] },
+      { m: ['\\bar{z}', '=', op('conj') + P('z')], n: 'For a complex letter' }] },
+    { h: 'Writing vectors', type: '(a, b, c), \u27e8a, b, c\u27e9 (type langle) or aî + bĵ + ck̂', domain: 'Solve answers in the form you typed. Name one on another row: v⃗ = (1, 2, 3) or F(x, y, z) = (P, Q, R)', k: 'vector components angle brackets unit vectors i j k', items: [
+      { m: ['\\left\\langle 1,2,3\\right\\rangle', '=', '\\hat{i}+2\\hat{j}+3\\hat{k}'] },
+      { m: [A('\\vec{v}'), '=', R('v_1^2+v_2^2+v_3^2')], n: 'Length (Solve → Length)' },
+      { m: ['\\hat{v}', '=', F('\\vec{v}', A('\\vec{v}'))], n: 'Unit vector' }] },
+    { h: 'Dot and cross products', type: 'a \u00b7 b (type *) and a \u00d7 b (type cross or \\times) in Solve', domain: 'Solve shows each component; on a · b it can also give the angle between them', k: 'dot product cross product scalar vector angle orthogonal', items: [
+      { m: ['\\vec{a}\\cdot\\vec{b}', '=', 'a_1b_1+a_2b_2+a_3b_3'] },
+      { m: ['\\vec{a}\\cdot\\vec{b}', '=', A('\\vec{a}') + A('\\vec{b}') + '\\cos\\theta'] },
+      { m: ['\\vec{a}\\times\\vec{b}', '=', P('a_2b_3-a_3b_2,\\ a_3b_1-a_1b_3,\\ a_1b_2-a_2b_1')] },
+      { m: [A('\\vec{a}\\times\\vec{b}'), '=', A('\\vec{a}') + A('\\vec{b}') + '\\sin\\theta'], n: 'The area of the parallelogram' }] },
+    { h: 'Projections', type: 'proj_b a or proj(a, b), comp_b a', k: 'projection component scalar vector', items: [
+      { m: [op('proj') + '_{\\vec{b}}\\vec{a}', '=', F('\\vec{a}\\cdot\\vec{b}', '\\vec{b}\\cdot\\vec{b}') + '\\vec{b}'] },
+      { m: [op('comp') + '_{\\vec{b}}\\vec{a}', '=', F('\\vec{a}\\cdot\\vec{b}', A('\\vec{b}'))] }] },
+    { h: 'Gradient, divergence, curl and Laplacian', type: '\u2207f, \u2207\u00b7F, \u2207\u00d7F, \u2207\u00b2f (type nabla), or Solve on a field', domain: 'In Solve these work symbolically with steps; div(F) and curl(F) as rows are drawn as colour maps', k: 'gradient divergence curl laplacian nabla del operator', items: [
+      { m: ['\\nabla f', '=', P('f_x,f_y,f_z')] },
+      { m: ['\\nabla\\cdot F', '=', 'P_x+Q_y+R_z'] },
+      { m: ['\\nabla\\times F', '=', P('R_y-Q_z,\\ P_z-R_x,\\ Q_x-P_y')] },
+      { m: ['\\nabla^2f', '=', 'f_{xx}+f_{yy}+f_{zz}'] },
+      { m: ['\\nabla\\times' + P('\\nabla f'), '=', '\\vec{0}'], n: 'Every gradient has no curl' },
+      { m: ['\\nabla\\cdot' + P('\\nabla\\times F'), '=', '0'] }] },
+    { h: 'Directional derivative', type: 'D_u f, or D_u f(1, 2) at a point', domain: 'u is made a unit vector first', k: 'directional derivative gradient steepest', items: [
+      { m: ['D_{\\vec{u}}f', '=', '\\nabla f\\cdot\\hat{u}'] },
+      { m: ['\\max D_{\\vec{u}}f', '=', A('\\nabla f')], n: 'In the direction of ∇f' }] },
+    { h: 'Jacobians and changes of coordinates', type: '\\frac{\u2202(x,y)}{\u2202(r,\u03b8)}, or Solve on F(u, v) → Jacobian', domain: 'x, y (and z) come from other rows, or the usual polar, cylindrical and spherical formulas', k: 'jacobian determinant change of variables polar cylindrical spherical coordinates', items: [
+      { m: [F('\\partial' + P('x,y'), '\\partial' + P('r,\\theta')), '=', 'r'], n: 'Polar: dA = r dr dθ' },
+      { m: [F('\\partial' + P('x,y,z'), '\\partial' + P('r,\\theta,z')), '=', 'r'], n: 'Cylindrical' },
+      { m: [F('\\partial' + P('x,y,z'), '\\partial' + P('\\rho,\\phi,\\theta')), '=', '\\rho^2\\sin\\phi'], n: 'Spherical, φ down from the z-axis' },
+      { m: ['\\rho', '=', R('x^2+y^2+z^2')], n: 'Solve on a point → Spherical coordinates' }] },
+    { h: 'Hessian and critical points', type: 'Solve on f(x, y) → Hessian matrix, or Critical points', k: 'hessian second derivative test critical point saddle maximum minimum', items: [
+      { m: ['H', '=', '\\begin{bmatrix}f_{xx}&f_{xy}\\\\f_{yx}&f_{yy}\\end{bmatrix}'] },
+      { m: ['D', '=', 'f_{xx}f_{yy}-f_{xy}^2'], n: 'D > 0, f_xx > 0: minimum; D > 0, f_xx < 0: maximum; D < 0: saddle' }] },
+    { h: 'Lagrange multipliers', type: 'f, g = c in one row, like xy, x^2+y^2=1', domain: 'Solve finds every point where ∇f = λ∇g on the constraint and names the largest and smallest values', k: 'lagrange multiplier constraint optimization maximum minimum', items: [
+      { m: ['\\nabla f', '=', '\\lambda\\nabla g'] },
+      { m: ['g' + P('x,y'), '=', 'c'] }] },
+    { h: 'Line integrals', type: 'Type int or oint, C below, then F*drvec; C(t) = \u2026 {a \u2264 t \u2264 b} goes on another row', domain: 'Solve shows the working, then a second method: the fundamental theorem when F is conservative, or Green\u2019s or Stokes\u2019 theorem for a closed curve', k: 'line integral work circulation conservative potential path independence', items: [
+      { m: ['\\int_CF\\cdot d\\vec{r}', '=', DI('a', 'b', 'F' + P('\\vec{r}' + P('t')) + "\\cdot\\vec{r}'" + P('t'), 't')] },
+      { m: ['\\int_Cf\\ ds', '=', DI('a', 'b', 'f' + P('\\vec{r}' + P('t')) + A("\\vec{r}'" + P('t')), 't')], n: 'In arc length' },
+      { m: ['\\int_C\\nabla\\phi\\cdot d\\vec{r}', '=', '\\phi' + P('\\vec{r}' + P('b')) + '-\\phi' + P('\\vec{r}' + P('a'))], n: 'Fundamental theorem of line integrals' }] },
+    { h: 'Flux and the big theorems', type: 'Type iint, S below, then F*dSvec; S(u, v) = \u2026 {a \u2264 u \u2264 b}{c \u2264 v \u2264 d} goes on another row', domain: 'The normal is S_u × S_v. For a closed surface Solve checks with the divergence theorem', k: 'flux surface integral divergence theorem gauss stokes green normal', items: [
+      { m: ['\\iint_SF\\cdot d\\vec{S}', '=', '\\iint_DF' + P('S') + '\\cdot' + P('S_u\\times S_v') + '\\ dA'] },
+      { m: ['\\oint_CP\\ dx+Q\\ dy', '=', '\\iint_D' + P('Q_x-P_y') + '\\ dA'], n: "Green's theorem" },
+      { m: ['\\oint_CF\\cdot d\\vec{r}', '=', '\\iint_S' + P('\\nabla\\times F') + '\\cdot d\\vec{S}'], n: "Stokes' theorem" },
+      { m: ['\\oiint_SF\\cdot d\\vec{S}', '=', '\\iiint_V\\nabla\\cdot F\\ dV'], n: 'Divergence theorem' }] }
+  ];
+
+  // Vector fields as rows: arrows, flow lines, div and curl.
+  var pd = function (top, v) { return '\\frac{\\partial ' + top + '}{\\partial ' + v + '}'; };
+  var FIELDS = [
+    { h: 'Drawing a vector field', type: 'A point in x and y: (y, -x), or F(x,y) = (P, Q)', domain: 'Arrows over the plane. Hold the colour circle for arrows, flow lines or both, density, equal or true length, colour by size, streamlines and particles', k: 'vector field arrows flow lines streamlines particles quiver direction field', items: [
+      { m: [P('y,-x')], n: 'A rotation: arrows round the origin' },
+      { m: ['F' + P('x,y'), '=', P('x^2-y,\\ xy')], n: 'Named, so div(F) and curl(F) can use it' },
+      { m: ['F' + P('x,y,z'), '=', P('-y,x,z')], n: 'In a 3D graph: arrows through the box' }] },
+    { h: 'Flow lines through points', type: 'Type points in the row\u2019s through box, or drag them', domain: 'Each flow line follows the field both ways from its point; it is the solution of x\u2032 = P, y\u2032 = Q through it', k: 'flow line integral curve trajectory phase portrait', items: [
+      { m: ['\\frac{dx}{dt}', '=', 'P' + P('x,y')] },
+      { m: ['\\frac{dy}{dt}', '=', 'Q' + P('x,y')] }] },
+    { h: 'Divergence', type: 'div(F)', domain: 'Shown as a colour map: red where the field spreads out (sources), blue where it gathers (sinks). In 3D it shows on a slice plane the row moves', k: 'div divergence source sink colour map heat', items: [
+      { m: [op('div') + P('F'), '=', pd('P', 'x') + '+' + pd('Q', 'y')], n: 'In the plane' },
+      { m: [op('div') + P('F'), '=', pd('P', 'x') + '+' + pd('Q', 'y') + '+' + pd('R', 'z')], n: 'In space' }] },
+    { h: 'Curl', type: 'curl(F)', domain: 'In the plane a number (colour map): red where the field turns anticlockwise. In space a field of its own, drawn with arrows', k: 'curl rotation vorticity circulation', items: [
+      { m: [op('curl') + P('F'), '=', pd('Q', 'x') + '-' + pd('P', 'y')], n: 'In the plane' },
+      { m: [op('curl') + P('F'), '=', P(pd('R', 'y') + '-' + pd('Q', 'z') + ',\\ ' + pd('P', 'z') + '-' + pd('R', 'x') + ',\\ ' + pd('Q', 'x') + '-' + pd('P', 'y'))], n: 'In space' }] }
+  ];
+
+  // The calculus tool rows, each also in the + menu's calculus tool list.
+  var TOOLS_CALC = [
+    { h: 'Taylor polynomial', type: 'taylor(f, a, n), or + → calculus tool', domain: 'The degree-n polynomial about x = a, shown exactly; the error between it and f is shaded', k: 'taylor maclaurin polynomial approximation remainder', items: [
+      { m: [op('taylor') + P('f,a,n'), '=', '\\sum_{k=0}^{n}' + F('f^{\\left(k\\right)}' + P('a'), 'k!') + P('x-a') + '^k'] }] },
+    { h: 'Riemann sum', type: 'riemann(f, a, b, n)', domain: 'n strips from a to b. Hold the colour circle for left, right, mid, trapezoid, Simpson, upper or lower; the row shows the sum, the integral and the error. In 3D, riemann(f, a, b, c, d, n) stacks n×n boxes under z = f(x, y)', k: 'riemann sum rectangles trapezoid simpson upper lower integral boxes double', items: [
+      { m: ['L_n', '=', '\\sum_{i=0}^{n-1}f' + P('x_i') + '\\Delta x'], n: 'Left; Δx = (b − a)/n, x_i = a + iΔx' },
+      { m: ['T_n', '=', F('\\Delta x', '2') + B('f' + P('x_0') + '+2f' + P('x_1') + '+\\cdots+f' + P('x_n'))], n: 'Trapezoids' },
+      { m: ['S_n', '=', F('\\Delta x', '3') + B('f' + P('x_0') + '+4f' + P('x_1') + '+2f' + P('x_2') + '+\\cdots+f' + P('x_n'))], n: "Simpson's rule, n even" }] },
+    { h: 'Secant to tangent', type: 'secant(f, a, h)', domain: 'The line through x = a and x = a + h; slide h to 0 for the tangent', k: 'secant tangent difference quotient derivative', items: [
+      { m: [F('f' + P('a+h') + '-f' + P('a'), 'h'), '\\to', "f'" + P('a')], n: 'As h → 0' }] },
+    { h: "Newton's method", type: 'newton(f, x_0, n)', domain: 'n steps, each down the tangent to the x axis', k: 'newton raphson root iteration', items: [
+      { m: ['x_{n+1}', '=', 'x_n-' + F('f' + P('x_n'), "f'" + P('x_n'))] }] },
+    { h: 'ε-δ limit', type: 'Type epsilondelta(f, a, ε)', domain: 'The band f(a) ± ε, and the widest band a ± δ inside which f stays in it', k: 'epsilon delta limit continuity band', items: [
+      { m: ['0<' + A('x-a') + '<\\delta', '\\Rightarrow', A('f' + P('x') + '-L') + '<\\varepsilon'] }] },
+    { h: 'Solid of revolution', type: 'revolve(f, a, b) or revolve(f, g, a, b), in 3D', domain: 'Hold the colour circle for the axis (y = k or x = k), the angle and the slices. The row shows the exact volume', k: 'revolve solid revolution volume disc washer shell', items: [
+      { m: ['V', '=', '\\pi' + DI('a', 'b', B('R' + P('x')) + '^2-' + B('r' + P('x')) + '^2', 'x')], n: 'Discs and washers, about a horizontal axis' },
+      { m: ['V', '=', '2\\pi' + DI('a', 'b', A('x-k') + B('f' + P('x') + '-g' + P('x')), 'x')], n: 'Shells, about x = k' }] }
+  ];
+
+  // Geometry: the functions geometry mode's toolbar writes, which work in
+  // any graph, as in desmos.com/geometry.
+  var GEOMETRY = [
+    { h: 'Geometry mode', type: 'Press Geo beside 2D and 3D', domain: 'A toolbar like desmos.com/geometry: pick a tool, then click points (or objects) on the graph. Clicking an object for a point makes a glider. Drag points and gliders to move everything built on them. Esc goes back to Select', k: 'geometry mode toolbar construction tools compass straightedge', items: [
+      { m: ['A', '=', P('1,2')], n: 'Points are named A, B, C… and drag in geometry' },
+      { m: ['G', '=', op('glider') + P('c_1,0.25')], n: 'A point on an object: 0 at its start, 1 at its end (once round a circle)' }] },
+    { h: 'Segments, lines, rays and vectors', type: 'segment(A, B), line(A, B), ray(A, B), vector(A, B)', domain: 'A segment or vector shows its length under the row; length(s) and midpoint(s) work too', k: 'segment line ray vector length midpoint', items: [
+      { m: [op('segment') + P('A,B')] },
+      { m: [op('line') + P('A,B')] },
+      { m: [op('ray') + P('A,B')], n: 'From A through B' },
+      { m: [op('vector') + P('A,B')], n: 'From A to B, with an arrowhead' },
+      { m: [op('length') + P('s'), '=', A('B-A')] }] },
+    { h: 'Circles and arcs', type: 'circle(C, r), circle(C, P), circle(C, s), arc(A, B, C)', domain: 'A radius, a point on the circle, or a segment as long as the radius (the compass). An arc runs from A through B to C', k: 'circle compass arc radius center', items: [
+      { m: [op('circle') + P('C,r')] },
+      { m: [op('arc') + P('A,B,C')] },
+      { m: [op('radius') + P('c')], n: 'And center(c)' }] },
+    { h: 'Angles', type: 'angle(A, B, C), directedangle(A, B, C)', domain: 'The angle at B, shown in degrees in geometry (the wrench menu switches). A directed angle turns counterclockwise from BA to BC, 0° to 360°. Angles work as numbers: 2θ, sin θ', k: 'angle directed degrees measure bisector supplement coterminal', items: [
+      { m: ['\\alpha', '=', op('angle') + P('A,B,C')] },
+      { m: [op('anglebisector') + P('\\alpha')], n: 'Or anglebisector(A, B, C)' },
+      { m: [op('supplement') + P('\\alpha')], n: 'And coterminal(α), the rest of the turn' }] },
+    { h: 'Constructions', type: 'parallel(l, P), perpendicular(l, P), intersection(a, b)', domain: 'Lines through P. Where two lines meet is a point; a line and a circle, or two circles, give a list of the points', k: 'parallel perpendicular intersection meet construction', items: [
+      { m: [op('parallel') + P('l,P')] },
+      { m: [op('perpendicular') + P('l,P')] },
+      { m: [op('intersection') + P('l,c')] }] },
+    { h: 'Polygons', type: 'polygon(A, B, C, …)', domain: 'area, perimeter and the polygon’s parts', k: 'polygon area perimeter vertices segments angles', items: [
+      { m: [op('area') + P('p'), '=', F('1', '2') + A('\\sum_{i}x_iy_{i+1}-x_{i+1}y_i')], n: 'The shoelace formula; area(c) for a circle' },
+      { m: [op('perimeter') + P('p')] },
+      { m: [op('vertices') + P('p')], n: 'Also segments(p), angles(p), directedangles(p)' }] },
+    { h: 'Transformations', type: 'translate, reflect, rotate, dilate', domain: 'Each moves a point, polygon or object', k: 'transformation translate reflect rotate dilate image', items: [
+      { m: [op('translate') + P('o,A,B')], n: 'By the vector from A to B; or translate(o, v)' },
+      { m: [op('reflect') + P('o,l')], n: 'In a line; reflect(o, P) is a half turn about P' },
+      { m: [op('rotate') + P('o,C,90')], n: 'Counterclockwise about C (degrees in degree mode), or by an angle' },
+      { m: [op('dilate') + P('o,C,2')], n: 'From C by a scale factor' }] }
+  ];
+
+  // Python script rows: a guide, and examples to add to a graph.
+  var PYTHON = [
+    { h: 'Getting started', type: '+ → python script', domain: 'Python 3.12 with numpy (as np) and scipy, inside the app; the first run unpacks it (a few seconds, once). Ctrl+Enter or ▶ Run runs the script. Auto runs it again whenever another row or a slider changes; Ticker runs it on each tick of the ticker. What it prints shows under it; an error names its line', k: 'python script code numpy scipy run ctrl enter auto ticker print', items: [
+      { code: "print('hello from Python')\nprint(np.pi, math.sqrt(2))" }] },
+    { h: 'Reading the graph', type: 'Sliders and rows are Python names', domain: 'a = 3 is the number a; a list is a numpy array; a point is a tuple (x, y); a function row f(x) = … is a Python function that takes numbers or numpy arrays. calc.eval works out anything the calculator can, with the graph’s definitions. x, y, r and θ are graph letters, so r = 3 is a polar circle, not a number', k: 'read slider variable list point function eval values', items: [
+      { code: "print(a, L.mean())          # a slider and a list\nx, y = P                     # a point\nprint(f(np.linspace(0, 1, 5)))  # a function row, on an array\nprint(calc.eval(r'\\int_0^1 f(x) dx'))\nprint(calc.values)           # every value, by name" }] },
+    { h: 'Writing to the graph', type: 'calc.row, calc.define, calc.point, calc.points, calc.curve, calc.polygon, calc.set', domain: 'Rows a script makes appear right under it, marked, and the next run replaces them. Each takes style words: color=\'#c74440\', hidden, style (\'dashed\', \'dotted\'), width, pointSize, fillOpacity. calc.set moves a slider', k: 'write row curve points polygon define set slider color style output', items: [
+      { code: "calc.row('y=x^2')                     # any row, as LaTeX\ncalc.define('b', 2.5)                 # b = 2.5\ncalc.point(1, 2)\nxs = np.linspace(0, 2*np.pi, 100)\ncalc.curve(xs, np.sin(xs), color='#2d70b3')\ncalc.points(xs[::10], np.cos(xs[::10]))\ncalc.polygon([(0, 0), (1, 0), (0, 1)])\ncalc.set('a', 4)                       # move slider a" }] },
+    { h: 'Solve from a script', type: 'calc.solve(latex, op)', domain: 'Solve, as the Solve button does: the answer as LaTeX, with .steps (the working) and .error. print shows answers and steps as typeset math, and calc.math(latex) prints any LaTeX that way. op is optional, as the Solve menu names it: solve:x, factor, simplify, diff:x, int:x …', k: 'solve algebra symbolic steps answer op', items: [
+      { code: "r = calc.solve('x^2-5x+6=0')\nprint(r)              # x=[2,3]\nfor s in r.steps:\n    print(s)          # the rule, then its math\nprint(calc.solve(r'\\sin(x)^2', 'diff:x'))\nprint('Area:', calc.math(r'\\frac{\\pi r^2}{2}'))" }] },
+    { h: 'numpy and scipy', type: 'np, scipy.integrate, scipy.optimize, scipy.stats …', domain: 'Import any part of scipy. Numbers come back as numpy values, which calc.define and calc.row write as decimals', k: 'scipy integrate quad optimize fsolve minimize curve_fit odeint solve_ivp fft linalg stats interpolate', items: [
+      { code: "from scipy.integrate import quad\nfrom scipy.optimize import brentq\nv, err = quad(lambda t: np.exp(-t**2), 0, a)\nroot = brentq(lambda x: np.cos(x) - x, 0, 1)\ncalc.define('I', v)\ncalc.point(root, np.cos(root))" }] },
+    { h: 'Animation', type: 'Ticker on: calc.tick counts the ticks', domain: 'Add a ticker (+ → ticker), press play, and tick Ticker on the script. Each tick runs the script with calc.tick one higher', k: 'animation ticker tick frame time', items: [
+      { code: "t = calc.tick * 0.05\nangles = np.linspace(0, 2*np.pi, 7) + t\ncalc.points(np.cos(angles), np.sin(angles))" }] },
+    { h: 'Live updates', type: 'time.sleep or calc.update() shows the script so far', domain: 'A loop that sleeps animates on its own: each time.sleep (or calc.update()) shows the output, rows and slider moves so far, while the script keeps running. Stop ends it. A script that runs 60 seconds without one is stopped', k: 'live sleep update loop animate simulation orbit progress', items: [
+      { code: "import time\nfor i in range(100):\n    calc.set('a', i / 10)     # a slider a = … must exist\n    time.sleep(0.05)" }] },
+    { h: 'Examples', type: 'Add to graph puts the rows and the script at the end of this graph', k: 'example examples demo', items: [
+      { example: { title: '1. Plotting with numpy', rows: [],
+        code: "xs = np.linspace(-6, 6, 400)\ncalc.curve(xs, np.sin(xs) * np.exp(-xs**2 / 10), color='#c74440')\ncalc.curve(xs, np.exp(-xs**2 / 10), color='#2d70b3', style='dashed')\ncalc.curve(xs, -np.exp(-xs**2 / 10), color='#2d70b3', style='dashed')",
+        n: 'A damped wave and its envelope' } },
+      { example: { title: '2. An integral with a slider', rows: ['a=2', 'f\\left(x\\right)=e^{-x^2}'], auto: true,
+        code: "from scipy.integrate import quad\nv, err = quad(f, 0, a)\nprint(f'integral from 0 to {a} = {v:.6f} (error {err:.1e})')\ncalc.define('I', v)\nxs = np.linspace(0, a, 60)\ncalc.polygon(list(zip(xs, f(xs))) + [(a, 0), (0, 0)], fillOpacity=0.3)",
+        n: 'Auto is on: drag a and the area and I follow' } },
+      { example: { title: '3. A pendulum with solve_ivp', rows: ['g=9.8', 'L=2'], auto: true,
+        code: "from scipy.integrate import solve_ivp\ndef pend(t, s):\n    th, w = s\n    return [w, -(g / L) * np.sin(th)]\nsol = solve_ivp(pend, [0, 10], [2.5, 0], max_step=0.02)\ncalc.curve(sol.t, sol.y[0], color='#388c46')\nprint('period about', round(2 * np.pi * np.sqrt(L / g), 3), 's for small swings')",
+        n: 'The angle against time, without the small-angle approximation' } },
+      { example: { title: '4. Fitting a curve to data', rows: ['X=\\left[0,1,2,3,4,5,6\\right]', 'Y=\\left[1.1,1.9,3.2,5.1,8.3,13.2,21.4\\right]', '\\left(X,Y\\right)'],
+        code: "from scipy.optimize import curve_fit\nmodel = lambda x, A, k: A * np.exp(k * x)\n(A, k), cov = curve_fit(model, X, Y, p0=[1, 0.5])\nprint(f'y = {A:.4f} e^({k:.4f} x)')\ncalc.row(f'y={A:.6f}e^{{{k:.6f}x}}')",
+        n: 'scipy.optimize.curve_fit, then the fitted curve as a row' } },
+      { example: { title: '5. A spinning star on the ticker', rows: ['R=3'], tick: true,
+        code: "t = calc.tick * 0.04\nk = np.arange(11)\nrad = np.where(k % 2 == 0, R, R / 2.5)\nang = k * np.pi / 5 + t\ncalc.polygon(list(zip(rad * np.cos(ang), rad * np.sin(ang)))[:-1], color='#fa7e19')",
+        n: 'Add a ticker (+ → ticker) and press its play button' } }] }
+  ];
+
+  // Complex analysis: what Solve does with complex letters (z, w, or the
+  // letters the wrench menu names).
+  var OI = function (c, body) { return '\\oint_{' + c + '}' + body + '\\ dz'; };
+  var COMPLEX = [
+    { h: 'Complex letters', type: 'z and w are complex in Solve. Change the letters in the wrench menu (graphs) or the ℂ button (documents)', domain: 'Write {x∈ℝ} on a row to keep a letter real, or w∈ℂ to make one complex. Answers come as a + bi, then re^{iθ}', k: 'complex letters z w real imaginary settings', items: [
+      { m: ['z', '=', 'x+iy'], n: 'x = Re z, y = Im z' },
+      { m: ['\\overline{z}', '=', 'x-iy'], n: 'Type zbar' },
+      { m: [A('z'), '=', R('x^2+y^2')] }] },
+    { h: 'Polar form', domain: 'r = |z|, θ = arg z in (−π, π]', k: 'polar euler modulus argument de moivre', items: [
+      { m: ['z', '=', 're^{i\\theta}'] },
+      { m: ['e^{i\\theta}', '=', cos(t) + '+i' + sin(t)], n: "Euler's formula" },
+      { m: [P('re^{i\\theta}') + '^n', '=', 'r^ne^{in\\theta}'], n: "De Moivre's theorem" },
+      { m: ['z^n=w', '\\Rightarrow', 'z=' + A('w') + '^{\\frac{1}{n}}e^{i' + F('\\arg w+2\\pi k', 'n') + '}'], n: 'k = 0, 1, …, n − 1' }] },
+    { h: 'Logarithms and powers', domain: 'Log and the principal value take k = 0', k: 'complex logarithm principal branch power', items: [
+      { m: [op('Log') + 'z', '=', ln(A('z')) + '+i\\arg z'] },
+      { m: [op('log') + 'z', '=', ln(A('z')) + '+i' + P('\\arg z+2\\pi k')], n: 'Every branch, k ∈ ℤ' },
+      { m: ['z^w', '=', 'e^{w\\operatorname{Log}z}'] },
+      { m: ['i^i', '=', 'e^{-\\frac{\\pi}{2}}'] }] },
+    { h: 'Cauchy–Riemann equations', type: 'Solve on f(z) → Cauchy–Riemann', domain: 'f = u + iv is analytic where these hold and the partials are continuous', k: 'cauchy riemann analytic holomorphic differentiable', items: [
+      { m: ['u_x', '=', 'v_y'] },
+      { m: ['u_y', '=', '-v_x'] },
+      { m: ["f'" + P('z'), '=', 'u_x+iv_x'] }] },
+    { h: 'Laurent series', type: 'Solve on f(z) → Laurent series at a point', domain: 'Valid in an annulus 0 < |z − a| < R out to the nearest other singular point', k: 'laurent series principal part pole essential removable singularity', items: [
+      { m: ['f' + P('z'), '=', '\\sum_{n=-\\infty}^{\\infty}c_n' + P('z-a') + '^n'] },
+      { m: ['c_n', '=', F('1', '2\\pi i') + OI('C', F('f' + P('z'), P('z-a') + '^{n+1}'))] },
+      { m: ['e^{\\frac{1}{z}}', '=', '\\sum_{n=0}^{\\infty}' + F('1', 'n!z^n')], n: 'An essential singularity at 0' }] },
+    { h: 'Residues', type: 'Solve on f(z) → Residues', domain: 'The coefficient of 1/(z − a) in the Laurent series', k: 'residue pole simple order', items: [
+      { m: [op('Res') + '_{z=a}f', '=', '\\lim_{z\\to a}' + P('z-a') + 'f' + P('z')], n: 'Simple pole' },
+      { m: [op('Res') + '_{z=a}' + F('P', 'Q'), '=', F('P' + P('a'), "Q'" + P('a'))], n: 'Simple zero of Q' },
+      { m: [op('Res') + '_{z=a}f', '=', F('1', P('m-1') + '!') + '\\lim_{z\\to a}' + F('d^{m-1}', 'dz^{m-1}') + B(P('z-a') + '^mf' + P('z'))], n: 'Pole of order m' }] },
+    { h: 'Contour integrals', type: 'Type oint, put the contour below: |z−1|=2, or C with C(t) = … {a ≤ t ≤ b} on another row', domain: 'Circles go once anticlockwise. Solve uses residues for closed paths and F(end) − F(start) or z = z(t) for open ones, then checks numerically', k: 'contour integral oint residue theorem cauchy integral formula', items: [
+      { m: [OI('C', 'f' + P('z')), '=', '2\\pi i\\sum ' + op('Res') + 'f'], n: 'Residue theorem: singular points inside C' },
+      { m: [OI('C', F('f' + P('z'), 'z-a')), '=', '2\\pi if' + P('a')], n: 'Cauchy integral formula, a inside C' },
+      { m: [OI('C', F('f' + P('z'), P('z-a') + '^{n+1}')), '=', F('2\\pi i', 'n!') + 'f^{' + P('n') + '}' + P('a')] },
+      { m: ['\\int_C f' + P('z') + '\\ dz', '=', DI('a', 'b', 'f' + P('z' + P('t')) + "z'" + P('t'), 't')] },
+      { m: [OI(A('z') + '=1', F('1', 'z')), '=', '2\\pi i'] }] }
+  ];
+
   var SECTIONS = [
     { title: 'Trig basics', groups: TRIG },
     { title: 'Trig identities', groups: IDENTITIES },
@@ -883,6 +1112,12 @@
     { title: 'Convergence tests', groups: CONVERGENCE },
     { title: 'Laplace transforms', groups: LAPLACE },
     { title: 'Special functions', groups: SPECIAL },
+    { title: 'Complex analysis', groups: COMPLEX },
+    { title: 'Vectors & multivariable', groups: VECTORS },
+    { title: 'Vector fields', groups: FIELDS },
+    { title: 'Calculus tools', groups: TOOLS_CALC },
+    { title: 'Geometry', groups: GEOMETRY },
+    { title: 'Python scripts', groups: PYTHON },
     { title: 'Statistics', groups: STATISTICS },
     { title: 'Statistics tools', groups: TOOLS },
     { title: 'Proof symbols', groups: proofGroups }
@@ -954,6 +1189,46 @@
       });
       el.appendChild(table);
       return { el: el, text: text };
+    }
+    // Python: code to read, with a button that puts it in a script row.
+    if (item.code || item.example) {
+      el.className = 'ref-code';
+      var ex = item.example;
+      var code = ex ? ex.code : item.code;
+      if (ex) {
+        var title = document.createElement('div');
+        title.className = 'ref-code-title';
+        title.textContent = ex.title;
+        el.appendChild(title);
+        if (ex.rows && ex.rows.length) {
+          var given = document.createElement('div');
+          given.className = 'ref-code-rows';
+          ex.rows.forEach(function (r) { given.appendChild(mathSpan(r, 'ref-static')); });
+          el.appendChild(given);
+        }
+      }
+      var pre = document.createElement('pre');
+      pre.textContent = code;
+      el.appendChild(pre);
+      var put = document.createElement('button');
+      put.className = 'ref-code-add';
+      put.textContent = ex ? 'Add to graph' : 'Insert';
+      put.title = ex ? 'Adds these rows and the script to the end of the graph' :
+        'Types this into the Python script you used last (or a new one)';
+      put.addEventListener('mousedown', function (e) { e.preventDefault(); });
+      put.addEventListener('click', function () {
+        if (!window.scriptRows) return;
+        if (ex) window.scriptRows.example(ex); else window.scriptRows.insertCode(code);
+      });
+      el.appendChild(put);
+      var about = item.n || (ex && ex.n);
+      if (about) {
+        var n = document.createElement('div');
+        n.className = 'ref-note';
+        n.textContent = about;
+        el.appendChild(n);
+      }
+      return { el: el, text: code + ' ' + (about || '') + ' ' + (ex ? ex.title : '') };
     }
     el.className = 'ref-item';
     var line = document.createElement('div');
@@ -1113,7 +1388,14 @@
 
   function isOpen() { return document.body.classList.contains('ref-open'); }
 
-  function show(open) {
+  // `section` (optional) is searched for once open, such as 'Python'.
+  function show(open, section) {
+    if (open && section) {
+      if (!isOpen()) show(true);
+      search.value = section;
+      filter();
+      return;
+    }
     if (open === isOpen()) return;
     if (open && !built) build();
     document.body.classList.toggle('ref-open', open);

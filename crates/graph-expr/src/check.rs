@@ -23,8 +23,25 @@ pub enum Verdict {
     /// The first line of a group, or a line the check can't work with.
     Unknown,
     Follows,
-    /// Doesn't follow, and why, in plain words.
+    /// Doesn't follow, and why, in plain words, with the likely mistake
+    /// named when the check can tell.
     Wrong(String),
+    /// Follows from the line above, but that line was wrong: the mistake
+    /// carried forward.
+    Carried,
+}
+
+/// What the check says about one line, with what a wrong line should have
+/// followed from, so the correct step can be worked out on request.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StepCheck {
+    pub verdict: Verdict,
+    /// For a wrong line: the expression (or the equation, `a = b`) it
+    /// should equal or keep the solutions of.
+    pub source: Option<String>,
+    /// Whether `source` is an equation, whose solutions are the correct
+    /// step, rather than an expression to work out.
+    pub equation: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,7 +64,33 @@ struct Line {
 /// Checks each line of a group against the one before it. `context` is
 /// the document's live lines, whose definitions the steps may use.
 pub fn check_group(lines: &[String], context: &[String]) -> Vec<Verdict> {
+    check_steps(lines, context)
+        .into_iter()
+        .map(|s| s.verdict)
+        .collect()
+}
+
+/// The correct step for a wrong line, as LaTeX: its source worked out (a
+/// derivative taken, an integral done, an expression simplified) or an
+/// equation solved. None when Solve can't do it.
+pub fn correct_step(source: &str, equation: bool, context: &[String]) -> Option<String> {
+    let report = crate::symbolic::run(source, context, None);
+    if report.error.is_some() {
+        return None;
+    }
+    let answer = report.answer.or(report.result)?;
+    if equation || answer.contains('=') {
+        Some(answer)
+    } else {
+        Some(format!("={answer}"))
+    }
+}
+
+/// As [`check_group`], with what each wrong line should have followed
+/// from.
+pub fn check_steps(lines: &[String], context: &[String]) -> Vec<StepCheck> {
     let ctx = Context::new(context);
+    let mut sources: Vec<(Option<String>, bool)> = Vec::with_capacity(lines.len());
     let mut out = Vec::with_capacity(lines.len());
     // The last side written, and the equation the line above stands for.
     let mut last_side: Option<String> = None;
@@ -55,18 +98,24 @@ pub fn check_group(lines: &[String], context: &[String]) -> Vec<Verdict> {
     let mut anchor: Option<String> = None;
     // The state after the last line that wasn't wrong.
     let mut good: Option<(Option<String>, Option<(String, String)>)> = None;
-    let mut last_wrong = false;
+    // Since the first wrong line, until a line follows the last right one.
+    let mut carrying = false;
     for (k, latex) in lines.iter().enumerate() {
         let Some(line) = split(latex) else {
             out.push(Verdict::Unknown);
+            sources.push((None, false));
             last_side = None;
             equation = None;
             continue;
         };
         let mut verdict = Verdict::Unknown;
-        let mut note = |v: Verdict| {
+        let mut source: (Option<String>, bool) = (None, false);
+        let mut note = |v: Verdict, from: (Option<String>, bool)| {
             // The first problem found is the one shown.
             if !matches!(verdict, Verdict::Wrong(_)) {
+                if matches!(v, Verdict::Wrong(_)) {
+                    source = from;
+                }
                 if v != Verdict::Unknown || verdict == Verdict::Unknown {
                     verdict = v;
                 }
@@ -94,13 +143,29 @@ pub fn check_group(lines: &[String], context: &[String]) -> Vec<Verdict> {
             };
             let mut v = against(&last_side, &equation);
             // After a wrong line, a line that follows the last right one
-            // is right: the slip was fixed.
-            if let (Verdict::Wrong(_), true, Some((gs, ge))) = (&v, last_wrong, &good) {
-                if against(gs, ge) == Verdict::Follows {
-                    v = Verdict::Follows;
+            // is right: the slip was fixed. One that only follows the wrong
+            // line carries the mistake forward.
+            if let (true, Some((gs, ge))) = (carrying, &good) {
+                match &v {
+                    Verdict::Wrong(_) if against(gs, ge) == Verdict::Follows => {
+                        v = Verdict::Follows;
+                    }
+                    Verdict::Follows if matches!(against(gs, ge), Verdict::Wrong(_)) => {
+                        v = Verdict::Carried;
+                    }
+                    _ => {}
                 }
             }
-            note(v);
+            // What this line should have followed from.
+            let from = match (line.lead, &last_side, &equation) {
+                (Some(_), Some(prev), _) => (Some(prev.clone()), false),
+                (None, _, Some((a, b))) if line.sides.len() >= 2 => {
+                    (Some(format!("{a}={b}")), true)
+                }
+                (None, Some(prev), _) => (Some(prev.clone()), false),
+                _ => (None, false),
+            };
+            note(v, from);
         }
         // Sides within the line: a = b = c checks b = c (a = b is what the
         // line says, unless it continues the line above). When the next
@@ -115,14 +180,18 @@ pub fn check_group(lines: &[String], context: &[String]) -> Vec<Verdict> {
             && !is_name(&line.sides[0]);
         let from = if line.lead.is_some() || chain { 0 } else { 1 };
         for j in from..line.sides.len().saturating_sub(1) {
-            note(ctx.compare(
-                &line.sides[j],
-                &line.sides[j + 1],
-                line.rels[j],
-                "the side before it",
-            ));
+            note(
+                ctx.compare(
+                    &line.sides[j],
+                    &line.sides[j + 1],
+                    line.rels[j],
+                    "the side before it",
+                ),
+                (Some(line.sides[j].clone()), false),
+            );
         }
         out.push(verdict);
+        sources.push(source);
         // What the next line continues from.
         match line.lead {
             Some(_) => {
@@ -145,15 +214,29 @@ pub fn check_group(lines: &[String], context: &[String]) -> Vec<Verdict> {
             }
         }
         last_side = line.sides.last().cloned();
-        last_wrong = matches!(out.last(), Some(Verdict::Wrong(_)));
-        if !last_wrong {
+        let last_wrong = matches!(out.last(), Some(Verdict::Wrong(_)));
+        match out.last() {
+            Some(Verdict::Wrong(_)) => carrying = true,
+            Some(Verdict::Follows) => carrying = false,
+            _ => {}
+        }
+        if !last_wrong && !carrying {
             good = Some((last_side.clone(), equation.clone()));
-        } else if chain {
+        } else if last_wrong && chain {
             // A wrong chain is right as far as its first side.
             good = Some((Some(line.sides[0].clone()), None));
         }
     }
-    out
+    out.into_iter()
+        .zip(sources)
+        .map(|(verdict, (source, equation))| StepCheck {
+            source: matches!(verdict, Verdict::Wrong(_))
+                .then_some(source)
+                .flatten(),
+            equation,
+            verdict,
+        })
+        .collect()
 }
 
 /// Splits a line at its relations outside brackets.
@@ -310,7 +393,7 @@ impl Context {
                 // no row sets the letter.
                 let letter = n.split_once('_').map_or(n, |(l, _)| l);
                 if !self.defined.iter().any(|d| d == letter)
-                    && ((1..=2).any(|k| crate::builtins::from_letter(n, k).is_some())
+                    && ((1..=3).any(|k| crate::builtins::from_letter(n, k).is_some())
                         || (n.contains('_') && crate::builtins::bessel(letter).is_some()))
                 {
                     return;
@@ -421,6 +504,16 @@ impl Context {
         let vals = self.values(a, b, &vars, &points);
         let mut used = 0;
         let mut offset: Option<f64> = None;
+        // Every point both sides have a value at, for naming a mistake.
+        let pairs: Vec<(f64, f64, &[f64])> = vals
+            .iter()
+            .zip(&points)
+            .filter_map(|((va, vb), p)| Some(((*va)?, (*vb)?, p.as_slice())))
+            .collect();
+        let named = |base: String| match mistake(&pairs, &vars, rel, up_to_constant, what) {
+            Some(hint) => format!("{base}. {hint}"),
+            None => base,
+        };
         for (k, (va, vb)) in vals.iter().enumerate() {
             let (Some(x), Some(y)) = (va, vb) else {
                 continue;
@@ -447,7 +540,7 @@ impl Context {
                 Rel::Ge => x - y >= -tol,
             };
             if !ok {
-                return Verdict::Wrong(match rel {
+                return Verdict::Wrong(named(match rel {
                     Rel::Eq if up_to_constant => {
                         format!("Not the same as {what}, even up to a constant{}", at())
                     }
@@ -463,7 +556,7 @@ impl Context {
                         show(*x),
                         show(*y)
                     ),
-                });
+                }));
             }
         }
         if used >= 2 || (used >= 1 && vars.is_empty()) {
@@ -518,16 +611,30 @@ impl Context {
             } else {
                 format!(" when {}", where_list(&others, &fixed))
             };
+            // Only lost (or only gained) points to a step that can lose
+            // (or add) solutions; both at once to a slip in the working.
+            let kept = ra.iter().all(|r| near(*r, &rb));
+            let added = rb.iter().all(|r| near(*r, &ra));
             if let Some(r) = rb.iter().find(|r| !near(**r, &ra)) {
+                let hint = if kept {
+                    "Dividing by something that can be 0, or a square root without ±, loses solutions"
+                } else {
+                    "Likely a slip: a term moved across without changing its sign, or an arithmetic error"
+                };
                 return Verdict::Wrong(format!(
-                    "Lost the solution {} = {}{given}",
+                    "Lost the solution {} = {}{given}. {hint}",
                     show_name(&main),
                     show(*r)
                 ));
             }
             if let Some(r) = ra.iter().find(|r| !near(**r, &rb)) {
+                let hint = if added {
+                    "Squaring both sides, or multiplying by something that can be 0, adds solutions: check them in the original"
+                } else {
+                    "Likely a slip in the working"
+                };
                 return Verdict::Wrong(format!(
-                    "Gained the solution {} = {}{given}, which the line above doesn't have",
+                    "Gained the solution {} = {}{given}, which the line above doesn't have. {hint}",
                     show_name(&main),
                     show(*r)
                 ));
@@ -692,9 +799,105 @@ impl Verdict {
                 }
                 _ => Verdict::Unknown,
             },
-            Verdict::Unknown => Verdict::Unknown,
+            Verdict::Unknown | Verdict::Carried => Verdict::Unknown,
         }
     }
+}
+
+/// The likely mistake behind a wrong step, from the values of the line it
+/// should follow (x) and its own (y) at the same points: a sign, a
+/// constant factor or term, a power off by one, or an inequality the wrong
+/// way round.
+fn mistake(
+    pairs: &[(f64, f64, &[f64])],
+    vars: &[String],
+    rel: Rel,
+    up_to_constant: bool,
+    what: &str,
+) -> Option<String> {
+    if pairs.len() < 3 {
+        return None;
+    }
+    let close = |a: f64, b: f64| (a - b).abs() <= 1e-6 * (1.0 + a.abs().max(b.abs()));
+    let all_same = |vs: &[f64]| vs.iter().all(|v| close(*v, vs[0]));
+    if rel != Rel::Eq {
+        // The opposite way round holds everywhere.
+        let flipped = pairs.iter().all(|(x, y, _)| match rel {
+            Rel::Lt | Rel::Le => y <= x,
+            _ => y >= x,
+        });
+        return flipped.then(|| {
+            "The inequality points the wrong way: multiplying or dividing by a negative flips it"
+                .into()
+        });
+    }
+    // Against the first point, so a constant of integration drops out.
+    let (dx, dy): (Vec<f64>, Vec<f64>) = if up_to_constant {
+        pairs[1..]
+            .iter()
+            .map(|(x, y, _)| (x - pairs[0].0, y - pairs[0].1))
+            .unzip()
+    } else {
+        pairs.iter().map(|(x, y, _)| (*x, *y)).unzip()
+    };
+    if dx.iter().all(|v| v.abs() < 1e-9) {
+        return None;
+    }
+    if dx.iter().zip(&dy).all(|(x, y)| close(-x, *y)) {
+        return Some(format!("The sign is wrong: this is the negative of {what}"));
+    }
+    let ratios: Vec<f64> = dx
+        .iter()
+        .zip(&dy)
+        .filter(|(x, _)| x.abs() > 1e-9)
+        .map(|(x, y)| y / x)
+        .collect();
+    if ratios.len() >= 2 && all_same(&ratios) && !close(ratios[0], 1.0) {
+        let c = ratios[0];
+        return Some(if close(c, 0.0) {
+            "A whole term was dropped".into()
+        } else {
+            format!(
+                "Off by a factor of {}: a coefficient is wrong or missing",
+                show(c)
+            )
+        });
+    }
+    if !up_to_constant {
+        let diffs: Vec<f64> = dx.iter().zip(&dy).map(|(x, y)| y - x).collect();
+        if all_same(&diffs) {
+            return Some(format!(
+                "Off by {}: a constant term is wrong or missing",
+                show(diffs[0])
+            ));
+        }
+    }
+    // The ratio is c·v or c/v for one letter v: a power off by one.
+    if !up_to_constant && ratios.len() == pairs.len() {
+        for (i, v) in vars.iter().enumerate() {
+            for up in [true, false] {
+                let scaled: Vec<f64> = pairs
+                    .iter()
+                    .zip(&ratios)
+                    .map(|((_, _, p), r)| if up { r / p[i] } else { r * p[i] })
+                    .collect();
+                if scaled.iter().all(|c| c.is_finite()) && all_same(&scaled) {
+                    let c = show(scaled[0]);
+                    let c = if c == "1" { String::new() } else { c };
+                    let name = show_name(v);
+                    let factor = if up {
+                        format!("{c}{name}")
+                    } else {
+                        format!("{c}/{name}")
+                    };
+                    return Some(format!(
+                        "Off by a factor of {factor}: a power of {name} is off by one (power rule?)"
+                    ));
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Whether a side is just a name, or a function's name and letters: what
@@ -871,12 +1074,17 @@ mod tests {
         );
         // Dividing by x loses x = 0.
         let v = check(&["x^2=3x", "x=3"]);
-        assert_eq!(wrong(&v[1]), "Lost the solution x = 0");
+        assert!(
+            wrong(&v[1]).starts_with("Lost the solution x = 0. Dividing by"),
+            "{v:?}"
+        );
         // Squaring gains one.
         let v = check(&["x=2", "x^2=4"]);
-        assert_eq!(
-            wrong(&v[1]),
-            "Gained the solution x = -2, which the line above doesn't have"
+        assert!(
+            wrong(&v[1]).starts_with(
+                "Gained the solution x = -2, which the line above doesn't have. Squaring"
+            ),
+            "{v:?}"
         );
         // With another letter.
         let v = check(&["ax+b=0", "x=-\\frac{b}{a}"]);
@@ -927,5 +1135,40 @@ mod tests {
         assert_eq!(v[0], Verdict::Follows);
         let v = check(&["\\left(x-1\\right)^2", "=x^2-2x+1=x^2-2x"]);
         assert!(wrong(&v[1]).contains("the side before it"), "{v:?}");
+    }
+
+    #[test]
+    fn the_likely_mistake_is_named() {
+        let v = check(&["\\frac{d}{dx}x^3", "=3x^3"]);
+        assert!(wrong(&v[1]).contains("a power of x is off by one"), "{v:?}");
+        let v = check(&["\\frac{d}{dx}\\cos x", "=\\sin x"]);
+        assert!(wrong(&v[1]).contains("The sign is wrong"), "{v:?}");
+        let v = check(&[
+            "\\frac{d}{dx}\\sin\\left(2x\\right)",
+            "=\\cos\\left(2x\\right)",
+        ]);
+        assert!(wrong(&v[1]).contains("Off by a factor of 0.5"), "{v:?}");
+        let v = check(&["\\int_{ }^{ }\\sin x\\ dx", "=\\cos x+C"]);
+        assert!(wrong(&v[1]).contains("The sign is wrong"), "{v:?}");
+        let v = check(&["\\left(x+2\\right)^2", "=x^2+4x+2"]);
+        assert!(wrong(&v[1]).contains("Off by -2: a constant term"), "{v:?}");
+        let v = check(&["x^2+1", "<x^2"]);
+        assert!(wrong(&v[1]).contains("points the wrong way"), "{v:?}");
+    }
+
+    #[test]
+    fn mistakes_carried_forward_and_the_correct_step() {
+        let lines: Vec<String> = ["\\left(x+1\\right)^2", "=x^2+1", "=1+x^2", "=x^2+2x+1"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let steps = check_steps(&lines, &[]);
+        assert!(matches!(steps[1].verdict, Verdict::Wrong(_)));
+        assert_eq!(steps[2].verdict, Verdict::Carried, "{steps:?}");
+        // Back on track with the first line.
+        assert_eq!(steps[3].verdict, Verdict::Follows, "{steps:?}");
+        assert_eq!(steps[1].source.as_deref(), Some("\\left(x+1\\right)^2"));
+        let fix = correct_step("\\frac{d}{dx}x^3", false, &[]).unwrap();
+        assert_eq!(fix, "=3x^{2}");
     }
 }

@@ -86,6 +86,15 @@ pub enum ShapeFn {
     Julia,
     Cobweb,
     Bifurcation,
+    /// Calculus tools that draw a whole row: Taylor polynomials, Riemann
+    /// sums, secant lines, Newton's method, ε-δ bands and solids of
+    /// revolution.
+    Taylor,
+    Riemann,
+    Secant,
+    Newton,
+    EpsilonDelta,
+    Revolve,
     /// `normaldist(μ, σ)` and the other distributions.
     Dist(crate::stats::DistKind),
     /// `D.pdf(x)`, `D.cdf(a, b)`, `D.random(n)`: the distribution is the
@@ -108,6 +117,9 @@ pub enum ShapeFn {
     /// Rows that show a statistics table or plot: `histogram(L)`,
     /// `ttest(L, μ₀)`, `stats(L)` and the like. Each is a whole row.
     StatRow(StatRow),
+    /// Geometry, as in desmos.com/geometry: `segment(A, B)`, `circle(C, r)`,
+    /// `intersection(l, m)` and the rest.
+    Geo(crate::geometry::GeoFn),
 }
 
 /// What can follow a distribution after a '.'.
@@ -204,10 +216,19 @@ impl ShapeFn {
             "julia" => ShapeFn::Julia,
             "cobweb" => ShapeFn::Cobweb,
             "bifurcation" => ShapeFn::Bifurcation,
+            "taylor" => ShapeFn::Taylor,
+            "riemann" => ShapeFn::Riemann,
+            "secant" => ShapeFn::Secant,
+            "newton" => ShapeFn::Newton,
+            "epsilondelta" => ShapeFn::EpsilonDelta,
+            "revolve" => ShapeFn::Revolve,
             "random" => ShapeFn::Random,
             "shuffle" => ShapeFn::Shuffle,
             "freq" => ShapeFn::Freq,
             other => {
+                if let Some(g) = crate::geometry::GeoFn::from_name(other) {
+                    return Some(ShapeFn::Geo(g));
+                }
                 if let Some(kind) = crate::stats::DistKind::from_name(other) {
                     return Some(ShapeFn::Dist(kind));
                 }
@@ -458,6 +479,24 @@ impl Expr {
                 branches.iter().any(|(_, v)| v.is_action())
                     || otherwise.as_ref().is_some_and(|o| o.is_action())
             }
+            _ => false,
+        }
+    }
+
+    /// Whether this is written as a point (2D or 3D), or a list of them.
+    pub fn is_point_like(&self) -> bool {
+        match self {
+            Expr::Point(..) | Expr::Point3(..) => true,
+            Expr::List(items) => !items.is_empty() && items.iter().all(Expr::is_point_like),
+            _ => false,
+        }
+    }
+
+    /// Whether this is written as a point in space, or a list of them.
+    pub fn is_point3_like(&self) -> bool {
+        match self {
+            Expr::Point3(..) => true,
+            Expr::List(items) => !items.is_empty() && items.iter().all(Expr::is_point3_like),
             _ => false,
         }
     }

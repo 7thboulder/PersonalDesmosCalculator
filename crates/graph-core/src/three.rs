@@ -1249,3 +1249,101 @@ mod tests {
         assert!(!text.has_font() || !labels.is_empty());
     }
 }
+
+/// Straight pieces through `points` (graph units), each piece with its
+/// own colour, `width` pixels wide. Pieces leaving the box are dropped.
+pub fn path_3d(
+    view: &View3,
+    points: &[[f64; 3]],
+    width: f32,
+    color: &dyn Fn(usize) -> [f32; 4],
+    out: &mut Vec<LineVertex>,
+) {
+    let b: Vec<[f64; 3]> = points.iter().map(|p| view.to_box(*p)).collect();
+    let inside = |p: &[f64; 3]| p.iter().all(|v| v.is_finite() && v.abs() <= 1.0);
+    for (k, w) in b.windows(2).enumerate() {
+        if inside(&w[0]) && inside(&w[1]) {
+            let c = color(k);
+            segment(w[0], w[1], width, c, out);
+            disc(w[1], width, c, out);
+        }
+    }
+}
+
+/// The plane where coordinate `axis` is `at`, across the box, coloured
+/// by `f` there: blue where it is negative, red where positive, at full
+/// strength from the size most of the plane stays under. For div F on a
+/// slice through a field in space.
+pub fn slice_mesh(
+    view: &View3,
+    f: &(dyn Fn(f64, f64, f64) -> f64 + Sync),
+    axis: usize,
+    at: f64,
+    opacity: f32,
+    n: usize,
+) -> Mesh {
+    let mut mesh = Mesh::default();
+    let axis = axis.min(2);
+    let level = (at - view.center[axis]) / view.half[axis];
+    if !level.is_finite() || level.abs() > 1.0 {
+        return mesh;
+    }
+    let (u, w) = ((axis + 1) % 3, (axis + 2) % 3);
+    let side = n.max(2) + 1;
+    let mut values = Vec::with_capacity(side * side);
+    let mut boxes = Vec::with_capacity(side * side);
+    for i in 0..side {
+        for j in 0..side {
+            let mut b = [0.0; 3];
+            b[axis] = level;
+            b[u] = -1.0 + 2.0 * i as f64 / (side - 1) as f64;
+            b[w] = -1.0 + 2.0 * j as f64 / (side - 1) as f64;
+            let p = [0, 1, 2].map(|k| view.center[k] + b[k] * view.half[k]);
+            values.push(f(p[0], p[1], p[2]));
+            boxes.push(b);
+        }
+    }
+    let mut sizes: Vec<f64> = values
+        .iter()
+        .filter(|v| v.is_finite())
+        .map(|v| v.abs())
+        .collect();
+    sizes.sort_by(f64::total_cmp);
+    let scale = sizes
+        .get(sizes.len() * 9 / 10)
+        .copied()
+        .filter(|s| *s > 0.0)
+        .unwrap_or(1.0);
+    let mut normal = [0f32; 3];
+    normal[axis] = 1.0;
+    for (b, v) in boxes.iter().zip(&values) {
+        let t = (v / scale).clamp(-1.0, 1.0);
+        let tint = |c: f32| 1.0 - (1.0 - c) * t.abs().powf(0.7) as f32;
+        let color = if !v.is_finite() {
+            [0.8, 0.8, 0.8, 0.0]
+        } else if t > 0.0 {
+            [tint(0.85), tint(0.22), tint(0.2), opacity]
+        } else {
+            [tint(0.17), tint(0.4), tint(0.85), opacity]
+        };
+        mesh.vertices.push(Vertex3 {
+            pos: b.map(|c| c as f32),
+            normal,
+            color,
+        });
+    }
+    for i in 0..side - 1 {
+        for j in 0..side - 1 {
+            let k = (i * side + j) as u32;
+            let s = side as u32;
+            if [k, k + 1, k + s, k + s + 1]
+                .iter()
+                .all(|&q| values[q as usize].is_finite())
+            {
+                mesh.indices
+                    .extend([k, k + s, k + s + 1, k, k + s + 1, k + 1]);
+            }
+        }
+    }
+    mesh
+}

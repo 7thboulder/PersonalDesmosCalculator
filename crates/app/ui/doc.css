@@ -655,6 +655,10 @@ body.doc-view #doc {
    the reason on the right. */
 #doc-check-type { display: flex; align-items: center; gap: 4px; font: 13px "Segoe UI", Arial, sans-serif; color: #555; margin-right: 6px; cursor: pointer; user-select: none; }
 #doc-check-type input { margin: 0; }
+#doc-complex-wrap { position: relative; }
+#doc-complex-btn { font: 16px "Times New Roman", Symbola, serif; }
+#doc-complex { display: none; position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; width: 230px; background: #fff; border: 1px solid #ddd; border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.15); padding: 10px 12px; margin: 0; font: 13px "Segoe UI", Arial, sans-serif; color: #333; text-align: left; }
+#doc-complex.open { display: block; }
 .dline.check-bad .dmath .mq-editable-field > .mq-root-block {
   display: inline-block;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='4'%3E%3Cpath d='M0 3 Q2 0 4 3 T8 3' fill='none' stroke='%23c4372f' stroke-width='1.2'/%3E%3C/svg%3E");
@@ -662,6 +666,11 @@ body.doc-view #doc {
   background-position: left bottom;
   padding-bottom: 4px;
 }
+.dline .dcheck.carried { color: #9a6700; background: #fdf3dc; }
+.dline .dcheck .dfix {
+  font: inherit; color: #2f72dc; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline;
+}
+.dline .dcheck .dfix-math { color: #1b6e2d; }
 .dline .dcheck {
   display: inline-block;
   max-width: 22em;

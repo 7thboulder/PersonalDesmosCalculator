@@ -88,6 +88,8 @@ pub fn result_latex(v: &crate::Value) -> String {
             &mut zs.iter().map(|z| complex(z[0], z[1], &value_latex)),
         ),
         Value::Dist(d) => d.latex(),
+        Value::Geo(g) => g.latex(&value_latex),
+        Value::Geos(gs) => list(gs.len(), &mut gs.iter().map(|g| g.latex(&value_latex))),
     }
 }
 
@@ -195,6 +197,8 @@ pub fn exact_latex(v: &crate::Value) -> String {
                 .collect(),
         ),
         Value::Dist(d) => d.latex(),
+        Value::Geo(g) => g.latex(&exact_number),
+        Value::Geos(gs) => list(gs.iter().map(|g| g.latex(&exact_number)).collect()),
     }
 }
 
@@ -261,6 +265,12 @@ mod matrix_entry_tests {
 pub fn letter_latex(base: &str) -> String {
     if let Some(under) = base.strip_suffix(crate::lexer::HAT) {
         return format!("\\hat{{{}}}", letter_latex(under));
+    }
+    if let Some(under) = base.strip_suffix(crate::lexer::BAR) {
+        return format!("\\bar{{{}}}", letter_latex(under));
+    }
+    if let Some(under) = base.strip_suffix(crate::lexer::VEC) {
+        return format!("\\vec{{{}}}", letter_latex(under));
     }
     if base.chars().count() > 1 {
         format!("\\{base}")

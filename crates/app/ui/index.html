@@ -14,8 +14,8 @@
     <button id="menu" class="icon" title="Graph menu">&#x2630;</button>
     <button id="add" class="icon" title="Add item">+</button>
     <button id="to-doc" title="Math document (Ctrl+Alt+D)">Doc</button>
-    <div id="mode" title="Graph in 2D or 3D">
-      <button data-mode="2d" class="on">2D</button><button data-mode="3d">3D</button>
+    <div id="mode" title="Graph in 2D, 3D or geometry">
+      <button data-mode="2d" class="on">2D</button><button data-mode="3d">3D</button><button data-mode="geometry" title="Geometry: constructions with a toolbar, as desmos.com/geometry">Geo</button>
     </div>
     <span class="spacer"></span>
     <button id="undo" class="icon" title="Undo (Ctrl+Z)" disabled>&#x21B6;</button>
@@ -25,6 +25,7 @@
     <button class="icon update-toggle" title="Updates: build number, checking and installing new builds"><svg viewBox="0 0 20 20" width="18" height="18"><path d="M16 10a6 6 0 1 1-1.8-4.3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M15.2 2.6v3.6h-3.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 6.5v5M7.8 9.6 10 11.8l2.2-2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button id="settings-btn" class="icon" title="Graph settings"><svg viewBox="0 0 20 20" width="18" height="18"><path d="M12.6 2.6a4.2 4.2 0 0 0-4.9 5.6l-5.1 5.1a1.6 1.6 0 0 0 2.3 2.3l5.1-5.1a4.2 4.2 0 0 0 5.6-4.9l-2.6 2.6-2.2-.6-.6-2.2z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></button>
   </div>
+  <div id="geo-bar" hidden></div>
   <div id="block-bar" hidden>
     <span class="what">Graph in <b></b></span>
     <button id="block-done" title="Back to the document (Ctrl+Alt+D)">Done</button>
@@ -64,10 +65,12 @@
   <label class="sub"><input type="checkbox" data-set="minorGridlines"> Minor Gridlines</label>
   <label><input type="checkbox" data-set="showXAxis"> X-Axis</label>
   <label class="sub"><input type="checkbox" data-set="xAxisNumbers"> Numbers</label>
+  <div class="sub scale-kinds" data-axis-scale="xAxisScale" title="How the x axis is spaced"><button data-scale="linear">Linear</button><button data-scale="logarithmic">Logarithmic</button></div>
   <div class="sub step-line"><span class="step-name">Step</span><span class="step-field" data-axis="xStep"></span><span class="step-by">&sigma; (normal distribution)</span></div>
   <div class="sub step-line"><span class="step-name">Center</span><span class="step-field" data-axis="xCenter"></span><span class="step-by">&mu; (normal distribution)</span></div>
   <label><input type="checkbox" data-set="showYAxis"> Y-Axis</label>
   <label class="sub"><input type="checkbox" data-set="yAxisNumbers"> Numbers</label>
+  <div class="sub scale-kinds" data-axis-scale="yAxisScale" title="How the y axis is spaced"><button data-scale="linear">Linear</button><button data-scale="logarithmic">Logarithmic</button></div>
   <div class="sub step-line"><span class="step-name">Step</span><span class="step-field" data-axis="yStep"></span><span class="step-by">auto (peak &divide; 4)</span></div>
   <div class="normal">
     <label class="normal-head"><input type="checkbox" data-normal="on"> Normal distribution</label>
@@ -88,6 +91,12 @@
   </div>
   <div class="angle-kinds">
     <button data-degrees="false">Radians</button><button data-degrees="true">Degrees</button>
+  </div>
+  <div class="complex-letters" title="Letters Solve takes as complex numbers">
+    <div class="set-head">Complex letters <span class="set-sub">in Solve</span></div>
+    <input type="text" class="complex-field" spellcheck="false" placeholder="z, w">
+    <label><input type="checkbox" class="complex-all"> Every letter is complex</label>
+    <div class="set-note">A row's {x&isin;&#8477;} keeps x real; w&isin;&#8450; makes w complex.</div>
   </div>
 </div>
 <div id="import" class="overlay">
@@ -130,6 +139,13 @@
     <button id="doc-redo" class="icon" title="Redo (Ctrl+Y)" disabled>&#x21B7;</button>
     <button id="doc-check" title="Check that each step follows from the one above (F9)">Check steps</button>
     <label id="doc-check-type" title="Check a group of steps each time you leave one of its lines"><input type="checkbox"> Check as I type</label>
+    <span id="doc-complex-wrap"><button id="doc-complex-btn" title="Complex letters: which letters Solve takes as complex numbers in this document">&#8450;</button>
+      <div id="doc-complex" class="complex-letters">
+        <div class="set-head">Complex letters <span class="set-sub">in Solve</span></div>
+        <input type="text" class="complex-field" spellcheck="false" placeholder="z, w">
+        <label><input type="checkbox" class="complex-all"> Every letter is complex</label>
+        <div class="set-note">A line's {x&isin;&#8477;} keeps x real; w&isin;&#8450; makes w complex.</div>
+      </div></span>
     <button id="doc-pdf-btn" title="Save this document as a PDF (Ctrl+P)">Export PDF</button>
     <button id="doc-copy-btn" title="Copy the whole document as LaTeX or as plain text">Copy as&hellip;</button>
     <button id="doc-shortcuts-btn" title="Make and change typing shortcuts">Shortcuts</button>
@@ -265,12 +281,62 @@
   <button data-add="table"><span class="glyph">&#x229E;</span> table</button>
   <button data-add="matrix"><span class="glyph">[&#x2237;]</span> matrix</button>
   <button data-add="ticker"><span class="glyph">&#x23F1;</span> ticker</button>
+  <button data-add="script"><span class="glyph">py</span> python script</button>
+  <button data-add="calculus"><span class="glyph">&#x222B;</span> calculus tool &#x25B8;</button>
+</div>
+<div id="calc-tools" title="">
+  <button data-tool="taylor">Taylor polynomial</button>
+  <button data-tool="riemann">Riemann sum</button>
+  <button data-tool="secant">Secant to tangent</button>
+  <button data-tool="newton">Newton's method</button>
+  <button data-tool="epsilondelta">&#x3B5;-&#x3B4; limit</button>
+  <button data-tool="revolve">Solid of revolution (3D)</button>
+  <button data-tool="double">Double integral boxes (3D)</button>
 </div>
 <div id="style-menu">
   <div class="colors"></div>
   <div class="complex-options styles">
     <button data-complex="colors" title="Color the plane by the value of f(z)">Colors</button>
     <button data-complex="grid" title="Draw where the grid lines go under f(z)">Grid</button>
+  </div>
+  <div class="riemann-options">
+    <div class="styles">
+      <button data-method="left" title="Left endpoints">Left</button>
+      <button data-method="right" title="Right endpoints">Right</button>
+      <button data-method="mid" title="Midpoints">Mid</button>
+      <button data-method="trap" title="Trapezoids">Trap</button>
+    </div>
+    <div class="styles">
+      <button data-method="simpson" title="Simpson's rule: parabolas through pairs of strips">Simpson</button>
+      <button data-method="upper" title="Upper sum: the most f reaches on each strip">Upper</button>
+      <button data-method="lower" title="Lower sum: the least f reaches on each strip">Lower</button>
+    </div>
+  </div>
+  <div class="revolve-options">
+    <div class="styles">
+      <button data-axis="x" title="Turn about a horizontal line y = k: discs or washers">Horizontal axis</button>
+      <button data-axis="y" title="Turn about a vertical line x = k: shells">Vertical axis</button>
+    </div>
+    <label><span class="axis-name">y</span> = <input class="revolve-at" size="4" value="0"></label>
+    <label>Angle <input class="revolve-angle" type="range" min="0" max="360" step="5"></label>
+    <label>Slices <input class="revolve-slices" type="range" min="0" max="20" step="1"></label>
+  </div>
+  <div class="field-options">
+    <div class="styles">
+      <button data-field-show="arrows" title="Arrows only">Arrows</button>
+      <button data-field-show="flow" title="Flow lines only">Flow</button>
+      <button data-field-show="both" title="Arrows and flow lines">Both</button>
+    </div>
+    <div class="styles">
+      <button data-field-length="equal" title="Every arrow the same length">Equal</button>
+      <button data-field-length="true" title="Arrow length in proportion to the field's strength">True length</button>
+    </div>
+    <label>Density <input class="field-density" type="range" min="0.25" max="3" step="0.25"></label>
+    <div class="toggles">
+      <label class="toggle" title="Color arrows and lines from blue (weak) to red (strong)"><input type="checkbox" class="field-magnitude"> Color by size</label>
+      <label class="toggle" title="Flow lines spread evenly over the view"><input type="checkbox" class="field-streamlines"> Streamlines</label>
+      <label class="toggle" title="Dots drifting along the flow lines"><input type="checkbox" class="field-particles"> Particles</label>
+    </div>
   </div>
   <div class="line-options">
   <div class="styles">
@@ -417,5 +483,7 @@
 <script>{{REFERENCE_SCRIPT}}</script>
 <script>{{DAILY_SCRIPT}}</script>
 <script>{{UPDATE_SCRIPT}}</script>
+<script>{{GEOMETRY_SCRIPT}}</script>
+<script>{{PYTHON_SCRIPT}}</script>
 </body>
 </html>

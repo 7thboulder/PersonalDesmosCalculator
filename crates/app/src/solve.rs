@@ -30,9 +30,35 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
         .find(|r| r["id"].as_u64() == Some(id));
     let mut initial = initial_of(row);
     let giac = crate::giac::available();
+    // Σ y^{(n)} = g: an ordinary differential equation once 1 − D is
+    // applied to both sides.
+    let reduced;
+    let mut operator_steps = Vec::new();
+    let mut latex = latex;
+    match symbolic::feed::operator_series(latex, &others) {
+        // Σ from n = 0: no derivative is left, y is the answer.
+        Some(Ok((row, steps))) if !row.contains('\'') => {
+            return json!({
+                "id": id, "op": "", "choices": [],
+                "steps": steps.iter().map(|s| json!({"note": s.note, "latex": s.latex})).collect::<Vec<_>>(),
+                "result": row, "answer": row, "error": null,
+            });
+        }
+        Some(Ok((row, steps))) => {
+            reduced = row;
+            latex = &reduced;
+            operator_steps = steps;
+        }
+        Some(Err(e)) => {
+            return json!({
+                "id": id, "op": "", "choices": [], "steps": [],
+                "result": null, "answer": null, "error": e,
+            });
+        }
+        None => {}
+    }
     // x' = … on this row and y' = … on another (or the other way round)
     // are one system in t.
-    let mut latex = latex;
     let paired;
     if let Some((system, start, partner)) = pair_system(rows, id, latex) {
         paired = system;
@@ -117,10 +143,31 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
                             "result": null, "answer": null, "error": e,
                         });
                     }
+                    // The row calls the unknown of a differential equation
+                    // that wasn't solved: it must not be read as a letter
+                    // or a product.
+                    None if symbolic::feed::is_ode(&ode)
+                        && symbolic::feed::calls_unknown(&source) =>
+                    {
+                        let unknown = letters.as_ref().map_or("y", |l| l.unknown.as_str());
+                        let e = format!(
+                            "{unknown} here is the solution of the differential equation on another row, which Solve couldn't solve exactly, and it can't work this out numerically from that row's starting point"
+                        );
+                        return json!({
+                            "id": id, "op": "", "choices": [], "steps": [],
+                            "result": null, "answer": null, "error": e,
+                        });
+                    }
                     None => {}
                 }
             }
         }
+    }
+    if let Some(e) = unsolved_unknown(&source, &others) {
+        return json!({
+            "id": id, "op": "", "choices": [], "steps": [],
+            "result": null, "answer": null, "error": e,
+        });
     }
     let mut report = solve_in(&source, &others, op, &initial, giac, degrees);
     // A general solution from Giac, with its constants fitted to the
@@ -177,6 +224,10 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
         solved_first.append(&mut report.steps);
         report.steps = solved_first;
     }
+    if !operator_steps.is_empty() && report.error.is_none() {
+        operator_steps.append(&mut report.steps);
+        report.steps = operator_steps;
+    }
     if let Some(l) = &own_letters {
         symbolic::feed::back_to_typed(&mut report, l);
     }
@@ -190,6 +241,21 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
         "answer": report.answer,
         "error": report.error,
     })
+}
+
+/// The letters Solve takes as complex, from a request's `complex`
+/// ({letters: "z, w", all: false}); z and w when it has none.
+#[cfg_attr(not(gui), allow(dead_code))]
+pub fn complex_letters(v: &Value) -> symbolic::cplx::ComplexLetters {
+    match v["letters"].as_str() {
+        Some(text) => {
+            symbolic::cplx::ComplexLetters::parse(text, v["all"].as_bool().unwrap_or(false))
+        }
+        None => symbolic::cplx::ComplexLetters {
+            all: v["all"].as_bool().unwrap_or(false),
+            ..Default::default()
+        },
+    }
 }
 
 /// `x' = f` (or `y' = g`) on row `id` with `y' = g` (or `x' = f`) on
@@ -344,6 +410,59 @@ fn ode_feed(
     }
 }
 
+/// When `source` calls u(…) for a letter u that another row primes (u′,
+/// u″: the unknown of a differential equation there) and that no row
+/// defines, the reason Solve can't use it: u isn't a number or a factor.
+fn unsolved_unknown(source: &str, others: &[String]) -> Option<String> {
+    let compact = |s: &str| -> String { s.chars().filter(|c| !c.is_whitespace()).collect() };
+    let src = compact(source);
+    let letter_at = |s: &str, k: usize| -> bool {
+        // A lone letter: not part of a command or a longer name.
+        let head = &s[..k];
+        let run = head.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+        !run.ends_with('\\') && !head.ends_with("_{") && !head.ends_with('_')
+    };
+    for o in others {
+        // Only equations (a differential equation's row).
+        if !o.contains('=') {
+            continue;
+        }
+        let o = compact(o);
+        let mut primed: Vec<char> = Vec::new();
+        for (k, c) in o.char_indices() {
+            if c.is_ascii_alphabetic() && o[k + 1..].starts_with('\'') && letter_at(&o, k) {
+                primed.push(c);
+            }
+        }
+        primed.dedup();
+        for u in primed {
+            let defined = std::iter::once(&source.to_owned())
+                .chain(others.iter())
+                .any(|d| {
+                    let d = compact(d);
+                    d.contains('=')
+                        && (d.starts_with(&format!("{u}("))
+                            || d.starts_with(&format!("{u}\\left(")))
+                });
+            if defined {
+                continue;
+            }
+            let calls = src.char_indices().any(|(k, c)| {
+                c == u && letter_at(&src, k) && {
+                    let after = src[k + 1..].trim_start_matches('\'');
+                    after.starts_with('(') || after.starts_with("\\left(")
+                }
+            });
+            if calls {
+                return Some(format!(
+                    "{u} here is the solution of the differential equation on another row, which Solve couldn't solve exactly, and it can't work this out numerically from that row's starting point"
+                ));
+            }
+        }
+    }
+    None
+}
+
 /// A row's initial point and derivatives, for a differential equation.
 fn initial_of(row: Option<&Value>) -> symbolic::Initial {
     symbolic::Initial {
@@ -381,6 +500,9 @@ fn seeds_latex(v: &Value) -> Option<String> {
 fn row_latex(r: &Value) -> Option<String> {
     let latex = r["latex"].as_str()?;
     let Some(grid) = r["matrix"].as_array() else {
+        if let Some(Ok((row, _))) = symbolic::feed::operator_series(latex, &[]) {
+            return Some(row);
+        }
         return Some(latex.to_owned());
     };
     let rows: Vec<String> = grid
@@ -477,6 +599,10 @@ fn solve(
         })
     };
     if !giac {
+        return ours;
+    }
+    // Complex Solve's answers are its own: Giac takes letters as real.
+    if symbolic::cplx::is_complex_op(&ours.op) || symbolic::vecalc::is_vector_op(&ours.op) {
         return ours;
     }
     if ours.error.is_some() && op.is_none() {
@@ -656,10 +782,31 @@ fn with_giac(latex: &str, others: &[String], op: Option<&str>, giac: bool) -> sy
         }
     };
     let answer = crate::giac::run(&plan);
-    std::panic::catch_unwind(|| cas::finish(&plan, answer)).unwrap_or_else(|_| symbolic::Report {
-        error: Some("Something went wrong while reading Giac's answer".into()),
-        ..Default::default()
-    })
+    let mut report = std::panic::catch_unwind(|| cas::finish(&plan, answer)).unwrap_or_else(|_| {
+        symbolic::Report {
+            error: Some("Something went wrong while reading Giac's answer".into()),
+            ..Default::default()
+        }
+    });
+    // Giac's own unevaluated internals (function_diff(f)(1), …) are not
+    // an answer.
+    let junk = |s: &Option<String>| {
+        s.as_deref().is_some_and(|r| {
+            r.contains("function\\_diff")
+                || r.contains("function_diff")
+                || r.contains("\\operatorname{undef}")
+        })
+    };
+    if report.error.is_none() && (junk(&report.result) || junk(&report.answer)) {
+        report = symbolic::Report {
+            error: Some(
+                "Solve couldn't work this out: Giac left it undefined or unevaluated (a 0/0 point, or a function defined from a list or a sum Solve can't expand)"
+                    .into(),
+            ),
+            ..Default::default()
+        };
+    }
+    report
 }
 
 fn merge_choices(mut report: symbolic::Report, more: &[symbolic::Choice]) -> symbolic::Report {
@@ -693,24 +840,60 @@ pub fn check_reply(request: &Value) -> Value {
         .flatten()
         .map(|g| {
             let lines = strings(g);
-            let verdicts =
-                std::panic::catch_unwind(|| graph_expr::check::check_group(&lines, &context))
-                    .unwrap_or_else(|_| vec![graph_expr::check::Verdict::Unknown; lines.len()]);
+            let steps =
+                std::panic::catch_unwind(|| graph_expr::check::check_steps(&lines, &context))
+                    .unwrap_or_default();
+            let mut first = true;
             Value::Array(
-                verdicts
-                    .into_iter()
-                    .map(|v| match v {
-                        graph_expr::check::Verdict::Unknown => json!({ "status": "unknown" }),
-                        graph_expr::check::Verdict::Follows => json!({ "status": "ok" }),
-                        graph_expr::check::Verdict::Wrong(reason) => {
-                            json!({ "status": "bad", "reason": reason })
-                        }
+                (0..lines.len())
+                    .map(|k| match steps.get(k) {
+                        None => json!({ "status": "unknown" }),
+                        Some(step) => step_json(step, &mut first),
                     })
                     .collect(),
             )
         })
         .collect();
     json!({ "seq": request["seq"], "groups": groups })
+}
+
+/// One step's check for the panel: ok, unknown, carried (follows only a
+/// wrong line), or bad with the reason and, for the first wrong line, what
+/// the correct step is worked out from.
+pub fn step_json(step: &graph_expr::check::StepCheck, first: &mut bool) -> Value {
+    use graph_expr::check::Verdict;
+    match &step.verdict {
+        Verdict::Unknown => json!({ "status": "unknown" }),
+        Verdict::Follows => json!({ "status": "ok" }),
+        Verdict::Carried => json!({ "status": "carried" }),
+        Verdict::Wrong(reason) => json!({
+            "status": "bad",
+            "reason": reason,
+            "first": std::mem::replace(first, false),
+            "source": step.source,
+            "equation": step.equation,
+        }),
+    }
+}
+
+#[cfg_attr(not(gui), allow(dead_code))]
+/// The correct step for a wrong line, worked out by Solve: `request` has
+/// the source, whether it is an equation, and the definitions it may use.
+pub fn fix_reply(request: &Value) -> Value {
+    let context: Vec<String> = request["context"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    let source = request["source"].as_str().unwrap_or_default().to_owned();
+    let equation = request["equation"].as_bool().unwrap_or(false);
+    let fix =
+        std::panic::catch_unwind(|| graph_expr::check::correct_step(&source, equation, &context))
+            .ok()
+            .flatten();
+    json!({ "token": request["token"], "fix": fix })
 }
 
 /// A document's live lines as rows for `reply`, numbered from 1 so the
@@ -757,7 +940,14 @@ mod tests {
         assert_eq!(r["seq"], 7);
         assert_eq!(r["groups"][0][0]["status"], "unknown");
         assert_eq!(r["groups"][0][1]["status"], "bad");
-        assert_eq!(r["groups"][0][1]["reason"], "Lost the solution x = 0");
+        assert!(r["groups"][0][1]["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("Lost the solution x = 0."));
+        // The first wrong line can show the step it should have been.
+        assert_eq!(r["groups"][0][1]["first"], true);
+        assert_eq!(r["groups"][0][1]["source"], "x^2=3x");
+        assert_eq!(r["groups"][0][1]["equation"], true);
         assert_eq!(r["groups"][1][1]["status"], "ok");
     }
 
@@ -993,6 +1183,7 @@ mod tests {
     }
     /// Solves the last row of `rows` (with seeds on any row as (row, seeds)).
     fn solve_rows(rows: &[&str], seeds: &[(usize, &str)]) -> Value {
+        symbolic::set_test_budget(30_000);
         let list: Vec<Value> = rows
             .iter()
             .enumerate()
@@ -1091,6 +1282,7 @@ mod tests {
 
     /// Solves the last of `rows`: (latex, seeds, derivs) like the panel sends them.
     fn solve_with(rows: &[(&str, Option<&str>, &[f64])]) -> Value {
+        symbolic::set_test_budget(30_000);
         let list: Vec<Value> = rows
             .iter()
             .enumerate()
@@ -1407,5 +1599,209 @@ mod tests {
             "\\frac{2\\ln\\left(2\\right)+2\\sqrt{2}\\pi+\\pi}{8}",
             &["Check it: differentiate"],
         );
+    }
+
+    // ---- Daily problems, week of 2026-12-07 ----------------------------------
+
+    #[test]
+    fn derivative_at_a_removable_point_is_a_limit() {
+        // (The Li₂ series from the daily problems is in graph-expr's tests:
+        // it needs more than the app's 2 s budget on slow CI machines.)
+        let r = solve_with(&[
+            ("f(x)=\\frac{\\sin(x)}{x}", None, &[]),
+            ("f'(0)", None, &[]),
+        ]);
+        expect(&r, "0", &["the limit as", "Checked numerically"]);
+    }
+
+    #[test]
+    fn euler_and_exact_numeric_roots() {
+        // e^{iπ} = −1, so the equation has real roots; x = 1 is exact.
+        let r = solve_with(&[
+            (
+                "f''\\left(x\\right)+2f\\left(x\\right)=f'\\left(x\\right)+1",
+                Some("(0,0.5)"),
+                &[0.5],
+            ),
+            (
+                "-\\frac{f\\left(x\\right)}{e^{i\\pi}}=\\sqrt{\\frac{e}{7}}\\sin\\left(\\sqrt{\\frac{7}{4}}\\right)+\\frac{1}{2}",
+                None,
+                &[],
+            ),
+        ]);
+        assert!(result_of(&r).starts_with("x=1\\quad"), "{r:#}");
+        expect(&solve_with(&[("x+e^{i\\pi}=2", None, &[])]), "x=3", &[]);
+        let r = solve_with(&[("e^{x}\\sin(x)=e\\sin(1)", None, &[])]);
+        assert!(result_of(&r).starts_with("x=1\\quad"), "{r:#}");
+        let r = solve_with(&[("x^{2}-2x-1=0", Some("x>0"), &[])]);
+        assert!(!result_of(&r).is_empty(), "{r:#}");
+    }
+
+    #[test]
+    fn unsolved_differential_unknowns_are_not_letters() {
+        // y(1/2) is the ODE's solution, never the product y·½.
+        let r = solve_with(&[
+            (
+                "\\left(1-x^{2}\\right)y'-2xy=K\\sum_{n=1}^{\\infty}\\frac{x^{n-1}}{n^{2}}",
+                Some("(0,1)"),
+                &[],
+            ),
+            ("y\\left(\\frac{1}{2}\\right)", None, &[]),
+        ]);
+        assert!(
+            r["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("solution of the differential equation")),
+            "{r:#}"
+        );
+        let r = solve_with(&[
+            (
+                "xy'\\left(x\\right)=y\\left(\\frac{1}{x}\\right)+y\\left(-x\\right)",
+                None,
+                &[],
+            ),
+            ("y\\left(e^{\\frac{\\pi}{2}}\\right)", None, &[]),
+        ]);
+        assert!(r["error"].as_str().is_some(), "{r:#}");
+        // u″ + u′/x = sinh u: lim u/(−ln x) isn't 0 with u a constant.
+        let r = solve_with(&[
+            ("u''+\\frac{1}{x}u'=\\sinh\\left(u\\right)", None, &[]),
+            (
+                "\\lim_{x\\to0^{+}}\\frac{u\\left(x\\right)}{-\\ln\\left(x\\right)}",
+                None,
+                &[],
+            ),
+        ]);
+        assert!(r["error"].as_str().is_some(), "{r:#}");
+        // A row that defines V is still fine with V' on another row.
+        let r = solve_with(&[
+            (
+                "V\\left(h\\right)=\\frac{\\pi}{3}\\left(\\frac{h}{2}\\right)^{2}h",
+                None,
+                &[],
+            ),
+            ("V'\\left(h\\right)=0", None, &[]),
+        ]);
+        expect(&r, "h=0", &[]);
+    }
+
+    #[test]
+    fn sums_of_derivatives_become_an_ode() {
+        // Σ_{n≥1} y⁽ⁿ⁾ = 1 − x: (1 − D) gives y′ = 2 − x.
+        let r = solve_with(&[(
+            "\\sum_{n=1}^{\\infty}y^{\\left(n\\right)}=\\left(\\sum_{n=1}^{\\infty}x^{n}+1\\right)^{-1}",
+            Some("(0,4)"),
+            &[],
+        )]);
+        expect(&r, "y=-\\frac{x^{2}}{2}+2x+4", &["Apply $1-D$"]);
+        let r = solve_with(&[("\\sum_{n=0}^{\\infty}y^{(n)}=x^{2}", None, &[])]);
+        expect(&r, "y=x^{2}-2x", &["geometric series in $D$"]);
+    }
+
+    #[test]
+    fn hyperbolic_and_imaginary_arguments() {
+        let r = solve_with(&[
+            ("f\\left(x\\right)=\\sinh\\left(\\ln\\left(x\\right)\\right)\\cosh\\left(\\ln\\left(x\\right)\\right)", None, &[]),
+            ("f'\\left(2\\right)", None, &[]),
+        ]);
+        expect(&r, "\\frac{17}{16}", &["hyperbolic functions of a log"]);
+        let r = solve_with(&[("f(x)=\\cosh(\\ln(x))", None, &[]), ("f'(3)", None, &[])]);
+        expect(&r, "\\frac{4}{9}", &["hyperbolic functions of a log"]);
+        let r = solve_with(&[("f(x)=\\cos(ix)", None, &[]), ("f''(0)", None, &[])]);
+        expect(&r, "1", &["imaginary argument"]);
+        // f = −sinh(3x/(1+x)): the second derivative is real.
+        let r = solve_with(&[
+            (
+                "f\\left(x\\right)=\\frac{-i}{-1}\\sin\\left(-\\frac{3x}{i\\left(1+x\\right)}\\right)",
+                None,
+                &[],
+            ),
+            ("f''\\left(e^{\\frac{2\\pi}{11}}\\right)", None, &[]),
+        ]);
+        let got = result_of(&r);
+        assert!(!got.contains('i') || got.contains("\\sinh"), "{r:#}");
+        assert!(got.contains("\\sinh"), "{r:#}");
+    }
+
+    #[test]
+    fn integrals_with_shifts_eighths_and_undefined_bounds() {
+        let r = solve_with(&[(
+            "\\int_{0}^{\\frac{\\pi}{2}}\\frac{2\\sec^{2}\\left(x\\right)\\tan\\left(x\\right)}{e^{\\sec^{2}\\left(x\\right)}}dx",
+            None,
+            &[],
+        )]);
+        expect(&r, "\\frac{1}{e}", &["limit from inside the interval"]);
+        let r = solve_with(&[(
+            "\\int_{0}^{\\frac{\\pi}{2}}\\sec^{2}(x)e^{-\\tan(x)}dx",
+            None,
+            &[],
+        )]);
+        expect(&r, "1", &["limit from inside the interval"]);
+        let r = solve_with(&[(
+            "\\int_{\\frac{\\pi}{2}}^{\\pi}-\\sin\\left(x\\right)\\left(\\sin\\left(x+\\frac{\\pi}{2}\\right)\\right)^{5}dx",
+            None,
+            &[],
+        )]);
+        expect(&r, "\\frac{1}{6}", &["Shift the angle"]);
+        let n = notes(&r);
+        assert!(!n.iter().any(|s| s.contains("Giac")), "{n:?}");
+        let r = solve_with(&[("\\tan(\\frac{3\\pi}{8})", None, &[])]);
+        expect(&r, "\\sqrt{2}+1", &["half-angle"]);
+        let r = solve_with(&[(
+            "\\int_{0}^{\\frac{\\pi}{4}}\\frac{1-\\tan\\left(x\\right)}{1-\\sin\\left(x\\right)}dx",
+            None,
+            &[],
+        )]);
+        assert!(!result_of(&r).contains("\\tan"), "{r:#}");
+        // The sum's lower bound isn't cut at its = in the first step.
+        let r = solve_with(&[(
+            "\\sum_{k=1}^{3}\\int_{k-1}^{k}\\left(x-k\\right)^{2}dx",
+            None,
+            &[],
+        )]);
+        assert_eq!(
+            r["steps"][0]["latex"].as_str().unwrap_or_default(),
+            "\\sum_{k=1}^{3}\\int_{k-1}^{k}\\left(x-k\\right)^{2}dx",
+            "{r:#}"
+        );
+    }
+
+    #[test]
+    fn first_order_odes_by_substitution_and_branches() {
+        // y′ = 2 − 1/(4x − 2y − 1): v = 4x − 2y − 1.
+        let r = solve_with(&[("\\frac{dy}{dx}=2-\\frac{1}{4x-2y-1}", Some("(1,1)"), &[])]);
+        expect(
+            &r,
+            "y=2x-\\sqrt{x-\\frac{3}{4}}-\\frac{1}{2}",
+            &["substitute $v=4x-2y-1$"],
+        );
+        let r = solve_with(&[
+            ("\\frac{dy}{dx}=2-\\frac{1}{4x-2y-1}", Some("(1,1)"), &[]),
+            ("y\\left(x\\right)=4", None, &[]),
+        ]);
+        expect(&r, "x=3", &[]);
+        let r = solve_with(&[("y'=(x+y)^{2}", Some("(0,0)"), &[])]);
+        expect(&r, "y=-x+\\tan\\left(x\\right)", &["substitute $v=x+y$"]);
+        // √y: native separation, no false warning.
+        let r = solve_with(&[("y'=6x^{2}\\sqrt{y}", Some("(1,9)"), &[])]);
+        expect(&r, "y=x^{6}+4x^{3}+4", &["Separate the variables"]);
+        assert!(
+            !notes(&r).iter().any(|s| s.contains("doesn't agree")),
+            "{r:#}"
+        );
+        let r = solve_with(&[("y'=x\\sqrt{y}", Some("(0,4)"), &[])]);
+        expect(
+            &r,
+            "y=\\frac{x^{4}}{16}+x^{2}+4",
+            &["Separate the variables"],
+        );
+        // |x| comes off on the interval through the starting point.
+        let r = solve_with(&[("y-xy'=y^{2}", Some("(1,\\frac{1}{2})"), &[])]);
+        expect(&r, "y=\\frac{x}{x+1}", &["the bars come off"]);
+        let r = solve_with(&[
+            ("y-xy'=y^{2}", Some("(1,\\frac{1}{2})"), &[]),
+            ("y\\left(x\\right)=\\frac{2}{3}", None, &[]),
+        ]);
+        expect(&r, "x=2", &[]);
     }
 }

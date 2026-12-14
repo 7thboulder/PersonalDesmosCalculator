@@ -15,10 +15,19 @@ pub struct GridSettings {
     /// Angles in degrees: trig functions take degrees, and the polar grid's
     /// spokes are labelled 30°, 60°, … instead of π/6, π/3, …
     pub degrees: bool,
+    /// Logarithmic x and y axes, as Desmos's Linear/Logarithmic choice
+    /// under each axis. Ignored by the polar grid.
+    pub x_log: bool,
+    pub y_log: bool,
     /// The axis steps and the normal distribution helper, as typed.
     pub axes: AxisText,
     /// Where random draws start from; re-randomizing changes it.
     pub random_seed: u64,
+    /// The letters Solve takes as complex, as typed ("z, w"); None until
+    /// chosen, when the last choice made applies.
+    pub complex_letters: Option<String>,
+    /// Every letter is complex in Solve.
+    pub all_complex: bool,
 }
 
 /// The wrench menu's axis steps, as typed: LaTeX that may name slider
@@ -155,6 +164,14 @@ pub fn axis_lines(
     }
 }
 
+impl GridSettings {
+    /// Which axes the paper is logarithmic along: none on the polar grid,
+    /// whose circles and spokes need linear axes.
+    pub fn log_axes(&self) -> [bool; 2] {
+        [self.x_log && !self.polar, self.y_log && !self.polar]
+    }
+}
+
 impl Default for GridSettings {
     fn default() -> Self {
         Self {
@@ -166,8 +183,12 @@ impl Default for GridSettings {
             x_numbers: true,
             y_numbers: true,
             degrees: false,
+            x_log: false,
+            y_log: false,
             axes: AxisText::default(),
             random_seed: 0,
+            complex_letters: None,
+            all_complex: false,
         }
     }
 }

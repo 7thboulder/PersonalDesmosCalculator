@@ -46,6 +46,53 @@ on the right. What you type is graphed as you type it:
   second-order equation, or a system without t). The **through** points
   are then (θ, θ') pairs, and a box under the row holds each starting value
   the axes leave off. Changing the axes keeps where each solution starts.
+- Vector fields: a point that reads x and y, such as `(y, -x)`, or a
+  named field `F(x, y) = (P, Q)`, draws arrows over the plane and a flow
+  line through each **through** point (drag them). Hold the colour circle
+  for arrows, flow lines or both, density, equal or true length, colour by
+  size (blue weak, red strong), streamlines spread evenly over the view,
+  and particles that drift along the lines. `div(F)` and `curl(F)` (or of
+  a point written in place) colour the plane: red above 0, blue below. In
+  a 3D graph `F(x, y, z) = (P, Q, R)` draws arrows through the box (flow
+  lines with Streamlines on), `curl(F)` is a field of its own, and
+  `div(F)` shows on a slice plane moved by the row's **slice** control.
+- Calculus tools, each a row of its own (or **+ → calculus tool**, which
+  adds one wired to sliders): `taylor(f, a, n)` draws the Taylor
+  polynomial, shown exactly, with the error shaded; `riemann(f, a, b, n)`
+  draws the strips (hold the colour circle for left, right, mid,
+  trapezoid, Simpson, upper or lower) and shows the sum, the integral and
+  the error; `secant(f, a, h)`; `newton(f, x_0, n)`; `epsilondelta(f, a,
+  ε)` (typed as ε δ) draws the ε band and the widest δ band. In 3D,
+  `revolve(f, a, b)` or `revolve(f, g, a, b)` turns the region about an
+  axis y = k or x = k (row menu: axis, angle, disc/washer or shell slices)
+  and shows the exact volume, and `riemann(f, a, b, c, d, n)` stacks boxes
+  under z = f(x, y). f is a function defined on its own row or an
+  expression in x.
+- Geometry, as desmos.com/geometry: the **Geo** switch beside 2D and 3D
+  turns a graph into a geometry graph (plain paper, angles in degrees, point
+  names shown) with a toolbar: Select, Point (glider on an object),
+  Midpoint, Intersection, Segment, Line, Ray, Vector, Parallel,
+  Perpendicular, Angle bisector, Circle, Compass, Arc, Angle, Directed
+  angle, Polygon, Translate, Reflect, Rotate and Dilate. Each tool takes
+  clicks on the graph and writes rows such as `A = (1, 2)` and
+  `s_1 = segment(A, B)`; points and gliders drag. The functions work in any
+  graph: `segment line ray vector circle arc angle directedangle parallel
+  perpendicular anglebisector intersection glider area perimeter vertices
+  segments angles directedangles radius center reflect rotate translate
+  dilate coterminal supplement`, plus `length(s)` and `midpoint(s)`. Angles
+  act as numbers (2θ, sin θ).
+- Python scripts: **+ → python script** adds a row of Python 3.12 with
+  numpy and scipy. Ctrl+Enter (or Run) runs it. Sliders, lists, points and
+  function rows are Python names (`a`, `L`, `P`, `f(xs)`), and `calc` reads
+  and writes the graph: `calc.eval`, `calc.solve` (Solve with its steps),
+  `calc.row`, `calc.define`, `calc.point(s)`, `calc.curve`, `calc.polygon`
+  and `calc.set` (moves a slider). Rows a script writes appear under it,
+  marked, and the next run replaces them. **Auto** re-runs when the graph
+  changes; **Ticker** runs on each tick of a ticker (`calc.tick`). Each `time.sleep` (or `calc.update()`) shows the script so far, so a loop can animate. The
+  reference panel's *Python scripts* section (the **?** on a script row)
+  is the guide, with five examples that add themselves to the graph.
+  Python is inside the exe and unpacks (about 300 MB) the first time a
+  script runs. On a Mac it comes with Apple-chip builds only.
 - Piecewise definitions `{x < 0: -x, x}` and restrictions `y = x^2 {x > 0}`.
 - Recursive functions, as in Desmos: `f(n) = {n = 0: 1, n f(n-1)}` or
   Fibonacci `F(n) = {n ≤ 1: n, F(n-1) + F(n-2)}`, and functions that call
@@ -383,6 +430,15 @@ The plan for this mode is in the
   be live. Lines the check can't work out, such as `f(x)` with no `f` or a
   line with words, are left unmarked. **Check as I type** rechecks a group
   each time you leave one of its lines. Editing a line clears its mark.
+  The reason names the likely mistake when the check can tell: a wrong
+  sign, a factor or constant term off, a power off by one (power rule), an
+  inequality that should have flipped, or the kind of step that loses or
+  adds solutions. Lines that only follow a wrong line are marked in amber
+  (the mistake carried forward), and the first wrong line of a group has
+  **Show correct step**, which asks Solve for the step it should have been.
+  The calculator checks working too: a row that starts with `=`, `<` or
+  `>` is a step after the row above it, marked green, red or amber as you
+  type.
 - Graph blocks: a live line that draws a curve gets a **Graph** button
   (or Ctrl+Shift+G), which puts it in a graph block under the line. More
   lines can go in the same block. The block is drawn by the calculator's
@@ -393,6 +449,58 @@ The plan for this mode is in the
   **Done**. Changes made there are saved into the document, which keeps
   every block's rows, so the file stands on its own. Blocks print in the
   PDF.
+
+### Complex letters in Solve
+
+z and w are complex numbers in Solve (graphs and documents). The wrench
+menu's **Complex letters** field (or the ℂ button in a document) names
+other letters, or makes every letter complex; the last choice is what a
+new graph or document starts with. `{x∈ℝ}` on a row keeps a letter real
+and `w∈ℂ` makes one complex.
+
+- Equations in z: answers as a + bi, then re^{iθ}, with ≈ decimals. Roots
+  by De Moivre, quadratics with complex coefficients, e^z, ln z, sin z,
+  cos z, tan z and the hyperbolic ones by exponentials, giving the general
+  solution in k ∈ ℤ and the principal value. Conjugates, |z|, Re and Im
+  are solved by writing z = x + iy.
+- A number such as i^i, (1+i)^{10} or Log(1+i): a + bi and polar form,
+  with every branch of many-valued powers and logs.
+- f(z): **Residues** at each singular point (simple poles, poles of order
+  m, essential singularities), **Laurent series** about each one with
+  where it holds, **Roots in ℂ** and **Cauchy–Riemann** (u, v, the
+  partials, and where f is analytic). `Res_{z=a} f(z)` typed on a row
+  works too.
+- Contour integrals: type `oint` and put the contour below, `|z−1|=2` or
+  the name of a curve `C(t) = … {a ≤ t ≤ b}` on another row (`\int_C`
+  for an open path). Closed paths go by the residue theorem; open ones by
+  F(end) − F(start) or z = z(t). Every answer is checked numerically.
+
+### Vectors and multivariable calculus in Solve
+
+Type vectors as `(1,2,3)`, `⟨1,2,3⟩` (type `langle`) or `2î+3ĵ−k̂`
+(type `ihat`); Solve answers in the same form. Name them on other rows:
+`v⃗ = (1,2,3)` (type `vvec`) or `F(x,y,z) = (yz, xz, xy)`.
+
+- `a·b` (type `*`), `a×b` (type `cross`), `|v|`, `proj_b a`, `comp_b a`,
+  with the length, unit vector, angle between two vectors and polar,
+  cylindrical or spherical coordinates as Solve choices.
+- `∇f` (type `nabla`), `∇·F`, `∇×F`, `∇²f`; on a field F, Solve also
+  offers the **Jacobian** and **Is it conservative?** (a potential φ). On a
+  function of x and y (or x, y, z) it adds the **Laplacian**, the
+  **Hessian matrix** and **Critical points** with the second derivative
+  test.
+- `D_u f(1,2)`: the directional derivative, u made a unit vector first.
+- `∂(x,y,z)/∂(ρ,φ,θ)`: the Jacobian of a change of coordinates, from x, y
+  and z on other rows or the usual polar, cylindrical and spherical ones.
+- `xy, x^2+y^2=1`: Lagrange multipliers, every point where ∇f = λ∇g and
+  the largest and smallest values.
+- `∫_C F·dr` or `∮_C F·dr` with `C(t) = … {a ≤ t ≤ b}` on another row
+  (0 to 2π when no range is given), `∫_C f ds`, and `∬_S F·dS` (type
+  `iint`) with `S(u,v) = … {a ≤ u ≤ b}{c ≤ v ≤ d}` (0 to 1 when no range
+  is given). Each is worked out directly, then a second way where a
+  theorem applies: the fundamental theorem for a conservative field,
+  Green's or Stokes' theorem for a closed curve, the divergence theorem
+  for a closed surface.
 
 ### Special functions
 
@@ -410,6 +518,18 @@ other function:
 | `W(` | Lambert W (the principal branch) |
 | `Li_s(` | the polylogarithm, such as `Li_2(x)` |
 | `K(k)`, `E(k)` | complete elliptic integrals, with modulus k |
+| `F(φ,k)`, `E(φ,k)`, `Pi(n,φ,k)`, `Pi(n,k)` | incomplete elliptic integrals of the first, second and third kind, and the complete third kind (type `Pi` for Π) |
+| `sn(u,k)`, `cn(u,k)`, `dn(u,k)` | Jacobi elliptic functions |
+| `H_n(`, `L_n(` | Struve and modified Struve functions of any real order |
+
+Solve knows their derivatives, writes ∫ dx/√(a − b sin²x) and ∫ √(a − b sin²x) dx
+as F and E, and works integrals from 0 to ∞ of xᵃ(ln x)ʲ times a Bessel or
+Struve function, e⁻ˣ, sin x or cos x exactly by the Mellin transform, with
+the steps shown.
+
+Typing `hat`, `bar` or `vec` right after a letter puts the accent on it as one
+character: `nhat` gives n̂, `xbar` x̄ and `vvec` v⃗ (`thetahat` gives θ̂). Each
+is a name of its own; a bar over z or w is the complex conjugate.
 
 A letter such as Γ, W or K is only the special function while the graph
 doesn't define that name itself.
@@ -540,6 +660,12 @@ graphcalc --dump-panel-html panel.html          # the panel page, for testing in
 cargo check -p app --target x86_64-pc-windows-msvc   # type-check the window code from Linux or macOS
 cargo check -p app --target aarch64-apple-darwin     # type-check the Mac window code (CC_aarch64_apple_darwin=clang on Linux)
 ```
+
+Builds include Python (with numpy and scipy) when `PYTHON_ZIP` names the
+zip `python python/pack.py TARGET python.zip` makes; `GRAPHCALC_PYTHON`
+points a build at a `python3` at run time instead.
+`graphcalc --run-python [IN.json [OUT.json]]` runs a script row as the panel
+does (`{"rows": [...], "code": "..."}`).
 
 Builds include Giac when `GIAC_WORKER` names a built `giac-worker.exe`;
 without it Solve uses only its own algebra. `GRAPHCALC_GIAC` points a

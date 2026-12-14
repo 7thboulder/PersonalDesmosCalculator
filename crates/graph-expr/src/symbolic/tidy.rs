@@ -179,7 +179,9 @@ pub fn final_form_in(value: &Sym, shape: Shape, st: &mut Steps) -> Sym {
 
 /// [`final_form`], each step showing `wrap` of the piece being simplified.
 fn final_form_within(value: &Sym, st: &mut Steps, wrap: &dyn Fn(&Sym) -> Sym) -> Sym {
-    let rules: [(Rewrite, Keep); 13] = [
+    let rules: [(Rewrite, Keep); 15] = [
+        (hyperbolic_of_log, |old, new| len(new) <= len(old) + 4),
+        (shifted_angles, |old, new| len(new) <= len(old)),
         (cancel_poly, shorter),
         (root_of_fraction, |old, new| len(new) <= len(old)),
         (exact_twelfths, shorter),
@@ -270,11 +272,62 @@ fn deep(rule: Rewrite, s: &Sym) -> Option<(Sym, String)> {
 fn exact_twelfths(s: &Sym) -> Option<(Sym, String)> {
     let mut has = false;
     super::trigint::walk(s, &mut |t| has |= twelfths(t).is_some());
-    has.then(|| {
-        (
+    if has {
+        return Some((
             nice(&map(s, &twelfths)),
             "Use the exact values $\\sin\\frac{\\pi}{12}=\\frac{\\sqrt{6}-\\sqrt{2}}{4}$ and $\\cos\\frac{\\pi}{12}=\\frac{\\sqrt{6}+\\sqrt{2}}{4}$ and simplify".into(),
+        ));
+    }
+    super::trigint::walk(s, &mut |t| has |= eighths(t).is_some());
+    has.then(|| {
+        (
+            nice(&map(s, &eighths)),
+            "Use the half-angle values $\\tan\\frac{\\pi}{8}=\\sqrt{2}-1$, $\\sin\\frac{\\pi}{8}=\\frac{\\sqrt{2-\\sqrt{2}}}{2}$, $\\cos\\frac{\\pi}{8}=\\frac{\\sqrt{2+\\sqrt{2}}}{2}$ and simplify".into(),
         )
+    })
+}
+
+/// sin, cos, tan … of odd eighths of π (half-angle values).
+fn eighths(s: &Sym) -> Option<Sym> {
+    let Sym::Fn(g, a) = s else { return None };
+    let c = pi_multiple(a)?;
+    let t = c.mul(Q::int(8)).filter(|t| t.is_int())?.n.rem_euclid(16);
+    if t % 2 == 0 {
+        return None;
+    }
+    let r2 = sqrt(n(2));
+    let low = div(sqrt(sub(n(2), r2.clone())), n(2)); // sin π/8
+    let high = div(sqrt(add2(n(2), r2.clone())), n(2)); // sin 3π/8
+    let sin_t = |t: i128| -> Sym {
+        let (sign, t) = if t >= 8 { (-1, t - 8) } else { (1, t) };
+        let t = if t > 4 { 8 - t } else { t };
+        mul2(n(sign), if t == 1 { low.clone() } else { high.clone() })
+    };
+    // tan of t eighths: ±(√2 − 1) or ±(√2 + 1).
+    let tan_t = |t: i128| -> Sym {
+        let small = matches!(t.rem_euclid(8), 1 | 7);
+        let sign = if matches!(t.rem_euclid(8), 1 | 3) {
+            1
+        } else {
+            -1
+        };
+        let v = if small {
+            sub(r2.clone(), n(1))
+        } else {
+            add2(r2.clone(), n(1))
+        };
+        mul2(n(sign), v)
+    };
+    let sin = sin_t(t);
+    let cos = sin_t((t + 4).rem_euclid(16));
+    Some(match g {
+        Func::Sin => sin,
+        Func::Cos => cos,
+        Func::Tan => tan_t(t),
+        Func::Cot => div(n(1), tan_t(t)),
+        Func::Sec => div(n(1), cos),
+        Func::Csc => div(n(1), sin),
+        _ => return None,
     })
 }
 
@@ -1016,4 +1069,116 @@ fn log_root(s: &Sym) -> Option<Sym> {
         .as_q()
         .is_none()
         .then(|| func(Func::Ln, rebuilt(p, q)))
+}
+
+/// sinh, cosh and tanh of c·ln u are powers of u:
+/// sinh(c ln u) = (u^c − u^{−c})/2, cosh(c ln u) = (u^c + u^{−c})/2.
+fn hyperbolic_of_log(s: &Sym) -> Option<(Sym, String)> {
+    let rewrite = |t: &Sym| -> Option<Sym> {
+        let Sym::Fn(f @ (Func::Sinh | Func::Cosh | Func::Tanh), a) = t else {
+            return None;
+        };
+        let (c, rest) = split_coef(a);
+        let Sym::Fn(Func::Ln, u) = &rest else {
+            return None;
+        };
+        let up = pow((**u).clone(), c.clone());
+        let down = pow((**u).clone(), neg(c));
+        Some(match f {
+            Func::Sinh => div(sub(up, down), n(2)),
+            Func::Cosh => div(add2(up, down), n(2)),
+            _ => div(sub(up.clone(), down.clone()), add2(up, down)),
+        })
+    };
+    let mut found = false;
+    super::trigint::walk(s, &mut |t| found |= rewrite(t).is_some());
+    if !found {
+        return None;
+    }
+    Some((
+        nice(&map(s, &rewrite)),
+        "Write hyperbolic functions of a log as powers: $\\sinh(\\ln u)=\\frac{u-u^{-1}}{2}$, $\\cosh(\\ln u)=\\frac{u+u^{-1}}{2}$".into(),
+    ))
+}
+
+/// sin(iz) = i sinh z, cos(iz) = cosh z, tan(iz) = i tanh z (and the
+/// same for sinh, cosh, tanh of iz): trig of an imaginary argument.
+pub(crate) fn imaginary_arguments(s: &Sym) -> Option<Sym> {
+    let i = var("i");
+    let rewrite = |t: &Sym| -> Option<Sym> {
+        let Sym::Fn(f, a) = t else { return None };
+        if !a.has("i") {
+            return None;
+        }
+        let z = nice(&mul2((**a).clone(), neg(i.clone())));
+        if z.has("i") {
+            return None;
+        }
+        Some(match f {
+            Func::Sin => mul2(i.clone(), func(Func::Sinh, z)),
+            Func::Cos => func(Func::Cosh, z),
+            Func::Tan => mul2(i.clone(), func(Func::Tanh, z)),
+            Func::Sinh => mul2(i.clone(), func(Func::Sin, z)),
+            Func::Cosh => func(Func::Cos, z),
+            Func::Tanh => mul2(i.clone(), func(Func::Tan, z)),
+            _ => return None,
+        })
+    };
+    let mut found = false;
+    super::trigint::walk(s, &mut |t| found |= rewrite(t).is_some());
+    found.then(|| nice(&map(s, &rewrite)))
+}
+
+/// Trig of u + kπ/2 as trig of u: sin(u + π/2) = cos u, cos(u + π) = −cos u, …
+fn shifted_angles(s: &Sym) -> Option<(Sym, String)> {
+    let rewrite = |t: &Sym| -> Option<Sym> {
+        let Sym::Fn(f, a) = t else { return None };
+        if !matches!(
+            f,
+            Func::Sin | Func::Cos | Func::Tan | Func::Cot | Func::Sec | Func::Csc
+        ) {
+            return None;
+        }
+        let Sym::Add(terms) = &**a else { return None };
+        let mut quarter: Option<i128> = None;
+        let mut rest = Vec::new();
+        for x in terms {
+            match pi_multiple(x)
+                .and_then(|q| q.mul(Q::int(2)))
+                .filter(|q| q.is_int())
+            {
+                Some(q) if quarter.is_none() && !q.is_zero() => quarter = Some(q.n.rem_euclid(4)),
+                _ => rest.push(x.clone()),
+            }
+        }
+        let k = quarter?;
+        let u = add(rest);
+        if u.is_constant() {
+            return None;
+        }
+        let (sin, cos) = (func(Func::Sin, u.clone()), func(Func::Cos, u.clone()));
+        // sin and cos of u + kπ/2.
+        let (s2, c2) = match k {
+            0 => (sin, cos),
+            1 => (cos, neg(sin)),
+            2 => (neg(sin), neg(cos)),
+            _ => (neg(cos), sin),
+        };
+        Some(nice(&match f {
+            Func::Sin => s2,
+            Func::Cos => c2,
+            Func::Tan => div(s2, c2),
+            Func::Cot => div(c2, s2),
+            Func::Sec => div(n(1), c2),
+            _ => div(n(1), s2),
+        }))
+    };
+    let mut found = false;
+    super::trigint::walk(s, &mut |t| found |= rewrite(t).is_some());
+    found.then(|| {
+        (
+            nice(&map(s, &rewrite)),
+            "Shift the angle: adding a multiple of $\\frac{\\pi}{2}$ swaps sine and cosine ($\\sin(u+\\frac{\\pi}{2})=\\cos u$, $\\cos(u+\\frac{\\pi}{2})=-\\sin u$)".into(),
+        )
+    })
 }

@@ -37,6 +37,10 @@ pub enum Effect {
     SetSliders(Vec<(u64, f64)>),
     /// Rewrite a differential equation's initial points with this LaTeX.
     SetSeeds(u64, String),
+    /// Rewrite a point written with plain numbers to sit here.
+    MovePoint(u64, [f64; 2]),
+    /// Rewrite a glider's number.
+    Glide(u64, f64),
 }
 
 /// A curve the mouse can trace, by its place in the engine's lists.
@@ -68,12 +72,17 @@ enum Mode {
         row: u64,
         index: usize,
     },
+    /// Moving a point written with plain numbers, or a glider.
+    Move {
+        row: u64,
+        moves: graph_expr::Move,
+    },
 }
 
 /// The selected row's points of interest, remembered until the view or the
 /// rows change.
 struct PoiCache {
-    key: (u64, Option<u64>, [u64; 5]),
+    key: (u64, Option<u64>, [u64; 6]),
     pois: Vec<Poi>,
 }
 
@@ -109,8 +118,14 @@ fn dist(a: [f64; 2], b: [f64; 2]) -> f64 {
 
 /// Whether a press can pick up these points: one point made of sliders,
 /// or one of a differential equation's initial points.
-fn draggable(p: &GraphPoints) -> bool {
-    (p.drag.is_some() || p.seed.is_some()) && p.points.len() == 1
+fn draggable(engine: &Engine, p: &GraphPoints) -> bool {
+    let moves = match &p.moves {
+        // Points of plain numbers drag in geometry, as there.
+        Some(graph_expr::Move::Point) => engine.geometry,
+        Some(graph_expr::Move::Glider(_)) => true,
+        None => false,
+    };
+    (p.drag.is_some() || p.seed.is_some() || moves) && p.points.len() == 1
 }
 
 /// The world position under the mouse rounded to about a pixel's
@@ -122,7 +137,8 @@ fn dragged_to(vp: &Viewport, at: [f64; 2]) -> [f64; 2] {
         (v * k).round() / k
     };
     let [x, y] = vp.to_world(at[0], at[1]);
-    [round(x, vp.units_per_px), round(y, vp.y_units_per_px())]
+    let [ux, uy] = vp.local_units(x, y);
+    [round(x, ux), round(y, uy)]
 }
 
 /// The LaTeX of a row's initial points with the one at `index` moved to
@@ -154,6 +170,7 @@ impl Interaction {
             vp.center[0].to_bits(),
             vp.center[1].to_bits(),
             vp.units_per_px.to_bits(),
+            vp.y_scale.to_bits() ^ u64::from(vp.log[0]) ^ u64::from(vp.log[1]) << 1,
             vp.width_px.to_bits(),
             vp.height_px.to_bits(),
         ];
@@ -267,12 +284,19 @@ impl Interaction {
         let grabbed = engine
             .points
             .iter()
-            .filter(|p| draggable(p))
+            .filter(|p| draggable(engine, p))
             .map(|p| (p, dist(vp.to_screen(p.points[0][0], p.points[0][1]), at)))
             .filter(|(_, d)| *d <= reach)
             .min_by(|a, b| a.1.total_cmp(&b.1));
         if let Some((p, _)) = grabbed {
             self.trace = None;
+            if let (None, Some(moves)) = (&p.drag, &p.moves) {
+                self.mode = Mode::Move {
+                    row: p.row,
+                    moves: moves.clone(),
+                };
+                return Effect::Select(p.row);
+            }
             let Some(drag) = p.drag.as_ref() else {
                 let index = p.seed.expect("draggable");
                 self.mode = Mode::MoveSeed { row: p.row, index };
@@ -329,6 +353,26 @@ impl Interaction {
             Mode::MoveSeed { row, index } => {
                 Effect::SetSeeds(row, seeds_latex(engine, row, index, dragged_to(vp, at)))
             }
+            Mode::Move { row, moves } => {
+                let w = dragged_to(vp, at);
+                match moves {
+                    graph_expr::Move::Point => Effect::MovePoint(row, w),
+                    graph_expr::Move::Glider(g) => {
+                        let [x, y] = vp.to_world(at[0], at[1]);
+                        match g.param_of([x, y]) {
+                            // To about a pixel's precision.
+                            Some(t) => {
+                                let len = g.length().unwrap_or(1.0).max(1e-12);
+                                let step = vp.local_units(x, y)[0] / len;
+                                let places = (-step.log10()).ceil().clamp(2.0, 12.0) as i32;
+                                let k = 10f64.powi(places);
+                                Effect::Glide(row, (t * k).round() / k)
+                            }
+                            None => Effect::None,
+                        }
+                    }
+                }
+            }
             Mode::Drag { sliders } => {
                 let w = dragged_to(vp, at);
                 let set: Vec<(u64, f64)> = sliders
@@ -361,7 +405,7 @@ impl Interaction {
         }
         let reach = DRAG_GRAB_PX * self.scale;
         let over_point = engine.points.iter().any(|p| {
-            draggable(p) && dist(vp.to_screen(p.points[0][0], p.points[0][1]), at) <= reach
+            draggable(engine, p) && dist(vp.to_screen(p.points[0][0], p.points[0][1]), at) <= reach
         });
         over_point
             || self.near_poi(engine, vp, at, GRAB_PX).is_some()
@@ -400,7 +444,7 @@ impl Interaction {
     pub fn marks(&mut self, engine: &Engine, vp: &Viewport) -> Vec<Mark> {
         let hot = self.hover_poi(engine, vp);
         let pinned = self.pinned;
-        let label = |p: [f64; 2]| Some(point_text(p, [vp.units_per_px, vp.y_units_per_px()]));
+        let label = |p: [f64; 2]| Some(point_text(p, vp.local_units(p[0], p[1])));
         let mut marks: Vec<Mark> = self
             .pois(engine, vp)
             .iter()
@@ -497,7 +541,12 @@ fn parametric_point(p: &GraphParametric, vp: &Viewport, at: [f64; 2]) -> Option<
 /// steps along the gradient. None when it does not settle on the curve.
 fn implicit_point(program: &Program, vp: &Viewport, w: [f64; 2]) -> Option<[f64; 2]> {
     let f = |p: [f64; 2]| program.eval2(p[0], p[1]);
-    let h = vp.units_per_px * 1e-3;
+    // A pixel's worth of world here, which a log axis makes vary.
+    let unit = {
+        let [ux, uy] = vp.local_units(w[0], w[1]);
+        ux.min(uy)
+    };
+    let h = unit * 1e-3;
     let gradient = |p: [f64; 2]| {
         [
             (f([p[0] + h, p[1]]) - f([p[0] - h, p[1]])) / (2.0 * h),
@@ -513,14 +562,14 @@ fn implicit_point(program: &Program, vp: &Viewport, w: [f64; 2]) -> Option<[f64;
         }
         let k = v / g2;
         p = [p[0] - k * g[0], p[1] - k * g[1]];
-        if (k * g2.sqrt()).abs() < vp.units_per_px * 1e-6 {
+        if (k * g2.sqrt()).abs() < unit * 1e-6 {
             break;
         }
     }
     // On the curve to well within a pixel.
     let (v, g) = (f(p), gradient(p));
     let off = v.abs() / (g[0] * g[0] + g[1] * g[1]).sqrt();
-    (off < vp.units_per_px * 0.1).then_some(p)
+    (off < unit * 0.1).then_some(p)
 }
 
 #[cfg(test)]
@@ -675,6 +724,42 @@ mod tests {
             ui.moved(&engine, &vp, to),
             Effect::SetSliders(vec![(1, 3.0), (2, -1.5)])
         );
+    }
+
+    #[test]
+    fn geometry_points_and_gliders_drag() {
+        let rows = json!([
+            {"id": 1, "latex": "A=\\left(1,2\\right)"},
+            {"id": 2, "latex": "s=\\operatorname{segment}\\left(\\left(0,0\\right),\\left(4,0\\right)\\right)"},
+            {"id": 3, "latex": "G=\\operatorname{glider}\\left(s,0.25\\right)"},
+        ]);
+        let mut engine = Engine::default();
+        engine.update(&rows);
+        let vp = Viewport::new(1000.0, 800.0);
+        let mut ui = Interaction::default();
+        // Points of plain numbers drag only in geometry.
+        let at = vp.to_screen(1.0, 2.0);
+        assert_ne!(ui.press(&engine, &vp, at), Effect::Select(1));
+        ui.release();
+        engine.geometry = true;
+        engine.update(&rows);
+        assert_eq!(ui.press(&engine, &vp, at), Effect::Select(1));
+        assert_eq!(
+            ui.moved(&engine, &vp, vp.to_screen(3.0, -1.5)),
+            Effect::MovePoint(1, [3.0, -1.5])
+        );
+        ui.release();
+        // A glider follows the mouse along its segment.
+        assert_eq!(
+            ui.press(&engine, &vp, vp.to_screen(1.0, 0.0)),
+            Effect::Select(3)
+        );
+        assert_eq!(
+            ui.moved(&engine, &vp, vp.to_screen(3.0, 1.0)),
+            Effect::Glide(3, 0.75)
+        );
+        // Names are drawn beside points in geometry.
+        assert!(engine.names.iter().any(|m| m.label.as_deref() == Some("G")));
     }
 
     #[test]

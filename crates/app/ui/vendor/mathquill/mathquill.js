@@ -3684,6 +3684,27 @@ optionProcessors.autoCommands = function(cmds) {
 var Letter = P(Variable, function(_, super_) {
   _.init = function(ch) { return super_.init.call(this, this.letter = ch); };
   _.createLeftOf = function(cursor) {
+    // graphcalc: "intersection" starts with the autocommand "int". Two
+    // letters typed first thing inside a command just made from typed
+    // letters, that carry on an operator name, turn it all back into letters
+    // ("inte" alone may be ∫ from e, so it takes "inter").
+    var blk = cursor.parent, made = blk && blk.parent, first = blk && blk.ends[L];
+    if (made && made.autoTyped && blk === made.ends[L] && first instanceof Letter &&
+        first === blk.ends[R] && cursor[L] === first) {
+      var word = made.autoTyped + first.letter + this.letter, ops = cursor.options.autoOperatorNames;
+      for (var name in ops) {
+        if (name !== '_maxLength' && ops.hasOwnProperty(name) && name.length > word.length && name.indexOf(word) === 0) {
+          cursor.insRightOf(made);
+          made.remove();
+          cursor[L] = made[L];
+          var back = made.autoTyped + first.letter;
+          for (var k = 0; k < back.length; k += 1) {
+            super_.createLeftOf.call(Letter(back.charAt(k)), cursor);
+          }
+          break;
+        }
+      }
+    }
     super_.createLeftOf.apply(this, arguments);
     var autoCmds = cursor.options.autoCommands, maxLength = autoCmds._maxLength;
     if (maxLength > 0) {
@@ -3701,7 +3722,9 @@ var Letter = P(Variable, function(_, super_) {
           for (var i = 1, l = this; i < str.length; i += 1, l = l[L]);
           Fragment(l, this).remove();
           cursor[L] = l[L];
-          return LatexCmds[str](str).createLeftOf(cursor);
+          var made = LatexCmds[str](str);
+          made.autoTyped = str;
+          return made.createLeftOf(cursor);
         }
         str = str.slice(1);
       }
@@ -4119,7 +4142,7 @@ var Equality = P(BinaryOperator, function(_, super_) {
 });
 LatexCmds['='] = Equality;
 
-LatexCmds['\u00d7'] = LatexCmds.times = bind(BinaryOperator, '\\times ', '&times;', '[x]');
+LatexCmds['\u00d7'] = LatexCmds.times = LatexCmds.cross = bind(BinaryOperator, '\\times ', '&times;', '[x]');
 
 LatexCmds['\u00f7'] = LatexCmds.div = LatexCmds.divide = LatexCmds.divides =
   bind(BinaryOperator,'\\div ','&divide;', '[/]');
@@ -4557,6 +4580,49 @@ LatexCmds.integral = P(SummationNotation, function(_, super_) {
   _.createLeftOf = MathCommand.p.createLeftOf;
 });
 
+// ∮ for contour integrals, laid out like ∫ (the bottom names the contour).
+LatexCmds['\u222e'] =
+LatexCmds.oint = P(SummationNotation, function(_, super_) {
+  _.init = function() {
+    var htmlTemplate =
+      '<span class="mq-int mq-non-leaf">'
+    +   '<big>&#8750;</big>'
+    +   '<span class="mq-supsub mq-non-leaf">'
+    +     '<span class="mq-sup"><span class="mq-sup-inner">&1</span></span>'
+    +     '<span class="mq-sub">&0</span>'
+    +     '<span style="display:inline-block;width:0">&#8203</span>'
+    +   '</span>'
+    + '</span>'
+    ;
+    Symbol.prototype.init.call(this, '\\oint ', htmlTemplate);
+  };
+  _.createLeftOf = MathCommand.p.createLeftOf;
+});
+
+// ∬ and ∯ for surface integrals, laid out like ∫ (the bottom names the
+// surface).
+function surfaceIntegral(latex, html) {
+  return P(SummationNotation, function(_, super_) {
+    _.init = function() {
+      var htmlTemplate =
+        '<span class="mq-int mq-non-leaf">'
+      +   '<big>' + html + '</big>'
+      +   '<span class="mq-supsub mq-non-leaf">'
+      +     '<span class="mq-sup"><span class="mq-sup-inner">&1</span></span>'
+      +     '<span class="mq-sub">&0</span>'
+      +     '<span style="display:inline-block;width:0">&#8203</span>'
+      +   '</span>'
+      + '</span>'
+      ;
+      Symbol.prototype.init.call(this, latex, htmlTemplate);
+    };
+    _.createLeftOf = MathCommand.p.createLeftOf;
+  });
+}
+LatexCmds['\u222c'] = LatexCmds.iint = surfaceIntegral('\\iint ', '&#8748;');
+LatexCmds['\u222f'] = LatexCmds.oiint = surfaceIntegral('\\oiint ', '&#8751;');
+LatexCmds['\u222d'] = LatexCmds.iiint = surfaceIntegral('\\iiint ', '&#8749;');
+
 var Fraction =
 LatexCmds.frac =
 LatexCmds.dfrac =
@@ -4661,6 +4727,106 @@ var Hat = LatexCmds.hat = LatexCmds.widehat = P(MathCommand, function(_, super_)
   ;
   _.textTemplate = ['hat(', ')'];
 });
+
+// Added for this app: a letter with a hat, bar or arrow over it, as one
+// character (n̂, x̄, v⃗). Typed as nhat, xbar, vvec; its LaTeX is
+// \hat{n}, \bar{x}, \vec{v}.
+var ACCENT_MARKS = { hat: '&#x2C6;', bar: '', vec: '&#x2192;' };
+// Letters that reach above x-height, whose mark sits higher.
+var TALL_LETTERS = /^(?:[A-Zbdfhklt]|\\(?:beta|delta|zeta|theta|lambda|xi|phi|psi|[A-Z][a-z]+))$/;
+function accentBase(node) {
+  // A plain letter, or a Greek letter, not part of an operator name.
+  if (!node || node.jQ && node.jQ.hasClass('mq-operator-name')) return null;
+  if (node instanceof Letter) return node.letter;
+  if (node instanceof Symbol && !(node instanceof BinaryOperator) && !(node instanceof AccentLetter)
+      && /^\\[A-Za-z]+ ?$/.test(node.ctrlSeq || '')
+      && !/^\\(?:partial|nabla|infty|cdot|times|pm|mp|div|in|forall|exists|emptyset|varnothing) ?$/.test(node.ctrlSeq)) {
+    var html = node.htmlTemplate || '';
+    if (/^<(?:var|span)[^>]*>&[A-Za-z]+;<\/(?:var|span)>$/.test(html)) return node.ctrlSeq.replace(/ $/, '');
+  }
+  return null;
+}
+function accentGlyph(base) {
+  if (base.charAt(0) !== '\\') return base;
+  var name = base.slice(1);
+  var cmd = LatexCmds[name] && LatexCmds[name](name);
+  var m = cmd && /&[A-Za-z]+;/.exec(cmd.htmlTemplate || '');
+  return m ? m[0] : base;
+}
+var AccentLetter = P(Variable, function(_, super_) {
+  _.init = function(kind, base) {
+    this.kind = kind;
+    this.base = base;
+    var tall = TALL_LETTERS.test(base) ? ' mq-accent-tall' : '';
+    Symbol.prototype.init.call(this, '\\' + kind + '{' + base + '}',
+      '<var class="mq-accent mq-accent-' + kind + tall + '">' + accentGlyph(base) +
+      '<span class="mq-accent-mark">' + ACCENT_MARKS[kind] + '</span></var>',
+      kind + '(' + base.replace(/^\\/, '') + ')');
+  };
+  _.text = function() { return this.textTemplate[0]; };
+});
+// Typed after a letter (nhat), the accent goes over that letter, unless
+// the letters so far still spell the start of an operator name, as the
+// vec in eigenvectors does; then they are just letters. With no letter
+// before it, the old command is made: an accent over what is typed next.
+function accentCreateLeftOf(kind, fallback) {
+  return function(cursor) {
+    var word = '', l = cursor[L];
+    while (l instanceof Letter) { word = l.letter + word; l = l[L]; }
+    var ops = cursor.options.autoOperatorNames || {};
+    for (var op in ops) {
+      if (op !== '_maxLength' && word.length && endsWithPrefix(word, kind, op)) {
+        for (var i = 0; i < kind.length; i += 1) {
+          MathCommand.prototype.createLeftOf.call(Letter(kind.charAt(i)), cursor);
+        }
+        return;
+      }
+    }
+    var base = accentBase(cursor[L]);
+    if (base) {
+      var target = cursor[L];
+      cursor[L] = target[L];
+      target.remove();
+      return AccentLetter(kind, base).createLeftOf(cursor);
+    }
+    return fallback.call(this, cursor);
+  };
+}
+// Whether some ending of `word` followed by `kind` begins the operator
+// name `op` (and is shorter than it): "eigen" + "vec" begins
+// "eigenvectors".
+function endsWithPrefix(word, kind, op) {
+  for (var i = 0; i < word.length; i += 1) {
+    var tail = word.slice(i) + kind;
+    if (tail.length < op.length && op.indexOf(tail) === 0) return true;
+  }
+  return false;
+}
+// Read back from LaTeX: one letter under the accent becomes one character.
+function accentParser(kind) {
+  return function() {
+    var self = this;
+    return latexMathParser.block.map(function(block) {
+      var only = block.ends[L];
+      var base = only && only === block.ends[R] && accentBase(only);
+      if (base) return AccentLetter(kind, base);
+      self.blocks = [block];
+      block.adopt(self, self.ends[R], 0);
+      return self;
+    });
+  };
+}
+Hat.prototype.createLeftOf = accentCreateLeftOf('hat', MathCommand.prototype.createLeftOf);
+Hat.prototype.parser = accentParser('hat');
+var Overline = LatexCmds.overline = LatexCmds.bar = P(Style, function(_, super_) {
+  _.init = function() {
+    super_.init.call(this, '\\overline', 'span', 'class="mq-non-leaf mq-overline"');
+  };
+  _.createLeftOf = accentCreateLeftOf('bar', super_.createLeftOf);
+  _.parser = accentParser('bar');
+});
+Vec.prototype.createLeftOf = accentCreateLeftOf('vec', MathCommand.prototype.createLeftOf);
+Vec.prototype.parser = accentParser('vec');
 
 var NthRoot =
 LatexCmds.nthroot = P(SquareRoot, function(_, super_) {
@@ -4883,7 +5049,8 @@ LatexCmds.ceil = bind(Bracket, L, '&lceil;', '&rceil;', '\\lceil ', '\\rceil ');
 // \left\lfloor and friends, as the brackets above write themselves.
 var NAMED_DELIMS = {
   '\\lfloor': ['&lfloor;', '\\lfloor '], '\\rfloor': ['&rfloor;', '\\rfloor '],
-  '\\lceil': ['&lceil;', '\\lceil '], '\\rceil': ['&rceil;', '\\rceil ']
+  '\\lceil': ['&lceil;', '\\lceil '], '\\rceil': ['&rceil;', '\\rceil '],
+  '\\langle': ['&lang;', '\\langle '], '\\rangle': ['&rang;', '\\rangle ']
 };
 
 LatexCmds.left = P(MathCommand, function(_) {
@@ -4893,13 +5060,13 @@ LatexCmds.left = P(MathCommand, function(_) {
     var succeed = Parser.succeed;
     var optWhitespace = Parser.optWhitespace;
 
-    return optWhitespace.then(regex(/^(?:[([|]|\\\{|\\l(?:floor|ceil)(?![a-zA-Z]))/))
+    return optWhitespace.then(regex(/^(?:[([|]|\\\{|\\l(?:floor|ceil|angle)(?![a-zA-Z]))/))
       .then(function(ctrlSeq) { // TODO: \langle, \rangle
         var open = (ctrlSeq.charAt(0) === '\\' ? ctrlSeq.slice(1) : ctrlSeq);
         if (NAMED_DELIMS[ctrlSeq]) { open = NAMED_DELIMS[ctrlSeq][0]; ctrlSeq = NAMED_DELIMS[ctrlSeq][1]; }
         return latexMathParser.then(function (block) {
           return string('\\right').skip(optWhitespace)
-            .then(regex(/^(?:[\])|]|\\\}|\\r(?:floor|ceil)(?![a-zA-Z]))/)).map(function(end) {
+            .then(regex(/^(?:[\])|]|\\\}|\\r(?:floor|ceil|angle)(?![a-zA-Z]))/)).map(function(end) {
               var close = (end.charAt(0) === '\\' ? end.slice(1) : end);
               if (NAMED_DELIMS[end]) { close = NAMED_DELIMS[end][0]; end = NAMED_DELIMS[end][1]; }
               var cmd = Bracket(0, open, close, ctrlSeq, end);

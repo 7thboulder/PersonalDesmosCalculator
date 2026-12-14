@@ -4,8 +4,10 @@
 //! window code so it is tested on every platform.
 
 use graph_core::grid::{grid_spacing, line_indices, GridSettings};
+use graph_core::scene::VectorDraw;
 use graph_core::scene::{DEFAULT_CURVE_WIDTH, DEFAULT_POINT_SIZE, MAJOR_SPACING_LOGICAL};
 use graph_core::three::{self, Mesh, View3};
+use graph_core::vector::{self, VectorStyle};
 use graph_core::{
     Axis, Curve, Equation, Field, Implicit, LineStyle, Mark, Parametric, Plot, PointStyle, Points,
     Polygon, SlopeField, TextAtlas, Vertex, Viewport,
@@ -78,6 +80,9 @@ pub struct GraphPoints {
     /// numbers: its place among the row's initial points, which dragging
     /// it rewrites.
     pub seed: Option<usize>,
+    /// For a point written with plain numbers or a glider: how dragging
+    /// moves it (the row is rewritten).
+    pub moves: Option<graph_expr::Move>,
 }
 
 impl GraphPoints {
@@ -96,6 +101,7 @@ impl GraphPoints {
                 .then(|| (style_width(style), style_line(style))),
             drag: None,
             seed: None,
+            moves: None,
         }
     }
 }
@@ -113,10 +119,76 @@ pub struct GraphOde {
     pub color: [f32; 4],
     pub width: f32,
     pub style: LineStyle,
+    /// For a vector field row like `(y, -x)`: how its arrows and flow
+    /// lines look, from the row's field menu.
+    pub vector: Option<VectorStyle>,
+}
+
+/// A number over the plane, such as div F, colored blue where it is
+/// negative and red where it is positive.
+pub struct GraphHeat {
+    pub program: Program,
+    pub shader: Option<wgsl::Shader>,
+    pub opacity: f32,
 }
 
 /// One polygon ready to draw.
+/// A segment, line, circle, angle mark or other geometric object, drawn
+/// for the current view (lines reach its edges).
+pub struct GraphGeo {
+    pub row: u64,
+    pub geo: graph_expr::geometry::Geo,
+    pub color: [f32; 4],
+    pub width: f32,
+    pub style: LineStyle,
+}
+
+/// What a geometry tool's click landed on; see `Engine::geometry_hit`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GeoHit {
+    pub at: [f64; 2],
+    pub point: Option<u64>,
+    pub object: Option<u64>,
+    /// How far along the object, as `glider` takes it.
+    pub t: Option<f64>,
+}
+
+/// A name as text: `A_1` as A₁ and `theta` as θ.
+fn point_name(name: &str) -> String {
+    let (base, sub) = name.split_once('_').unwrap_or((name, ""));
+    let base: String = match graph_expr::lexer::greek_char(base) {
+        Some(g) => g.to_string(),
+        None => base.to_owned(),
+    };
+    let sub: String = sub
+        .chars()
+        .map(|c| match c.to_digit(10) {
+            Some(d) => char::from_u32(0x2080 + d).unwrap_or(c),
+            None => c,
+        })
+        .collect();
+    base + &sub
+}
+
+/// Whether `p` is inside a polygon, by counting crossings.
+fn inside(poly: &[[f64; 2]], p: [f64; 2]) -> bool {
+    let n = poly.len();
+    let mut odd = false;
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        if (a[1] > p[1]) != (b[1] > p[1]) {
+            let x = a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
+            if p[0] < x {
+                odd = !odd;
+            }
+        }
+    }
+    odd
+}
+
 pub struct GraphPolygon {
+    /// The row that drew it, or None for a matrix picture's shading.
+    pub row: Option<u64>,
     pub points: Vec<[f64; 2]>,
     pub color: [f32; 4],
     pub fill: f32,
@@ -218,6 +290,15 @@ pub enum Shape {
         u: (f64, f64),
         v: (f64, f64),
     },
+    /// Flat pieces filled without outlines, such as a solid's slices.
+    Facets(Vec<Vec<[f64; 3]>>),
+    /// A number over space shown on the plane where coordinate `axis` is
+    /// `at`, blue below 0 and red above.
+    Slice {
+        program: Program,
+        axis: usize,
+        at: f64,
+    },
 }
 
 /// One surface ready to draw in a 3D graph.
@@ -226,6 +307,15 @@ pub struct GraphSurface {
     pub color: [f32; 4],
     /// As [`GraphCurve::key`].
     pub key: u64,
+}
+
+/// A vector field in space: arrows on a lattice through the box, and
+/// flow lines when the row asks for them.
+pub struct GraphField3 {
+    pub f: [Program; 3],
+    pub style: VectorStyle,
+    pub color: [f32; 4],
+    pub width: f32,
 }
 
 /// A row's points in a 3D graph.
@@ -284,7 +374,12 @@ pub struct Engine {
     pub complex: Vec<GraphComplex>,
     pub points: Vec<GraphPoints>,
     pub polygons: Vec<GraphPolygon>,
+    pub geos: Vec<GraphGeo>,
+    /// In geometry, the names of points defined by rows, drawn beside them.
+    pub names: Vec<graph_core::scene::Mark>,
     pub odes: Vec<GraphOde>,
+    pub heats: Vec<GraphHeat>,
+    pub fields3: Vec<GraphField3>,
     pub surfaces: Vec<GraphSurface>,
     pub points3: Vec<GraphPoints3>,
     pub curves3: Vec<GraphCurve3>,
@@ -292,6 +387,9 @@ pub struct Engine {
     pub fractals: Vec<GraphFractal>,
     /// Flat or 3D, as the panel last said.
     pub mode: Mode,
+    /// A geometry graph (a flat one with geometry's tools): points written
+    /// with plain numbers can be dragged, and points show their names.
+    pub geometry: bool,
     /// Surface meshes for the current view, by surface and range.
     meshes: Vec<(u64, Mesh)>,
     /// The 3D points' and curves' lines, by rows and range. They are in box
@@ -315,6 +413,11 @@ pub struct Engine {
     cache_seed: u64,
     /// The wrench menu's axis steps and normal curve, worked out.
     pub axes: crate::axes::Resolved,
+    /// Evenly spread flow lines of vector fields, by field and view.
+    streamlines: std::sync::Mutex<Vec<(u64, std::sync::Arc<Vec<Vec<[f64; 2]>>>)>>,
+    /// The x and y ranges last plotted, which heat maps scale their
+    /// colors to.
+    last_view: std::sync::Mutex<Option<[f64; 4]>>,
 }
 
 impl Engine {
@@ -359,6 +462,7 @@ impl Engine {
                 }),
                 transform: r["transform"].as_f64(),
                 stats: stat_options(&r["stats"]),
+                tool: tool_options(&r["tool"]),
                 seeds: r["seeds"].as_str().map(str::to_owned),
                 axes: crate::solve::ode_axes(&r["axes"]),
                 start: crate::solve::ode_start(&r["start"]),
@@ -370,6 +474,16 @@ impl Engine {
                     .collect(),
             })
             .collect();
+        // Rows that carry on the row above with =, < or > are steps of
+        // working: they draw nothing, and are checked instead.
+        let step_rows: Vec<bool> = inputs.iter().map(|r| is_step(&r.latex)).collect();
+        let checks = check_rows(&inputs, &step_rows);
+        let mut inputs = inputs;
+        for (input, step) in inputs.iter_mut().zip(&step_rows) {
+            if *step {
+                input.latex.clear();
+            }
+        }
         // Values worked out in radians mean nothing in degrees.
         graph_expr::set_random_seed(self.grid.random_seed);
         if self.cache_seed != self.grid.random_seed {
@@ -407,7 +521,11 @@ impl Engine {
         self.complex.clear();
         self.points.clear();
         self.polygons.clear();
+        self.geos.clear();
+        self.names.clear();
         self.odes.clear();
+        self.heats.clear();
+        self.fields3.clear();
         self.surfaces.clear();
         self.points3.clear();
         self.curves3.clear();
@@ -442,6 +560,7 @@ impl Engine {
                     color,
                     width,
                     style,
+                    vector: result.vector_field.then(|| vector_style(&row["field"])),
                 });
             }
             // Each initial point is a dot of its own, so it can be dragged.
@@ -481,6 +600,61 @@ impl Engine {
                     color,
                     width,
                     style,
+                });
+            }
+            for f in &result.fields3 {
+                self.fields3.push(GraphField3 {
+                    f: f.clone(),
+                    style: vector_style(&row["field"]),
+                    color,
+                    width,
+                });
+            }
+            if !result.facets3.is_empty() {
+                let fill = row["fillOpacity"]
+                    .as_f64()
+                    .unwrap_or(POLYGON_FILL)
+                    .clamp(0.0, 1.0) as f32;
+                let key = result
+                    .facets3
+                    .iter()
+                    .flatten()
+                    .flatten()
+                    .fold(7, |k, c| mix(k, c.to_bits()));
+                self.surfaces.push(GraphSurface {
+                    shape: Shape::Facets(result.facets3.clone()),
+                    key,
+                    color: [color[0], color[1], color[2], color[3] * fill],
+                });
+            }
+            for program in &result.slices {
+                let slice = &row["slice"];
+                let axis = match slice["axis"].as_str() {
+                    Some("x") => 0,
+                    Some("y") => 1,
+                    _ => 2,
+                };
+                let at = slice["at"].as_f64().unwrap_or(0.0);
+                let opacity = row["opacity"]
+                    .as_f64()
+                    .map_or(1.0, |o| o.clamp(0.0, 1.0) as f32);
+                self.surfaces.push(GraphSurface {
+                    shape: Shape::Slice {
+                        program: program.clone(),
+                        axis,
+                        at,
+                    },
+                    key: mix(mix(program.fingerprint(), axis as u64), at.to_bits()),
+                    color: [1.0, 1.0, 1.0, opacity * 0.8],
+                });
+            }
+            for program in &result.heat {
+                self.heats.push(GraphHeat {
+                    shader: wgsl::body(program),
+                    program: program.clone(),
+                    opacity: row["opacity"]
+                        .as_f64()
+                        .map_or(1.0, |o| o.clamp(0.0, 1.0) as f32),
                 });
             }
             for c in &result.complex {
@@ -523,6 +697,15 @@ impl Engine {
                     }
                 });
             }
+            // A solid of revolution is see-through, more so with its
+            // slices showing inside.
+            let surface_color = match (result.tool, row["tool"]["slices"].as_u64()) {
+                (Some("revolve"), Some(n)) if n > 0 => {
+                    [color[0], color[1], color[2], color[3] * 0.25]
+                }
+                (Some("revolve"), _) => [color[0], color[1], color[2], color[3] * 0.6],
+                _ => color,
+            };
             for s in &result.param_surfaces {
                 let bits = [s.u.0, s.u.1, s.v.0, s.v.1]
                     .iter()
@@ -539,7 +722,7 @@ impl Engine {
                         mix(s.x.fingerprint(), s.y.fingerprint()),
                         mix(s.z.fingerprint(), bits),
                     ),
-                    color,
+                    color: surface_color,
                 });
             }
             if !result.points3.is_empty() {
@@ -585,6 +768,7 @@ impl Engine {
             }
             for polygon in &result.polygons {
                 self.polygons.push(GraphPolygon {
+                    row: Some(result.id),
                     points: polygon.clone(),
                     color,
                     fill: row["fillOpacity"]
@@ -592,6 +776,17 @@ impl Engine {
                         .unwrap_or(POLYGON_FILL)
                         .clamp(0.0, 1.0) as f32,
                     width,
+                    style,
+                });
+            }
+            for geo in &result.geo {
+                // Angle marks are thinner, as in Desmos.
+                let thin = matches!(geo, graph_expr::geometry::Geo::Angle { .. });
+                self.geos.push(GraphGeo {
+                    row: result.id,
+                    geo: geo.clone(),
+                    color,
+                    width: if thin { width * 0.6 } else { width },
                     style,
                 });
             }
@@ -618,11 +813,25 @@ impl Engine {
                     line: Some((width, style)),
                     drag: None,
                     seed: None,
+                    moves: None,
                 });
+            }
+            if let (true, RowKind::Variable(name), [p]) =
+                (self.geometry, &result.kind, result.points.as_slice())
+            {
+                if !row["hideLabel"].as_bool().unwrap_or(false) {
+                    self.names.push(graph_core::scene::Mark {
+                        at: *p,
+                        color: style_color(row),
+                        kind: graph_core::scene::MarkKind::Name,
+                        label: Some(point_name(name)),
+                    });
+                }
             }
             if !result.points.is_empty() {
                 let mut points = GraphPoints::styled(result.id, result.points.clone(), row);
                 points.drag = result.drag.clone();
+                points.moves = result.moves.clone();
                 self.points.push(points);
             }
             for stroke in &result.picture {
@@ -650,7 +859,15 @@ impl Engine {
         Value::Array(
             results
                 .iter()
-                .map(|r| row_json(r, &defined, degrees))
+                .zip(checks)
+                .map(|(r, check)| {
+                    let mut json = row_json(r, &defined, degrees);
+                    if let Some(check) = check {
+                        json["kind"] = json!("step");
+                        json["check"] = check;
+                    }
+                    json
+                })
                 .collect(),
         )
     }
@@ -678,6 +895,7 @@ impl Engine {
         }
         if stroke.filled {
             self.polygons.push(GraphPolygon {
+                row: None,
                 points: stroke.points.clone(),
                 color,
                 fill,
@@ -702,7 +920,55 @@ impl Engine {
                 )),
                 drag: None,
                 seed: None,
+                moves: None,
             });
+        }
+    }
+
+    /// What a geometry tool's click at `at` (in pixels) lands on: the
+    /// nearest single point within `reach` pixels, and the nearest object
+    /// (a segment, circle, polygon…) with how far along it the click is.
+    pub fn geometry_hit(&self, vp: &Viewport, at: [f64; 2], reach: f64) -> GeoHit {
+        let [x, y] = vp.to_world(at[0], at[1]);
+        let px = |p: [f64; 2]| {
+            let s = vp.to_screen(p[0], p[1]);
+            (s[0] - at[0]).hypot(s[1] - at[1])
+        };
+        let point = self
+            .points
+            .iter()
+            .filter(|p| p.points.len() == 1 && p.dots)
+            .map(|p| (p.row, px(p.points[0])))
+            .filter(|(_, d)| *d <= reach)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(row, _)| row);
+        let units = vp.local_units(x, y)[0].max(1e-300);
+        let object = self
+            .geos
+            .iter()
+            .filter(|g| !matches!(g.geo, graph_expr::geometry::Geo::Angle { .. }))
+            .map(|g| {
+                (
+                    g.row,
+                    g.geo.distance_to([x, y]) / units,
+                    g.geo.param_of([x, y]),
+                )
+            })
+            .filter(|(_, d, _)| *d <= reach)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(row, _, t)| (row, t));
+        // Inside a polygon counts too, after its outline.
+        let polygon = || {
+            self.polygons.iter().rev().find_map(|p| {
+                let row = p.row?;
+                inside(&p.points, [x, y]).then_some(row)
+            })
+        };
+        GeoHit {
+            at: [x, y],
+            point,
+            object: object.map(|o| o.0).or_else(polygon),
+            t: object.and_then(|o| o.1),
         }
     }
 
@@ -720,6 +986,8 @@ impl Engine {
         marks: &[Mark],
         draw: impl FnOnce(&Plot) -> R,
     ) -> R {
+        let ((x0, x1), (y0, y1)) = (vp.x_range(), vp.y_range());
+        *self.last_view.lock().unwrap_or_else(|e| e.into_inner()) = Some([x0, x1, y0, y1]);
         let fns: Vec<_> = self
             .curves
             .iter()
@@ -809,7 +1077,19 @@ impl Engine {
                 key: Some(r.key),
             })
             .collect();
-        let points: Vec<Points> = self
+        // Geometric objects become polylines for this view.
+        let px = (x1 - x0) / vp.width_px.max(1.0) * scale as f64;
+        let geo_lines: Vec<(Vec<[f64; 2]>, &GraphGeo)> = self
+            .geos
+            .iter()
+            .flat_map(|g| {
+                g.geo
+                    .strokes([x0, x1, y0, y1], px)
+                    .into_iter()
+                    .map(move |line| (line, g))
+            })
+            .collect();
+        let mut points: Vec<Points> = self
             .points
             .iter()
             .map(|p| Points {
@@ -821,6 +1101,14 @@ impl Engine {
                 line: p.line,
             })
             .collect();
+        points.extend(geo_lines.iter().map(|(line, g)| Points {
+            points: line,
+            color: g.color,
+            size: 0.0,
+            style: PointStyle::Filled,
+            dots: false,
+            line: Some((g.width, g.style)),
+        }));
         let mut polygons: Vec<Polygon> = self
             .polygons
             .iter()
@@ -834,6 +1122,7 @@ impl Engine {
             .collect();
         // The normal helper's shading, with its probability written on it.
         let mut marks = marks.to_vec();
+        marks.extend(self.names.iter().cloned());
         if let Some(shade) = &self.axes.shade {
             polygons.push(Polygon {
                 points: &shade.outline,
@@ -850,11 +1139,35 @@ impl Engine {
             });
         }
         let fns: Vec<OdeFns> = self.odes.iter().map(|o| OdeFns::of(&o.ode)).collect();
+        // A vector field's arrows read it at t = 0.
+        let planes: Vec<Option<_>> = self
+            .odes
+            .iter()
+            .map(|o| match (&o.vector, &o.ode) {
+                (Some(_), Ode::System { f, g }) => {
+                    Some(move |x: f64, y: f64| (f.eval3(x, y, 0.0), g.eval3(x, y, 0.0)))
+                }
+                _ => None,
+            })
+            .collect();
+        let spread: Vec<std::sync::Arc<Vec<Vec<[f64; 2]>>>> = self
+            .odes
+            .iter()
+            .zip(&planes)
+            .map(|(o, plane)| match (&o.vector, plane) {
+                (Some(style), Some(plane)) if style.streamlines && style.flow => {
+                    self.spread_lines(o, plane, vp, scale, style)
+                }
+                _ => Default::default(),
+            })
+            .collect();
+        let time = clock();
         let fields: Vec<SlopeField> = self
             .odes
             .iter()
             .zip(&fns)
-            .map(|(o, fns)| SlopeField {
+            .zip(planes.iter().zip(&spread))
+            .map(|((o, fns), (plane, spread))| SlopeField {
                 equation: fns.equation(&o.ode),
                 axes: o.axes,
                 autonomous: o.autonomous,
@@ -862,6 +1175,15 @@ impl Engine {
                 color: o.color,
                 width: o.width,
                 style: o.style,
+                vector: match (&o.vector, plane) {
+                    (Some(style), Some(plane)) => Some(VectorDraw {
+                        f: plane,
+                        style: *style,
+                        streamlines: spread.as_slice(),
+                        time,
+                    }),
+                    _ => None,
+                },
             })
             .collect();
         draw(&Plot {
@@ -879,6 +1201,51 @@ impl Engine {
                 Default::default()
             },
         })
+    }
+
+    /// The evenly spread flow lines of a vector field over `vp`, kept
+    /// while the view and the field stay the same (particles redraw the
+    /// graph every frame).
+    fn spread_lines(
+        &self,
+        o: &GraphOde,
+        plane: &(dyn Fn(f64, f64) -> (f64, f64) + Sync),
+        vp: &Viewport,
+        scale: f32,
+        style: &VectorStyle,
+    ) -> std::sync::Arc<Vec<Vec<[f64; 2]>>> {
+        let fingerprint = match &o.ode {
+            Ode::System { f, g } => mix(f.fingerprint(), g.fingerprint()),
+            _ => 0,
+        };
+        let (x0, x1) = vp.x_range();
+        let (y0, y1) = vp.y_range();
+        let mut key = mix(fingerprint, style.density.to_bits());
+        for v in [x0, x1, y0, y1, vp.width_px, vp.height_px, scale as f64] {
+            key = mix(key, v.to_bits());
+        }
+        let mut cache = self.streamlines.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, lines)) = cache.iter().find(|(k, _)| *k == key) {
+            return lines.clone();
+        }
+        let lines =
+            std::sync::Arc::new(vector::streamlines(plane, vp, scale as f64, style.density));
+        cache.push((key, lines.clone()));
+        if cache.len() > 16 {
+            cache.remove(0);
+        }
+        lines
+    }
+
+    /// Whether any vector field shows moving particles, so the graph has
+    /// to keep redrawing.
+    #[cfg_attr(not(gui), allow(dead_code))]
+    pub fn animating(&self) -> bool {
+        self.mode == Mode::Flat
+            && self
+                .odes
+                .iter()
+                .any(|o| o.vector.is_some_and(|v| v.particles))
     }
 
     /// The grid lines of the view that complex rows drawn as grids carry
@@ -984,6 +1351,20 @@ impl Engine {
                         three::solid_mesh(view, &f, s.color, three::IMPLICIT_SAMPLES)
                     }
                     Shape::Polygon(corners) => three::polygon_mesh(view, corners, s.color),
+                    Shape::Facets(facets) => {
+                        let mut mesh = Mesh::default();
+                        for corners in facets {
+                            let piece = three::polygon_mesh(view, corners, s.color);
+                            let base = mesh.vertices.len() as u32;
+                            mesh.vertices.extend(piece.vertices);
+                            mesh.indices.extend(piece.indices.iter().map(|i| i + base));
+                        }
+                        mesh
+                    }
+                    Shape::Slice { program, axis, at } => {
+                        let f = |x: f64, y: f64, z: f64| program.eval3(x, y, z);
+                        three::slice_mesh(view, &f, *axis, *at, s.color[3], three::SURFACE_SAMPLES)
+                    }
                     Shape::Box(b) => three::box_mesh(view, *b, s.color),
                     Shape::Parametric { x, y, z, u, v } => {
                         let f = |a: f64, b: f64| [x.eval2(a, b), y.eval2(a, b), z.eval2(a, b)];
@@ -1015,6 +1396,9 @@ impl Engine {
             }
             for p in &self.points3 {
                 three::points_3d(view, &p.points, p.size * scale, p.color, &mut lines);
+            }
+            for field in &self.fields3 {
+                field_3d(view, field, scale, &mut lines);
             }
             self.lines3 = Some((lines_key, lines));
         }
@@ -1106,10 +1490,17 @@ impl Engine {
 
     /// What the GPU draws for this frame: the fill inside every inequality
     /// it can evaluate, and the boundary of every solid-styled one.
-    /// `origin` is the world position of the target's pixel (0, 0), and
-    /// `units` the world units per pixel across and up, and `scale` the
-    /// display's DPI scale.
-    pub fn shadings(&self, origin: [f64; 2], units: [f64; 2], scale: f32) -> Vec<Shading> {
+    /// `origin` is the paper position of the target's pixel (0, 0), and
+    /// `units` the paper units per pixel across and up (as the viewport has
+    /// them: powers of ten along a log axis, which `log` names), and
+    /// `scale` the display's DPI scale.
+    pub fn shadings(
+        &self,
+        origin: [f64; 2],
+        units: [f64; 2],
+        log: [bool; 2],
+        scale: f32,
+    ) -> Vec<Shading> {
         let origin = [origin[0] as f32, origin[1] as f32];
         let [units_per_px, y_units_per_px] = units;
         // Complex colorings go first, so inequalities shade over them.
@@ -1125,7 +1516,9 @@ impl Engine {
                 origin,
                 units_per_px: units_per_px as f32,
                 y_units_per_px: y_units_per_px as f32,
+                log,
                 complex: true,
+                heat: false,
             })
         });
         let regions = self.regions.iter().filter_map(|r| {
@@ -1154,10 +1547,39 @@ impl Engine {
                 origin,
                 units_per_px: units_per_px as f32,
                 y_units_per_px: y_units_per_px as f32,
+                log,
                 complex: false,
+                heat: false,
             })
         });
-        colorings.chain(regions).collect()
+        let view = self
+            .last_view
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or([
+                origin[0] as f64,
+                origin[0] as f64 + units_per_px * 800.0,
+                origin[1] as f64 - y_units_per_px * 600.0,
+                origin[1] as f64,
+            ]);
+        let heats = self.heats.iter().filter_map(|h| {
+            let shader = h.shader.as_ref()?;
+            Some(Shading {
+                body: shader.body.clone(),
+                constants: shader.constants.clone(),
+                test: None,
+                color: [0.0; 4],
+                fill_opacity: h.opacity * HEAT_OPACITY,
+                line_px: heat_scale(&h.program, view) as f32,
+                origin,
+                units_per_px: units_per_px as f32,
+                y_units_per_px: y_units_per_px as f32,
+                log,
+                complex: true,
+                heat: true,
+            })
+        });
+        heats.chain(colorings).chain(regions).collect()
     }
 }
 
@@ -1216,6 +1638,176 @@ impl<'a> OdeFns<'a> {
             },
             _ => unreachable!("made by OdeFns::of"),
         }
+    }
+}
+
+/// A vector field in space as lines: its arrows, and its flow lines
+/// when the row's menu shows flow without arrows or turns streamlines on.
+fn field_3d(view: &View3, field: &GraphField3, scale: f32, out: &mut Vec<three::LineVertex>) {
+    let [p, q, r] = &field.f;
+    let f = |x: f64, y: f64, z: f64| [p.eval3(x, y, z), q.eval3(x, y, z), r.eval3(x, y, z)];
+    let style = &field.style;
+    let width = field.width * scale * 0.6;
+    let [cr, cg, cb, ca] = field.color;
+    let tint = |share: f64| {
+        if style.magnitude {
+            vector::strength_color(share, ca)
+        } else {
+            [cr, cg, cb, ca]
+        }
+    };
+    if style.arrows {
+        for a in vector::arrows_3d(&f, view, style) {
+            let color = tint(a.strength);
+            three::path_3d(view, &[a.tail, a.head], width, &|_| color, out);
+            for w in a.wings {
+                three::path_3d(view, &[a.head, w], width, &|_| color, out);
+            }
+        }
+    }
+    if style.flow && (style.streamlines || !style.arrows) {
+        let lines = vector::streamlines_3d(&f, view, style.density);
+        let strongest = lines
+            .iter()
+            .flatten()
+            .map(|p| {
+                let v = f(p[0], p[1], p[2]);
+                (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+            })
+            .filter(|m| m.is_finite())
+            .fold(0.0, f64::max);
+        for line in &lines {
+            let color = |k: usize| {
+                if !style.magnitude || strongest <= 0.0 {
+                    return [cr, cg, cb, ca * 0.8];
+                }
+                let v = f(line[k][0], line[k][1], line[k][2]);
+                tint((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt() / strongest)
+            };
+            three::path_3d(view, line, width, &color, out);
+        }
+    }
+}
+
+/// How opaque a heat map is at its strongest.
+const HEAT_OPACITY: f32 = 0.7;
+
+/// The value a heat map shows at full color: the size most of the view's
+/// values stay under, so one spike does not wash the rest out.
+fn heat_scale(program: &Program, [x0, x1, y0, y1]: [f64; 4]) -> f64 {
+    let mut sizes = Vec::with_capacity(625);
+    for i in 0..25 {
+        for j in 0..25 {
+            let x = x0 + (x1 - x0) * (i as f64 + 0.5) / 25.0;
+            let y = y0 + (y1 - y0) * (j as f64 + 0.5) / 25.0;
+            let v = program.eval2(x, y).abs();
+            if v.is_finite() {
+                sizes.push(v);
+            }
+        }
+    }
+    if sizes.is_empty() {
+        return 1.0;
+    }
+    sizes.sort_by(f64::total_cmp);
+    let s = sizes[sizes.len() * 9 / 10];
+    if s > 0.0 {
+        s
+    } else {
+        1.0
+    }
+}
+
+/// Whether a row carries on the one above: it starts with a relation.
+fn is_step(latex: &str) -> bool {
+    let t = latex.trim_start();
+    t.starts_with('=')
+        || t.starts_with('<')
+        || t.starts_with('>')
+        || ["\\le", "\\ge", "\\lt", "\\gt", "\\leq", "\\geq"]
+            .iter()
+            .any(|c| {
+                t.strip_prefix(c)
+                    .is_some_and(|r| !r.starts_with(|ch: char| ch.is_ascii_alphabetic()))
+            })
+}
+
+/// Each group of steps checked against the row above it, as check my
+/// work does in documents: for each row, its check when it is a step. The
+/// other rows are the definitions the steps may use.
+fn check_rows(inputs: &[RowInput], steps: &[bool]) -> Vec<Option<Value>> {
+    let mut out: Vec<Option<Value>> = vec![None; inputs.len()];
+    if !steps.iter().any(|s| *s) {
+        return out;
+    }
+    let context: Vec<String> = inputs
+        .iter()
+        .zip(steps)
+        .filter(|(r, s)| !**s && !r.latex.trim().is_empty())
+        .map(|(r, _)| r.latex.clone())
+        .collect();
+    let mut k = 0;
+    while k < inputs.len() {
+        if !steps[k] {
+            k += 1;
+            continue;
+        }
+        // The anchor: the nearest row above that isn't empty.
+        let anchor = (0..k)
+            .rev()
+            .find(|&j| !inputs[j].latex.trim().is_empty() && !steps[j]);
+        let mut members: Vec<usize> = anchor.into_iter().collect();
+        while k < inputs.len() && (steps[k] || inputs[k].latex.trim().is_empty()) {
+            if steps[k] {
+                members.push(k);
+            }
+            k += 1;
+        }
+        let lines: Vec<String> = members.iter().map(|&j| inputs[j].latex.clone()).collect();
+        let results = std::panic::catch_unwind(|| graph_expr::check::check_steps(&lines, &context))
+            .unwrap_or_default();
+        let mut first_wrong = true;
+        for (&j, step) in members.iter().zip(results) {
+            if steps[j] {
+                out[j] = Some(crate::solve::step_json(&step, &mut first_wrong));
+            }
+        }
+    }
+    out
+}
+
+/// A calculus tool row's menu settings.
+fn tool_options(tool: &Value) -> graph_expr::ToolOptions {
+    graph_expr::ToolOptions {
+        method: tool["method"].as_str().map(str::to_owned),
+        axis: tool["axis"].as_str().map(str::to_owned),
+        at: tool["at"].as_f64().unwrap_or(0.0),
+        angle: tool["angle"].as_f64(),
+        slices: tool["slices"].as_u64().map(|n| n as usize),
+    }
+}
+
+/// Seconds since the program started, for animated particles.
+fn clock() -> f64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f64()
+}
+
+/// A vector field row's look, from its `field` settings: `show` is
+/// "arrows", "flow" or "both"; `length` is "equal" or "true".
+fn vector_style(field: &Value) -> VectorStyle {
+    let show = field["show"].as_str().unwrap_or("both");
+    VectorStyle {
+        arrows: show != "flow",
+        flow: show != "arrows",
+        true_length: field["length"].as_str() == Some("true"),
+        magnitude: field["magnitude"].as_bool().unwrap_or(false),
+        density: field["density"].as_f64().unwrap_or(1.0).clamp(0.25, 4.0),
+        streamlines: field["streamlines"].as_bool().unwrap_or(false),
+        particles: field["particles"].as_bool().unwrap_or(false),
     }
 }
 
@@ -1376,14 +1968,21 @@ fn row_json(r: &RowAnalysis, defined: &HashMap<&str, u64>, degrees: bool) -> Val
                 })
             }
         })).collect::<Vec<_>>(),
+        // What geometry objects the row draws, for the geometry tools.
+        "geo": r.geo.iter().map(|g| g.kind())
+            .chain(r.polygons.iter().map(|_| "polygon"))
+            .chain(r.points.iter().take(1).map(|_| "point"))
+            .collect::<Vec<_>>(),
         // A complex plot's style menu offers Colors or Grid.
         "complex": !r.complex.is_empty(),
         "lines": !(r.curves.is_empty()
             && r.paths.is_empty()
+            && r.geo.is_empty()
             && r.odes.is_empty()
             && r.parametrics.is_empty()
             && r.regions.is_empty()
-            && r.curves3.is_empty()),
+            && r.curves3.is_empty()
+            && r.fields3.is_empty()),
         "columns": r.columns.iter().map(|c| json!({
             "error": c.error,
             "missing": c.missing,
@@ -1406,8 +2005,16 @@ fn row_json(r: &RowAnalysis, defined: &HashMap<&str, u64>, degrees: bool) -> Val
         // settings and results under it.
         "stats": r.stats.as_ref().map(stats_json),
         // A differential equation shows its initial points under it.
+        // A vector field row's style menu offers arrows, flow lines and
+        // their settings.
+        "field": r.vector_field,
+        // A calculus tool's style menu shows its settings.
+        "tool": r.tool,
+        // A number over space, shown on a plane the row moves.
+        "slice": !r.slices.is_empty(),
         "ode": r.ode.map(|order| json!({
             "order": order,
+            "field": r.vector_field,
             "names": r.ode_names,
             "axes": r.ode_axes,
             "autonomous": r.ode_autonomous,
@@ -1466,6 +2073,70 @@ pub fn parse_color(hex: &str, opacity: f64) -> [f32; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn step_rows_are_checked_and_offer_the_correct_step() {
+        let mut engine = Engine::default();
+        let reply = engine.update(&json!([
+            {"id": 1, "latex": "\\frac{d}{dx}x^3\\sin x"},
+            {"id": 2, "latex": "=3x^3\\sin x+x^3\\cos x"},
+            {"id": 3, "latex": "=x^3\\left(3\\sin x+\\cos x\\right)"},
+            {"id": 4, "latex": "=3x^2\\sin x+x^3\\cos x"},
+        ]));
+        assert_eq!(reply[1]["kind"], "step");
+        assert_eq!(reply[1]["error"], Value::Null, "a step isn't an error");
+        assert_eq!(reply[1]["check"]["status"], "bad");
+        assert_eq!(reply[1]["check"]["first"], true);
+        assert_eq!(reply[2]["check"]["status"], "carried");
+        assert_eq!(reply[3]["check"]["status"], "ok");
+        let fix = crate::solve::fix_reply(&json!({
+            "token": 7,
+            "source": reply[1]["check"]["source"],
+            "equation": false,
+            "context": [],
+        }));
+        assert_eq!(fix["token"], 7);
+        assert_eq!(
+            fix["fix"],
+            "=x^{3}\\cos\\left(x\\right)+3x^{2}\\sin\\left(x\\right)"
+        );
+    }
+
+    #[test]
+    fn vector_fields_take_their_menu_settings_and_div_shades() {
+        let mut engine = Engine::default();
+        let reply = engine.update(&json!([
+            {"id": 1, "latex": "F\\left(x,y\\right)=\\left(y,-x\\right)",
+             "seeds": "\\left(0,1\\right)",
+             "field": {"show": "flow", "streamlines": true, "density": 2, "particles": true}},
+            {"id": 2, "latex": "\\operatorname{div}\\left(\\left(x^2,y\\right)\\right)"},
+        ]));
+        assert_eq!(reply[0]["field"], true);
+        assert_eq!(reply[0]["ode"]["field"], true);
+        let style = engine.odes[0].vector.expect("a vector field");
+        assert!(!style.arrows && style.flow && style.streamlines && style.particles);
+        assert_eq!(style.density, 2.0);
+        assert!(engine.animating());
+        let vp = Viewport::new(400.0, 300.0);
+        let vertices = engine.with_plot(&vp, 1.0, |plot| {
+            graph_core::build_scene(&vp, 1.0, plot, &mut TextAtlas::system())
+                .vertices
+                .len()
+        });
+        assert!(vertices > 1000, "flow lines drawn: {vertices}");
+        let shadings = engine.shadings(
+            vp.to_world(0.0, 0.0),
+            [vp.units_per_px, vp.units_per_px],
+            [false; 2],
+            1.0,
+        );
+        let heat = shadings
+            .iter()
+            .find(|s| s.heat)
+            .expect("div F shades the plane");
+        // div (x², y) = 2x + 1, about 20 across most of a ±13 view.
+        assert!(heat.complex && heat.line_px > 5.0, "{}", heat.line_px);
+    }
 
     #[test]
     fn fractal_rows_send_reference_orbits_and_cobwebs_draw_as_lines() {
@@ -1661,7 +2332,7 @@ mod tests {
         assert_eq!(reply[0]["complex"], true);
         assert_eq!(reply[0]["graphed"], true);
         // The coloring goes first, so the inequality shades over it.
-        let shadings = engine.shadings([-10.0, 10.0], [0.02, 0.02], 1.0);
+        let shadings = engine.shadings([-10.0, 10.0], [0.02, 0.02], [false; 2], 1.0);
         assert_eq!(shadings.len(), 2);
         assert!(shadings[0].complex && !shadings[1].complex);
         assert!(shadings[0].body.contains("vec2<f32>"));
@@ -1672,7 +2343,9 @@ mod tests {
         engine.update(&json!([
             {"id": 1, "latex": "z^2", "color": "#c74440", "complex": "grid"},
         ]));
-        assert!(engine.shadings([-10.0, 10.0], [0.02, 0.02], 1.0).is_empty());
+        assert!(engine
+            .shadings([-10.0, 10.0], [0.02, 0.02], [false; 2], 1.0)
+            .is_empty());
         engine.with_plot(&vp, 1.0, |plot| {
             // -10 to 10 each way at the minor spacing, 0.5.
             assert_eq!(plot.parametrics.len(), 2 * 41);
@@ -1690,7 +2363,9 @@ mod tests {
             &json!([{"id": 1, "latex": "z+\\left(\\operatorname{real}\\left(z\\right)\\right)!"}]),
         );
         assert!(engine.complex[0].shader.is_none());
-        assert!(engine.shadings([-10.0, 10.0], [0.02, 0.02], 1.0).is_empty());
+        assert!(engine
+            .shadings([-10.0, 10.0], [0.02, 0.02], [false; 2], 1.0)
+            .is_empty());
         engine.with_plot(&vp, 1.0, |plot| assert!(!plot.parametrics.is_empty()));
     }
 
@@ -1708,7 +2383,7 @@ mod tests {
 
         // The circle and the parabola are drawn entirely by the GPU: the
         // equation as a line, the inequality as a line and a fill.
-        let shadings = engine.shadings([-10.0, 10.0], [0.02, 0.02], 1.0);
+        let shadings = engine.shadings([-10.0, 10.0], [0.02, 0.02], [false; 2], 1.0);
         assert_eq!(shadings.len(), 2);
         assert_eq!(shadings[0].test, None, "an equation has no inside");
         assert!(shadings[0].line_px > 0.0);
@@ -1732,7 +2407,7 @@ mod tests {
             {"id": 1, "latex": "x^2+y^2<4", "color": "#c74440", "style": "dashed"},
         ]));
         assert_eq!(
-            engine.shadings([-10.0, 10.0], [0.02, 0.02], 1.0)[0].line_px,
+            engine.shadings([-10.0, 10.0], [0.02, 0.02], [false; 2], 1.0)[0].line_px,
             0.0
         );
         engine.with_plot(&Viewport::new(800.0, 600.0), 1.0, |plot| {

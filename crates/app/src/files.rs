@@ -24,6 +24,7 @@ pub struct Document {
     current: String,
     rows: String,
     three_d: bool,
+    geometry: bool,
     /// The wrench menu's settings, when not the defaults.
     settings: String,
     /// The next rows to arrive are the freshly loaded graph, not an edit.
@@ -65,6 +66,12 @@ impl Document {
         self.refresh();
     }
 
+    /// The graph was switched to geometry or back, which is a change too.
+    pub fn geometry_changed(&mut self, geometry: bool) {
+        self.geometry = geometry;
+        self.refresh();
+    }
+
     /// The wrench menu's settings changed, which is a change too.
     pub fn settings_changed(&mut self, settings: &GridSettings) {
         self.settings = if *settings == GridSettings::default() {
@@ -77,9 +84,10 @@ impl Document {
 
     fn refresh(&mut self) {
         self.current = format!(
-            "{}{}{}",
+            "{}{}{}{}",
             self.rows,
             if self.three_d { " 3d" } else { "" },
+            if self.geometry { " geometry" } else { "" },
             self.settings
         );
     }
@@ -127,8 +135,14 @@ pub fn to_file(rows: &Value, vp: &Viewport, space: &Space) -> String {
         },
         "rows": strip_ids(rows),
     });
+    // A log axis's view is in powers of ten, and its height is its own.
+    if vp.any_log() {
+        file["viewport"]["height"] = json!(vp.y_units_per_px() * vp.height_px);
+    }
     if space.three_d {
         file["mode"] = json!("3d");
+    } else if space.geometry {
+        file["mode"] = json!("geometry");
     }
     if space.settings != GridSettings::default() {
         file["settings"] = settings_json(&space.settings);
@@ -148,6 +162,8 @@ pub fn to_file(rows: &Value, vp: &Viewport, space: &Space) -> String {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Space {
     pub three_d: bool,
+    /// A flat graph with geometry's tools, as desmos.com/geometry.
+    pub geometry: bool,
     pub view: Option<BoxView>,
     /// The wrench menu's settings.
     pub settings: GridSettings,
@@ -168,6 +184,19 @@ pub fn settings_json(s: &GridSettings) -> Value {
     });
     if s.random_seed != 0 {
         v["randomSeed"] = json!(s.random_seed);
+    }
+    // As Desmos writes them, and only when an axis is logarithmic.
+    for (key, log) in [("xAxisScale", s.x_log), ("yAxisScale", s.y_log)] {
+        if log {
+            v[key] = json!("logarithmic");
+        }
+    }
+    // Solve's complex letters, this app's own.
+    if let Some(letters) = &s.complex_letters {
+        v["complexLetters"] = json!(letters);
+    }
+    if s.all_complex {
+        v["allComplex"] = json!(true);
     }
     // The axis steps and the normal helper are this app's own, and only
     // written when used.
@@ -212,6 +241,8 @@ pub fn settings_from(v: &Value) -> GridSettings {
         x_numbers: flag("xAxisNumbers", d.x_numbers),
         y_numbers: flag("yAxisNumbers", d.y_numbers),
         degrees: flag("degreeMode", d.degrees),
+        x_log: v["xAxisScale"] == "logarithmic",
+        y_log: v["yAxisScale"] == "logarithmic",
         axes: axes_from(v),
         // Desmos writes its seed as hex text; any text picks a seed.
         random_seed: match &v["randomSeed"] {
@@ -221,6 +252,8 @@ pub fn settings_from(v: &Value) -> GridSettings {
             }),
             _ => 0,
         },
+        complex_letters: v["complexLetters"].as_str().map(str::to_owned),
+        all_complex: flag("allComplex", false),
     }
 }
 
@@ -314,6 +347,7 @@ pub fn space_of(text: &str) -> Space {
     };
     Space {
         three_d: file["mode"] == "3d",
+        geometry: file["mode"] == "geometry",
         view,
         settings: settings_from(&file["settings"]),
     }
@@ -362,6 +396,10 @@ fn desmos_space(state: &Value) -> Space {
     };
     Space {
         three_d,
+        geometry: !three_d
+            && state["product"]
+                .as_str()
+                .is_some_and(|p| p.contains("geometry")),
         view,
         settings: settings_from(g),
     }
@@ -370,8 +408,12 @@ fn desmos_space(state: &Value) -> Space {
 /// A saved view: the world point at the centre and the width shown.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
+    /// In paper units: a log axis's are powers of ten.
     pub center: [f64; 2],
     pub width: f64,
+    /// How tall the view is, in paper units, when an axis is logarithmic
+    /// and the grid need not be square. Otherwise the axis steps say.
+    pub height: Option<f64>,
 }
 
 impl View {
@@ -379,6 +421,9 @@ impl View {
     pub fn apply(&self, vp: &mut Viewport) {
         vp.center = self.center;
         vp.units_per_px = self.width / vp.width_px;
+        if let Some(h) = self.height.filter(|h| h.is_finite() && *h > 0.0) {
+            vp.y_scale = h / vp.height_px / vp.units_per_px;
+        }
     }
 }
 
@@ -405,6 +450,7 @@ pub fn from_file(text: &str) -> Result<(Value, Option<View>), String> {
         (Some(x), Some(y), Some(w)) if w.is_finite() && w > 0.0 => Some(View {
             center: [x, y],
             width: w,
+            height: v["height"].as_f64(),
         }),
         _ => None,
     };
@@ -603,9 +649,22 @@ fn from_desmos(state: &Value) -> (Value, Option<View>) {
         v["ymax"].as_f64(),
     ) {
         (Some(x0), Some(x1), Some(y0), Some(y1)) if x1 > x0 && (x1 - x0).is_finite() => {
+            // A log axis's range becomes powers of ten, and the view is
+            // as tall as Desmos showed it.
+            let g = &state["graph"];
+            let log = |key: &str, lo: f64, hi: f64| {
+                if g[key] == "logarithmic" && lo > 0.0 && hi > lo {
+                    (lo.log10(), hi.log10(), true)
+                } else {
+                    (lo, hi, false)
+                }
+            };
+            let (x0, x1, x_log) = log("xAxisScale", x0, x1);
+            let (y0, y1, y_log) = log("yAxisScale", y0, y1);
             Some(View {
                 center: [(x0 + x1) / 2.0, (y0 + y1) / 2.0],
                 width: x1 - x0,
+                height: (x_log || y_log).then_some(y1 - y0),
             })
         }
         _ => None,
@@ -820,14 +879,30 @@ fn desmos_complex(latex: &str) -> String {
     out
 }
 
-/// Desmos has no hats, so `\hat{k}` goes as the name `k_{hat}`, and
-/// `\hat{k}_{1}` as `k_{hat1}`, which Desmos reads as names of their own.
+/// Desmos has no hats, bars or arrows over letters, so `\hat{k}` goes as
+/// the name `k_{hat}`, and `\hat{k}_{1}` as `k_{hat1}` (likewise `x_{bar}`
+/// and `v_{vec}`), which Desmos reads as names of their own. A bar over a
+/// complex letter is the conjugate, conj(z).
 fn desmos_hats(latex: &str) -> String {
+    let mut out = latex.to_owned();
+    for accent in ["hat", "bar", "vec"] {
+        out = desmos_accent(&out, accent);
+    }
+    out
+}
+
+fn desmos_accent(latex: &str, accent: &str) -> String {
+    let cmd = format!("\\{accent}");
     let mut out = String::new();
     let mut rest = latex;
-    while let Some(at) = rest.find("\\hat") {
+    while let Some(at) = rest.find(&cmd) {
+        if rest[at + cmd.len()..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+            out.push_str(&rest[..at + cmd.len()]);
+            rest = &rest[at + cmd.len()..];
+            continue;
+        }
         out.push_str(&rest[..at]);
-        rest = rest[at + "\\hat".len()..].trim_start();
+        rest = rest[at + cmd.len()..].trim_start();
         // The letter: {k}, {\theta }, k or \theta.
         let letter: String = if let Some(inner) = rest.strip_prefix('{') {
             let end = inner.find('}').unwrap_or(inner.len());
@@ -847,6 +922,10 @@ fn desmos_hats(latex: &str) -> String {
             rest = chars.as_str();
             l
         };
+        if accent == "bar" && graph_expr::lexer::COMPLEX_LETTERS.contains(&letter.as_str()) {
+            out.push_str(&format!("\\operatorname{{conj}}\\left({letter}\\right)"));
+            continue;
+        }
         // Its subscript, if it has one.
         let mut sub = String::new();
         if let Some(s) = rest.strip_prefix("_{") {
@@ -858,7 +937,7 @@ fn desmos_hats(latex: &str) -> String {
             sub = chars.next().map(String::from).unwrap_or_default();
             rest = chars.as_str();
         }
-        out.push_str(&format!("{}_{{hat{sub}}}", letter.trim_end()));
+        out.push_str(&format!("{}_{{{accent}{sub}}}", letter.trim_end()));
     }
     out.push_str(rest);
     out
@@ -1149,15 +1228,9 @@ pub fn to_desmos(rows: &Value, vp: &Viewport, space: &Space) -> (Value, Vec<Stri
             "threeDMode": true,
         })
     } else {
-        let (w, h) = (
-            vp.units_per_px * vp.width_px,
-            vp.y_units_per_px() * vp.height_px,
-        );
+        let ((xmin, xmax), (ymin, ymax)) = (vp.x_range(), vp.y_range());
         let mut graph = json!({
-            "viewport": {
-                "xmin": vp.center[0] - w / 2.0, "xmax": vp.center[0] + w / 2.0,
-                "ymin": vp.center[1] - h / 2.0, "ymax": vp.center[1] + h / 2.0,
-            },
+            "viewport": { "xmin": xmin, "xmax": xmax, "ymin": ymin, "ymax": ymax },
         });
         let st = &space.settings;
         if *st != GridSettings::default() {
@@ -1186,8 +1259,13 @@ pub fn to_desmos(rows: &Value, vp: &Viewport, space: &Space) -> (Value, Vec<Stri
                     graph[key] = json!(step);
                 }
             }
-            if vp.y_scale != 1.0 {
+            if vp.y_scale != 1.0 || vp.any_log() {
                 graph["squareAxes"] = json!(false);
+            }
+            for (key, log) in [("xAxisScale", st.x_log), ("yAxisScale", st.y_log)] {
+                if log && !st.polar {
+                    graph[key] = json!("logarithmic");
+                }
             }
         }
         graph
@@ -1480,7 +1558,8 @@ mod tests {
             view,
             Some(View {
                 center: [10.0, 5.0],
-                width: 40.0
+                width: 40.0,
+                height: None,
             })
         );
         let rows = rows.as_array().unwrap();
@@ -1517,6 +1596,10 @@ mod tests {
         assert_eq!(
             desmos_brackets("y=\\hat{k}x+\\hat{\\theta }_{1}+\\hat j_2"),
             "y=k_{hat}x+\\theta_{hat1}+j_{hat2}"
+        );
+        assert_eq!(
+            desmos_brackets("y=\\bar{x}+\\vec{v}_{1}+\\bar{z}"),
+            "y=x_{bar}+v_{vec1}+\\operatorname{conj}\\left(z\\right)"
         );
     }
 
@@ -1560,6 +1643,7 @@ mod tests {
         View {
             center: [10.0, 5.0],
             width: 40.0,
+            height: None,
         }
         .apply(&mut vp);
         let (state, warnings) = to_desmos(&rows, &vp, &Space::default());
@@ -1589,7 +1673,8 @@ mod tests {
             view,
             Some(View {
                 center: [10.0, 5.0],
-                width: 40.0
+                width: 40.0,
+                height: None,
             })
         );
         assert_eq!(back[0]["ticker"]["step"], "50");
@@ -1659,6 +1744,14 @@ mod tests {
         let vp = Viewport::new(100.0, 100.0);
         let text = to_file(&rows, &vp, &space);
         assert_eq!(space_of(&text).settings, settings);
+        // A geometry graph says so, and opens as one.
+        let geo = Space {
+            geometry: true,
+            ..Default::default()
+        };
+        let text = to_file(&rows, &vp, &geo);
+        assert!(text.contains("\"mode\": \"geometry\""));
+        assert!(space_of(&text).geometry && !space_of(&text).three_d);
         // A graph with the default settings writes none.
         let plain = to_file(&rows, &vp, &Space::default());
         assert!(!plain.contains("settings"));
@@ -1699,5 +1792,45 @@ mod tests {
         assert_eq!(state["graph"]["squareAxes"], false);
         let back = space_of(&state.to_string()).settings.axes;
         assert_eq!((back.x_step.as_str(), back.y_step.as_str()), ("", "0.5"));
+    }
+
+    #[test]
+    fn log_axes_save_open_and_cross_to_desmos() {
+        let settings = GridSettings {
+            x_log: true,
+            y_log: true,
+            ..Default::default()
+        };
+        let space = Space {
+            settings: settings.clone(),
+            ..Default::default()
+        };
+        let rows = json!([{"latex": "y=x^2"}]);
+        let mut vp = Viewport::new(400.0, 200.0);
+        vp.log = [true, true];
+        vp.show_range((0.01, 100.0), (1.0, 1e6));
+        let text = to_file(&rows, &vp, &space);
+        assert_eq!(space_of(&text).settings, settings);
+        // The view comes back with its own height.
+        let (_, view) = from_file(&text).unwrap();
+        let mut back = Viewport::new(400.0, 200.0);
+        back.log = [true, true];
+        view.unwrap().apply(&mut back);
+        let (y0, y1) = back.y_range();
+        assert!(
+            (y0 - 1.0).abs() < 1e-9 && (y1 / 1e6 - 1.0).abs() < 1e-9,
+            "{y0} {y1}"
+        );
+
+        // Desmos gets the world range and the axis scales, and back.
+        let (state, _) = to_desmos(&rows, &vp, &space);
+        let g = &state["graph"];
+        assert_eq!(g["xAxisScale"], "logarithmic");
+        assert_eq!(g["yAxisScale"], "logarithmic");
+        assert!((g["viewport"]["xmin"].as_f64().unwrap() - 0.01).abs() < 1e-12);
+        assert_eq!(space_of(&state.to_string()).settings, settings);
+        let (_, view, _) = open_any(&state.to_string()).unwrap();
+        let view = view.unwrap();
+        assert!((view.width - 4.0).abs() < 1e-9 && (view.height.unwrap() - 6.0).abs() < 1e-9);
     }
 }
