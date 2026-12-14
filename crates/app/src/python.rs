@@ -477,6 +477,16 @@ fn start() -> Result<Worker, String> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    // GRAPHCALC_PYTHON_LOG: Python's own errors go to that file (testing).
+    if let Some(log) = std::env::var_os("GRAPHCALC_PYTHON_LOG") {
+        if let Ok(file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log)
+        {
+            command.stderr(file);
+        }
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
