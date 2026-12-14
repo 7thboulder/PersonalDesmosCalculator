@@ -88,7 +88,7 @@ on the right. What you type is graphed as you type it:
   `calc.row`, `calc.define`, `calc.point(s)`, `calc.curve`, `calc.polygon`
   and `calc.set` (moves a slider). Rows a script writes appear under it,
   marked, and the next run replaces them. **Auto** re-runs when the graph
-  changes; **Ticker** runs on each tick of a ticker (`calc.tick`). The
+  changes; **Ticker** runs on each tick of a ticker (`calc.tick`). Each `time.sleep` (or `calc.update()`) shows the script so far, so a loop can animate. The
   reference panel's *Python scripts* section (the **?** on a script row)
   is the guide, with five examples that add themselves to the graph.
   Python is inside the exe and unpacks (about 300 MB) the first time a

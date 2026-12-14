@@ -13,6 +13,11 @@ a line starting with \\x02:
 
     {"output": printed text, "rows": [...], "set": {...}, "error": ...}
 
+Before each time.sleep (and on calc.update()) the script so far goes out
+as a line starting with \\x04, in the same form without "error", so a
+script can animate: output and rows are everything so far, set only what
+changed since the last one.
+
 Anything else the script writes to the real stdout would break this, so
 print() is captured instead.
 """
@@ -21,10 +26,12 @@ import io
 import json
 import math
 import sys
+import time
 import traceback
 
 _real_stdout = sys.stdout
 _real_stdin = sys.stdin
+_real_sleep = time.sleep
 
 try:  # Imported once, up front, so each run is quick.
     import numpy as np
@@ -121,6 +128,7 @@ class _Calc:
         self.degrees = bool(request.get("degrees", False))
         self._rows = []
         self._set = {}
+        self._flush = None
 
     # -- reading the graph --------------------------------------------------
 
@@ -191,6 +199,12 @@ class _Calc:
     def define(self, name, value):
         """A row name = value: a number, a point or a list."""
         self.row(name + "=" + _latex(value))
+
+    def update(self):
+        """Shows the script's rows, slider moves and output now, while it
+        is still running (time.sleep does this too)."""
+        if self._flush is not None:
+            self._flush()
 
     def latex(self, value):
         """A value as the calculator's LaTeX."""
@@ -295,6 +309,17 @@ def _run(request):
             names[name] = calc.function(name)
     error = None
     sys.modules["calc"] = calc  # `import calc` works too
+
+    def flush():
+        _send("\x04", {"output": out.getvalue(), "rows": calc._rows, "set": calc._set})
+        calc._set = {}
+
+    def sleep(seconds):
+        flush()
+        _real_sleep(seconds)
+
+    calc._flush = flush
+    time.sleep = sleep
     sys.stdout = out
     try:
         exec(compile(request.get("code", ""), "script", "exec"), names)
@@ -308,6 +333,8 @@ def _run(request):
         error = {"message": f"{type(e).__name__}: {e}", "line": line}
     finally:
         sys.stdout = _real_stdout
+        time.sleep = _real_sleep
+        calc._flush = None
     return {"output": out.getvalue(), "rows": calc._rows, "set": calc._set, "error": error}
 
 

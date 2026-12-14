@@ -52,9 +52,18 @@ pub fn cancel() {
 /// Runs a script row's code with the graph's `rows` (as the panel sends
 /// them) and answers with what the panel shows: printed output, rows to
 /// add, sliders to set and the error, if any.
-pub fn run_script(rows: &Value, id: u64, code: &str, tick: u64, degrees: bool) -> Value {
+/// `progress` gets the script so far each time it sleeps or calls
+/// calc.update(): {id, output, rows, set}, as the final reply has them.
+pub fn run_script(
+    rows: &Value,
+    id: u64,
+    code: &str,
+    tick: u64,
+    degrees: bool,
+    progress: &dyn Fn(Value),
+) -> Value {
     let started = Instant::now();
-    let reply = match run(rows, code, tick, degrees) {
+    let reply = match run(rows, id, code, tick, degrees, progress) {
         Ok(mut reply) => {
             reply["id"] = json!(id);
             reply
@@ -66,7 +75,14 @@ pub fn run_script(rows: &Value, id: u64, code: &str, tick: u64, degrees: bool) -
     reply
 }
 
-fn run(rows: &Value, code: &str, tick: u64, degrees: bool) -> Result<Value, String> {
+fn run(
+    rows: &Value,
+    id: u64,
+    code: &str,
+    tick: u64,
+    degrees: bool,
+    progress: &dyn Fn(Value),
+) -> Result<Value, String> {
     if !available() {
         return Err("Python isn't part of this build".into());
     }
@@ -102,7 +118,7 @@ fn run(rows: &Value, code: &str, tick: u64, degrees: bool) -> Result<Value, Stri
         "degrees": degrees,
     });
     let mut slot = WORKER.lock().unwrap_or_else(|e| e.into_inner());
-    let started = Instant::now();
+    let mut alive_at = Instant::now();
     let result = (|| {
         if slot.is_none() || !alive() {
             *slot = Some(start()?);
@@ -110,13 +126,15 @@ fn run(rows: &Value, code: &str, tick: u64, degrees: bool) -> Result<Value, Stri
         let worker = slot.as_mut().expect("just started");
         send(worker, &request)?;
         loop {
-            let left = TIME_LIMIT.saturating_sub(started.elapsed());
+            // The limit counts from the last sign of life, so an animation
+            // that keeps sleeping (and showing its progress) runs on.
+            let left = TIME_LIMIT.saturating_sub(alive_at.elapsed());
             let line = match worker.lines.recv_timeout(left) {
                 Ok(line) => line,
                 Err(RecvTimeoutError::Timeout) => {
                     cancel();
                     return Err(format!(
-                        "The script ran for more than {} seconds, so it was stopped",
+                        "The script ran {} seconds without showing anything, so it was stopped",
                         TIME_LIMIT.as_secs()
                     ));
                 }
@@ -126,6 +144,14 @@ fn run(rows: &Value, code: &str, tick: u64, degrees: bool) -> Result<Value, Stri
             };
             if let Some(done) = line.strip_prefix('\x02') {
                 return serde_json::from_str(done).map_err(|e| format!("Python's answer: {e}"));
+            }
+            if let Some(so_far) = line.strip_prefix('\x04') {
+                if let Ok(mut so_far) = serde_json::from_str::<Value>(so_far) {
+                    so_far["id"] = json!(id);
+                    progress(so_far);
+                }
+                alive_at = Instant::now();
+                continue;
             }
             if let Some(ask) = line.strip_prefix('\x01') {
                 let ask: Value = serde_json::from_str(ask).unwrap_or(Value::Null);
@@ -458,14 +484,14 @@ mod tests {
                     calc.set('a', 5)\n\
                     calc.curve([0, 1, 2], [0, 1, 4])\n\
                     calc.row('y=2x')";
-        let reply = run_script(&rows, 9, code, 0, false);
+        let reply = run_script(&rows, 9, code, 0, false, &|_| {});
         assert_eq!(reply["error"], Value::Null, "{reply}");
         assert_eq!(reply["output"], "6.0\n[1.0, 4.0]\n10.0\n6.0\n", "{reply}");
         assert_eq!(reply["set"]["a"], "5");
         assert_eq!(reply["rows"][1]["latex"], "y=2x");
         assert_eq!(reply["rows"][0]["connect"], true);
         // Errors name their line.
-        let reply = run_script(&rows, 9, "x = 1\ny = 1/0", 0, false);
+        let reply = run_script(&rows, 9, "x = 1\ny = 1/0", 0, false, &|_| {});
         assert_eq!(reply["error"]["line"], 2, "{reply}");
         assert!(reply["error"]["message"]
             .as_str()

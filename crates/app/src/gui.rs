@@ -1077,8 +1077,16 @@ impl Running {
                 let tick = value["tick"].as_u64().unwrap_or(0);
                 let rows = self.rows.clone();
                 let degrees = self.engine.grid.degrees;
+                // A script that sleeps shows its progress as it goes.
+                let proxy = self.proxy.clone();
                 self.in_background(move || {
-                    let reply = crate::python::run_script(&rows, id, &code, tick, degrees);
+                    let progress = move |so_far: serde_json::Value| {
+                        let _ = proxy.send_event(UserEvent::Script(format!(
+                            "window.engine.scriptProgress({so_far})"
+                        )));
+                    };
+                    let reply =
+                        crate::python::run_script(&rows, id, &code, tick, degrees, &progress);
                     format!("window.engine.scriptDone({reply})")
                 });
             }

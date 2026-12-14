@@ -161,10 +161,30 @@
     panel.send({ type: 'stopScript', id: row.id });
   }
 
+  // The script so far, while it runs (each time.sleep or calc.update()):
+  // its output, its rows and the sliders it has moved since last time.
+  function progress(reply) {
+    var row = scripts().filter(function (r) { return r.id === reply.id; })[0];
+    if (!row || !running[row.id]) return;
+    var out = reply.output || '';
+    row.out.hidden = !out;
+    showOutput(row.out, out);
+    row.out.scrollTop = row.out.scrollHeight;
+    applySets(reply.set || {});
+    var key = JSON.stringify(reply.rows || []);
+    if (key !== row.progressRows) {
+      row.progressRows = key;
+      replaceGenerated(row, reply.rows || []);
+    }
+    row.lastInputs = inputsKey();
+    panel.sendRows();
+  }
+
   function done(reply) {
     var row = scripts().filter(function (r) { return r.id === reply.id; })[0];
     delete running[reply.id];
     if (!row) return;
+    row.progressRows = null;
     row.el.classList.remove('running');
     row.el.querySelector('.script-run').textContent = '▶ Run';
     var err = reply.error;
@@ -353,4 +373,5 @@
     insertCode: insertCode, example: example
   };
   window.engine.scriptDone = done;
+  window.engine.scriptProgress = progress;
 })();

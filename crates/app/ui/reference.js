@@ -1041,6 +1041,8 @@
       { code: "from scipy.integrate import quad\nfrom scipy.optimize import brentq\nv, err = quad(lambda t: np.exp(-t**2), 0, a)\nroot = brentq(lambda x: np.cos(x) - x, 0, 1)\ncalc.define('I', v)\ncalc.point(root, np.cos(root))" }] },
     { h: 'Animation', type: 'Ticker on: calc.tick counts the ticks', domain: 'Add a ticker (+ → ticker), press play, and tick Ticker on the script. Each tick runs the script with calc.tick one higher', k: 'animation ticker tick frame time', items: [
       { code: "t = calc.tick * 0.05\nangles = np.linspace(0, 2*np.pi, 7) + t\ncalc.points(np.cos(angles), np.sin(angles))" }] },
+    { h: 'Live updates', type: 'time.sleep or calc.update() shows the script so far', domain: 'A loop that sleeps animates on its own: each time.sleep (or calc.update()) shows the output, rows and slider moves so far, while the script keeps running. Stop ends it. A script that runs 60 seconds without one is stopped', k: 'live sleep update loop animate simulation orbit progress', items: [
+      { code: "import time\nfor i in range(100):\n    calc.set('a', i / 10)     # a slider a = … must exist\n    time.sleep(0.05)" }] },
     { h: 'Examples', type: 'Add to graph puts the rows and the script at the end of this graph', k: 'example examples demo', items: [
       { example: { title: '1. Plotting with numpy', rows: [],
         code: "xs = np.linspace(-6, 6, 400)\ncalc.curve(xs, np.sin(xs) * np.exp(-xs**2 / 10), color='#c74440')\ncalc.curve(xs, np.exp(-xs**2 / 10), color='#2d70b3', style='dashed')\ncalc.curve(xs, -np.exp(-xs**2 / 10), color='#2d70b3', style='dashed')",
