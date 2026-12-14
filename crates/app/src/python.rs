@@ -8,10 +8,21 @@
 //! row's function on arrays (`calc.function`) or Solve (`calc.solve`). The
 //! answer is what it printed, the rows it made, the sliders it set and any
 //! error.
+//!
+//! Stopping: the panel numbers each run; [`cancel`] with that number makes
+//! the run's stop file, which Python watches for and answers by raising
+//! KeyboardInterrupt in the script at once (a stuck one is killed three
+//! seconds later). A file, not a stdin line: a second thread reading
+//! Python's stdin hung on Windows. The progress a running
+//! script shows is sent to the panel one at a time: the next goes only
+//! once the panel says it has shown the last ([`progress_shown`]), so a
+//! fast animation can't bury the window (and its Stop button) in updates.
 
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -27,13 +38,36 @@ const RUNNER: &str = include_str!("../../../python/runner.py");
 #[cfg(python)]
 static EMBEDDED: &[u8] = include_bytes!(env!("PYTHON_ZIP_PATH"));
 
+/// How long a stopped script may take to notice before Python is killed.
+const STOP_GRACE: Duration = Duration::from_secs(3);
+/// How often a held-back progress update is offered to the panel again.
+const PROGRESS_POLL: Duration = Duration::from_millis(15);
+
 struct Worker {
-    stdin: ChildStdin,
     lines: Receiver<String>,
 }
 
 static WORKER: Mutex<Option<Worker>> = Mutex::new(None);
 static PROCESS: Mutex<Option<Child>> = Mutex::new(None);
+/// Python's stdin.
+static STDIN: Mutex<Option<ChildStdin>> = Mutex::new(None);
+
+/// Which run is going, and which runs were asked to stop.
+struct Runs {
+    current: Option<u64>,
+    stopped: BTreeSet<u64>,
+}
+
+static RUNS: Mutex<Runs> = Mutex::new(Runs {
+    current: None,
+    stopped: BTreeSet::new(),
+});
+/// Whether the panel is ready for the next progress update.
+static PROGRESS_FREE: AtomicBool = AtomicBool::new(true);
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Whether scripts can run: Python is built into this app, or
 /// `GRAPHCALC_PYTHON` names a python executable.
@@ -41,12 +75,46 @@ pub fn available() -> bool {
     std::env::var_os("GRAPHCALC_PYTHON").is_some() || cfg!(python)
 }
 
-/// Stops the script running now, if any.
-pub fn cancel() {
-    if let Some(mut child) = PROCESS.lock().unwrap_or_else(|e| e.into_inner()).take() {
+/// Stops run `run`: at once if it is going (Python gets KeyboardInterrupt,
+/// and is killed if that hasn't ended it in three seconds; a Solve it asked
+/// for may take two), or as soon as it would start if it is waiting for
+/// another script to finish.
+pub fn cancel(run: u64) {
+    let mut runs = lock(&RUNS);
+    runs.stopped.insert(run);
+    if runs.current != Some(run) {
+        return;
+    }
+    // Written under the lock, so the run can't end (and tidy up) first.
+    let _ = std::fs::write(stop_file(run), b"stop");
+    drop(runs);
+    std::thread::spawn(move || {
+        std::thread::sleep(STOP_GRACE);
+        if lock(&RUNS).current == Some(run) {
+            kill();
+        }
+    });
+}
+
+/// The panel has shown the last progress update; the next may go.
+pub fn progress_shown() {
+    PROGRESS_FREE.store(true, Ordering::SeqCst);
+}
+
+fn kill() {
+    if let Some(mut child) = lock(&PROCESS).take() {
         let _ = child.kill();
         let _ = child.wait();
     }
+}
+
+/// The file whose appearance stops run `run`.
+fn stop_file(run: u64) -> PathBuf {
+    std::env::temp_dir().join(format!("graphcalc-stop-{}-{run}", std::process::id()))
+}
+
+fn was_stopped(run: u64) -> bool {
+    lock(&RUNS).stopped.contains(&run)
 }
 
 /// Runs a script row's code with the graph's `rows` (as the panel sends
@@ -57,27 +125,51 @@ pub fn cancel() {
 pub fn run_script(
     rows: &Value,
     id: u64,
+    run_number: u64,
     code: &str,
     tick: u64,
     degrees: bool,
     progress: &dyn Fn(Value),
 ) -> Value {
     let started = Instant::now();
-    let reply = match run(rows, id, code, tick, degrees, progress) {
-        Ok(mut reply) => {
-            reply["id"] = json!(id);
-            reply
-        }
-        Err(e) => json!({"id": id, "output": "", "rows": [], "set": {}, "error": {"message": e}}),
+    let reply = match run(
+        rows,
+        run_number,
+        code,
+        tick,
+        degrees,
+        &|mut so_far: Value| {
+            so_far["id"] = json!(id);
+            progress(so_far)
+        },
+    ) {
+        Ok(reply) => reply,
+        Err(_) if was_stopped(run_number) => stopped_reply(),
+        Err(e) => json!({"output": "", "rows": [], "set": {}, "error": {"message": e}}),
     };
+    {
+        let mut runs = lock(&RUNS);
+        runs.stopped.remove(&run_number);
+        if runs.current == Some(run_number) {
+            runs.current = None;
+        }
+    }
+    let _ = std::fs::remove_file(stop_file(run_number));
     let mut reply = reply;
+    reply["id"] = json!(id);
     reply["ms"] = json!(started.elapsed().as_millis() as u64);
     reply
 }
 
+/// What a script stopped before it began (or killed) answers: nothing to
+/// change. `keep` tells the panel to leave its rows and output as they are.
+fn stopped_reply() -> Value {
+    json!({"output": "", "rows": [], "set": {}, "error": null, "stopped": true, "keep": true})
+}
+
 fn run(
     rows: &Value,
-    id: u64,
+    run_number: u64,
     code: &str,
     tick: u64,
     degrees: bool,
@@ -116,23 +208,51 @@ fn run(
         "functions": functions,
         "tick": tick,
         "degrees": degrees,
+        "run": run_number,
+        "stop_file": stop_file(run_number),
     });
-    let mut slot = WORKER.lock().unwrap_or_else(|e| e.into_inner());
+    let mut slot = lock(&WORKER);
+    {
+        // Stopped (or the row deleted) while waiting for another script.
+        let mut runs = lock(&RUNS);
+        if runs.stopped.contains(&run_number) {
+            return Ok(stopped_reply());
+        }
+        runs.current = Some(run_number);
+    }
+    PROGRESS_FREE.store(true, Ordering::SeqCst);
     let mut alive_at = Instant::now();
+    // Progress Python sent that the panel isn't ready for yet: output and
+    // rows are the latest, sliders set gathered since the last one shown.
+    let mut held: Option<Value> = None;
+    let offer = |held: &mut Option<Value>| {
+        if held.is_some() && PROGRESS_FREE.swap(false, Ordering::SeqCst) {
+            progress(held.take().expect("checked"));
+        }
+    };
     let result = (|| {
         if slot.is_none() || !alive() {
             *slot = Some(start()?);
         }
         let worker = slot.as_mut().expect("just started");
-        send(worker, &request)?;
+        send(&request)?;
         loop {
             // The limit counts from the last sign of life, so an animation
             // that keeps sleeping (and showing its progress) runs on.
             let left = TIME_LIMIT.saturating_sub(alive_at.elapsed());
-            let line = match worker.lines.recv_timeout(left) {
+            let wait = if held.is_some() {
+                left.min(PROGRESS_POLL)
+            } else {
+                left
+            };
+            let line = match worker.lines.recv_timeout(wait) {
                 Ok(line) => line,
+                Err(RecvTimeoutError::Timeout) if !left.is_zero() && wait < left => {
+                    offer(&mut held);
+                    continue;
+                }
                 Err(RecvTimeoutError::Timeout) => {
-                    cancel();
+                    kill();
                     return Err(format!(
                         "The script ran {} seconds without showing anything, so it was stopped",
                         TIME_LIMIT.as_secs()
@@ -143,12 +263,27 @@ fn run(
                 }
             };
             if let Some(done) = line.strip_prefix('\x02') {
-                return serde_json::from_str(done).map_err(|e| format!("Python's answer: {e}"));
+                let mut done: Value =
+                    serde_json::from_str(done).map_err(|e| format!("Python's answer: {e}"))?;
+                // Sliders set in progress never shown still move.
+                if let Some(Value::Object(mut set)) = held.take().map(|h| h["set"].clone()) {
+                    if let Value::Object(last) = done["set"].take() {
+                        set.extend(last);
+                    }
+                    done["set"] = Value::Object(set);
+                }
+                return Ok(done);
             }
             if let Some(so_far) = line.strip_prefix('\x04') {
                 if let Ok(mut so_far) = serde_json::from_str::<Value>(so_far) {
-                    so_far["id"] = json!(id);
-                    progress(so_far);
+                    if let Some(Value::Object(mut set)) = held.take().map(|h| h["set"].clone()) {
+                        if let Value::Object(newer) = so_far["set"].take() {
+                            set.extend(newer);
+                        }
+                        so_far["set"] = Value::Object(set);
+                    }
+                    held = Some(so_far);
+                    offer(&mut held);
                 }
                 alive_at = Instant::now();
                 continue;
@@ -156,7 +291,7 @@ fn run(
             if let Some(ask) = line.strip_prefix('\x01') {
                 let ask: Value = serde_json::from_str(ask).unwrap_or(Value::Null);
                 let answer = answer(&ask, rows, &inputs, degrees);
-                send(worker, &answer)?;
+                send(&answer)?;
             }
         }
     })();
@@ -308,9 +443,11 @@ fn number_latex(x: f64) -> String {
     }
 }
 
-fn send(worker: &mut Worker, message: &Value) -> Result<(), String> {
-    writeln!(worker.stdin, "{message}")
-        .and_then(|_| worker.stdin.flush())
+fn send(message: &Value) -> Result<(), String> {
+    let mut stdin = lock(&STDIN);
+    let stdin = stdin.as_mut().ok_or("Python stopped")?;
+    writeln!(stdin, "{message}")
+        .and_then(|_| stdin.flush())
         .map_err(|_| "Python stopped".to_owned())
 }
 
@@ -341,6 +478,16 @@ fn start() -> Result<Worker, String> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    // GRAPHCALC_PYTHON_LOG: Python's own errors go to that file (testing).
+    if let Some(log) = std::env::var_os("GRAPHCALC_PYTHON_LOG") {
+        if let Ok(file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log)
+        {
+            command.stderr(file);
+        }
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -361,8 +508,9 @@ fn start() -> Result<Worker, String> {
             }
         }
     });
-    *PROCESS.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
-    Ok(Worker { stdin, lines })
+    *lock(&PROCESS) = Some(child);
+    *lock(&STDIN) = Some(stdin);
+    Ok(Worker { lines })
 }
 
 /// runner.py beside Python (or in the temp folder when that can't be
@@ -484,18 +632,89 @@ mod tests {
                     calc.set('a', 5)\n\
                     calc.curve([0, 1, 2], [0, 1, 4])\n\
                     calc.row('y=2x')";
-        let reply = run_script(&rows, 9, code, 0, false, &|_| {});
+        let reply = run_script(&rows, 9, 1, code, 0, false, &|_| {});
         assert_eq!(reply["error"], Value::Null, "{reply}");
         assert_eq!(reply["output"], "6.0\n[1.0, 4.0]\n10.0\n6.0\n", "{reply}");
         assert_eq!(reply["set"]["a"], "5");
         assert_eq!(reply["rows"][1]["latex"], "y=2x");
         assert_eq!(reply["rows"][0]["connect"], true);
         // Errors name their line.
-        let reply = run_script(&rows, 9, "x = 1\ny = 1/0", 0, false, &|_| {});
+        let reply = run_script(&rows, 9, 2, "x = 1\ny = 1/0", 0, false, &|_| {});
         assert_eq!(reply["error"]["line"], 2, "{reply}");
         assert!(reply["error"]["message"]
             .as_str()
             .unwrap()
             .contains("ZeroDivisionError"));
+    }
+
+    /// Stop ends a script at once, whether it sleeps, computes or asks the
+    /// calculator, keeps what it printed, and Python stays up for the next
+    /// run. Needs GRAPHCALC_PYTHON; skipped without it.
+    #[test]
+    fn stop_interrupts_a_running_script() {
+        if std::env::var_os("GRAPHCALC_PYTHON").is_none() {
+            return;
+        }
+        let rows = json!([{"id": 1, "latex": "a=3"}]);
+        let stop_after = |run: u64, ms: u64| {
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(ms));
+                cancel(run);
+            })
+        };
+        // Warm up, so the timings below don't count starting Python.
+        run_script(&rows, 1, 100, "pass", 0, false, &|_| {});
+        let shown = std::sync::atomic::AtomicUsize::new(0);
+        let cases = [
+            // An animation: sleeps and sets a slider each frame.
+            "import time\nprint('start')\nfor i in range(100000):\n    calc.set('a', i)\n    time.sleep(0.02)",
+            // Busy without sleeping.
+            "print('start')\nwhile True:\n    x = 1 + 1",
+            // Asking the calculator over and over.
+            "print('start')\nwhile True:\n    calc.eval('a+1')",
+        ];
+        for (i, code) in cases.iter().enumerate() {
+            let run = 101 + i as u64;
+            let t = stop_after(run, 700);
+            let started = Instant::now();
+            let reply = run_script(&rows, 1, run, code, 0, false, &|_| {
+                shown.fetch_add(1, Ordering::SeqCst);
+                progress_shown();
+            });
+            t.join().unwrap();
+            let took = started.elapsed();
+            assert_eq!(reply["stopped"], true, "{code}: {reply}");
+            assert_eq!(reply["error"], Value::Null, "{code}: {reply}");
+            assert_eq!(reply["output"], "start\n", "{code}: {reply}");
+            assert!(took < Duration::from_millis(1500), "{code}: took {took:?}");
+            assert!(alive(), "Python should still be running after a stop");
+        }
+        assert!(shown.load(Ordering::SeqCst) > 5);
+        // A script that swallows KeyboardInterrupt is ended anyway.
+        let t = stop_after(110, 300);
+        let code = "import time\nwhile True:\n    try:\n        time.sleep(1)\n    except BaseException:\n        pass";
+        let reply = run_script(&rows, 1, 110, code, 0, false, &|_| progress_shown());
+        t.join().unwrap();
+        assert_eq!(reply["stopped"], true, "{reply}");
+        // Python starts again for the next run.
+        let reply = run_script(&rows, 1, 111, "print(a)", 0, false, &|_| {});
+        assert_eq!(reply["output"], "3.0\n", "{reply}");
+        // A run stopped while it waited to start never runs.
+        cancel(112);
+        let reply = run_script(&rows, 1, 112, "print('no')", 0, false, &|_| {});
+        assert_eq!(reply["stopped"], true);
+        assert_eq!(reply["output"], "");
+        // Progress the panel hasn't caught up with is held back, not queued.
+        let count = std::sync::atomic::AtomicUsize::new(0);
+        let code = "import time\nfor i in range(200):\n    calc.set('a', i)\n    time.sleep(0.001)";
+        let reply = run_script(&rows, 1, 113, code, 0, false, &|_| {
+            count.fetch_add(1, Ordering::SeqCst);
+        });
+        assert_eq!(
+            count.load(Ordering::SeqCst),
+            1,
+            "only one update until the panel says it's shown"
+        );
+        assert_eq!(reply["set"]["a"], "199", "{reply}");
     }
 }

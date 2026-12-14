@@ -144,6 +144,19 @@ jobs:
           if ($p.ExitCode -ne 0) { exit 1 }
           if (-not (Select-String -Path py-out.json -Pattern '2.6667' -Quiet)) { exit 1 }
 
+      - name: Python Stop on Windows
+        # The Python tests (stop mid-sleep, mid-loop, mid-question; killed if
+        # ignored) with the Python the step above unpacked.
+        shell: pwsh
+        run: |
+          $py = Get-ChildItem "$env:LOCALAPPDATA\graphcalc" -Recurse -Filter python.exe | Select-Object -First 1
+          $env:GRAPHCALC_PYTHON = $py.FullName
+          $env:GRAPHCALC_PYTHON_LOG = "$PWD\python-log.txt"
+          cargo test -p app --bin graphcalc python:: -- --nocapture
+          $code = $LASTEXITCODE
+          if (Test-Path python-log.txt) { Get-Content python-log.txt }
+          exit $code
+
       - name: Offscreen render check
         # Runners have no GPU, so this exercises wgpu's software fallback (WARP).
         # graphcalc.exe is a GUI-subsystem app, so PowerShell does not wait for

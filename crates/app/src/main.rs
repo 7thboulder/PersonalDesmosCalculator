@@ -180,10 +180,14 @@ fn run(args: &[String]) -> Result<(), String> {
             let reply = python::run_script(
                 &ask["rows"],
                 0,
+                0,
                 ask["code"].as_str().unwrap_or(""),
                 ask["tick"].as_u64().unwrap_or(0),
                 ask["degrees"].as_bool().unwrap_or(false),
-                &|so_far| eprintln!("{so_far}"),
+                &|so_far| {
+                    eprintln!("{so_far}");
+                    python::progress_shown();
+                },
             );
             match args.get(2) {
                 Some(out) => {
