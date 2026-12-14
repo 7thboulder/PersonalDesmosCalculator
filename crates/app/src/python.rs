@@ -11,7 +11,7 @@
 //!
 //! Stopping: the panel numbers each run; [`cancel`] with that number makes
 //! the run's stop file, which Python watches for and answers by raising
-//! KeyboardInterrupt in the script at once (a stuck one is killed two
+//! KeyboardInterrupt in the script at once (a stuck one is killed three
 //! seconds later). A file, not a stdin line: a second thread reading
 //! Python's stdin hung on Windows. The progress a running
 //! script shows is sent to the panel one at a time: the next goes only
@@ -39,7 +39,7 @@ const RUNNER: &str = include_str!("../../../python/runner.py");
 static EMBEDDED: &[u8] = include_bytes!(env!("PYTHON_ZIP_PATH"));
 
 /// How long a stopped script may take to notice before Python is killed.
-const STOP_GRACE: Duration = Duration::from_secs(2);
+const STOP_GRACE: Duration = Duration::from_secs(3);
 /// How often a held-back progress update is offered to the panel again.
 const PROGRESS_POLL: Duration = Duration::from_millis(15);
 
@@ -76,8 +76,9 @@ pub fn available() -> bool {
 }
 
 /// Stops run `run`: at once if it is going (Python gets KeyboardInterrupt,
-/// and is killed if that hasn't ended it in two seconds), or as soon as it
-/// would start if it is waiting for another script to finish.
+/// and is killed if that hasn't ended it in three seconds; a Solve it asked
+/// for may take two), or as soon as it would start if it is waiting for
+/// another script to finish.
 pub fn cancel(run: u64) {
     let mut runs = lock(&RUNS);
     runs.stopped.insert(run);

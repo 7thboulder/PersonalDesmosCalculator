@@ -49,18 +49,26 @@ except Exception:  # pragma: no cover - only without numpy
     np = None
 
 
-def _send(prefix, obj):
-    # A stop never lands halfway through a line to the app: it waits until
-    # the line is out.
+def _unstoppable(work):
+    """Runs work() with no stop landing inside it, then stops if one came.
+    A stop halfway through a line to or from the app would leave half a
+    line behind (on Windows an interrupted read loses its place)."""
     was = _in_script[0]
     _in_script[0] = False
     try:
-        _real_stdout.write(prefix + json.dumps(obj, default=_plain) + "\n")
-        _real_stdout.flush()
+        result = work()
     finally:
         _in_script[0] = was
     if was and _stop.is_set():
         raise KeyboardInterrupt
+    return result
+
+
+def _send(prefix, obj):
+    def write():
+        _real_stdout.write(prefix + json.dumps(obj, default=_plain) + "\n")
+        _real_stdout.flush()
+    _unstoppable(write)
 
 
 def _plain(x):
@@ -110,11 +118,13 @@ def _check_stop():
 
 def _ask(obj):
     _check_stop()
-    _send("\x01", obj)
-    line = _real_stdin.readline()
+    # The question and its answer as one: the app always answers.
+    def ask():
+        _send("\x01", obj)
+        return _real_stdin.readline()
+    line = _unstoppable(ask)
     if not line:
         raise SystemExit(0)
-    _check_stop()
     reply = json.loads(line)
     if reply.get("error"):
         raise CalcError(reply["error"])
@@ -418,7 +428,10 @@ def main():
         if not line:
             continue
         try:
-            request = json.loads(line)
+            try:
+                request = json.loads(line)
+            except ValueError:
+                continue
             if not isinstance(request, dict) or request.get("type") != "run":
                 continue
             with _lock:
