@@ -19,6 +19,24 @@ use super::{nice, out_of_time, Steps};
 pub struct Conditions {
     pub x0: Sym,
     pub values: Vec<Sym>,
+    /// Which derivative each value gives, and where, when they aren't all
+    /// at x₀ in order (y(0) = 0, y(π) = 1). Empty: values[k] = y⁽ᵏ⁾(x₀).
+    pub points: Vec<(usize, Sym)>,
+}
+
+impl Conditions {
+    /// Which derivative values[k] gives, and at which x.
+    pub fn at(&self, k: usize) -> (usize, Sym) {
+        self.points
+            .get(k)
+            .cloned()
+            .unwrap_or_else(|| (k, self.x0.clone()))
+    }
+
+    /// Whether the values are y, y', … all at x₀: an initial point.
+    pub fn at_one_point(&self) -> bool {
+        (0..self.values.len()).all(|k| self.at(k) == (k, self.x0.clone()))
+    }
 }
 
 /// A solution: y = f (one or more branches), or an equation in x and y.
@@ -573,21 +591,26 @@ pub(crate) fn apply_conditions(
         return None;
     }
     let x0 = &cond.x0;
+    // One constant is fixed by the value of y itself.
+    if n == 1 && cond.at(0).0 != 0 {
+        return None;
+    }
     let shown: Vec<String> = (0..n)
         .map(|k| {
+            let (order, at) = cond.at(k);
             format!(
                 "{}\\left({}\\right)={}",
-                name(&dname(dep, k)),
-                latex(x0),
+                name(&dname(dep, order)),
+                latex(&at),
                 latex(&cond.values[k])
             )
         })
         .collect();
     st.push(
-        if n == 1 {
-            "Use the initial condition to find the constant"
-        } else {
-            "Use the initial conditions to find the constants"
+        match (n == 1, cond.at_one_point()) {
+            (true, _) => "Use the initial condition to find the constant",
+            (false, true) => "Use the initial conditions to find the constants",
+            (false, false) => "Use the conditions to find the constants",
         },
         shown.join(",\\ "),
     );
@@ -628,15 +651,21 @@ pub(crate) fn apply_conditions(
                 .cloned()
                 .or_else(|| fs.first().cloned())?;
             let mut eqs: Vec<(Sym, Sym)> = Vec::new();
-            let mut d = f.clone();
+            let mut ds = vec![f.clone()];
             for k in 0..n {
-                if k > 0 {
-                    d = expand(&derivative(&d, x));
+                let (order, at) = cond.at(k);
+                while ds.len() <= order {
+                    let next = expand(&derivative(ds.last()?, x));
+                    ds.push(next);
                 }
-                eqs.push((nice(&d.subs_var(x, x0)), cond.values[k].clone()));
+                eqs.push((nice(&ds[order].subs_var(x, &at)), cond.values[k].clone()));
             }
             st.push(
-                "Put the point in",
+                if cond.at_one_point() {
+                    "Put the point in"
+                } else {
+                    "Put each condition in"
+                },
                 eqs.iter()
                     .map(|(l, r)| eq_latex(l, r))
                     .collect::<Vec<_>>()
@@ -783,11 +812,15 @@ fn finish_conditions(
         Sol::Implicit(l, r) => eq_latex(l, r),
     };
     st.push(
-        format!(
-            "Put the constants back: the solution through $\\left({},{}\\right)$ is",
-            latex(&cond.x0),
-            latex(&cond.values[0])
-        ),
+        if cond.at_one_point() {
+            format!(
+                "Put the constants back: the solution through $\\left({},{}\\right)$ is",
+                latex(&cond.x0),
+                latex(&cond.values[0])
+            )
+        } else {
+            "Put the constants back: the solution that meets the conditions is".to_owned()
+        },
         shown,
     );
     if unbarred {
@@ -2644,6 +2677,7 @@ fn forced_system(
         Conditions {
             x0: n(0),
             values: vec![u0, du0],
+            points: Vec::new(),
         }
     });
     if let Some(cond) = &cond {

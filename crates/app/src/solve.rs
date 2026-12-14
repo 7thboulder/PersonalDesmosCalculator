@@ -60,15 +60,39 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
     // x' = … on this row and y' = … on another (or the other way round)
     // are one system in t.
     let paired;
-    if let Some((system, start, partner)) = pair_system(rows, id, latex) {
-        paired = system;
+    let mut condition_rows = Vec::new();
+    let mut system = false;
+    if let Some((pair, start, partner)) = pair_system(rows, id, latex) {
+        paired = pair;
         latex = &paired;
+        others.retain(|o| *o != partner);
+        // x(0) = 1 and y(0) = 0 typed as rows of their own.
+        let start = start.or_else(|| {
+            let (x0, xs) = system_start("x", &others)?;
+            let (y0, ys) = system_start("y", &others)?;
+            condition_rows = [xs, ys].concat();
+            Some(format!("\\left({x0},{y0}\\right)"))
+        });
+        others.retain(|o| !condition_rows.contains(o));
         initial = symbolic::Initial {
             seeds: start,
             axes: Some([1, 2]),
             ..Default::default()
         };
-        others.retain(|o| *o != partner);
+        system = true;
+    }
+    // Conditions typed on rows of their own, y(0) = 1 and y'(0) = 2, as a
+    // document has them: the row's starting point (or boundary values).
+    if !initial.given() && !system {
+        if let Some((given, rows)) = symbolic::feed::conditions_for(latex, &others) {
+            initial = symbolic::Initial {
+                axes: initial.axes,
+                start: initial.start.clone(),
+                ..given
+            };
+            others.retain(|o| !rows.contains(o));
+            condition_rows = rows;
+        }
     }
     // A differential equation in another letter, as x'' = -9x in t or
     // 2f'(x) + f(x) = x², is solved as one in y and x.
@@ -89,6 +113,9 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
             continue;
         }
         let Some(l) = row_latex(r) else { continue };
+        if condition_rows.contains(&l) {
+            continue;
+        }
         let rest: Vec<String> = others.iter().filter(|o| **o != l).cloned().collect();
         let letters = symbolic::feed::letters_of(&l, &rest);
         let ode = match &letters {
@@ -102,7 +129,20 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
             }
             None => l.clone(),
         };
-        match ode_feed(&ode, &rest, &initial_of(Some(r)), &source, giac) {
+        // Its conditions may be rows of their own, as in a document.
+        let mut its_initial = initial_of(Some(r));
+        if !its_initial.given() {
+            if let Some((given, rows)) = symbolic::feed::conditions_for(&l, &rest) {
+                its_initial = given;
+                others.retain(|o| !rows.contains(o));
+                condition_rows.extend(rows);
+            }
+        }
+        let rest: Vec<String> = rest
+            .into_iter()
+            .filter(|o| !condition_rows.contains(o))
+            .collect();
+        match ode_feed(&ode, &rest, &its_initial, &source, giac) {
             Some(Feed::Definition(def, steps)) => {
                 solved_first.push(symbolic::Step {
                     note: format!("Solve the differential equation ${l}$ on its row first"),
@@ -172,7 +212,7 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
     let mut report = solve_in(&source, &others, op, &initial, giac, degrees);
     // A general solution from Giac, with its constants fitted to the
     // row's starting point.
-    if report.error.is_none() && initial.seeds.is_some() {
+    if report.error.is_none() && initial.given() {
         let general = report.answer.clone().or_else(|| report.result.clone());
         if let Some(answer) = general.filter(|a| a.contains("c_{")) {
             if let Some((fitted, mut steps)) =
@@ -321,6 +361,22 @@ fn pair_system(rows: &Value, id: u64, latex: &str) -> Option<(String, Option<Str
     ))
 }
 
+/// The value of `u` at t = 0 typed as a row of its own (`x(0)=1`), for a
+/// system x' = …, y' = …, with the rows it came from.
+fn system_start(u: &str, others: &[String]) -> Option<(String, Vec<String>)> {
+    let (given, rows) = symbolic::feed::conditions_in_rows(u, others)?;
+    let seeds = given.seeds?;
+    use graph_expr::ast::{Expr, Statement};
+    let Ok(Statement::Expr(Expr::Point(t0, _))) = graph_expr::parse(&seeds) else {
+        return None;
+    };
+    if *t0 != Expr::Num(0.0) || !given.derivs.is_empty() {
+        return None;
+    }
+    let inner = seeds.strip_prefix("\\left(")?.strip_suffix("\\right)")?;
+    Some((inner.split_once(',')?.1.to_owned(), rows))
+}
+
 /// What a differential equation on another row gives the row being
 /// solved.
 enum Feed {
@@ -379,7 +435,7 @@ fn ode_feed(
         return None;
     }
     // Giac's general solution, fitted to the starting point.
-    if giac && initial.seeds.is_some() {
+    if giac && initial.given() {
         let theirs = with_giac(ode, rest, None, giac);
         if let (None, Some(answer)) = (&theirs.error, theirs.answer.clone()) {
             let checked = theirs
@@ -478,6 +534,7 @@ fn initial_of(row: Option<&Value>) -> symbolic::Initial {
             .collect(),
         axes: row.and_then(|r| ode_axes(&r["axes"])),
         start: row.map_or_else(Default::default, |r| ode_start(&r["start"])),
+        at: Vec::new(),
     }
 }
 
@@ -949,6 +1006,38 @@ mod tests {
         assert_eq!(r["groups"][0][1]["source"], "x^2=3x");
         assert_eq!(r["groups"][0][1]["equation"], true);
         assert_eq!(r["groups"][1][1]["status"], "ok");
+    }
+
+    /// A document has no start-point box: Solve takes y(0) = 1 and
+    /// y'(0) = 2 from live lines of their own.
+    #[test]
+    fn documents_give_conditions_on_lines() {
+        let solve = |latex: &str, lines: &[&str]| -> String {
+            let rows = doc_rows(&json!(lines));
+            let r = reply(&rows, 0, latex, None);
+            assert_eq!(r["error"], Value::Null, "{r:#}");
+            r["result"].as_str().unwrap().to_owned()
+        };
+        assert_eq!(
+            solve("y''+y=0", &["y\\left(0\\right)=1", "y'\\left(0\\right)=2"]),
+            "y=\\cos\\left(x\\right)+2\\sin\\left(x\\right)"
+        );
+        assert_eq!(solve("\\frac{dy}{dx}=2y", &["y(0)=3"]), "y=3e^{2x}");
+        assert_eq!(
+            solve("x''=-9x", &["x(0)=1, x'(0)=0"]),
+            "x=\\cos\\left(3t\\right)"
+        );
+        assert_eq!(
+            solve("y''+y=0", &["y(0)=0", "y(\\frac{\\pi}{2})=2"]),
+            "y=2\\sin\\left(x\\right)"
+        );
+        // The solution through the conditions, used on another line.
+        assert!(solve("y(1)", &["y'=2y", "y(0)=3"]).starts_with("3e^{2}"));
+        // A system's starting values.
+        assert_eq!(
+            solve("x'=y", &["y'=-x", "x(0)=1", "y(0)=0"]),
+            "\\left(x,y\\right)=\\left(\\cos\\left(t\\right),-\\sin\\left(t\\right)\\right)"
+        );
     }
 
     #[test]

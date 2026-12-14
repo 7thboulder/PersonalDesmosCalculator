@@ -185,6 +185,10 @@ on the right. What you type is graphed as you type it:
   **Add to graph** draws the exact solution over the numerical one; the
   **General solution** chip keeps C, C₁, C₂, which become sliders. Each
   solution is checked in the equation before it is shown.
+  Conditions can also be typed as rows (or live document lines) of their
+  own: `y(0)=1` and `y'(0)=2`, or `y(0)=1, y'(0)=2` on one line; values
+  at two points, `y(0)=0` and `y(π/2)=2`, are boundary conditions; a
+  system takes `x(0)=1` and `y(0)=0`.
 - When Solve's own algebra can't do a row, it hands the row to **Giac**, a
   computer algebra system built into the exe: limits (`\lim_{x\to0^+}`),
   infinite sums, series, Laplace transforms and their inverses, harder

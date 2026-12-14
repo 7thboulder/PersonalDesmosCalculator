@@ -9,9 +9,7 @@
 use super::latex::latex;
 use super::ode::{self, Conditions, Sol};
 use super::sym::*;
-use super::{
-    identify, initial_values, nice, read, recognize, with_approx, Form, Initial, Step, Steps,
-};
+use super::{identify, nice, read, recognize, with_approx, Form, Initial, Step, Steps};
 use crate::ast::{Expr, Statement};
 use convert::Defs;
 
@@ -365,13 +363,7 @@ fn equation_and_start(
     let Ok(Form::Ode { order, eq }) = read(source, &defs) else {
         return None;
     };
-    let cond = initial.seeds.as_ref().and_then(|_| {
-        let mut values = initial_values(initial, &defs, order + 1)?;
-        Some(Conditions {
-            x0: values.remove(0),
-            values,
-        })
-    });
+    let cond = super::conditions_of(initial, &defs, order);
     Some((eq, order, cond))
 }
 
@@ -991,4 +983,98 @@ pub fn operator_series(
         },
     ];
     Some(Ok((row, steps)))
+}
+
+/// One condition typed as a row: `y(0)=1`, `y'(\pi)=2` or `3=y(1)` for
+/// the unknown `u` (as typed): which derivative, at which x, and the
+/// value, as LaTeX. None unless both the point and the value are numbers.
+fn condition_of(piece: &str, u: &str, others: &[String]) -> Option<(usize, String, String)> {
+    let (l, r) = piece.split_once('=')?;
+    if r.contains('=') {
+        return None;
+    }
+    let one_side = |side: &str, value: &str| -> Option<(usize, String, String)> {
+        let order = match crate::parse(side).ok()? {
+            Statement::Expr(Expr::Apply(f, args)) if f == u && args.len() == 1 => 0,
+            Statement::Expr(Expr::Prime(f, k, args)) if f == u && args.len() == 1 => k as usize,
+            _ => return None,
+        };
+        // The argument, as typed between the outer brackets.
+        let s = side.trim();
+        let (open, close) = if s.ends_with("\\right)") {
+            (
+                s.find("\\left(")? + "\\left(".len(),
+                s.len() - "\\right)".len(),
+            )
+        } else {
+            (s.find('(')? + 1, s.len() - 1)
+        };
+        let at = s.get(open..close)?.trim().to_owned();
+        let number = |t: &str| {
+            !t.is_empty()
+                && super::super::cas::number_of_public(t, others).is_some_and(f64::is_finite)
+        };
+        (number(&at) && number(value)).then(|| (order, at, value.trim().to_owned()))
+    };
+    one_side(l, r).or_else(|| one_side(r, l))
+}
+
+/// Initial or boundary conditions for the differential equation in the
+/// unknown `u` typed on rows of their own, as a document has them:
+/// `y(0)=1` and `y'(0)=2` (or `y(0)=1, y'(0)=2` on one row). Gives the
+/// conditions and the rows they came from; values of y, y', … at one point
+/// become that starting point, as a row's point and boxes would be.
+pub fn conditions_in_rows(u: &str, others: &[String]) -> Option<(Initial, Vec<String>)> {
+    let mut found: Vec<(usize, String, String)> = Vec::new();
+    let mut rows = Vec::new();
+    for row in others {
+        let pieces = super::split_top(row);
+        let conds: Option<Vec<_>> = pieces.iter().map(|p| condition_of(p, u, others)).collect();
+        if let Some(mut conds) = conds {
+            rows.push(row.clone());
+            found.append(&mut conds);
+        }
+    }
+    if found.is_empty() {
+        return None;
+    }
+    // The same condition typed twice counts once.
+    let mut seen: Vec<(usize, String, String)> = Vec::new();
+    for c in found {
+        if !seen.iter().any(|s| s.0 == c.0 && s.1 == c.1) {
+            seen.push(c);
+        }
+    }
+    let mut found = seen;
+    found.sort_by_key(|c| c.0);
+    let x0 = found[0].1.clone();
+    let one_point = found.iter().enumerate().all(|(k, c)| c.0 == k && c.1 == x0);
+    let initial = if one_point {
+        Initial {
+            seeds: Some(format!("\\left({x0},{}\\right)", found[0].2)),
+            derivs: found[1..].iter().map(|c| c.2.clone()).collect(),
+            ..Default::default()
+        }
+    } else {
+        // Values of y first, so a single constant is fixed by one.
+        Initial {
+            at: found,
+            ..Default::default()
+        }
+    };
+    Some((initial, rows))
+}
+
+/// Conditions on rows of their own for the differential equation `latex`
+/// (in whatever letters it is typed), as `conditions_in_rows` finds them.
+pub fn conditions_for(latex: &str, others: &[String]) -> Option<(Initial, Vec<String>)> {
+    let letters = letters_of(latex, others);
+    if letters.is_none() && !is_ode(latex) {
+        return None;
+    }
+    let unknown = match letters {
+        Some(l) => l.unknown,
+        None => crate::parser::greek_unknown_of(latex).map_or_else(|| "y".to_owned(), |(g, _)| g),
+    };
+    conditions_in_rows(&unknown, others)
 }
