@@ -40,6 +40,8 @@ USAGE:
                                        (open, slider drag, pan, zoom) and print a
                                        table to set beside bench/desmos-bench.js
                                        (GRAPHCALC_SIZE=260x540 sets the graph size)
+    graphcalc --bench-typing [FILE]    time each key of typing a new row into the
+                                       bench/ graphs (and FILE): analysis + scene
     graphcalc --bench-suite-3d [FRAMES]
                                        the same for the 3D graphs in bench/3d/
                                        (open, slider, turn, zoom), to set beside
@@ -246,6 +248,7 @@ fn run(args: &[String]) -> Result<(), String> {
             };
             headless::bench_ticker(path, ticks)
         }
+        Some("--bench-typing") => headless::bench_typing(args.get(1).map(String::as_str)),
         Some("--bench-suite") => {
             let frames = match args.get(1) {
                 Some(n) => n.parse().map_err(|_| format!("bad frame count: {n}"))?,

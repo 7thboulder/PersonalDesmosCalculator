@@ -35,37 +35,79 @@
   // the page, or while its view is hidden, measures nothing and keeps
   // small brackets sitting high. So math is sized again the first time it
   // shows, and all of it when the view changes.
+  //
+  // Typing adds nodes on every key, and the page holds a couple of thousand
+  // typeset formulas (the reference panel alone has most of them), so a
+  // key only sizes math in what it changed. Everything else is looked over
+  // once typing pauses, for math that has come into view some other way.
   var sizedMath = new WeakSet();
   var sizeFrame = 0;
+  var sizeRoots = [];
+  var sweepTimer = 0;
+  var SWEEP_MS = 400;
+  function sizeOne(all, el) {
+    if (!all && sizedMath.has(el)) return;
+    if (!el.getClientRects().length) return; // hidden: try when it shows
+    var api = MQ(el);
+    if (!api) return;
+    // Not api.reflow(): on a field that also runs its edit handler,
+    // which would mark a document edited.
+    api.__controller.root.eachChild(function (c) { c.postOrder('reflow'); });
+    sizedMath.add(el);
+  }
   function sizeMath(all) {
-    document.querySelectorAll('.mq-math-mode').forEach(function (el) {
-      if (!all && sizedMath.has(el)) return;
-      if (!el.getClientRects().length) return; // hidden: try when it shows
-      var api = MQ(el);
-      if (!api) return;
-      // Not api.reflow(): on a field that also runs its edit handler,
-      // which would mark a document edited.
-      api.__controller.root.eachChild(function (c) { c.postOrder('reflow'); });
-      sizedMath.add(el);
+    document.querySelectorAll('.mq-math-mode').forEach(function (el) { sizeOne(all, el); });
+  }
+  // Math in or around the nodes that changed: new math, math a shown
+  // dialog holds, and the formula that new nodes were typed into.
+  function sizeMathIn(roots) {
+    var seen = new Set();
+    roots.forEach(function (root) {
+      if (!root.isConnected) return;
+      var outer = root.closest('.mq-math-mode');
+      if (outer && !seen.has(outer)) { seen.add(outer); sizeOne(false, outer); }
+      root.querySelectorAll('.mq-math-mode').forEach(function (el) {
+        if (seen.has(el)) return;
+        seen.add(el);
+        sizeOne(false, el);
+      });
     });
   }
-  function scheduleSizeMath(all) {
+  function scheduleSweep() {
+    clearTimeout(sweepTimer);
+    sweepTimer = setTimeout(function () {
+      var idle = window.requestIdleCallback || function (f) { return setTimeout(f, 0); };
+      idle(function () { sizeMath(false); });
+    }, SWEEP_MS);
+  }
+  function scheduleSizeMath(all, roots) {
     if (all) sizeMath.all = true;
+    if (roots) Array.prototype.push.apply(sizeRoots, roots);
     if (sizeFrame) return;
     sizeFrame = requestAnimationFrame(function () {
       sizeFrame = 0;
       var every = !!sizeMath.all;
+      var changed = sizeRoots;
       sizeMath.all = false;
-      sizeMath(every);
+      sizeRoots = [];
+      if (every) sizeMath(true);
+      else {
+        sizeMathIn(changed);
+        scheduleSweep();
+      }
     });
   }
   new MutationObserver(function (records) {
     // New math, or a dialog shown. MathQuill's blinking cursor only
     // toggles a class, which is not watched here.
-    var grew = records.some(function (r) {
-      return r.type === 'attributes' || Array.prototype.some.call(r.addedNodes, function (n) { return n.nodeType === 1; });
+    var roots = [];
+    records.forEach(function (r) {
+      if (r.type === 'attributes') roots.push(r.target);
+      else Array.prototype.forEach.call(r.addedNodes, function (n) {
+        if (n.nodeType === 1) roots.push(n);
+      });
     });
-    if (grew) scheduleSizeMath(false);
+    if (roots.length) scheduleSizeMath(false, roots);
   }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
   new MutationObserver(function () { scheduleSizeMath(true); })
     .observe(document.body, { attributes: true, attributeFilter: ['class'] });
@@ -4123,10 +4165,11 @@
     info: function (adapter) {
       document.getElementById('engine').textContent = 'Graph engine: ' + adapter;
     },
-    stats: function (sceneMs, frameMs, vertices) {
+    stats: function (sceneMs, frameMs, vertices, updateMs) {
       document.getElementById('frame').textContent =
         'Last frame: ' + frameMs.toFixed(2) + ' ms (scene ' + sceneMs.toFixed(2) + ' ms, ' +
-        vertices.toLocaleString() + ' vertices)';
+        vertices.toLocaleString() + ' vertices)' +
+        (updateMs != null ? ', last edit: ' + updateMs.toFixed(2) + ' ms' : '');
     },
     analysis: function (results) {
       var byId = {};

@@ -1318,6 +1318,18 @@ pub fn write_autosave(path: &Path, contents: &str) -> Result<(), String> {
     std::fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
+/// Writes autosave number `seq`, unless a later one is already written.
+/// Autosaves are written on threads of their own, so two can overlap.
+pub fn write_autosave_numbered(path: &Path, contents: &str, seq: u64) -> Result<(), String> {
+    static WRITTEN: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+    let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
+    if *written > seq {
+        return Ok(());
+    }
+    *written = seq;
+    write_autosave(path, contents)
+}
+
 /// A restored session: rows for the panel, the view, and the document
 /// state to carry on with.
 pub struct Restored {
