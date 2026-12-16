@@ -5744,6 +5744,17 @@ impl Env {
                     // Inside the function body only its parameters (and the
                     // caller's graph variables) are in scope.
                     let v = self.lower_with(body, &lowered, free, depth + 1, problems, visiting);
+                    // A parameter named x or y stands for its argument, whose
+                    // own graph variables were counted as it was read: f(t)
+                    // with f(x) = x² reads t, not x.
+                    let mut i = used_before;
+                    while i < problems.used.len() {
+                        if params.iter().any(|p| p == problems.used[i]) {
+                            problems.used.remove(i);
+                        } else {
+                            i += 1;
+                        }
+                    }
                     let deps = self.recording.pop().unwrap_or_default();
                     self.record_all(&deps);
                     if let (Some(k), Some(any)) = (key, any) {
