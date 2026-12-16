@@ -1415,8 +1415,15 @@ pub fn bench_typing(file: Option<&str>) -> Result<(), String> {
     let mut text = TextAtlas::system();
     let ms = |d: Duration| d.as_secs_f64() * 1000.0;
     let typed = [
-        "y", "y=", "y=x", "y=x^2", "y=x^2+", "y=x^2+\\sin", "y=x^2+\\sin\\left(\\right)",
-        "y=x^2+\\sin\\left(a\\right)", "y=x^2+\\sin\\left(ax\\right)",
+        "y",
+        "y=",
+        "y=x",
+        "y=x^2",
+        "y=x^2+",
+        "y=x^2+\\sin",
+        "y=x^2+\\sin\\left(\\right)",
+        "y=x^2+\\sin\\left(a\\right)",
+        "y=x^2+\\sin\\left(ax\\right)",
     ];
     let mut graphs: Vec<(String, String)> = SUITE
         .iter()
@@ -1426,7 +1433,10 @@ pub fn bench_typing(file: Option<&str>) -> Result<(), String> {
         let s = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
         graphs.push((path.to_owned(), s));
     }
-    println!("{:<11} {:>10} {:>10} {:>10} {:>10}", "graph", "mean key", "worst key", "analysis", "scene");
+    println!(
+        "{:<11} {:>10} {:>10} {:>10} {:>10}",
+        "graph", "mean key", "worst key", "analysis", "scene"
+    );
     for (name, state) in graphs {
         let (rows, view, _) = crate::files::open_any(&state)?;
         let mut rows = rows.as_array().cloned().unwrap_or_default();
@@ -1440,11 +1450,17 @@ pub fn bench_typing(file: Option<&str>) -> Result<(), String> {
         let mut engine = Engine::default();
         engine.update(&serde_json::Value::Array(rows.clone()));
         let mut lines = LineCache::default();
-        engine.with_plot(&vp, 1.0, |plot| build_scene_cached(&vp, 1.0, plot, &mut text, &mut lines));
+        engine.with_plot(&vp, 1.0, |plot| {
+            build_scene_cached(&vp, 1.0, plot, &mut text, &mut lines)
+        });
         rows.push(json!({ "id": rows.len() + 1, "latex": "" }));
         let last = rows.len() - 1;
-        let (mut total, mut worst, mut analysis, mut scene) =
-            (Duration::ZERO, Duration::ZERO, Duration::ZERO, Duration::ZERO);
+        let (mut total, mut worst, mut analysis, mut scene) = (
+            Duration::ZERO,
+            Duration::ZERO,
+            Duration::ZERO,
+            Duration::ZERO,
+        );
         for latex in typed {
             rows[last]["latex"] = json!(latex);
             let start = Instant::now();
