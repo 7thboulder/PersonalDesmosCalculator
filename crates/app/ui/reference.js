@@ -1264,6 +1264,27 @@
     return { el: el, text: text };
   }
 
+  // Formulas built but not typeset yet. Typesetting them all at once
+  // takes most of a second (several on a slow laptop) and keys typed
+  // meanwhile wait, so it happens a few milliseconds at a time.
+  var untypeset = [];
+  var typesetTimer = 0;
+  function typesetFor(ms) {
+    var end = performance.now() + ms;
+    while (untypeset.length && performance.now() < end) {
+      var span = untypeset.shift();
+      try { MQ.StaticMath(span); } catch (e) { /* Left as its LaTeX. */ }
+    }
+  }
+  function typesetLater() {
+    clearTimeout(typesetTimer);
+    if (!untypeset.length) return;
+    typesetTimer = setTimeout(function () {
+      typesetFor(6);
+      typesetLater();
+    }, 30);
+  }
+
   function build() {
     built = true;
     SECTIONS.forEach(function (s, si) {
@@ -1299,9 +1320,8 @@
       });
       body.appendChild(sec);
     });
-    body.querySelectorAll('[data-latex]').forEach(function (span) {
-      if (span.tagName === 'BUTTON') return;
-      try { MQ.StaticMath(span); } catch (e) { /* Left as its LaTeX. */ }
+    untypeset = Array.prototype.filter.call(body.querySelectorAll('[data-latex]'), function (span) {
+      return span.tagName !== 'BUTTON';
     });
   }
 
@@ -1398,6 +1418,8 @@
     }
     if (open === isOpen()) return;
     if (open && !built) build();
+    // Opening shows every formula, so the rest are typeset now.
+    if (open) typesetFor(Infinity);
     document.body.classList.toggle('ref-open', open);
     if (window.panel) window.panel.send({ type: 'reference', open: open });
     document.querySelectorAll('.ref-toggle').forEach(function (b) { b.classList.toggle('on', open); });
@@ -1430,7 +1452,11 @@
 
   // Typesetting a thousand formulas takes most of a second, so it happens
   // once the app has settled rather than when the panel is first opened.
-  setTimeout(function () { if (!built) build(); }, 2500);
+  setTimeout(function () {
+    if (built) return;
+    build();
+    typesetLater();
+  }, 2500);
 
   window.reference = { show: show, isOpen: isOpen, sections: SECTIONS, whole: whole };
 })();
