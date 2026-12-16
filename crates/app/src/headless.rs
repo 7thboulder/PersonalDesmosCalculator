@@ -1405,3 +1405,69 @@ mod tests {
         );
     }
 }
+
+/// Times typing into each suite graph (and FILE, if given): a new row
+/// typed one character at a time, as the panel sends it on each key. Each
+/// key is the window's own work before it can draw: analysis, then the
+/// scene. Prints the mean and worst key.
+pub fn bench_typing(file: Option<&str>) -> Result<(), String> {
+    let (width, height) = (1600.0, 1000.0);
+    let mut text = TextAtlas::system();
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    let typed = [
+        "y", "y=", "y=x", "y=x^2", "y=x^2+", "y=x^2+\\sin", "y=x^2+\\sin\\left(\\right)",
+        "y=x^2+\\sin\\left(a\\right)", "y=x^2+\\sin\\left(ax\\right)",
+    ];
+    let mut graphs: Vec<(String, String)> = SUITE
+        .iter()
+        .map(|(n, s)| ((*n).to_owned(), (*s).to_owned()))
+        .collect();
+    if let Some(path) = file {
+        let s = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+        graphs.push((path.to_owned(), s));
+    }
+    println!("{:<11} {:>10} {:>10} {:>10} {:>10}", "graph", "mean key", "worst key", "analysis", "scene");
+    for (name, state) in graphs {
+        let (rows, view, _) = crate::files::open_any(&state)?;
+        let mut rows = rows.as_array().cloned().unwrap_or_default();
+        for (i, r) in rows.iter_mut().enumerate() {
+            r["id"] = json!(i + 1);
+        }
+        let mut vp = Viewport::new(width, height);
+        if let Some(v) = &view {
+            v.apply(&mut vp);
+        }
+        let mut engine = Engine::default();
+        engine.update(&serde_json::Value::Array(rows.clone()));
+        let mut lines = LineCache::default();
+        engine.with_plot(&vp, 1.0, |plot| build_scene_cached(&vp, 1.0, plot, &mut text, &mut lines));
+        rows.push(json!({ "id": rows.len() + 1, "latex": "" }));
+        let last = rows.len() - 1;
+        let (mut total, mut worst, mut analysis, mut scene) =
+            (Duration::ZERO, Duration::ZERO, Duration::ZERO, Duration::ZERO);
+        for latex in typed {
+            rows[last]["latex"] = json!(latex);
+            let start = Instant::now();
+            engine.update(&serde_json::Value::Array(rows.clone()));
+            let analyzed = start.elapsed();
+            std::hint::black_box(engine.with_plot(&vp, 1.0, |plot| {
+                build_scene_cached(&vp, 1.0, plot, &mut text, &mut lines)
+            }));
+            let key = start.elapsed();
+            analysis += analyzed;
+            scene += key - analyzed;
+            total += key;
+            worst = worst.max(key);
+        }
+        let n = typed.len() as u32;
+        println!(
+            "{:<11} {:>10.1} {:>10.1} {:>10.1} {:>10.1}",
+            name,
+            ms(total / n),
+            ms(worst),
+            ms(analysis / n),
+            ms(scene / n)
+        );
+    }
+    Ok(())
+}

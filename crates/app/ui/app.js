@@ -4123,10 +4123,11 @@
     info: function (adapter) {
       document.getElementById('engine').textContent = 'Graph engine: ' + adapter;
     },
-    stats: function (sceneMs, frameMs, vertices) {
+    stats: function (sceneMs, frameMs, vertices, updateMs) {
       document.getElementById('frame').textContent =
         'Last frame: ' + frameMs.toFixed(2) + ' ms (scene ' + sceneMs.toFixed(2) + ' ms, ' +
-        vertices.toLocaleString() + ' vertices)';
+        vertices.toLocaleString() + ' vertices)' +
+        (updateMs != null ? ', last edit: ' + updateMs.toFixed(2) + ' ms' : '');
     },
     analysis: function (results) {
       var byId = {};

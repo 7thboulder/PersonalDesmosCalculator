@@ -167,6 +167,15 @@ struct Running {
     lines: LineCache,
     /// Whether rows have arrived from the panel at least once.
     rows_received: bool,
+    /// Rows came from the panel and the engine hasn't read them yet. Keys
+    /// typed while the engine is busy pile up as messages; only the last
+    /// one is worth analyzing, so the work waits until the queue is empty.
+    rows_pending: bool,
+    /// How long the engine took over the last rows, shown with the frame
+    /// time in the panel's status line.
+    update_time: Duration,
+    /// Counts autosaves, so a slow write can't overwrite a newer one.
+    autosave_seq: u64,
     frames: u64,
     last_stats: Instant,
     /// Presentation times while the smoke test plays a slider.
@@ -240,6 +249,9 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         let Some(state) = &mut self.state else { return };
+        if !matches!(event, UserEvent::Ipc(_)) {
+            state.flush_rows();
+        }
         match event {
             UserEvent::Ipc(message) => {
                 state.on_panel_message(&message);
@@ -258,6 +270,7 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         let Some(state) = &mut self.state else { return };
+        state.flush_rows();
         match event {
             WindowEvent::CloseRequested => {
                 state.autosave();
@@ -313,9 +326,11 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(state) = &mut self.state {
+            // Every queued key has arrived: analyze the last rows once.
+            state.flush_rows();
             if let Some(due) = state.autosave_due {
                 if Instant::now() >= due {
-                    state.autosave();
+                    state.autosave_in_background();
                 } else if self.smoke_deadline.is_none() {
                     event_loop.set_control_flow(ControlFlow::WaitUntil(due));
                     return;
@@ -423,6 +438,9 @@ impl Running {
             text: TextAtlas::system(),
             lines: LineCache::default(),
             rows_received: false,
+            rows_pending: false,
+            update_time: Duration::ZERO,
+            autosave_seq: 0,
             frames: 0,
             last_stats: Instant::now() - STATS_INTERVAL,
             play_frames: Vec::new(),
@@ -834,18 +852,37 @@ impl Running {
         if self.panel_ready && self.last_stats.elapsed() >= STATS_INTERVAL {
             self.last_stats = Instant::now();
             self.run_script(&format!(
-                "window.engine.stats({:.3}, {:.3}, {})",
+                "window.engine.stats({:.3}, {:.3}, {}, {:.3})",
                 scene_time.as_secs_f64() * 1000.0,
                 start.elapsed().as_secs_f64() * 1000.0,
-                vertices
+                vertices,
+                self.update_time.as_secs_f64() * 1000.0
             ));
         }
+    }
+
+    /// Has the engine read the rows the panel last sent, if it hasn't
+    /// yet. Anything that reads the engine's results calls this first.
+    fn flush_rows(&mut self) {
+        if !self.rows_pending {
+            return;
+        }
+        self.rows_pending = false;
+        let start = Instant::now();
+        let results = self.engine.update(&self.rows);
+        self.update_time = start.elapsed();
+        self.show_analysis(results);
+        self.window.request_redraw();
     }
 
     fn on_panel_message(&mut self, message: &str) {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(message) else {
             return;
         };
+        // Other messages see the engine as the panel left it.
+        if value["type"] != "rows" {
+            self.flush_rows();
+        }
         match value["type"].as_str() {
             Some("ready") => {
                 self.panel_ready = true;
@@ -1167,10 +1204,8 @@ impl Running {
                         self.autosave_due = Some(Instant::now() + AUTOSAVE_DELAY);
                     }
                 }
-                let results = self.engine.update(&value["rows"]);
                 self.rows_received = true;
-                self.show_analysis(results);
-                self.window.request_redraw();
+                self.rows_pending = true;
             }
             _ => {}
         }
@@ -1570,20 +1605,37 @@ impl Running {
         self.run_script(&format!("window.engine.load({})", restored.rows));
     }
 
+    /// Saves the session now, before the app closes or restarts.
     fn autosave(&mut self) {
+        if let Some((path, contents, seq)) = self.autosave_job() {
+            // Losing the autosave is not worth interrupting anyone over.
+            let _ = files::write_autosave_numbered(&path, &contents, seq);
+        }
+    }
+
+    /// Saves the session while typing goes on: the disk (and a virus
+    /// scanner looking at each new file) can take a while, so the write
+    /// happens on a thread of its own.
+    fn autosave_in_background(&mut self) {
+        if let Some((path, contents, seq)) = self.autosave_job() {
+            std::thread::spawn(move || {
+                let _ = files::write_autosave_numbered(&path, &contents, seq);
+            });
+        }
+    }
+
+    fn autosave_job(&mut self) -> Option<(PathBuf, String, u64)> {
         self.autosave_due = None;
         if self.smoke_test || !self.rows_received {
-            return;
+            return None;
         }
-        let Some(path) = files::autosave_path() else {
-            return;
-        };
+        let path = files::autosave_path()?;
         let contents = match &self.block_edit {
             Some(b) => files::autosave_contents(&b.doc, &b.rows, &b.viewport, &b.space),
             None => files::autosave_contents(&self.doc, &self.rows, &self.viewport, &self.space()),
         };
-        // Losing the autosave is not worth interrupting anyone over.
-        let _ = files::write_autosave(&path, &contents);
+        self.autosave_seq += 1;
+        Some((path, contents, self.autosave_seq))
     }
 
     /// Shows the Document view (the panel fills the window) or the graph.
