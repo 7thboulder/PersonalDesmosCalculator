@@ -3875,6 +3875,8 @@
     if (mode === true) mode = '3d';
     else if (mode === false || !mode) mode = '2d';
     currentMode = mode;
+    // The wrench menu shows a 3D graph's own settings.
+    document.getElementById('settings-menu').classList.toggle('three', mode === '3d');
     modeButtons.forEach(function (b) {
       b.classList.toggle('on', b.dataset.mode === mode);
     });
@@ -3910,6 +3912,7 @@
     polarMode: false, showGrid: true, minorGridlines: true, showXAxis: true,
     showYAxis: true, xAxisNumbers: true, yAxisNumbers: true, degreeMode: false,
     xAxisScale: 'linear', yAxisScale: 'linear',
+    showZAxis: true, zAxisNumbers: true, showBox: true, translucentSurfaces: false,
     xStep: '', yStep: '', xCenter: '', normal: Object.assign({}, NORMAL_DEFAULTS),
     complexLetters: null, allComplex: false
   };
@@ -3922,7 +3925,7 @@
   function stepValue(g, key) {
     return key.indexOf('normal.') === 0 ? g.normal[key.slice(7)] : g[key];
   }
-  settingsMenu.querySelectorAll('.step-field').forEach(function (el) {
+  settingsMenu.querySelectorAll('.step-field:not([data-bound])').forEach(function (el) {
     var key = el.dataset.axis || 'normal.' + el.dataset.normalField;
     var field = MQ.MathField(el, Object.assign({}, MATH_OPTIONS, {
       handlers: {
@@ -3943,6 +3946,53 @@
     stepFields[key] = field;
   });
   MQ.StaticMath(settingsMenu.querySelector('.peak-math')).latex('\\frac{1}{\\sigma\\sqrt{2\\pi}}');
+
+  // A 3D graph's range: what the box shows along each axis. Typing sets an
+  // axis once both its ends are numbers, low below high; turning and
+  // zooming the box fill them in.
+  var boundFields = {};
+  settingsMenu.querySelectorAll('[data-bound]').forEach(function (el) {
+    var key = el.dataset.bound;
+    var field = MQ.MathField(el, Object.assign({}, MATH_OPTIONS, {
+      handlers: {
+        edit: function () {
+          if (settingBounds) return;
+          var axis = key.charAt(0), bounds = {};
+          bounds[axis + 'min'] = boundFields[axis + 'min'].latex();
+          bounds[axis + 'max'] = boundFields[axis + 'max'].latex();
+          send({ type: 'bounds3', bounds: bounds });
+        },
+        enter: function () { field.blur(); }
+      }
+    }));
+    boundFields[key] = field;
+  });
+  var settingBounds = false;
+  function showBounds(b) {
+    settingBounds = true;
+    Object.keys(boundFields).forEach(function (key) {
+      var field = boundFields[key];
+      if (typeof b[key] !== 'number' || field.el().classList.contains('mq-focused')) return;
+      var text = String(Number(b[key].toPrecision(6)));
+      if (/e/.test(text)) text = text.replace(/e\+?(-?\d+)/, '\\cdot10^{$1}');
+      if (field.latex() !== text) field.latex(text);
+    });
+    settingBounds = false;
+  }
+  function setMenuOpen(open) {
+    if (settingsMenu.classList.contains('open') === open) return;
+    settingsMenu.classList.toggle('open', open);
+    send({ type: 'settingsOpen', open: open });
+  }
+  var spinBox = settingsMenu.querySelector('.spin-box');
+  var spinSpeed = settingsMenu.querySelector('.spin-speed');
+  function sendSpin() {
+    settingsMenu.querySelector('.spin-value').textContent = spinSpeed.value + '\u00d7';
+    settingsMenu.querySelector('.spin-line').classList.toggle('off', !spinBox.checked);
+    send({ type: 'spin', on: spinBox.checked, speed: Number(spinSpeed.value) });
+  }
+  settingsMenu.querySelector('.spin-line').classList.add('off');
+  spinSpeed.addEventListener('input', function (e) { e.stopPropagation(); sendSpin(); });
 
   function showSettings(s) {
     Object.keys(graphSettings).forEach(function (k) {
@@ -3984,7 +4034,8 @@
       box.checked = g[box.dataset.set];
     });
     // A sub-option only matters while its parent is on.
-    [['minorGridlines', 'showGrid'], ['xAxisNumbers', 'showXAxis'], ['yAxisNumbers', 'showYAxis']]
+    [['minorGridlines', 'showGrid'], ['xAxisNumbers', 'showXAxis'], ['yAxisNumbers', 'showYAxis'],
+      ['zAxisNumbers', 'showZAxis']]
       .forEach(function (p) {
         var box = settingsMenu.querySelector('input[data-set="' + p[0] + '"]');
         box.disabled = !g[p[1]];
@@ -4084,13 +4135,14 @@
   document.getElementById('settings-btn').addEventListener('mousedown', function (e) {
     e.stopPropagation();
     e.preventDefault();
-    settingsMenu.classList.toggle('open');
+    setMenuOpen(!settingsMenu.classList.contains('open'));
   });
   settingsMenu.addEventListener('mousedown', function (e) { e.stopPropagation(); });
   settingsMenu.addEventListener('click', function (e) {
     var b = e.target.closest('button');
     if (!b) return;
-    if (b.dataset.grid) changeSettings({ polarMode: b.dataset.grid === 'polar', showGrid: true });
+    if (b.dataset.facing) send({ type: 'facing', facing: b.dataset.facing });
+    else if (b.dataset.grid) changeSettings({ polarMode: b.dataset.grid === 'polar', showGrid: true });
     else if (b.dataset.degrees) changeSettings({ degreeMode: b.dataset.degrees === 'true' });
     else if (b.dataset.scale) {
       var box = b.closest('[data-axis-scale]');
@@ -4108,6 +4160,10 @@
   });
   settingsMenu.addEventListener('change', function (e) {
     var box = e.target;
+    if (box === spinBox || box === spinSpeed) {
+      sendSpin();
+      return;
+    }
     if (!box.dataset) return;
     if (box.dataset.normal) {
       var change = {};
@@ -4122,7 +4178,7 @@
     change[box.dataset.set] = box.checked;
     changeSettings(change);
   });
-  document.addEventListener('mousedown', function () { settingsMenu.classList.remove('open'); });
+  document.addEventListener('mousedown', function () { setMenuOpen(false); });
   showSettings(graphSettings);
 
   // Called by Rust through evaluate_script.
@@ -4133,6 +4189,8 @@
     axes: showAxes,
     // The graph became 2D or 3D, from the switch, a file or a new graph.
     mode: showMode,
+    // The 3D box's range, for the wrench menu's fields while it is open.
+    bounds3: showBounds,
     // While desmos.com is asked for a pasted link.
     fetching: function (on) {
       toast.textContent = 'Getting the graph from desmos.com\u2026';

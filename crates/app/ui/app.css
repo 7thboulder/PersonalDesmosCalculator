@@ -936,6 +936,19 @@ button.icon:disabled { color: #bbb; cursor: default; }
 }
 #settings-menu .normal-buttons button:hover { background: #eef3fc; }
 #settings-menu .angle-kinds { display: flex; margin-top: 8px; }
+/* 3D graphs have their own settings; flat ones keep theirs. */
+#settings-menu.three .flat-only, #settings-menu:not(.three) .three-only { display: none; }
+#settings-menu .three-only .set-head { margin-top: 2px; }
+#settings-menu .range-head { margin-top: 10px; }
+#settings-menu .facings { display: flex; margin-bottom: 4px; }
+#settings-menu .bound-line { display: flex; align-items: baseline; gap: 6px; padding: 3px 0; }
+#settings-menu .bound-line .step-field { flex: 1; min-width: 0; text-align: center; }
+#settings-menu .bound-name { color: #666; font-size: 13px; white-space: nowrap; }
+#settings-menu .spin-line { display: flex; align-items: center; gap: 8px; padding: 0 0 4px 22px; }
+#settings-menu .spin-line input { flex: 1; }
+#settings-menu .spin-value { color: #666; font-size: 13px; width: 34px; }
+#settings-menu .spin-line.off { opacity: 0.45; }
+#settings-menu.three .three-only + .set-head { border-top: 1px solid #e4e4e4; padding-top: 8px; margin-top: 8px; }
 /* Linear or logarithmic, under each axis. */
 #settings-menu .scale-kinds { display: flex; margin: 3px 0 4px 22px; }
 #settings-menu .scale-kinds.off button { color: #bbb; cursor: default; }
@@ -944,6 +957,7 @@ button.icon:disabled { color: #bbb; cursor: default; }
 #settings-menu .step-line.logged { display: none; }
 #settings-menu .scale-kinds button,
 #settings-menu .label-kinds button,
+#settings-menu .facings button,
 #settings-menu .angle-kinds button {
   flex: 1;
   padding: 5px 0;
@@ -955,10 +969,14 @@ button.icon:disabled { color: #bbb; cursor: default; }
 }
 #settings-menu .scale-kinds button:first-child,
 #settings-menu .label-kinds button:first-child,
+#settings-menu .facings button:first-child,
 #settings-menu .angle-kinds button:first-child { border-radius: 4px 0 0 4px; }
+#settings-menu .facings button + button { border-left: 0; }
+#settings-menu .facings button:hover { background: #eef3fc; }
 #settings-menu .scale-kinds button:last-child,
 #settings-menu .label-kinds button:last-child,
-#settings-menu .angle-kinds button:last-child { border-radius: 0 4px 4px 0; border-left: 0; }
+#settings-menu .angle-kinds button:last-child,
+#settings-menu .facings button:last-child { border-radius: 0 4px 4px 0; border-left: 0; }
 #settings-menu .scale-kinds button.on,
 #settings-menu .label-kinds button.on,
 #settings-menu .angle-kinds button.on { background: #2f72dc; border-color: #2f72dc; color: #fff; }

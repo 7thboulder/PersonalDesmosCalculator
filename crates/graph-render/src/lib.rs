@@ -905,7 +905,7 @@ mod tests {
         // z = 2, a flat sheet a little above the middle, in blue.
         let blue = [0.176, 0.439, 0.702, 1.0];
         let mesh = surface_mesh(&view, &|_, _| 2.0, blue, 8);
-        let lines = box_lines(&view, 1.0);
+        let lines = box_lines(&view, 1.0, &Default::default());
         let frame = Frame3 {
             matrix: view.matrix(),
             toward: view.toward().map(|v| v as f32),

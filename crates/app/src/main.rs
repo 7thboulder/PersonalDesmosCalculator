@@ -13,6 +13,7 @@ mod graphs;
 mod gui;
 mod headless;
 mod interact;
+mod interact3;
 mod python;
 mod solve;
 mod ui;

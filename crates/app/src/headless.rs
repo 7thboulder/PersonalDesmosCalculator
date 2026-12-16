@@ -261,9 +261,57 @@ pub fn render_png(path: &str, width: u32, height: u32, latex: &[String]) -> Resu
             view.yaw = yaw;
             view.pitch = pitch;
         }
+        // --facing=top|front|side|default looks from one of the wrench
+        // menu's views.
+        if let Some(facing) = flag("--facing=").and_then(|f| graph_core::three::Facing::named(&f)) {
+            view = view.facing(facing);
+        }
+        // --bounds=XMIN,XMAX,YMIN,YMAX,ZMIN,ZMAX sets the box's range.
+        if let Some(b) = flag("--bounds=") {
+            let b: Vec<f64> = b.split(',').filter_map(|v| v.parse().ok()).collect();
+            for (axis, pair) in b.chunks_exact(2).take(3).enumerate() {
+                view.set_bounds(axis, pair[0], pair[1]);
+            }
+        }
+        // --click=PX,PY clicks the graph there, showing the trace point;
+        // --controls draws the corner buttons.
+        let mut extra = Vec::new();
+        if let Some([px, py]) = flag("--click=").and_then(|c| {
+            let (a, b) = c.split_once(',')?;
+            Some([a.parse::<f64>().ok()?, b.parse::<f64>().ok()?])
+        }) {
+            engine.with_frame_3d(&view, 1.0, &mut text, &[], |_, _, _| ());
+            match crate::interact3::pick(&engine, &view, [px, py], 1.0) {
+                Some(hit) => {
+                    engine.selected = Some(hit.row);
+                    let label = crate::interact3::trace_text(&view, hit.at);
+                    println!("clicked row {} at {label}", hit.row);
+                    let at = view.project(view.to_box(hit.at));
+                    graph_core::scene::trace_mark_px(
+                        [at[0] as f32, at[1] as f32],
+                        [width as f32, height as f32],
+                        1.0,
+                        hit.color,
+                        &label,
+                        &mut text,
+                        &mut extra,
+                    );
+                }
+                None => println!("clicked nothing"),
+            }
+        }
+        if flag("--controls").is_some() {
+            graph_core::controls::draw_controls(
+                width as f32,
+                1.0,
+                !view.is_home(),
+                None,
+                &mut extra,
+            );
+        }
         let start = Instant::now();
         let mut build = Duration::ZERO;
-        let pixels = engine.with_frame_3d(&view, 1.0, &mut text, |frame, overlay, text| {
+        let pixels = engine.with_frame_3d(&view, 1.0, &mut text, &extra, |frame, overlay, text| {
             build = start.elapsed();
             render_offscreen_3d(&gpu, width, height, frame, overlay, text)
         });
@@ -1059,7 +1107,7 @@ pub fn bench_suite_3d(frames: u32) -> Result<(), String> {
                     engine.update(&serde_json::Value::Array(rows.to_vec()));
                 }
                 let mut cpu = Duration::ZERO;
-                engine.with_frame_3d(view, 1.0, &mut text, |frame, overlay, text| {
+                engine.with_frame_3d(view, 1.0, &mut text, &[], |frame, overlay, text| {
                     cpu = start.elapsed();
                     renderer.draw_3d(
                         &gpu,

@@ -9,6 +9,9 @@ use crate::files::{self, BoxView, Document, Space};
 use crate::graphs;
 use crate::headless;
 use crate::interact::{Effect, Interaction};
+use crate::interact3;
+use graph_core::controls::{self, Button};
+use graph_core::three::Facing;
 use graph_core::{build_scene_cached, LineCache, TextAtlas, View3, Viewport};
 use graph_expr::Mode;
 use graph_render::{new_instance, Area, Gpu, GraphRenderer, Renderer3, ShadingRenderer};
@@ -19,7 +22,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::keyboard::{Key, ModifiersState};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 #[cfg(windows)]
 use winit::platform::windows::WindowAttributesExtWindows;
 use winit::window::{CursorIcon, Window, WindowId};
@@ -50,6 +53,18 @@ const WHEEL_ZOOM: f64 = 1.2;
 /// How near (in logical pixels) a geometry tool's click must be to a
 /// point or object to use it.
 const GEO_REACH_PX: f64 = 12.0;
+/// Zoom factor for the zoom buttons and the + and - keys.
+const BUTTON_ZOOM: f64 = 1.5;
+/// How far a press may move, in logical pixels, and still be a click.
+const CLICK_SLOP_PX: f64 = 4.0;
+/// How long the 3D camera takes to glide to a new view.
+const GLIDE_TIME: Duration = Duration::from_millis(350);
+/// How far an arrow key turns the 3D box, in radians (5 degrees).
+const KEY_TURN: f64 = std::f64::consts::PI / 36.0;
+/// Spin's speed at 1x, in radians per second.
+const SPIN_SPEED: f64 = 0.35;
+/// How often the wrench menu's range fields follow the moving box.
+const BOUNDS_INTERVAL: Duration = Duration::from_millis(60);
 /// How often frame timings are pushed to the panel.
 const STATS_INTERVAL: Duration = Duration::from_millis(250);
 /// How long after a change the session is autosaved.
@@ -206,6 +221,41 @@ struct Running {
     daily_opened: bool,
     /// Set to close the window and start the exe again (after an update).
     restart: bool,
+    /// 3D: the press that becomes a click, a turn or a point's drag.
+    press3: Option<Press3>,
+    /// 3D: the point a click left showing, with its coordinates.
+    trace3: Option<interact3::Trace>,
+    /// The corner button under the mouse.
+    hover_button: Option<Button>,
+    /// 3D: the camera gliding to a view (a view button, Home, a zoom).
+    glide: Option<Glide>,
+    /// 3D: Spin's speed in radians per second, while it is on.
+    spin: Option<f64>,
+    /// When Spin last turned the box.
+    spun_at: Instant,
+    /// The wrench menu is open, so its range fields follow the box.
+    settings_open: bool,
+    /// The box's range as the menu last showed it, when, and when it is
+    /// due to be shown again.
+    bounds_shown: Option<[[f64; 2]; 3]>,
+    bounds_at: Instant,
+    bounds_due: Option<Instant>,
+}
+
+/// A press on a 3D graph, until it is released.
+struct Press3 {
+    at: PhysicalPosition<f64>,
+    /// It moved far enough to be a turn (or a drag) rather than a click.
+    moved: bool,
+    /// The point made of sliders it picked up.
+    drag: Option<interact3::Drag>,
+}
+
+/// The camera moving smoothly from one view to another.
+struct Glide {
+    from: View3,
+    to: View3,
+    start: Instant,
 }
 
 /// A fetch of the day's problems: a hidden panel loads each of the site's
@@ -298,6 +348,16 @@ impl ApplicationHandler<UserEvent> for App {
                     _ => {}
                 }
             }
+            // The graph has the keyboard after a click on it.
+            WindowEvent::KeyboardInput {
+                event:
+                    KeyEvent {
+                        logical_key,
+                        state: ElementState::Pressed,
+                        ..
+                    },
+                ..
+            } if !command_key(state.modifiers) => state.graph_key(&logical_key),
             WindowEvent::Resized(size) => state.resize(size),
             WindowEvent::ScaleFactorChanged { .. } => state.resize(state.window.inner_size()),
             WindowEvent::RedrawRequested => state.render(),
@@ -313,9 +373,14 @@ impl ApplicationHandler<UserEvent> for App {
                 ..
             } => state.mouse_button(pressed == ElementState::Pressed),
             WindowEvent::MouseWheel { delta, .. } => {
+                // With Shift held a Mac scrolls sideways instead.
                 let factor = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => WHEEL_ZOOM.powf(y as f64),
-                    MouseScrollDelta::PixelDelta(p) => (p.y / 300.0).exp(),
+                    MouseScrollDelta::LineDelta(x, y) => {
+                        WHEEL_ZOOM.powf(if y == 0.0 { x } else { y } as f64)
+                    }
+                    MouseScrollDelta::PixelDelta(p) => {
+                        (if p.y == 0.0 { p.x } else { p.y } / 300.0).exp()
+                    }
                 };
                 state.zoom(factor);
             }
@@ -328,11 +393,20 @@ impl ApplicationHandler<UserEvent> for App {
         if let Some(state) = &mut self.state {
             // Every queued key has arrived: analyze the last rows once.
             state.flush_rows();
+            if let Some(due) = state.bounds_due {
+                if Instant::now() >= due {
+                    state.show_bounds(true);
+                } else if self.smoke_deadline.is_none() && state.autosave_due.is_none() {
+                    event_loop.set_control_flow(ControlFlow::WaitUntil(due));
+                    return;
+                }
+            }
             if let Some(due) = state.autosave_due {
                 if Instant::now() >= due {
                     state.autosave_in_background();
                 } else if self.smoke_deadline.is_none() {
-                    event_loop.set_control_flow(ControlFlow::WaitUntil(due));
+                    let wake = state.bounds_due.map_or(due, |b| b.min(due));
+                    event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
                     return;
                 }
             }
@@ -459,6 +533,16 @@ impl Running {
             daily_fetch: None,
             daily_opened: false,
             restart: false,
+            press3: None,
+            trace3: None,
+            hover_button: None,
+            glide: None,
+            spin: None,
+            spun_at: Instant::now(),
+            settings_open: false,
+            bounds_shown: None,
+            bounds_at: Instant::now(),
+            bounds_due: None,
         };
         let area = state.graph_area();
         state.viewport = Viewport::new(area.width as f64, area.height as f64);
@@ -584,6 +668,8 @@ impl Running {
         if let Some(view) = space.view {
             view.apply(&mut self.view3);
         }
+        self.glide = None;
+        self.trace3 = None;
         self.show_settings(space.settings);
         self.set_mode_named(if space.three_d {
             "3d"
@@ -621,23 +707,63 @@ impl Running {
         let Some((x, y)) = self.cursor_in_graph() else {
             return;
         };
-        if self.three_d() {
-            // Dragging turns the box; with Shift held it slides.
-            if let (true, Some(previous)) = (self.dragging, previous) {
-                let (dx, dy) = (position.x - previous.x, position.y - previous.y);
-                if self.modifiers.shift_key() {
-                    self.view3.pan_px(dx, dy);
-                } else {
-                    self.view3.turn_px(dx, dy);
-                }
+        let scale = self.window.scale_factor();
+        if !self.dragging {
+            let over = self.button_at([x, y]);
+            if over != self.hover_button {
+                self.hover_button = over;
                 self.window.request_redraw();
             }
+        }
+        if self.three_d() {
+            if !self.dragging || self.press3.is_none() {
+                // A pointer over what a press would act on.
+                let pointer = self.hover_button.is_some()
+                    || interact3::grab(&self.engine, &self.view3, [x, y], scale).is_some();
+                self.window.set_cursor(if pointer {
+                    CursorIcon::Pointer
+                } else {
+                    CursorIcon::Default
+                });
+                return;
+            }
+            let Some(previous) = previous else { return };
+            let Some(press) = &mut self.press3 else {
+                return;
+            };
+            let slop = CLICK_SLOP_PX * scale;
+            if !press.moved {
+                if (position.x - press.at.x).hypot(position.y - press.at.y) < slop {
+                    return;
+                }
+                press.moved = true;
+            }
+            // A point made of sliders follows the mouse: across, or up and
+            // down with Shift held.
+            if let Some(drag) = &press.drag {
+                let vertical = self.modifiers.shift_key();
+                if let Some(to) = interact3::drag_to(&self.view3, drag, [x, y], vertical) {
+                    let set = interact3::slider_values(drag, to);
+                    self.apply(Effect::SetSliders(set));
+                }
+                return;
+            }
+            // Dragging turns the box; with Shift held it slides.
+            let (dx, dy) = (position.x - previous.x, position.y - previous.y);
+            self.glide = None;
+            if self.modifiers.shift_key() {
+                self.view3.pan_px(dx, dy);
+            } else {
+                self.view3.turn_px(dx, dy);
+            }
+            self.window.request_redraw();
             return;
         }
         let effect = self.interact.moved(&self.engine, &self.viewport, [x, y]);
-        let pointer = self
-            .interact
-            .over_something(&self.engine, &self.viewport, [x, y]);
+        let pointer = self.hover_button.is_some()
+            || self
+                .interact
+                .over_something(&self.engine, &self.viewport, [x, y]);
         self.window.set_cursor(if pointer {
             CursorIcon::Pointer
         } else {
@@ -658,6 +784,12 @@ impl Running {
         if !pressed {
             self.dragging = false;
             self.interact.release();
+            // A press that didn't move is a click on whatever is there.
+            if let Some(press) = self.press3.take() {
+                if !press.moved && press.drag.is_none() && self.three_d() {
+                    self.click_3d(press.at);
+                }
+            }
             return;
         }
         let Some((x, y)) = self.cursor_in_graph() else {
@@ -668,7 +800,22 @@ impl Running {
         if let Some(webview) = &self.webview {
             let _ = webview.focus_parent();
         }
+        if let Some(button) = self.button_at([x, y]) {
+            self.press_button(button);
+            return;
+        }
         if self.three_d() {
+            let scale = self.window.scale_factor();
+            let drag = interact3::grab(&self.engine, &self.view3, [x, y], scale);
+            if let Some(d) = &drag {
+                self.trace3 = None;
+                self.apply(Effect::Select(d.row));
+            }
+            self.press3 = self.cursor.map(|at| Press3 {
+                at,
+                moved: false,
+                drag,
+            });
             self.dragging = true;
             return;
         }
@@ -738,7 +885,25 @@ impl Running {
 
     fn zoom(&mut self, factor: f64) {
         if self.three_d() {
-            self.view3.zoom(factor);
+            // Toward what is under the mouse: a surface or curve there, or
+            // else the middle depth of the box. Shift zooms z alone, Alt x
+            // and y alone.
+            let scale = self.window.scale_factor();
+            let at = match self.cursor_in_graph() {
+                Some((x, y)) => interact3::pick(&self.engine, &self.view3, [x, y], scale)
+                    .map(|hit| self.view3.to_box(hit.at))
+                    .unwrap_or_else(|| self.view3.under([x, y])),
+                None => [0.0; 3],
+            };
+            let factors = if self.modifiers.shift_key() {
+                [1.0, 1.0, factor]
+            } else if self.modifiers.alt_key() {
+                [factor, factor, 1.0]
+            } else {
+                [factor; 3]
+            };
+            self.glide = None;
+            self.view3.zoom_about(at, factors);
             self.window.request_redraw();
             return;
         }
@@ -749,6 +914,214 @@ impl Running {
             .unwrap_or((area.width as f64 / 2.0, area.height as f64 / 2.0));
         self.viewport.zoom_at(x, y, factor);
         self.window.request_redraw();
+    }
+
+    /// The corner button at graph-area pixel `at`.
+    fn button_at(&self, at: [f64; 2]) -> Option<Button> {
+        let area = self.graph_area();
+        let home = if self.three_d() {
+            !self.view3.is_home()
+        } else {
+            !self.is_home_2d()
+        };
+        let scale = self.window.scale_factor() as f32;
+        controls::button_at(area.width as f32, scale, home, at)
+    }
+
+    /// The flat graph's starting view at this size: -10 to 10 across.
+    fn home_2d(&self) -> Viewport {
+        let mut home = Viewport::new(self.viewport.width_px, self.viewport.height_px);
+        home.y_scale = self.viewport.y_scale;
+        home.set_log(self.viewport.log);
+        home
+    }
+
+    fn is_home_2d(&self) -> bool {
+        let home = self.home_2d();
+        let near = |a: f64, b: f64| (a - b).abs() <= 1e-9 * (1.0 + a.abs().max(b.abs()));
+        near(self.viewport.center[0], home.center[0])
+            && near(self.viewport.center[1], home.center[1])
+            && near(self.viewport.units_per_px, home.units_per_px)
+    }
+
+    /// Zoom in, zoom out or Home, from a corner button or a key.
+    fn press_button(&mut self, button: Button) {
+        if self.three_d() {
+            let to = match button {
+                Button::ZoomIn | Button::ZoomOut => {
+                    let factor = if button == Button::ZoomIn {
+                        BUTTON_ZOOM
+                    } else {
+                        1.0 / BUTTON_ZOOM
+                    };
+                    let mut to = self.glide.as_ref().map_or(self.view3, |g| g.to);
+                    to.zoom(factor);
+                    to
+                }
+                Button::Home => self.view3.home(),
+            };
+            self.glide_to(to);
+            return;
+        }
+        let area = self.graph_area();
+        let (cx, cy) = (area.width as f64 / 2.0, area.height as f64 / 2.0);
+        match button {
+            Button::ZoomIn => self.viewport.zoom_at(cx, cy, BUTTON_ZOOM),
+            Button::ZoomOut => self.viewport.zoom_at(cx, cy, 1.0 / BUTTON_ZOOM),
+            Button::Home => self.viewport = self.home_2d(),
+        }
+        self.window.request_redraw();
+    }
+
+    /// Moves the 3D camera smoothly to `to`.
+    fn glide_to(&mut self, mut to: View3) {
+        to.resize(self.view3.width_px, self.view3.height_px);
+        self.glide = Some(Glide {
+            from: self.view3,
+            to,
+            start: Instant::now(),
+        });
+        self.window.request_redraw();
+    }
+
+    /// Turns the box for Spin and moves it along a glide. Says whether it
+    /// is still moving, so another frame is wanted.
+    fn move_camera(&mut self) -> bool {
+        let now = Instant::now();
+        let mut moving = false;
+        if let Some(speed) = self.spin {
+            // Long pauses (the window hidden) don't jump the box round.
+            let dt = now.duration_since(self.spun_at).as_secs_f64().min(0.1);
+            let turn = speed * dt;
+            self.view3.turn(turn, 0.0);
+            if let Some(g) = &mut self.glide {
+                g.from.turn(turn, 0.0);
+                g.to.turn(turn, 0.0);
+            }
+            moving = true;
+        }
+        self.spun_at = now;
+        if let Some(g) = &self.glide {
+            let t = now.duration_since(g.start).as_secs_f64() / GLIDE_TIME.as_secs_f64();
+            // Eased in and out.
+            let eased = if t >= 1.0 {
+                1.0
+            } else {
+                t * t * (3.0 - 2.0 * t)
+            };
+            let (w, h) = (self.view3.width_px, self.view3.height_px);
+            self.view3 = g.from.toward_view(&g.to, eased);
+            self.view3.resize(w, h);
+            if t >= 1.0 {
+                self.glide = None;
+            } else {
+                moving = true;
+            }
+        }
+        moving
+    }
+
+    /// A click on a 3D graph: select what it landed on and show its
+    /// coordinates, or clear the selection on empty space.
+    fn click_3d(&mut self, at: PhysicalPosition<f64>) {
+        let area = self.graph_area();
+        let px = [at.x - area.x as f64, at.y];
+        let scale = self.window.scale_factor();
+        match interact3::pick(&self.engine, &self.view3, px, scale) {
+            Some(hit) => {
+                self.trace3 = Some(interact3::Trace {
+                    hit,
+                    generation: self.engine.generation,
+                });
+                self.apply(Effect::Select(hit.row));
+            }
+            None => {
+                self.trace3 = None;
+                if self.engine.selected.is_some() {
+                    self.apply(Effect::Deselect);
+                }
+            }
+        }
+        self.window.request_redraw();
+    }
+
+    /// A key pressed while the graph has the keyboard: + and - zoom, and
+    /// in 3D the arrows turn the box and Esc clears the trace.
+    fn graph_key(&mut self, key: &Key) {
+        match key {
+            Key::Character(c) if c == "+" || c == "=" => self.press_button(Button::ZoomIn),
+            Key::Character(c) if c == "-" || c == "_" => self.press_button(Button::ZoomOut),
+            Key::Named(named) if self.three_d() => {
+                let (yaw, pitch) = match named {
+                    NamedKey::ArrowLeft => (KEY_TURN, 0.0),
+                    NamedKey::ArrowRight => (-KEY_TURN, 0.0),
+                    NamedKey::ArrowUp => (0.0, KEY_TURN),
+                    NamedKey::ArrowDown => (0.0, -KEY_TURN),
+                    NamedKey::Escape => {
+                        self.trace3 = None;
+                        self.window.request_redraw();
+                        return;
+                    }
+                    _ => return,
+                };
+                self.glide = None;
+                self.view3.turn(yaw, pitch);
+                self.window.request_redraw();
+            }
+            _ => {}
+        }
+    }
+
+    /// Shows the box's range in the wrench menu's fields while it is open:
+    /// at once when `now`, or else no more often than `BOUNDS_INTERVAL`.
+    fn show_bounds(&mut self, now: bool) {
+        if !self.three_d() || !self.settings_open || !self.panel_ready {
+            self.bounds_due = None;
+            return;
+        }
+        let bounds = self.view3.bounds();
+        if !now && self.bounds_shown == Some(bounds) {
+            return;
+        }
+        let due = self.bounds_at + BOUNDS_INTERVAL;
+        if !now && Instant::now() < due {
+            self.bounds_due = Some(due);
+            return;
+        }
+        self.bounds_due = None;
+        self.bounds_shown = Some(bounds);
+        self.bounds_at = Instant::now();
+        let json = serde_json::json!({
+            "xmin": bounds[0][0], "xmax": bounds[0][1],
+            "ymin": bounds[1][0], "ymax": bounds[1][1],
+            "zmin": bounds[2][0], "zmax": bounds[2][1],
+        });
+        self.run_script(&format!("window.engine.bounds3({json})"));
+    }
+
+    /// The wrench menu's range fields, as typed: each axis whose low and
+    /// high are numbers, low below high, shows that range.
+    fn set_bounds_3d(&mut self, typed: &serde_json::Value) {
+        let mut changed = false;
+        for (axis, name) in ["x", "y", "z"].iter().enumerate() {
+            let read = |end: &str| {
+                typed[format!("{name}{end}")]
+                    .as_str()
+                    .and_then(interact3::constant)
+            };
+            if let (Some(lo), Some(hi)) = (read("min"), read("max")) {
+                let before = self.view3.bounds()[axis];
+                if before != [lo, hi] && self.view3.set_bounds(axis, lo, hi) {
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.glide = None;
+            // The menu keeps what was typed rather than an echo of it.
+            self.bounds_shown = Some(self.view3.bounds());
+            self.window.request_redraw();
+        }
     }
 
     fn render(&mut self) {
@@ -769,15 +1142,40 @@ impl Running {
         let start = Instant::now();
         let scale = self.window.scale_factor() as f32;
         if self.three_d() {
+            let moving = self.move_camera();
             let view = frame.texture.create_view(&Default::default());
             let size = (self.config.width, self.config.height);
             let area = self.graph_area();
+            // Over the box: the trace point and the corner buttons.
+            let mut extra = Vec::new();
+            interact3::follow(&self.engine, &mut self.trace3);
+            if let Some(trace) = &self.trace3 {
+                if let Some(at) = interact3::trace_px(&self.view3, trace) {
+                    graph_core::scene::trace_mark_px(
+                        [at[0] as f32, at[1] as f32],
+                        [area.width as f32, area.height as f32],
+                        scale,
+                        trace.hit.color,
+                        &interact3::trace_text(&self.view3, trace.hit.at),
+                        &mut self.text,
+                        &mut extra,
+                    );
+                }
+            }
+            controls::draw_controls(
+                area.width as f32,
+                scale,
+                !self.view3.is_home(),
+                self.hover_button,
+                &mut extra,
+            );
             let (gpu, renderer, renderer3) = (&self.gpu, &mut self.renderer, &mut self.renderer3);
             let mut scene_time = Duration::ZERO;
             let vertices = self.engine.with_frame_3d(
                 &self.view3,
                 scale,
                 &mut self.text,
+                &extra,
                 |frame, overlay, text| {
                     scene_time = start.elapsed();
                     renderer.draw_3d(gpu, &view, size, area, frame, overlay, text, renderer3);
@@ -789,16 +1187,27 @@ impl Running {
                 },
             );
             self.present(frame, start, scene_time, vertices);
+            self.show_bounds(false);
+            if moving {
+                self.window.request_redraw();
+            }
             return;
         }
         self.interact.scale = scale as f64;
         let marks = self.interact.marks(&self.engine, &self.viewport);
         let (viewport, text, lines) = (&self.viewport, &mut self.text, &mut self.lines);
-        let scene = self
+        let mut scene = self
             .engine
             .with_plot_marks(viewport, scale, &marks, |plot| {
                 build_scene_cached(viewport, scale, plot, text, lines)
             });
+        controls::draw_controls(
+            self.viewport.width_px as f32,
+            scale,
+            !self.is_home_2d(),
+            self.hover_button,
+            &mut scene.vertices,
+        );
         let scene_time = start.elapsed();
 
         let view = frame.texture.create_view(&Default::default());
@@ -938,6 +1347,32 @@ impl Running {
                         self.autosave_due = Some(Instant::now() + AUTOSAVE_DELAY);
                     }
                 }
+            }
+            // The wrench menu opened or closed: its 3D range fields follow
+            // the box while it is open.
+            Some("settingsOpen") => {
+                self.settings_open = value["open"] == true;
+                self.bounds_shown = None;
+                self.show_bounds(true);
+            }
+            // The wrench menu's 3D range fields, as typed.
+            Some("bounds3") => self.set_bounds_3d(&value["bounds"]),
+            // The wrench menu's view buttons: Default, Top, Front, Side.
+            Some("facing") => {
+                if let Some(facing) = value["facing"].as_str().and_then(Facing::named) {
+                    let to = self.glide.as_ref().map_or(self.view3, |g| g.to);
+                    self.glide_to(to.facing(facing));
+                }
+            }
+            // The wrench menu's Spin, and its speed (1 is the usual).
+            Some("spin") => {
+                let speed = value["speed"]
+                    .as_f64()
+                    .filter(|s| s.is_finite())
+                    .unwrap_or(1.0);
+                self.spin = (value["on"] == true).then_some(SPIN_SPEED * speed);
+                self.spun_at = Instant::now();
+                self.window.request_redraw();
             }
             // The wrench menu's "Zoom to fit" for the normal helper.
             Some("fitNormal") => self.fit_normal(),
