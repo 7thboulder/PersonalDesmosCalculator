@@ -367,14 +367,22 @@ var Node = P(function(_) {
     return Fragment(this.ends[L], this.ends[R]);
   };
 
+  // Walking the children needs only the two ends, not this.children()'s
+  // jQuery collection, which sorts every child's elements into document
+  // order each time: postOrder walks did that once per node per pass.
   _.eachChild = function() {
-    var children = this.children();
-    children.each.apply(children, arguments);
+    var children = { ends: {} };
+    children.ends[L] = this.ends[L];
+    children.ends[R] = this.ends[R];
+    Fragment.p.each.apply(children, arguments);
     return this;
   };
 
   _.foldChildren = function(fold, fn) {
-    return this.children().fold(fold, fn);
+    var children = { ends: {}, each: Fragment.p.each };
+    children.ends[L] = this.ends[L];
+    children.ends[R] = this.ends[R];
+    return Fragment.p.fold.call(children, fold, fn);
   };
 
   _.withDirAdopt = function(dir, parent, withDir, oppDir) {
@@ -2404,7 +2412,17 @@ var MathElement = P(Node, function(_, super_) {
     // correctly by 'reflow' handlers.
     self.postOrder('blur');
 
-    self.postOrder('reflow');
+    // Every bracket and root measures first and resizes after: measuring
+    // between resizes made the browser lay out again for each one, so a
+    // list of n points took n^2 time (5,000 points took minutes). The
+    // resizes are CSS transforms, which never change what is measured.
+    reflowWrites = [];
+    try { self.postOrder('reflow'); }
+    finally {
+      var writes = reflowWrites;
+      reflowWrites = null;
+      for (var w = 0; w < writes.length; w += 1) writes[w]();
+    }
     if (self[R].siblingCreated) self[R].siblingCreated(options, L);
     if (self[L].siblingCreated) self[L].siblingCreated(options, R);
     self.bubble('reflow');
@@ -4152,6 +4170,14 @@ CharCmds['~'] = LatexCmds.sim = bind(BinaryOperator, '\\sim ', '~', '~');
  * Commands and Operators.
  **************************/
 
+// While a whole tree reflows (finalizeInsert), resizes wait here so every
+// measurement happens before any of them; otherwise they run at once.
+var reflowWrites = null;
+function later(write) {
+  if (reflowWrites) reflowWrites.push(write);
+  else write();
+}
+
 var scale, // = function(jQ, x, y) { ... }
 //will use a CSS 2D transform to scale the jQuery-wrapped HTML elements,
 //or the filter matrix transform fallback for IE 5.5-8, or gracefully degrade to
@@ -4700,7 +4726,9 @@ LatexCmds['\u221a'] = P(MathCommand, function(_, super_) {
   };
   _.reflow = function() {
     var block = this.ends[R].jQ;
-    scale(block.prev(), 1, block.innerHeight()/+block.css('fontSize').slice(0,-2) - .1);
+    var height = block.innerHeight()/+block.css('fontSize').slice(0,-2) - .1;
+    var sign = block.prev();
+    later(function() { scale(sign, 1, height); });
   };
 });
 
@@ -4852,7 +4880,8 @@ function DelimsMixin(_, super_) {
   _.reflow = function() {
     var height = this.contentjQ.outerHeight()
                  / parseFloat(this.contentjQ.css('fontSize'));
-    scale(this.delimjQs, min(1 + .2*(height - 1), 1.2), 1.2*height);
+    var delims = this.delimjQs;
+    later(function() { scale(delims, min(1 + .2*(height - 1), 1.2), 1.2*height); });
   };
 }
 
