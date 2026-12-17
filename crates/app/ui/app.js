@@ -181,7 +181,9 @@
       // need no name here; sn, cn, dn are the Jacobi elliptic functions.
       'erf erfc erfi Si Ci Ei li Li Ai Bi sn cn dn div curl proj comp grad ' +
       // Calculus tools; epsilondelta types as ε then δ, which the engine joins.
-      'taylor riemann secant newton revolve'
+      'taylor riemann secant newton revolve ' +
+      // Curves through a list of points.
+      'spline curvefit'
   };
 
   // Whether a subscript block is the one under lim, as in lim_{x→0}.
@@ -3365,7 +3367,9 @@
       ['\\operatorname{secant}\\left(f,1,h\\right)', 'Secant through x = 1 and 1 + h; the tangent as h \u2192 0'],
       ['\\operatorname{newton}\\left(f,1,5\\right)', "Newton's method from 1, 5 steps"],
       ['\\varepsilon\\delta\\left(f,2,0.5\\right)', 'Type epsilondelta: the band f(2) \u00b1 \u03b5 and the \u03b4 that keeps f inside it'],
-      ['\\operatorname{revolve}\\left(f,0,4\\right)', 'In 3D: the solid made by turning f about an axis, with slices and the exact volume']]],
+      ['\\operatorname{revolve}\\left(f,0,4\\right)', 'In 3D: the solid made by turning f about an axis, with slices and the exact volume'],
+      ['\\operatorname{spline}\\left(P\\right)', 'The smooth curve through every point of a list P, flat or 3D, in order; closes up when the last point is the first'],
+      ['\\operatorname{curvefit}\\left(P,3\\right)', 'The degree-3 curve closest to points with noise in them (least squares), with its formula in t']]],
     ['GEOMETRY (PRESS GEO FOR THE TOOLBAR)', [
       ['\\operatorname{segment}\\left(A,B\\right)', 'Segment; also line, ray and vector(A, B). A segment shows its length'],
       ['\\operatorname{circle}\\left(C,r\\right)', 'Circle by centre and radius, a point on it, or a segment as long as the radius; arc(A, B, C)'],
@@ -3585,6 +3589,11 @@
       rows: ['{f}\\left(x\\right)=\\sqrt{x}', '\\operatorname{revolve}\\left({f},0,4\\right)'],
       tool: { slices: 6 }
     },
+    spline: {
+      threeD: true,
+      rows: ['{p}=\\left[\\left(-4,-2,0\\right),\\left(-2,1,2\\right),\\left(0,-1,3\\right),\\left(2,2,1\\right),\\left(4,0,-1\\right)\\right]',
+        '\\operatorname{spline}\\left({p}\\right)']
+    },
     double: {
       threeD: true,
       rows: ['{g}\\left(x,y\\right)=4-\\frac{x^{2}+y^{2}}{2}', '{n}=6',
@@ -3600,7 +3609,8 @@
     n: ['n', 'm', 'n_{1}', 'n_{2}', 'n_{3}'],
     h: ['h', 'k', 'h_{1}', 'h_{2}'],
     x: ['x_{0}', 'x_{1}', 'x_{2}', 'x_{3}'],
-    e: ['\\varepsilon', '\\varepsilon_{1}', '\\varepsilon_{2}']
+    e: ['\\varepsilon', '\\varepsilon_{1}', '\\varepsilon_{2}'],
+    p: ['P', 'Q', 'P_{1}', 'P_{2}', 'P_{3}']
   };
   function usedNames() {
     var used = {};
