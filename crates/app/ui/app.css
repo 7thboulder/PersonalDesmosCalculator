@@ -236,6 +236,10 @@ button.icon:disabled { color: #bbb; cursor: default; }
   min-height: 1.4em;
 }
 .row .math .mq-editable-field.mq-focused { box-shadow: none; }
+.row .big-preview { display: none; cursor: text; min-width: 0; }
+.row.big .big-preview { display: block; }
+.row.big .math > .field { display: none; }
+.row .big-preview .big-note { display: block; color: #888; font: 12px "Segoe UI", system-ui, sans-serif; margin-top: 2px; }
 .row .remove, #ticker .remove {
   position: absolute;
   right: 6px;
@@ -920,6 +924,10 @@ button.icon:disabled { color: #bbb; cursor: default; }
 .complex-letters .complex-field:focus { outline: none; border-color: #2f72dc; }
 .complex-letters label { display: flex; align-items: center; gap: 6px; padding: 3px 0; cursor: pointer; }
 .complex-letters .set-note { color: #888; font-size: 12px; padding: 1px 0 4px; }
+.script-data { border-top: 1px solid #e4e4e4; margin-top: 8px; padding-top: 8px; }
+.script-data .set-head { font-weight: bold; margin-bottom: 4px; }
+.script-data label { display: flex; align-items: center; gap: 6px; padding: 3px 0; cursor: pointer; }
+.script-data .set-note { color: #888; font-size: 12px; padding: 1px 0 4px; }
 #settings-menu .shade-note { color: #2d70b3; }
 #settings-menu .peak-math { margin: 0 2px; }
 #settings-menu .label-kinds, #settings-menu .normal-buttons { display: flex; margin: 4px 0; }

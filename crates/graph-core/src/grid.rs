@@ -28,6 +28,10 @@ pub struct GridSettings {
     pub complex_letters: Option<String>,
     /// Every letter is complex in Solve.
     pub all_complex: bool,
+    /// Python script rows write their numbers rounded (to
+    /// `python::SCRIPT_DIGITS` significant figures): shorter rows, so
+    /// big point lists go to the graph and into files faster.
+    pub round_script_data: bool,
 }
 
 /// The wrench menu's axis steps, as typed: LaTeX that may name slider
@@ -189,6 +193,7 @@ impl Default for GridSettings {
             random_seed: 0,
             complex_letters: None,
             all_complex: false,
+            round_script_data: false,
         }
     }
 }

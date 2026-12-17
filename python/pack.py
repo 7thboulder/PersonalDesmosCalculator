@@ -10,9 +10,11 @@ site-packages. Tests, caches and headers are left out to keep it small.
 The zip holds a folder `python/`; the app unpacks it on first use.
 """
 
+import compileall
 import hashlib
 import io
 import os
+import py_compile
 import shutil
 import subprocess
 import sys
@@ -89,6 +91,16 @@ def main():
                 os.remove(os.path.join(dirpath, f))
     for extra in ["include", "share"]:
         shutil.rmtree(os.path.join(root, extra), ignore_errors=True)
+
+    # Compiled ahead, so Python never compiles numpy and scipy (and the
+    # standard library) from source when the app starts it: that took
+    # seconds each time. Unchecked hashes, because unpacking gives every
+    # file a new date, which would make dated .pyc files look stale.
+    if sys.version_info[:2] != (3, 12):
+        sys.exit("pack.py must run on Python 3.12 to compile for the bundle")
+    compileall.compile_dir(
+        root, quiet=1, workers=0,
+        invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
 
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for dirpath, _, filenames in os.walk(root):

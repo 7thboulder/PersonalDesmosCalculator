@@ -51,8 +51,9 @@
     var api = MQ(el);
     if (!api) return;
     // Not api.reflow(): on a field that also runs its edit handler,
-    // which would mark a document edited.
-    api.__controller.root.eachChild(function (c) { c.postOrder('reflow'); });
+    // which would mark a document edited. resize() measures every bracket
+    // before resizing any, so a long list sizes in one layout.
+    api.resize();
     sizedMath.add(el);
   }
   function sizeMath(all) {
@@ -1534,6 +1535,7 @@
         enter: function () { row.field.focus(); }
       }
     }));
+    bindBig(row);
     if (latex) row.field.latex(absBars(latex));
     el.querySelector('.math').addEventListener('keydown', function (e) {
       if (e.key === '"' && row.field.latex() === '') {
@@ -2275,6 +2277,110 @@
     el.querySelector('.remove').addEventListener('click', function () { removeRow(note); });
     renumber();
     return note;
+  }
+
+  // ---- Long lists ------------------------------------------------------------
+
+  // A row this long (a script's thousands of points, say) shows a short
+  // preview instead of being typeset: typesetting it took seconds or
+  // minutes, and the graph needs only its LaTeX. Clicking or moving into the
+  // row typesets it in full to edit. Until then row.big holds the LaTeX and
+  // row.field.latex() gives it back.
+  var BIG_LATEX = 3000;
+
+  // Where each top-level item of the list at `open` (\left[) ends, and where
+  // the list ends: commas and \right] at bracket depth 1.
+  function listItems(latex, open) {
+    var depth = 0, starts = [], ends = [];
+    var re = /\\left|\\right|[{}]|,/g, m;
+    re.lastIndex = open;
+    while ((m = re.exec(latex))) {
+      var t = m[0];
+      if (t === '\\left' || t === '{') {
+        depth += 1;
+        if (depth === 1) starts.push(re.lastIndex + (t === '\\left' ? 1 : 0));
+      } else if (t === '\\right' || t === '}') {
+        depth -= 1;
+        if (depth === 0) { ends.push(m.index); return { starts: starts, ends: ends, close: m.index }; }
+      } else if (depth === 1) {
+        ends.push(m.index);
+        starts.push(m.index + 1);
+      }
+    }
+    return null;
+  }
+
+  // Numbers to two decimal places, as the preview shows them.
+  function roundedLatex(latex) {
+    return latex.replace(/(-?)(\d+\.\d+)(?!\d)/g, function (_, sign, n) {
+      var v = Number(Number(n).toFixed(2));
+      return (v === 0 ? '' : sign) + String(v);
+    });
+  }
+
+  // The preview: the first three items, …, the last; and how many there are.
+  function bigPreview(latex) {
+    var open = latex.indexOf('\\left[');
+    var list = open < 0 ? null : listItems(latex, open);
+    if (!list || list.starts.length < 5) return null;
+    var item = function (i) { return latex.slice(list.starts[i], list.ends[i]); };
+    var n = list.starts.length;
+    var short = latex.slice(0, open) + '\\left[' + [item(0), item(1), item(2), '\\ldots', item(n - 1)].join(',') +
+      latex.slice(list.close);
+    var points = /^\\left\(/.test(item(0));
+    return {
+      latex: roundedLatex(short),
+      note: n.toLocaleString('en-US') + (points ? ' points' : ' numbers') + ' \u00b7 click to edit'
+    };
+  }
+
+  function bindBig(row) {
+    var field = row.field;
+    var real = field.latex;
+    var box = document.createElement('div');
+    box.className = 'big-preview';
+    box.title = 'Shown shortened, to two decimal places; the graph uses every number in full. Click to edit it all';
+    box.innerHTML = '<span class="big-math"></span><span class="big-note"></span>';
+    var math = row.el.querySelector('.math');
+    math.insertBefore(box, math.firstChild);
+    var shown = null;
+    row.big = null;
+    field.latex = function (v) {
+      if (!arguments.length) return row.big !== null ? row.big : real.call(field);
+      var preview = typeof v === 'string' && v.length > BIG_LATEX ? bigPreview(v) : null;
+      if (preview) {
+        row.big = v;
+        real.call(field, '');
+        if (!shown) shown = MQ.StaticMath(box.querySelector('.big-math'));
+        shown.latex(preview.latex);
+        box.querySelector('.big-note').textContent = preview.note;
+        row.el.classList.add('big');
+        return field;
+      }
+      row.big = null;
+      row.el.classList.remove('big');
+      return real.call(field, v);
+    };
+    // Editing it in any way typesets it in full first.
+    var expand = function () {
+      if (row.big === null) return;
+      var latex = row.big;
+      row.big = null;
+      row.el.classList.remove('big');
+      real.call(field, latex);
+    };
+    ['focus', 'write', 'cmd', 'typedText', 'keystroke', 'select'].forEach(function (name) {
+      var method = field[name];
+      if (typeof method !== 'function') return;
+      field[name] = function () { expand(); return method.apply(field, arguments); };
+    });
+    box.addEventListener('mousedown', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      box.querySelector('.big-note').textContent = 'Typesetting\u2026';
+      // A frame first, so the note shows while it typesets.
+      setTimeout(function () { field.focus(); }, 0);
+    });
   }
 
   // A row made by a Python script: marked, and replaced by the next run.
@@ -3911,7 +4017,7 @@
     showYAxis: true, xAxisNumbers: true, yAxisNumbers: true, degreeMode: false,
     xAxisScale: 'linear', yAxisScale: 'linear',
     xStep: '', yStep: '', xCenter: '', normal: Object.assign({}, NORMAL_DEFAULTS),
-    complexLetters: null, allComplex: false
+    complexLetters: null, allComplex: false, roundScriptData: false
   };
   var settingsMenu = document.getElementById('settings-menu');
   var normalBox = settingsMenu.querySelector('.normal');
@@ -3956,6 +4062,8 @@
     });
     graphSettings.normal = Object.assign({}, NORMAL_DEFAULTS, s.normal || {});
     graphSettings.complexLetters = typeof s.complexLetters === 'string' ? s.complexLetters : null;
+    // Written only when on, so a graph without it has it off.
+    graphSettings.roundScriptData = !!s.roundScriptData;
     var g = graphSettings;
     // A graph that never chose its complex letters shows the last choice.
     var cx = complexChoice();

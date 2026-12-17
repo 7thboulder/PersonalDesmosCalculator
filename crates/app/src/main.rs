@@ -186,6 +186,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 ask["code"].as_str().unwrap_or(""),
                 ask["tick"].as_u64().unwrap_or(0),
                 ask["degrees"].as_bool().unwrap_or(false),
+                ask["digits"].as_u64().map(|d| d as u32),
                 &|so_far| {
                     eprintln!("{so_far}");
                     python::progress_shown();

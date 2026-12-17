@@ -30,6 +30,10 @@ use std::time::{Duration, Instant};
 use graph_expr::{RowInput, RowKind, Value as Val};
 use serde_json::{json, Value};
 
+/// Significant figures in the numbers a script writes into rows when the
+/// wrench menu's "Round Python data" is on.
+pub const SCRIPT_DIGITS: u32 = 6;
+
 /// How long one run may take before Python is stopped.
 const TIME_LIMIT: Duration = Duration::from_secs(60);
 
@@ -96,6 +100,28 @@ pub fn cancel(run: u64) {
     });
 }
 
+/// Starts Python (unpacking it the first time) and its imports in the
+/// background, so a graph's first Run doesn't wait for them. Called when a
+/// graph has a script row; does nothing once Python is up.
+pub fn warm_up() {
+    static WARMING: AtomicBool = AtomicBool::new(false);
+    if !available() || alive() || WARMING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(|| {
+        // A run that starts meanwhile waits for this lock, then finds
+        // Python up.
+        let mut slot = lock(&WORKER);
+        if slot.is_none() || !alive() {
+            if let Ok(worker) = start() {
+                *slot = Some(worker);
+            }
+        }
+        drop(slot);
+        WARMING.store(false, Ordering::SeqCst);
+    });
+}
+
 /// The panel has shown the last progress update; the next may go.
 pub fn progress_shown() {
     PROGRESS_FREE.store(true, Ordering::SeqCst);
@@ -129,15 +155,18 @@ pub fn run_script(
     code: &str,
     tick: u64,
     degrees: bool,
+    digits: Option<u32>,
     progress: &dyn Fn(Value),
 ) -> Value {
     let started = Instant::now();
     let reply = match run(
         rows,
+        id,
         run_number,
         code,
         tick,
         degrees,
+        digits,
         &|mut so_far: Value| {
             so_far["id"] = json!(id);
             progress(so_far)
@@ -169,17 +198,22 @@ fn stopped_reply() -> Value {
 
 fn run(
     rows: &Value,
+    script_id: u64,
     run_number: u64,
     code: &str,
     tick: u64,
     degrees: bool,
+    digits: Option<u32>,
     progress: &dyn Fn(Value),
 ) -> Result<Value, String> {
     if !available() {
         return Err("Python isn't part of this build".into());
     }
-    let inputs = inputs_of(rows);
-    let analysis = analyze(&inputs, degrees);
+    let inputs = inputs_of(rows, script_id);
+    // One cache for the whole run: each calc.eval and calc.function call
+    // works out only its own expression, not every row again.
+    let mut cache = graph_expr::Cache::default();
+    let analysis = analyze(&inputs, &mut cache, degrees);
     let mut values = serde_json::Map::new();
     let mut functions = Vec::new();
     for r in &analysis {
@@ -193,7 +227,7 @@ fn run(
             // A list or point written out in full shows no value.
             (RowKind::Variable(name), None, None) if r.error.is_none() => {
                 let latex = graph_expr::format::letter_latex(name);
-                if let Ok(v) = evaluate(&inputs, &latex, degrees) {
+                if let Ok(v) = evaluate(&inputs, &mut cache, &latex, degrees) {
                     values.insert(name.clone(), v);
                 }
             }
@@ -208,6 +242,7 @@ fn run(
         "functions": functions,
         "tick": tick,
         "degrees": degrees,
+        "digits": digits,
         "run": run_number,
         "stop_file": stop_file(run_number),
     });
@@ -290,7 +325,7 @@ fn run(
             }
             if let Some(ask) = line.strip_prefix('\x01') {
                 let ask: Value = serde_json::from_str(ask).unwrap_or(Value::Null);
-                let answer = answer(&ask, rows, &inputs, degrees);
+                let answer = answer(&ask, rows, &inputs, &mut cache, degrees);
                 send(&answer)?;
             }
         }
@@ -303,7 +338,13 @@ fn run(
 
 /// Answers a script's question: an expression worked out, a function
 /// called on lists, or Solve.
-fn answer(ask: &Value, rows: &Value, inputs: &[RowInput], degrees: bool) -> Value {
+fn answer(
+    ask: &Value,
+    rows: &Value,
+    inputs: &[RowInput],
+    cache: &mut graph_expr::Cache,
+    degrees: bool,
+) -> Value {
     let reply = |r: Result<Value, String>| match r {
         Ok(v) => json!({ "value": v }),
         Err(e) => json!({ "error": e }),
@@ -311,6 +352,7 @@ fn answer(ask: &Value, rows: &Value, inputs: &[RowInput], degrees: bool) -> Valu
     match ask["type"].as_str() {
         Some("eval") => reply(evaluate(
             inputs,
+            cache,
             ask["latex"].as_str().unwrap_or(""),
             degrees,
         )),
@@ -335,7 +377,7 @@ fn answer(ask: &Value, rows: &Value, inputs: &[RowInput], degrees: bool) -> Valu
                 graph_expr::format::letter_latex(name),
                 args.join(",")
             );
-            reply(evaluate(inputs, &latex, degrees).map(|v| match v {
+            reply(evaluate(inputs, cache, &latex, degrees).map(|v| match v {
                 // One argument of one number: still a list.
                 Value::Array(_) => v,
                 other => json!([other]),
@@ -351,14 +393,21 @@ fn answer(ask: &Value, rows: &Value, inputs: &[RowInput], degrees: bool) -> Valu
 }
 
 /// Works out `latex` with every row's definitions.
-fn evaluate(inputs: &[RowInput], latex: &str, degrees: bool) -> Result<Value, String> {
+fn evaluate(
+    inputs: &[RowInput],
+    cache: &mut graph_expr::Cache,
+    latex: &str,
+    degrees: bool,
+) -> Result<Value, String> {
     let mut all = inputs.to_vec();
     all.push(RowInput {
         id: u64::MAX,
         latex: latex.to_owned(),
         ..Default::default()
     });
-    let out = analyze(&all, degrees).pop().ok_or("Nothing to work out")?;
+    let out = analyze(&all, cache, degrees)
+        .pop()
+        .ok_or("Nothing to work out")?;
     if let Some(e) = out.error {
         return Err(e);
     }
@@ -374,22 +423,33 @@ fn evaluate(inputs: &[RowInput], latex: &str, degrees: bool) -> Result<Value, St
     }
 }
 
-fn analyze(inputs: &[RowInput], degrees: bool) -> Vec<graph_expr::RowAnalysis> {
-    graph_expr::analyze_angles(
-        inputs,
-        &mut graph_expr::Cache::default(),
-        graph_expr::Mode::Flat,
-        degrees,
-    )
+fn analyze(
+    inputs: &[RowInput],
+    cache: &mut graph_expr::Cache,
+    degrees: bool,
+) -> Vec<graph_expr::RowAnalysis> {
+    graph_expr::analyze_angles(inputs, cache, graph_expr::Mode::Flat, degrees)
 }
 
 /// The rows as the engine reads them, from what the panel sent: their
-/// LaTeX (script rows and notes have none).
-fn inputs_of(rows: &Value) -> Vec<RowInput> {
+/// LaTeX (script rows and notes have none). The rows script `script_id`
+/// made last time are left out: this run replaces them, and they can be
+/// thousands of points long.
+fn inputs_of(rows: &Value, script_id: u64) -> Vec<RowInput> {
+    let mut own = false;
     rows.as_array()
         .into_iter()
         .flatten()
         .filter_map(|r| {
+            if r.get("script").is_some() {
+                own = r["id"].as_u64() == Some(script_id);
+                return None;
+            }
+            if r["generated"].as_bool() != Some(true) {
+                own = false;
+            } else if own {
+                return None;
+            }
             let latex = r["latex"].as_str()?;
             (!latex.is_empty()).then(|| RowInput {
                 id: r["id"].as_u64().unwrap_or(0),
@@ -474,7 +534,6 @@ fn start() -> Result<Worker, String> {
         .arg("-u")
         .arg(&runner)
         .env("PYTHONIOENCODING", "utf-8")
-        .env("PYTHONDONTWRITEBYTECODE", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -632,19 +691,50 @@ mod tests {
                     calc.set('a', 5)\n\
                     calc.curve([0, 1, 2], [0, 1, 4])\n\
                     calc.row('y=2x')";
-        let reply = run_script(&rows, 9, 1, code, 0, false, &|_| {});
+        let reply = run_script(&rows, 9, 1, code, 0, false, None, &|_| {});
         assert_eq!(reply["error"], Value::Null, "{reply}");
         assert_eq!(reply["output"], "6.0\n[1.0, 4.0]\n10.0\n6.0\n", "{reply}");
         assert_eq!(reply["set"]["a"], "5");
         assert_eq!(reply["rows"][1]["latex"], "y=2x");
         assert_eq!(reply["rows"][0]["connect"], true);
         // Errors name their line.
-        let reply = run_script(&rows, 9, 2, "x = 1\ny = 1/0", 0, false, &|_| {});
+        let reply = run_script(&rows, 9, 2, "x = 1\ny = 1/0", 0, false, None, &|_| {});
         assert_eq!(reply["error"]["line"], 2, "{reply}");
         assert!(reply["error"]["message"]
             .as_str()
             .unwrap()
             .contains("ZeroDivisionError"));
+    }
+
+    /// Rounding (the wrench menu's "Round script data") writes rows with
+    /// SCRIPT_DIGITS significant figures; a run doesn't read the rows its
+    /// own last run made, but reads other rows. Needs GRAPHCALC_PYTHON.
+    #[test]
+    fn rounded_rows_and_own_rows_left_out() {
+        if std::env::var_os("GRAPHCALC_PYTHON").is_none() {
+            return;
+        }
+        let rows = json!([
+            {"id": 1, "latex": "a=3"},
+            {"id": 2, "latex": "", "script": {"code": ""}},
+            {"id": 3, "latex": "P=\\left[1,2\\right]", "generated": true},
+            {"id": 4, "latex": "b=5"},
+        ]);
+        let code = "print('P' in calc.values, calc.get('b'))\n\
+                    calc.row([(1/3, 2.0, 1e-7)])\n\
+                    print(calc.eval('a+b'))";
+        let reply = run_script(&rows, 2, 1, code, 0, false, Some(SCRIPT_DIGITS), &|_| {});
+        assert_eq!(reply["error"], Value::Null, "{reply}");
+        assert_eq!(reply["output"], "False 5.0\n8.0\n", "{reply}");
+        assert_eq!(
+            reply["rows"][0]["latex"],
+            "\\left[\\left(0.333333,2,1\\cdot10^{-7}\\right)\\right]"
+        );
+        let reply = run_script(&rows, 2, 2, "calc.row([(1/3, 2)])", 0, false, None, &|_| {});
+        assert_eq!(
+            reply["rows"][0]["latex"],
+            "\\left[\\left(0.3333333333333333,2\\right)\\right]"
+        );
     }
 
     /// Stop ends a script at once, whether it sleeps, computes or asks the
@@ -663,7 +753,7 @@ mod tests {
             })
         };
         // Warm up, so the timings below don't count starting Python.
-        run_script(&rows, 1, 100, "pass", 0, false, &|_| {});
+        run_script(&rows, 1, 100, "pass", 0, false, None, &|_| {});
         let shown = std::sync::atomic::AtomicUsize::new(0);
         let cases = [
             // An animation: sleeps and sets a slider each frame.
@@ -677,7 +767,7 @@ mod tests {
             let run = 101 + i as u64;
             let t = stop_after(run, 700);
             let started = Instant::now();
-            let reply = run_script(&rows, 1, run, code, 0, false, &|_| {
+            let reply = run_script(&rows, 1, run, code, 0, false, None, &|_| {
                 shown.fetch_add(1, Ordering::SeqCst);
                 progress_shown();
             });
@@ -693,21 +783,21 @@ mod tests {
         // A script that swallows KeyboardInterrupt is ended anyway.
         let t = stop_after(110, 300);
         let code = "import time\nwhile True:\n    try:\n        time.sleep(1)\n    except BaseException:\n        pass";
-        let reply = run_script(&rows, 1, 110, code, 0, false, &|_| progress_shown());
+        let reply = run_script(&rows, 1, 110, code, 0, false, None, &|_| progress_shown());
         t.join().unwrap();
         assert_eq!(reply["stopped"], true, "{reply}");
         // Python starts again for the next run.
-        let reply = run_script(&rows, 1, 111, "print(a)", 0, false, &|_| {});
+        let reply = run_script(&rows, 1, 111, "print(a)", 0, false, None, &|_| {});
         assert_eq!(reply["output"], "3.0\n", "{reply}");
         // A run stopped while it waited to start never runs.
         cancel(112);
-        let reply = run_script(&rows, 1, 112, "print('no')", 0, false, &|_| {});
+        let reply = run_script(&rows, 1, 112, "print('no')", 0, false, None, &|_| {});
         assert_eq!(reply["stopped"], true);
         assert_eq!(reply["output"], "");
         // Progress the panel hasn't caught up with is held back, not queued.
         let count = std::sync::atomic::AtomicUsize::new(0);
         let code = "import time\nfor i in range(200):\n    calc.set('a', i)\n    time.sleep(0.001)";
-        let reply = run_script(&rows, 1, 113, code, 0, false, &|_| {
+        let reply = run_script(&rows, 1, 113, code, 0, false, None, &|_| {
             count.fetch_add(1, Ordering::SeqCst);
         });
         assert_eq!(

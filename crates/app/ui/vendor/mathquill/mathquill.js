@@ -1046,7 +1046,15 @@ function getInterface(v) {
         .replace(/ class=(""|(?= |>))/g, '');
     };
     _.reflow = function() {
-      this.__controller.root.postOrder('reflow');
+      var root = this.__controller.root;
+      reflowBatched(function() { root.postOrder('reflow'); });
+      return this;
+    };
+    // Sizes every bracket and root again, as reflow() does, without the
+    // edit handler that reflow() runs on an editable field.
+    _.resize = function() {
+      var root = this.__controller.root;
+      reflowBatched(function() { root.eachChild('postOrder', 'reflow'); });
       return this;
     };
   });
@@ -2412,17 +2420,7 @@ var MathElement = P(Node, function(_, super_) {
     // correctly by 'reflow' handlers.
     self.postOrder('blur');
 
-    // Every bracket and root measures first and resizes after: measuring
-    // between resizes made the browser lay out again for each one, so a
-    // list of n points took n^2 time (5,000 points took minutes). The
-    // resizes are CSS transforms, which never change what is measured.
-    reflowWrites = [];
-    try { self.postOrder('reflow'); }
-    finally {
-      var writes = reflowWrites;
-      reflowWrites = null;
-      for (var w = 0; w < writes.length; w += 1) writes[w]();
-    }
+    reflowBatched(function() { self.postOrder('reflow'); });
     if (self[R].siblingCreated) self[R].siblingCreated(options, L);
     if (self[L].siblingCreated) self[L].siblingCreated(options, R);
     self.bubble('reflow');
@@ -4172,10 +4170,34 @@ CharCmds['~'] = LatexCmds.sim = bind(BinaryOperator, '\\sim ', '~', '~');
 
 // While a whole tree reflows (finalizeInsert), resizes wait here so every
 // measurement happens before any of them; otherwise they run at once.
+// `plain` marks a resize of a bracket around one line of math.
 var reflowWrites = null;
-function later(write) {
+var MANY_REFLOWS = 300;
+function later(write, plain) {
+  write.plain = !!plain;
   if (reflowWrites) reflowWrites.push(write);
   else write();
+}
+
+// Runs `walk` (reflows over a tree) with every bracket and root measuring
+// first and resizing after: measuring between resizes made the browser lay
+// out again for each one, so a list of n points took n^2 time (5,000
+// points took minutes). The resizes are CSS transforms, which never change
+// what is measured. In a very long formula (a list of thousands of
+// points), brackets around a single line keep their plain shape: Chrome
+// lays out a line of thousands of transformed elements in quadratic time.
+function reflowBatched(walk) {
+  if (reflowWrites) return walk();
+  reflowWrites = [];
+  try { walk(); }
+  finally {
+    var writes = reflowWrites;
+    reflowWrites = null;
+    var many = writes.length > MANY_REFLOWS;
+    for (var w = 0; w < writes.length; w += 1) {
+      if (!(many && writes[w].plain)) writes[w]();
+    }
+  }
 }
 
 var scale, // = function(jQ, x, y) { ... }
@@ -4878,10 +4900,16 @@ function DelimsMixin(_, super_) {
     this.contentjQ = this.jQ.children(':eq(1)');
   };
   _.reflow = function() {
-    var height = this.contentjQ.outerHeight()
-                 / parseFloat(this.contentjQ.css('fontSize'));
+    // The DOM's own measures: jQuery's outerHeight and css took most of
+    // the time typesetting a long list.
+    var content = this.contentjQ[0];
+    var height = content
+      ? content.getBoundingClientRect().height
+        / parseFloat(getComputedStyle(content).fontSize)
+      : 0;
     var delims = this.delimjQs;
-    later(function() { scale(delims, min(1 + .2*(height - 1), 1.2), 1.2*height); });
+    later(function() { scale(delims, min(1 + .2*(height - 1), 1.2), 1.2*height); },
+          height < 1.5);
   };
 }
 

@@ -135,6 +135,11 @@ class CalcError(Exception):
     """Something the calculator couldn't do, such as an unknown name."""
 
 
+# Significant figures rows are written with, when the graph's wrench menu
+# rounds script data (None: every digit).
+_digits = [None]
+
+
 def _number(v):
     """A number as LaTeX the calculator reads: no exponent notation."""
     v = float(v)
@@ -144,7 +149,7 @@ def _number(v):
         return "\\infty" if v > 0 else "-\\infty"
     if v == int(v) and abs(v) < 1e15:
         return str(int(v))
-    s = repr(v)
+    s = repr(v) if _digits[0] is None else format(v, f".{_digits[0]}g")
     if "e" in s or "E" in s:
         mant, exp = s.lower().split("e")
         return f"{mant}\\cdot10^{{{int(exp)}}}"
@@ -360,6 +365,8 @@ def _convert(v):
 
 
 def _run(request):
+    digits = request.get("digits")
+    _digits[0] = int(digits) if isinstance(digits, (int, float)) and digits >= 1 else None
     calc = _Calc(request)
     out = io.StringIO()
     names = {"calc": calc, "np": np, "math": math, "__name__": "__script__"}
@@ -420,9 +427,21 @@ def _run(request):
             "stopped": stopped}
 
 
+def _preload():
+    """scipy's parts scripts use most, imported while Python waits for the
+    first run (a script that imports one meanwhile waits for it here)."""
+    for name in ("scipy.integrate", "scipy.optimize", "scipy.interpolate",
+                 "scipy.special", "scipy.linalg", "scipy.fft"):
+        try:
+            __import__(name)
+        except Exception:  # noqa: BLE001 - only without scipy
+            pass
+
+
 def main():
     signal.signal(signal.SIGINT, _on_interrupt)
     threading.Thread(target=_watch_stop, daemon=True).start()
+    threading.Thread(target=_preload, daemon=True).start()
     for line in _real_stdin:
         line = line.strip()
         if not line:
