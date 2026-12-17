@@ -885,16 +885,9 @@ impl Running {
 
     fn zoom(&mut self, factor: f64) {
         if self.three_d() {
-            // Toward what is under the mouse: a surface or curve there, or
-            // else the middle depth of the box. Shift zooms z alone, Alt x
-            // and y alone.
-            let scale = self.window.scale_factor();
-            let at = match self.cursor_in_graph() {
-                Some((x, y)) => interact3::pick(&self.engine, &self.view3, [x, y], scale)
-                    .map(|hit| self.view3.to_box(hit.at))
-                    .unwrap_or_else(|| self.view3.under([x, y])),
-                None => [0.0; 3],
-            };
+            // About the box's centre, not toward the mouse. Shift zooms z
+            // alone, Alt x and y alone.
+            let at = [0.0; 3];
             let factors = if self.modifiers.shift_key() {
                 [1.0, 1.0, factor]
             } else if self.modifiers.alt_key() {
