@@ -182,6 +182,17 @@ pub fn settings_json(s: &GridSettings) -> Value {
         "yAxisNumbers": s.y_numbers,
         "degreeMode": s.degrees,
     });
+    // A 3D graph's own, written only when changed from the start.
+    for (key, on, default) in [
+        ("showZAxis", s.z_axis, true),
+        ("zAxisNumbers", s.z_numbers, true),
+        ("showBox", s.show_box, true),
+        ("translucentSurfaces", s.translucent, false),
+    ] {
+        if on != default {
+            v[key] = json!(on);
+        }
+    }
     if s.random_seed != 0 {
         v["randomSeed"] = json!(s.random_seed);
     }
@@ -243,6 +254,10 @@ pub fn settings_from(v: &Value) -> GridSettings {
         y_axis: flag("showYAxis", d.y_axis),
         x_numbers: flag("xAxisNumbers", d.x_numbers),
         y_numbers: flag("yAxisNumbers", d.y_numbers),
+        z_axis: flag("showZAxis", d.z_axis),
+        z_numbers: flag("zAxisNumbers", d.z_numbers),
+        show_box: flag("showBox", d.show_box),
+        translucent: flag("translucentSurfaces", d.translucent),
         degrees: flag("degreeMode", d.degrees),
         x_log: v["xAxisScale"] == "logarithmic",
         y_log: v["yAxisScale"] == "logarithmic",
@@ -1750,6 +1765,9 @@ mod tests {
             minor: false,
             y_numbers: false,
             degrees: true,
+            z_numbers: false,
+            show_box: false,
+            translucent: true,
             ..Default::default()
         };
         let space = Space {
@@ -1776,7 +1794,14 @@ mod tests {
         let (state, _) = to_desmos(&rows, &vp, &space);
         assert_eq!(state["graph"]["polarMode"], true);
         assert_eq!(state["graph"]["degreeMode"], true);
-        assert_eq!(space_of(&state.to_string()).settings, settings);
+        // The 3D box's settings are this app's own and stay behind.
+        let flat = GridSettings {
+            z_numbers: true,
+            show_box: true,
+            translucent: false,
+            ..settings
+        };
+        assert_eq!(space_of(&state.to_string()).settings, flat);
     }
 
     #[test]

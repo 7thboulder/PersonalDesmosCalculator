@@ -12,6 +12,13 @@ pub struct GridSettings {
     pub y_axis: bool,
     pub x_numbers: bool,
     pub y_numbers: bool,
+    /// The z axis and its numbers, in a 3D graph.
+    pub z_axis: bool,
+    pub z_numbers: bool,
+    /// The 3D box's edges.
+    pub show_box: bool,
+    /// 3D surfaces drawn see-through, so what is behind them shows.
+    pub translucent: bool,
     /// Angles in degrees: trig functions take degrees, and the polar grid's
     /// spokes are labelled 30°, 60°, … instead of π/6, π/3, …
     pub degrees: bool,
@@ -186,6 +193,10 @@ impl Default for GridSettings {
             y_axis: true,
             x_numbers: true,
             y_numbers: true,
+            z_axis: true,
+            z_numbers: true,
+            show_box: true,
+            translucent: false,
             degrees: false,
             x_log: false,
             y_log: false,

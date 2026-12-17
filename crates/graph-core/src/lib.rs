@@ -1,6 +1,7 @@
 //! Pure graphing math with no GPU or window dependencies, so it can be unit
 //! tested anywhere and reused by every backend.
 
+pub mod controls;
 pub mod grid;
 pub mod implicit;
 pub mod loggrid;

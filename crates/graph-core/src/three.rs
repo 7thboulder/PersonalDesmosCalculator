@@ -136,9 +136,7 @@ impl View3 {
     /// sideways turns about the z axis and up and down tilts, stopping at
     /// straight overhead and straight below.
     pub fn turn_px(&mut self, dx: f64, dy: f64) {
-        self.yaw = (self.yaw - dx * TURN_PER_PX).rem_euclid(std::f64::consts::TAU);
-        let limit = std::f64::consts::FRAC_PI_2;
-        self.pitch = (self.pitch + dy * TURN_PER_PX).clamp(-limit, limit);
+        self.turn(-dx * TURN_PER_PX, dy * TURN_PER_PX);
     }
 
     /// Slides the box's contents with the mouse, across the screen.
@@ -153,10 +151,143 @@ impl View3 {
     /// Shows `factor` times closer (more than 1 zooms in): the box keeps
     /// its size and shows a smaller range.
     pub fn zoom(&mut self, factor: f64) {
-        if factor.is_finite() && factor > 0.0 {
-            for h in &mut self.half {
-                *h = (*h / factor).clamp(1e-12, 1e12);
+        self.zoom_about([0.0; 3], [factor; 3]);
+    }
+
+    /// Zooms each axis by its own factor, keeping the graph point at box
+    /// coordinates `at` where it is, so it stays under the mouse. A factor
+    /// of 1 leaves that axis alone.
+    pub fn zoom_about(&mut self, at: [f64; 3], factor: [f64; 3]) {
+        for i in 0..3 {
+            let f = factor[i];
+            if !(f.is_finite() && f > 0.0) {
+                continue;
             }
+            let half = (self.half[i] / f).clamp(1e-12, 1e12);
+            let k = half / self.half[i];
+            let p = self.center[i] + at[i].clamp(-1.0, 1.0) * self.half[i];
+            self.center[i] = p - (p - self.center[i]) * k;
+            self.half[i] = half;
+        }
+    }
+
+    /// The camera's position and the direction through the graph-area
+    /// pixel `px`, in box coordinates. Points `eye + t * dir` are `t` deep.
+    pub fn ray(&self, px: [f64; 2]) -> ([f64; 3], [f64; 3]) {
+        let [right, up, toward] = self.axes();
+        let k = self.pixels_per_unit() * EYE_DISTANCE;
+        let sx = (px[0] - self.width_px / 2.0) / k;
+        let sy = (self.height_px / 2.0 - px[1]) / k;
+        let eye = toward.map(|t| t * EYE_DISTANCE);
+        let dir = [0, 1, 2].map(|i| right[i] * sx + up[i] * sy - toward[i]);
+        (eye, dir)
+    }
+
+    /// The point under pixel `px` at the depth of the box's centre, in box
+    /// coordinates, kept inside the box.
+    pub fn under(&self, px: [f64; 2]) -> [f64; 3] {
+        let (eye, dir) = self.ray(px);
+        [0, 1, 2].map(|i| (eye[i] + EYE_DISTANCE * dir[i]).clamp(-1.0, 1.0))
+    }
+
+    /// Turns the camera by angles, in radians: about the z axis, and up
+    /// or down (stopping straight overhead and straight below).
+    pub fn turn(&mut self, yaw: f64, pitch: f64) {
+        self.yaw = (self.yaw + yaw).rem_euclid(std::f64::consts::TAU);
+        let limit = std::f64::consts::FRAC_PI_2;
+        self.pitch = (self.pitch + pitch).clamp(-limit, limit);
+    }
+
+    /// The range shown along each axis: low and high.
+    pub fn bounds(&self) -> [[f64; 2]; 3] {
+        [0, 1, 2].map(|i| [self.center[i] - self.half[i], self.center[i] + self.half[i]])
+    }
+
+    /// Shows `lo` to `hi` along `axis`, if `lo` is below `hi`.
+    pub fn set_bounds(&mut self, axis: usize, lo: f64, hi: f64) -> bool {
+        if !(lo.is_finite() && hi.is_finite() && lo < hi) || axis > 2 {
+            return false;
+        }
+        self.center[axis] = (lo + hi) / 2.0;
+        self.half[axis] = ((hi - lo) / 2.0).max(1e-12);
+        true
+    }
+
+    /// This view seen from `facing`, with the same range.
+    pub fn facing(&self, facing: Facing) -> View3 {
+        let mut v = *self;
+        (v.yaw, v.pitch) = facing.angles();
+        v
+    }
+
+    /// Desmos 3D's starting view at this size.
+    pub fn home(&self) -> View3 {
+        View3::new(self.width_px, self.height_px)
+    }
+
+    /// Whether this is the starting view, so the Home button has nothing
+    /// to do.
+    pub fn is_home(&self) -> bool {
+        let h = self.home();
+        let near = |a: f64, b: f64| (a - b).abs() <= 1e-9 * (1.0 + b.abs());
+        (0..3).all(|i| near(self.center[i], h.center[i]) && near(self.half[i], h.half[i]))
+            && near(self.yaw, h.yaw)
+            && near(self.pitch, h.pitch)
+    }
+
+    /// Part way (`t` from 0 to 1) from `self` to `to`: angles turn the
+    /// short way round and ranges change evenly in scale, so a glide to a
+    /// view looks smooth.
+    pub fn toward_view(&self, to: &View3, t: f64) -> View3 {
+        let t = t.clamp(0.0, 1.0);
+        let tau = std::f64::consts::TAU;
+        let mut turn = (to.yaw - self.yaw).rem_euclid(tau);
+        if turn > std::f64::consts::PI {
+            turn -= tau;
+        }
+        let mut v = *self;
+        v.yaw = (self.yaw + turn * t).rem_euclid(tau);
+        v.pitch = self.pitch + (to.pitch - self.pitch) * t;
+        for i in 0..3 {
+            v.half[i] = self.half[i] * (to.half[i] / self.half[i]).powf(t);
+            v.center[i] = self.center[i] + (to.center[i] - self.center[i]) * t;
+        }
+        v
+    }
+}
+
+/// Where the camera looks from, for the wrench menu's view buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Facing {
+    /// The starting angle: a little above, x toward the viewer.
+    Default,
+    /// Straight down: x to the right, y up the screen.
+    Top,
+    /// From the front (negative y): x to the right, z up.
+    Front,
+    /// From the side (positive x): y to the right, z up.
+    Side,
+}
+
+impl Facing {
+    pub fn named(name: &str) -> Option<Facing> {
+        Some(match name {
+            "default" => Facing::Default,
+            "top" => Facing::Top,
+            "front" => Facing::Front,
+            "side" => Facing::Side,
+            _ => return None,
+        })
+    }
+
+    /// The camera's yaw and pitch.
+    pub fn angles(self) -> (f64, f64) {
+        use std::f64::consts::{FRAC_PI_2, PI};
+        match self {
+            Facing::Default => (DEFAULT_YAW, DEFAULT_PITCH),
+            Facing::Top => (1.5 * PI, FRAC_PI_2),
+            Facing::Front => (1.5 * PI, 0.0),
+            Facing::Side => (0.0, 0.0),
         }
     }
 }
@@ -903,12 +1034,67 @@ pub fn steps(view: &View3) -> [f64; 3] {
     view.half.map(|h| grid_spacing(2.0 * h / 6.0, 1.0).major)
 }
 
+/// What the box shows, from the wrench menu.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoxStyle {
+    /// The grid over the xy plane (and on surfaces).
+    pub grid: bool,
+    /// Circles and spokes about the z axis instead of squares.
+    pub polar: bool,
+    /// The box's twelve edges.
+    pub edges: bool,
+    /// The x, y and z axes, and the numbers along each.
+    pub axes: [bool; 3],
+    pub numbers: [bool; 3],
+    /// Spokes labelled in degrees rather than multiples of π.
+    pub degrees: bool,
+}
+
+impl Default for BoxStyle {
+    fn default() -> Self {
+        Self {
+            grid: true,
+            polar: false,
+            edges: true,
+            axes: [true; 3],
+            numbers: [true; 3],
+            degrees: false,
+        }
+    }
+}
+
+impl BoxStyle {
+    /// The wrench menu's settings as the box draws them.
+    pub fn of(s: &crate::GridSettings) -> Self {
+        Self {
+            grid: s.grid,
+            polar: s.polar,
+            edges: s.show_box,
+            axes: [s.x_axis, s.y_axis, s.z_axis],
+            numbers: [
+                s.x_axis && s.x_numbers,
+                s.y_axis && s.y_numbers,
+                s.z_axis && s.z_numbers,
+            ],
+            degrees: s.degrees,
+        }
+    }
+}
+
+/// How many pieces make a polar grid's circle.
+const CIRCLE_PIECES: usize = 120;
+/// The polar grid's spokes, every 30 degrees.
+const SPOKES: usize = 12;
+
 /// The box's frame: its twelve edges, a grid over the xy plane, and the
 /// three axes through the origin, where they pass through the box.
-pub fn box_lines(view: &View3, scale: f32) -> Vec<LineVertex> {
+pub fn box_lines(view: &View3, scale: f32, style: &BoxStyle) -> Vec<LineVertex> {
     let mut out = Vec::new();
     let s = |v: f64| if v < 0.5 { -1.0 } else { 1.0 };
     for k in 0..12 {
+        if !style.edges {
+            break;
+        }
         // Edges along axis k / 4, at the other two coordinates' corners.
         let (axis, corner) = (k / 4, k % 4);
         let (u, v) = (s((corner & 1) as f64), s((corner >> 1) as f64));
@@ -924,23 +1110,27 @@ pub fn box_lines(view: &View3, scale: f32) -> Vec<LineVertex> {
     let origin = view.to_box([0.0; 3]);
     let inside = |v: f64| (-1.0..=1.0).contains(&v);
     let step = steps(view);
-    if inside(origin[2]) {
-        for (axis, other) in [(0, 1), (1, 0)] {
-            let lo = view.center[axis] - view.half[axis];
-            let hi = view.center[axis] + view.half[axis];
-            for i in line_indices(lo, hi, step[axis]) {
-                let mut a = [0.0, 0.0, origin[2]];
-                a[axis] = (i as f64 * step[axis] - view.center[axis]) / view.half[axis];
-                let mut b = a;
-                a[other] = -1.0;
-                b[other] = 1.0;
-                segment(a, b, 1.0 * scale, GRID, &mut out);
+    if style.grid && inside(origin[2]) {
+        if style.polar {
+            polar_grid(view, origin[2], scale, &mut out);
+        } else {
+            for (axis, other) in [(0, 1), (1, 0)] {
+                let lo = view.center[axis] - view.half[axis];
+                let hi = view.center[axis] + view.half[axis];
+                for i in line_indices(lo, hi, step[axis]) {
+                    let mut a = [0.0, 0.0, origin[2]];
+                    a[axis] = (i as f64 * step[axis] - view.center[axis]) / view.half[axis];
+                    let mut b = a;
+                    a[other] = -1.0;
+                    b[other] = 1.0;
+                    segment(a, b, 1.0 * scale, GRID, &mut out);
+                }
             }
         }
     }
     for axis in 0..3 {
         let (p, q) = ((axis + 1) % 3, (axis + 2) % 3);
-        if inside(origin[p]) && inside(origin[q]) {
+        if style.axes[axis] && inside(origin[p]) && inside(origin[q]) {
             let mut a = origin;
             let mut b = origin;
             a[axis] = -1.0;
@@ -951,10 +1141,73 @@ pub fn box_lines(view: &View3, scale: f32) -> Vec<LineVertex> {
     out
 }
 
+/// The radius step of the polar grid: the smaller of the x and y steps.
+fn polar_step(view: &View3) -> f64 {
+    let step = steps(view);
+    step[0].min(step[1])
+}
+
+/// Circles about the z axis at each radius step and spokes every 30
+/// degrees, on the plane z = 0 (`z` in box coordinates). The GPU trims
+/// what falls outside the box.
+fn polar_grid(view: &View3, z: f64, scale: f32, out: &mut Vec<LineVertex>) {
+    let step = polar_step(view);
+    // The farthest corner of the box's floor from the z axis.
+    let reach = [0, 1, 2, 3]
+        .iter()
+        .map(|k| {
+            let x = view.center[0] + if k & 1 == 0 { -1.0 } else { 1.0 } * view.half[0];
+            let y = view.center[1] + if k & 2 == 0 { -1.0 } else { 1.0 } * view.half[1];
+            x.hypot(y)
+        })
+        .fold(0.0, f64::max);
+    // The nearest point of the floor to the z axis.
+    let near = |i: usize| {
+        let lo = view.center[i] - view.half[i];
+        let hi = view.center[i] + view.half[i];
+        if lo > 0.0 {
+            lo
+        } else if hi < 0.0 {
+            -hi
+        } else {
+            0.0
+        }
+    };
+    let closest = near(0).hypot(near(1));
+    let first = (closest / step).floor().max(1.0) as i64;
+    let last = (reach / step).ceil() as i64;
+    // Too many circles to tell apart: leave them out.
+    if last - first > 60 {
+        return;
+    }
+    let at = |r: f64, a: f64| {
+        let b = view.to_box([r * a.cos(), r * a.sin(), 0.0]);
+        [b[0], b[1], z]
+    };
+    let width = 1.0 * scale;
+    for i in first..=last {
+        let r = i as f64 * step;
+        for k in 0..CIRCLE_PIECES {
+            let a0 = std::f64::consts::TAU * k as f64 / CIRCLE_PIECES as f64;
+            let a1 = std::f64::consts::TAU * (k + 1) as f64 / CIRCLE_PIECES as f64;
+            let (p, q) = (at(r, a0), at(r, a1));
+            let out_of_box = |b: [f64; 3]| b[0].abs() > 1.0 || b[1].abs() > 1.0;
+            if out_of_box(p) && out_of_box(q) {
+                continue;
+            }
+            segment(p, q, width, GRID, out);
+        }
+    }
+    for k in 0..SPOKES {
+        let a = std::f64::consts::TAU * k as f64 / SPOKES as f64;
+        segment(at(0.0, a), at(reach, a), width, GRID, out);
+    }
+}
+
 /// Numbers along each axis and the axes' names, as 2D triangles over the
 /// graph area. They are placed by projecting, so they are rebuilt whenever
 /// the camera turns.
-pub fn box_labels(view: &View3, scale: f32, text: &mut TextAtlas) -> Vec<Vertex> {
+pub fn box_labels(view: &View3, scale: f32, style: &BoxStyle, text: &mut TextAtlas) -> Vec<Vertex> {
     let mut out = Vec::new();
     if !text.has_font() {
         return out;
@@ -971,6 +1224,9 @@ pub fn box_labels(view: &View3, scale: f32, text: &mut TextAtlas) -> Vec<Vertex>
         text.draw(s, size, halo, x, baseline, LABEL, out);
     };
     for axis in 0..3 {
+        if !style.axes[axis] {
+            continue;
+        }
         let (p, q) = ((axis + 1) % 3, (axis + 2) % 3);
         // Along the axis when it is in the box, otherwise along the edge
         // of the box nearest to where it would be.
@@ -981,6 +1237,9 @@ pub fn box_labels(view: &View3, scale: f32, text: &mut TextAtlas) -> Vec<Vertex>
         let hi = view.center[axis] + view.half[axis];
         // Leave room at the ends for the axis's name.
         for i in line_indices(lo, hi, step[axis]) {
+            if !style.numbers[axis] {
+                break;
+            }
             if i == 0 && inside(origin[p]) && inside(origin[q]) {
                 continue;
             }
@@ -1015,7 +1274,66 @@ pub fn box_labels(view: &View3, scale: f32, text: &mut TextAtlas) -> Vec<Vertex>
             &mut out,
         );
     }
+    if style.grid && style.polar && inside(origin[2]) {
+        spoke_labels(view, scale, style.degrees, text, &mut out);
+    }
     out
+}
+
+/// The polar grid's spokes, as Desmos labels them in 2D.
+const SPOKE_NAMES: [&str; SPOKES] = [
+    "0", "π/6", "π/3", "π/2", "2π/3", "5π/6", "π", "7π/6", "4π/3", "3π/2", "5π/3", "11π/6",
+];
+
+/// The angle of each spoke, just inside the largest circle that fits on
+/// the box's floor.
+fn spoke_labels(
+    view: &View3,
+    scale: f32,
+    degrees: bool,
+    text: &mut TextAtlas,
+    out: &mut Vec<Vertex>,
+) {
+    let step = polar_step(view);
+    // The circles' radius where they still fit inside the floor.
+    let fits = |r: f64| {
+        (0..SPOKES).all(|k| {
+            let a = std::f64::consts::TAU * k as f64 / SPOKES as f64;
+            let b = view.to_box([r * a.cos(), r * a.sin(), 0.0]);
+            b[0].abs() <= 0.95 && b[1].abs() <= 0.95
+        })
+    };
+    let mut r = 0.0;
+    while r < 60.0 * step && fits(r + step) {
+        r += step;
+    }
+    if r <= 0.0 {
+        return;
+    }
+    let size = (LABEL_SIZE * scale).round();
+    let halo = LABEL_HALO * scale;
+    let z = view.to_box([0.0; 3])[2];
+    for (k, name) in SPOKE_NAMES.iter().enumerate() {
+        let a = std::f64::consts::TAU * k as f64 / SPOKES as f64;
+        let b = view.to_box([r * a.cos(), r * a.sin(), 0.0]);
+        let label = if degrees {
+            format!("{}°", k * 30)
+        } else {
+            name.to_string()
+        };
+        let at = view.project([b[0], b[1], z]);
+        let w = text.measure(&label, size);
+        let x = at[0] as f32 - w / 2.0;
+        text.draw(
+            &label,
+            size,
+            halo,
+            x,
+            at[1] as f32 - 4.0 * scale,
+            LABEL,
+            out,
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1080,6 +1398,71 @@ mod tests {
             (after[0] - before[0] - 30.0).abs() < 2.0,
             "{before:?} {after:?}"
         );
+    }
+
+    #[test]
+    fn views_buttons_and_zooming_toward_the_mouse() {
+        let mut v = View3::new(800.0, 600.0);
+        assert!(v.is_home());
+        // From the top, x runs right and y up the screen.
+        let top = v.facing(Facing::Top);
+        let [ox, oy] = top.project([0.0; 3]);
+        let x = top.project([1.0, 0.0, 0.0]);
+        let y = top.project([0.0, 1.0, 0.0]);
+        assert!(x[0] > ox + 100.0 && (x[1] - oy).abs() < 1e-6, "{x:?}");
+        assert!(y[1] < oy - 100.0 && (y[0] - ox).abs() < 1e-6, "{y:?}");
+        // From the front, z is up and x right; from the side, y is right.
+        let front = v.facing(Facing::Front);
+        assert!(front.project([1.0, 0.0, 0.0])[0] > ox);
+        assert!(front.project([0.0, 0.0, 1.0])[1] < oy);
+        assert!(v.facing(Facing::Side).project([0.0, 1.0, 0.0])[0] > ox);
+        // A ray through a pixel passes through what projects there.
+        let px = [530.0, 210.0];
+        let (eye, dir) = v.ray(px);
+        let b = [0, 1, 2].map(|i| eye[i] + 6.5 * dir[i]);
+        let back = v.project(b);
+        assert!((back[0] - px[0]).abs() < 1e-6 && (back[1] - px[1]).abs() < 1e-6);
+        // Zooming about a point keeps it where it was in the box.
+        let at = [0.5, -0.25, 0.75];
+        let before = v.to_box([0, 1, 2].map(|i| v.center[i] + at[i] * v.half[i]));
+        let world = [0, 1, 2].map(|i| v.center[i] + at[i] * v.half[i]);
+        v.zoom_about(at, [2.0, 2.0, 1.0]);
+        assert_eq!(v.to_box(world), before);
+        assert_eq!(v.half, [2.5, 2.5, 5.0]);
+        assert!(!v.is_home());
+        // A glide ends where it was going and turns the short way round.
+        let home = v.home();
+        let end = v.toward_view(&home, 1.0);
+        assert!((0..3).all(|i| (end.half[i] - 5.0).abs() < 1e-12));
+        let mut a = View3::new(800.0, 600.0);
+        a.yaw = 6.0;
+        let mut b = a;
+        b.yaw = 0.3;
+        let mid = a.toward_view(&b, 0.5).yaw;
+        assert!(!(1.0..5.0).contains(&mid), "turned the long way: {mid}");
+        // Bounds read back as set.
+        assert!(v.set_bounds(2, -1.0, 3.0));
+        assert_eq!(v.bounds()[2], [-1.0, 3.0]);
+        assert!(!v.set_bounds(2, 3.0, 3.0));
+    }
+
+    #[test]
+    fn polar_grid_and_hidden_parts() {
+        let v = ten(600.0, 600.0);
+        let polar = BoxStyle {
+            polar: true,
+            ..Default::default()
+        };
+        let lines = box_lines(&v, 1.0, &polar);
+        let square = box_lines(&v, 1.0, &BoxStyle::default());
+        assert!(lines.len() > square.len(), "circles have many pieces");
+        let bare = BoxStyle {
+            grid: false,
+            edges: false,
+            axes: [false; 3],
+            ..Default::default()
+        };
+        assert!(box_lines(&v, 1.0, &bare).is_empty());
     }
 
     #[test]
@@ -1241,11 +1624,12 @@ mod tests {
     #[test]
     fn frame_has_edges_grid_and_axes() {
         let v = ten(600.0, 600.0);
-        let lines = box_lines(&v, 1.0);
+        let style = BoxStyle::default();
+        let lines = box_lines(&v, 1.0, &style);
         // 12 edges, 5 grid lines each way at step 5 (-10 to 10), 3 axes.
         assert_eq!(lines.len(), (12 + 10 + 3) * 6);
         let mut text = TextAtlas::system();
-        let labels = box_labels(&v, 1.0, &mut text);
+        let labels = box_labels(&v, 1.0, &style, &mut text);
         assert!(!text.has_font() || !labels.is_empty());
     }
 }

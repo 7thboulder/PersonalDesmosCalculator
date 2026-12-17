@@ -362,6 +362,9 @@ pub struct RowAnalysis {
     /// For a point whose coordinates are slider variables, as in
     /// `(a, b)`: the variable each coordinate drags.
     pub drag: Option<[Option<String>; 2]>,
+    /// The same for a point in a 3D graph, as in `(a, b, c)`. A flat
+    /// point `(a, b)` in a 3D graph drags in the xy plane.
+    pub drag3: Option<[Option<String>; 3]>,
     /// For a regression: the fitted parameters and how well they fit.
     pub fit: Option<Fit>,
     /// Escape-time sets and bifurcation diagrams, drawn over the plane.
@@ -478,6 +481,7 @@ impl RowAnalysis {
             parameter: None,
             columns: Vec::new(),
             drag: None,
+            drag3: None,
             fit: None,
             fractals: Vec::new(),
             paths: Vec::new(),
@@ -1868,6 +1872,9 @@ pub fn analyze_angles(
                     out.moves = point.as_ref().and_then(|e| env.moves_of(e));
                 }
             }
+            if out.error.is_none() && out.points3.len() == 1 && out.points.is_empty() {
+                out.drag3 = point.as_ref().and_then(|e| env.drag3_of(e));
+            }
             show_units(&mut out, shown);
             match mode {
                 Mode::ThreeD => into_3d(&mut out),
@@ -1925,7 +1932,11 @@ fn into_3d(row: &mut RowAnalysis) {
         row.polygons3
             .push(p.iter().map(|q| [q[0], q[1], 0.0]).collect());
     }
-    row.drag = None;
+    if let Some([x, y]) = row.drag.take() {
+        if row.points3.len() == 1 {
+            row.drag3 = Some([x, y, None]);
+        }
+    }
     row.moves = None;
     let flat = !(row.curves.is_empty()
         && row.odes.is_empty()
@@ -1966,6 +1977,7 @@ fn flat(row: &mut RowAnalysis) {
         return;
     }
     row.points3.clear();
+    row.drag3 = None;
     row.polygons3.clear();
     row.curves3.clear();
     row.param_surfaces.clear();
@@ -2674,6 +2686,21 @@ impl Env {
         };
         let drag = [slider(x), slider(y)];
         (drag[0].is_some() || drag[1].is_some()).then_some(drag)
+    }
+
+    /// The slider variables a 3D point `(a, b, c)` drags.
+    fn drag3_of(&self, e: &Expr) -> Option<[Option<String>; 3]> {
+        let Expr::Point3(x, y, z) = e else {
+            return None;
+        };
+        let slider = |c: &Expr| match c {
+            Expr::Var(n) if self.vars.get(n).and_then(Expr::as_literal).is_some() => {
+                Some(n.clone())
+            }
+            _ => None,
+        };
+        let drag = [slider(x), slider(y), slider(z)];
+        drag.iter().any(Option::is_some).then_some(drag)
     }
 
     /// Whether `e` is an action, by its form or because it names one.
@@ -5721,6 +5748,17 @@ impl Env {
                     // Inside the function body only its parameters (and the
                     // caller's graph variables) are in scope.
                     let v = self.lower_with(body, &lowered, free, depth + 1, problems, visiting);
+                    // A parameter named x or y stands for its argument, whose
+                    // own graph variables were counted as it was read: f(t)
+                    // with f(x) = x² reads t, not x.
+                    let mut i = used_before;
+                    while i < problems.used.len() {
+                        if params.iter().any(|p| p == problems.used[i]) {
+                            problems.used.remove(i);
+                        } else {
+                            i += 1;
+                        }
+                    }
                     let deps = self.recording.pop().unwrap_or_default();
                     self.record_all(&deps);
                     if let (Some(k), Some(any)) = (key, any) {

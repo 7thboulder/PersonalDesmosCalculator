@@ -268,6 +268,10 @@ struct GridLine<'a> {
 /// How opaque a shaded solid is by default, as a share of its row's
 /// opacity. Its row's Fill slider changes it.
 const SOLID_OPACITY: f32 = 0.4;
+/// How opaque surfaces are with "Translucent surfaces" on.
+const TRANSLUCENT: f32 = 0.55;
+/// How much wider the selected row's 3D curves and points are drawn.
+const SELECTED_WIDTH: f32 = 1.6;
 
 /// What a surface in a 3D graph is.
 pub enum Shape {
@@ -303,6 +307,8 @@ pub enum Shape {
 
 /// One surface ready to draw in a 3D graph.
 pub struct GraphSurface {
+    /// The row it belongs to.
+    pub row: u64,
     pub shape: Shape,
     pub color: [f32; 4],
     /// As [`GraphCurve::key`].
@@ -320,13 +326,17 @@ pub struct GraphField3 {
 
 /// A row's points in a 3D graph.
 pub struct GraphPoints3 {
+    pub row: u64,
     pub points: Vec<[f64; 3]>,
+    /// The slider variables dragging the point moves, for `(a, b, c)`.
+    pub drag: Option<[Option<String>; 3]>,
     pub color: [f32; 4],
     pub size: f32,
 }
 
 /// A polygon's outline in a 3D graph (its fill is a surface).
 pub struct GraphPolygon3 {
+    pub row: u64,
     pub corners: Vec<[f64; 3]>,
     pub color: [f32; 4],
     pub width: f32,
@@ -334,6 +344,7 @@ pub struct GraphPolygon3 {
 
 /// A curve in a 3D graph, traced by t.
 pub struct GraphCurve3 {
+    pub row: u64,
     pub x: Program,
     pub y: Program,
     pub z: Program,
@@ -622,6 +633,7 @@ impl Engine {
                     .flatten()
                     .fold(7, |k, c| mix(k, c.to_bits()));
                 self.surfaces.push(GraphSurface {
+                    row: result.id,
                     shape: Shape::Facets(result.facets3.clone()),
                     key,
                     color: [color[0], color[1], color[2], color[3] * fill],
@@ -639,6 +651,7 @@ impl Engine {
                     .as_f64()
                     .map_or(1.0, |o| o.clamp(0.0, 1.0) as f32);
                 self.surfaces.push(GraphSurface {
+                    row: result.id,
                     shape: Shape::Slice {
                         program: program.clone(),
                         axis,
@@ -674,6 +687,7 @@ impl Engine {
             }
             for surface in &result.surfaces {
                 self.surfaces.push(GraphSurface {
+                    row: result.id,
                     shape: Shape::Explicit(surface.program.clone()),
                     key: surface.program.fingerprint(),
                     color,
@@ -683,6 +697,7 @@ impl Engine {
                 let program = surface.program.clone();
                 self.surfaces.push(match surface.shade {
                     None => GraphSurface {
+                        row: result.id,
                         shape: Shape::Implicit(program),
                         key: mix(surface.program.fingerprint(), 1),
                         color,
@@ -690,6 +705,7 @@ impl Engine {
                     Some(compare) => {
                         let above = matches!(compare, Compare::Gt | Compare::Ge);
                         GraphSurface {
+                            row: result.id,
                             shape: Shape::Solid { program, above },
                             key: mix(surface.program.fingerprint(), 3 + above as u64),
                             color: [color[0], color[1], color[2], color[3] * solid_fill],
@@ -711,6 +727,7 @@ impl Engine {
                     .iter()
                     .fold(2, |k, b| mix(k, b.to_bits()));
                 self.surfaces.push(GraphSurface {
+                    row: result.id,
                     shape: Shape::Parametric {
                         x: s.x.clone(),
                         y: s.y.clone(),
@@ -727,13 +744,16 @@ impl Engine {
             }
             if !result.points3.is_empty() {
                 self.points3.push(GraphPoints3 {
+                    row: result.id,
                     points: result.points3.clone(),
+                    drag: result.drag3.clone(),
                     color,
                     size: point_size(row),
                 });
             }
             for c in &result.curves3 {
                 self.curves3.push(GraphCurve3 {
+                    row: result.id,
                     x: c.x.clone(),
                     y: c.y.clone(),
                     z: c.z.clone(),
@@ -744,6 +764,7 @@ impl Engine {
             }
             for b in &result.boxes3 {
                 self.surfaces.push(GraphSurface {
+                    row: result.id,
                     shape: Shape::Box(*b),
                     key: b.iter().flatten().fold(6, |k, c| mix(k, c.to_bits())),
                     color: [color[0], color[1], color[2], color[3] * solid_fill],
@@ -756,11 +777,13 @@ impl Engine {
                     .clamp(0.0, 1.0) as f32;
                 let key = corners.iter().flatten().fold(5, |k, c| mix(k, c.to_bits()));
                 self.surfaces.push(GraphSurface {
+                    row: result.id,
                     shape: Shape::Polygon(corners.clone()),
                     key,
                     color: [color[0], color[1], color[2], color[3] * fill],
                 });
                 self.polygons3.push(GraphPolygon3 {
+                    row: result.id,
                     corners: corners.clone(),
                     color,
                     width,
@@ -1237,6 +1260,16 @@ impl Engine {
         lines
     }
 
+    /// Each 3D surface with its mesh for the view last drawn, for picking
+    /// what the mouse clicked. Empty until a frame has been drawn.
+    pub fn surface_meshes(&self) -> impl Iterator<Item = (&GraphSurface, &Mesh)> {
+        let ready = self.meshes.len() == self.surfaces.len();
+        self.surfaces
+            .iter()
+            .zip(self.meshes.iter().map(|(_, m)| m))
+            .filter(move |_| ready)
+    }
+
     /// Whether any vector field shows moving particles, so the graph has
     /// to keep redrawing.
     #[cfg_attr(not(gui), allow(dead_code))]
@@ -1317,8 +1350,19 @@ impl Engine {
         view: &View3,
         scale: f32,
         text: &mut TextAtlas,
+        extra: &[Vertex],
         draw: impl FnOnce(&Frame3, &[Vertex], &TextAtlas) -> R,
     ) -> R {
+        // The wrench menu's "Translucent surfaces" shows what is behind
+        // every surface that isn't see-through already.
+        let translucent = self.grid.translucent;
+        let shown_color = |c: [f32; 4]| {
+            if translucent && c[3] >= 0.999 {
+                [c[0], c[1], c[2], TRANSLUCENT]
+            } else {
+                c
+            }
+        };
         let range = view
             .center
             .iter()
@@ -1328,33 +1372,36 @@ impl Engine {
             .surfaces
             .iter()
             .map(|s| {
-                let color = s.color.iter().fold(0, |k, c| mix(k, c.to_bits() as u64));
+                let color = shown_color(s.color)
+                    .iter()
+                    .fold(0, |k, c| mix(k, c.to_bits() as u64));
                 mix(mix(s.key, color), range)
             })
             .collect();
         let mut kept: Vec<(u64, Mesh)> = Vec::with_capacity(keys.len());
         for (s, &key) in self.surfaces.iter().zip(&keys) {
+            let color = shown_color(s.color);
             let mesh = match self.meshes.iter().position(|(k, _)| *k == key) {
                 Some(i) => self.meshes.swap_remove(i).1,
                 None => match &s.shape {
                     Shape::Explicit(p) => {
                         let f = |x: f64, y: f64| p.eval2(x, y);
-                        three::surface_mesh(view, &f, s.color, three::SURFACE_SAMPLES)
+                        three::surface_mesh(view, &f, color, three::SURFACE_SAMPLES)
                     }
                     Shape::Implicit(p) => {
                         let f = |x: f64, y: f64, z: f64| p.eval3(x, y, z);
-                        three::implicit_mesh(view, &f, s.color, three::IMPLICIT_SAMPLES)
+                        three::implicit_mesh(view, &f, color, three::IMPLICIT_SAMPLES)
                     }
                     Shape::Solid { program, above } => {
                         let sign = if *above { -1.0 } else { 1.0 };
                         let f = |x: f64, y: f64, z: f64| sign * program.eval3(x, y, z);
-                        three::solid_mesh(view, &f, s.color, three::IMPLICIT_SAMPLES)
+                        three::solid_mesh(view, &f, color, three::IMPLICIT_SAMPLES)
                     }
-                    Shape::Polygon(corners) => three::polygon_mesh(view, corners, s.color),
+                    Shape::Polygon(corners) => three::polygon_mesh(view, corners, color),
                     Shape::Facets(facets) => {
                         let mut mesh = Mesh::default();
                         for corners in facets {
-                            let piece = three::polygon_mesh(view, corners, s.color);
+                            let piece = three::polygon_mesh(view, corners, color);
                             let base = mesh.vertices.len() as u32;
                             mesh.vertices.extend(piece.vertices);
                             mesh.indices.extend(piece.indices.iter().map(|i| i + base));
@@ -1363,12 +1410,12 @@ impl Engine {
                     }
                     Shape::Slice { program, axis, at } => {
                         let f = |x: f64, y: f64, z: f64| program.eval3(x, y, z);
-                        three::slice_mesh(view, &f, *axis, *at, s.color[3], three::SURFACE_SAMPLES)
+                        three::slice_mesh(view, &f, *axis, *at, color[3], three::SURFACE_SAMPLES)
                     }
-                    Shape::Box(b) => three::box_mesh(view, *b, s.color),
+                    Shape::Box(b) => three::box_mesh(view, *b, color),
                     Shape::Parametric { x, y, z, u, v } => {
                         let f = |a: f64, b: f64| [x.eval2(a, b), y.eval2(a, b), z.eval2(a, b)];
-                        three::parametric_mesh(view, &f, *u, *v, s.color, three::PARAMETRIC_SAMPLES)
+                        three::parametric_mesh(view, &f, *u, *v, color, three::PARAMETRIC_SAMPLES)
                     }
                 },
             };
@@ -1376,7 +1423,19 @@ impl Engine {
         }
         self.meshes = kept;
         let meshes: Vec<&Mesh> = self.meshes.iter().map(|(_, m)| m).collect();
-        let lines_key = mix(mix(self.generation, range), scale.to_bits() as u64);
+        let selected = self.selected;
+        let lines_key = mix(
+            mix(self.generation, range),
+            mix(scale.to_bits() as u64, selected.map_or(0, |r| r + 1)),
+        );
+        // The selected row's curves and points stand out, as in 2D.
+        let bold = |row: u64| {
+            if Some(row) == selected {
+                SELECTED_WIDTH
+            } else {
+                1.0
+            }
+        };
         if !matches!(&self.lines3, Some((k, _)) if *k == lines_key) {
             let mut lines = Vec::new();
             for c in &self.curves3 {
@@ -1386,32 +1445,42 @@ impl Engine {
                     &|t| c.y.eval(t),
                     &|t| c.z.eval(t),
                     c.domain,
-                    c.width * scale,
+                    c.width * scale * bold(c.row),
                     c.color,
                     &mut lines,
                 );
             }
             for p in &self.polygons3 {
-                three::polygon_outline_3d(view, &p.corners, p.width * scale, p.color, &mut lines);
+                let width = p.width * scale * bold(p.row);
+                three::polygon_outline_3d(view, &p.corners, width, p.color, &mut lines);
             }
             for p in &self.points3 {
-                three::points_3d(view, &p.points, p.size * scale, p.color, &mut lines);
+                let size = p.size * scale * bold(p.row);
+                three::points_3d(view, &p.points, size, p.color, &mut lines);
             }
             for field in &self.fields3 {
                 field_3d(view, field, scale, &mut lines);
             }
             self.lines3 = Some((lines_key, lines));
         }
-        let lines = three::box_lines(view, scale);
+        let style = three::BoxStyle::of(&self.grid);
+        let lines = three::box_lines(view, scale, &style);
         let marks = self.lines3.as_ref().map_or(&[][..], |(_, l)| &l[..]);
-        let overlay = three::box_labels(view, scale, text);
+        let mut overlay = three::box_labels(view, scale, &style, text);
+        overlay.extend_from_slice(extra);
         let step = three::steps(view);
-        let grid = [
-            (step[0] / view.half[0]) as f32,
-            (step[1] / view.half[1]) as f32,
-            (-view.center[0] / view.half[0]) as f32,
-            (-view.center[1] / view.half[1]) as f32,
-        ];
+        // Surfaces carry the square grid's lines; without it, lines so far
+        // apart that none shows.
+        let grid = if style.grid && !style.polar {
+            [
+                (step[0] / view.half[0]) as f32,
+                (step[1] / view.half[1]) as f32,
+                (-view.center[0] / view.half[0]) as f32,
+                (-view.center[1] / view.half[1]) as f32,
+            ]
+        } else {
+            [1e6, 1e6, 5e5, 5e5]
+        };
         let frame = Frame3 {
             matrix: view.matrix(),
             toward: view.toward().map(|v| v as f32),
@@ -2482,7 +2551,7 @@ mod tests {
         assert!(reply[2]["error"].is_string());
         let mut view = View3::new(400.0, 300.0);
         let mut text = TextAtlas::empty();
-        let key = engine.with_frame_3d(&view, 1.0, &mut text, |f, _, _| {
+        let key = engine.with_frame_3d(&view, 1.0, &mut text, &[], |f, _, _| {
             assert_eq!(f.surfaces.len(), 2);
             assert!(!f.lines.is_empty());
             f.surfaces_key
@@ -2500,8 +2569,8 @@ mod tests {
         assert_eq!(reply[1]["lines"], true);
         assert_eq!(with_more.points3[0].size, 12.0);
         assert_eq!(with_more.curves3.len(), 1);
-        let bare = engine.with_frame_3d(&view, 1.0, &mut text, |f, _, _| f.marks.len());
-        let (more, marks_key) = with_more.with_frame_3d(&view, 1.0, &mut text, |f, _, _| {
+        let bare = engine.with_frame_3d(&view, 1.0, &mut text, &[], |f, _, _| f.marks.len());
+        let (more, marks_key) = with_more.with_frame_3d(&view, 1.0, &mut text, &[], |f, _, _| {
             (f.marks.len(), f.marks_key)
         });
         assert_eq!(bare, 0);
@@ -2509,15 +2578,15 @@ mod tests {
         // Points and curves are kept while the box turns.
         let mut turned = view;
         turned.turn_px(40.0, 0.0);
-        let same = with_more.with_frame_3d(&turned, 1.0, &mut text, |f, _, _| f.marks_key);
+        let same = with_more.with_frame_3d(&turned, 1.0, &mut text, &[], |f, _, _| f.marks_key);
         assert_eq!(same, marks_key);
 
         // Turning the box keeps the mesh; zooming makes a new one.
         view.turn_px(40.0, 0.0);
-        let turned = engine.with_frame_3d(&view, 1.0, &mut text, |f, _, _| f.surfaces_key);
+        let turned = engine.with_frame_3d(&view, 1.0, &mut text, &[], |f, _, _| f.surfaces_key);
         assert_eq!(turned, key);
         view.zoom(2.0);
-        let zoomed = engine.with_frame_3d(&view, 1.0, &mut text, |f, _, _| f.surfaces_key);
+        let zoomed = engine.with_frame_3d(&view, 1.0, &mut text, &[], |f, _, _| f.surfaces_key);
         assert_ne!(zoomed, key);
     }
 

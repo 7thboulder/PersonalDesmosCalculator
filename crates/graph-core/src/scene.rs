@@ -1057,13 +1057,55 @@ fn draw_mark_label(
         return;
     }
     let [sx, sy] = vp.to_screen(at[0], at[1]);
-    let (sx, sy) = (sx as f32, sy as f32);
+    let size = [vp.width_px as f32, vp.height_px as f32];
+    label_box(
+        [sx as f32, sy as f32],
+        size,
+        scale,
+        label,
+        centred,
+        text,
+        out,
+    );
+}
+
+/// A trace point at pixel `c` in the curve's `color`, with its
+/// coordinates in a white box beside it, as a 3D graph's trace shows.
+/// `area` is the graph area's size in pixels.
+pub fn trace_mark_px(
+    c: [f32; 2],
+    area: [f32; 2],
+    scale: f32,
+    color: [f32; 4],
+    label: &str,
+    text: &mut TextAtlas,
+    out: &mut Vec<Vertex>,
+) {
+    // A shade darker than the surface it usually sits on, so it shows.
+    let dark = [color[0] * 0.7, color[1] * 0.7, color[2] * 0.7, 1.0];
+    disc(c, 7.5 * scale, BACKGROUND, out);
+    disc(c, 6.0 * scale, dark, out);
+    if text.has_font() {
+        label_box(c, area, scale, label, false, text, out);
+    }
+}
+
+/// A coordinate label in a white box up and to the right of pixel
+/// (`sx`, `sy`), flipped to stay inside `area`, or `centred` on it.
+fn label_box(
+    [sx, sy]: [f32; 2],
+    [w, h]: [f32; 2],
+    scale: f32,
+    label: &str,
+    centred: bool,
+    text: &mut TextAtlas,
+    out: &mut Vec<Vertex>,
+) {
     let size = (15.0 * scale).round();
     let pad = 5.0 * scale;
     let width = text.measure(label, size) + 2.0 * pad;
     let height = size + 2.0 * pad;
     let gap = 10.0 * scale;
-    let (w, h) = (vp.width_px as f32, vp.height_px as f32);
     let mut x0 = sx + gap;
     if x0 + width > w {
         x0 = sx - gap - width;
