@@ -149,6 +149,22 @@ jobs:
           if ($p.ExitCode -ne 0) { exit 1 }
           if (-not (Select-String -Path py-out.json -Pattern '2.6667' -Quiet)) { exit 1 }
 
+      - name: Python script timing
+        # How long a scipy script takes in the exe, Python already unpacked
+        # (each run is a fresh exe, so it includes starting Python). For
+        # reading in the log; it fails only if the script does.
+        shell: pwsh
+        run: |
+          $code = "from scipy.integrate import solve_ivp`nimport time`nt = time.perf_counter()`ndef lorenz(t, s):`n    x, y, z = s`n    return [10*(y - x), x*(28 - z) - y, x*y - 8/3*z]`nsol = solve_ivp(lorenz, [0, 40], [1, 1, 1], t_eval=np.linspace(0, 40, 5000), rtol=1e-9, atol=1e-9)`ncalc.row([(x, y, z) for x, y, z in zip(*sol.y)])`nprint('script', round(time.perf_counter() - t, 3), 's')"
+          Set-Content lz.json (@{ rows = @(); code = $code } | ConvertTo-Json -Compress)
+          foreach ($i in 1..2) {
+            $p = Start-Process -FilePath ./target/release/graphcalc.exe `
+              -ArgumentList '--run-python','lz.json','lz-out.json' -Wait -PassThru -NoNewWindow
+            $out = Get-Content lz-out.json -Raw | ConvertFrom-Json
+            Write-Output "run $i : $($out.ms) ms in all; $($out.output.Trim()); error: $($out.error)"
+            if ($p.ExitCode -ne 0 -or $out.error) { exit 1 }
+          }
+
       - name: Python Stop on Windows
         # The Python tests (stop mid-sleep, mid-loop, mid-question; killed if
         # ignored) with the Python the step above unpacked.

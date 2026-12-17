@@ -1115,6 +1115,11 @@ impl Running {
                 let run = value["run"].as_u64().unwrap_or(0);
                 let rows = self.rows.clone();
                 let degrees = self.engine.grid.degrees;
+                let digits = self
+                    .engine
+                    .grid
+                    .round_script_data
+                    .then_some(crate::python::SCRIPT_DIGITS);
                 // A script that sleeps shows its progress as it goes.
                 let proxy = self.proxy.clone();
                 self.in_background(move || {
@@ -1123,8 +1128,9 @@ impl Running {
                             "window.engine.scriptProgress({so_far})"
                         )));
                     };
-                    let reply =
-                        crate::python::run_script(&rows, id, run, &code, tick, degrees, &progress);
+                    let reply = crate::python::run_script(
+                        &rows, id, run, &code, tick, degrees, digits, &progress,
+                    );
                     format!("window.engine.scriptDone({reply})")
                 });
             }
@@ -1193,6 +1199,14 @@ impl Running {
             }
             Some("rows") => {
                 self.rows = value["rows"].clone();
+                // A graph with a script row gets Python ready before Run.
+                let scripts = self
+                    .rows
+                    .as_array()
+                    .is_some_and(|rows| rows.iter().any(|r| r.get("script").is_some()));
+                if scripts {
+                    crate::python::warm_up();
+                }
                 if self.block_edit.is_some() {
                     // The document keeps the block's rows as they change.
                     let reply = serde_json::json!({ "rows": self.rows, "done": false });
