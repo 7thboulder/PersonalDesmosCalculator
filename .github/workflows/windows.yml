@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      mac:
+        description: Also build the Mac app
+        type: boolean
+        default: false
 
 # Publishing the builds as a GitHub release, which the app's Update menu
 # reads. This file keeps its name (windows.yml) because the run number,
@@ -250,8 +255,18 @@ jobs:
 
   # The Giac worker for the Mac, once for Apple Silicon and once for Intel,
   # with Xcode's clang and GeoGebra's prebuilt macOS GMP and MPFR.
+  #
+  # The Mac jobs only run when asked for, since they add a lot of wait:
+  # a pull request whose title has [mac] in it, a push to main whose commit
+  # message has [mac] (a squash merge carries the PR title), or a manual run
+  # with "Also build the Mac app" ticked. Without them the release carries
+  # only the .exe, and Mac copies skip it (they only take -macos.zip).
   giac-mac:
     runs-on: macos-latest
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.mac ||
+      contains(github.event.pull_request.title, '[mac]') ||
+      contains(github.event.head_commit.message, '[mac]')
     env:
       GIAC_COMMIT: 19a710aea9d528afa272ea582f3283f242e17af3
       MACOSX_DEPLOYMENT_TARGET: '11.0'
@@ -430,14 +445,14 @@ jobs:
           if-no-files-found: ignore
 
   # Publishes the builds for the Update menu, once the Windows build has
-  # passed. The Mac zip is added when the Mac build passed too; Windows
+  # passed. The Mac zip is added when the Mac build ran and passed; Windows
   # copies only ever take the .exe and Mac copies only the zip.
   publish:
     runs-on: ubuntu-latest
     needs: [build, build-mac]
     if: >-
       always() && needs.build.result == 'success' &&
-      (github.event_name == 'push' && github.ref == 'refs/heads/main' ||
+      (github.event_name != 'pull_request' && github.ref == 'refs/heads/main' ||
        github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     steps:
       - name: Get the Windows build
@@ -459,8 +474,9 @@ jobs:
       - name: Publish the build for the Update menu (main)
         # Every push to main becomes release build-N, the newest one marked
         # latest, with the pull requests merged since the last build as its
-        # notes. The first line tells the app the build number.
-        if: github.event_name == 'push'
+        # notes. The first line tells the app the build number. A manual run
+        # on main (say, to get a Mac build) publishes the same way.
+        if: github.event_name != 'pull_request'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
