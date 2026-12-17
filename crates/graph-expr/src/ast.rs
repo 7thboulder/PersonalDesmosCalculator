@@ -95,6 +95,10 @@ pub enum ShapeFn {
     Newton,
     EpsilonDelta,
     Revolve,
+    /// Curves through a list of points: `spline(P)` through every point,
+    /// `curvefit(P, n)` the closest polynomial curve. Each is a whole row.
+    Spline,
+    CurveFit,
     /// `normaldist(μ, σ)` and the other distributions.
     Dist(crate::stats::DistKind),
     /// `D.pdf(x)`, `D.cdf(a, b)`, `D.random(n)`: the distribution is the
@@ -222,6 +226,8 @@ impl ShapeFn {
             "newton" => ShapeFn::Newton,
             "epsilondelta" => ShapeFn::EpsilonDelta,
             "revolve" => ShapeFn::Revolve,
+            "spline" => ShapeFn::Spline,
+            "curvefit" => ShapeFn::CurveFit,
             "random" => ShapeFn::Random,
             "shuffle" => ShapeFn::Shuffle,
             "freq" => ShapeFn::Freq,

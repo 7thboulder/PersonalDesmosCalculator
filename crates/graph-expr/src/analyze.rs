@@ -19,6 +19,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
+mod curvefit;
 mod fractal;
 mod statistics;
 mod tools;
@@ -3429,6 +3430,9 @@ impl Env {
             if tools::draws_row(*f) {
                 return self.tool_row(input, *f, args);
             }
+            if curvefit::draws_row(*f) {
+                return self.curve_fit_row(input, *f, args);
+            }
             if let ShapeFn::StatRow(r) = f {
                 return self.stat_row(input, *r, args);
             }
@@ -6368,6 +6372,10 @@ impl Env {
             | ShapeFn::EpsilonDelta
             | ShapeFn::Revolve => {
                 problems.error(format!("'{}' draws on a row of its own", tools::name(f)));
+                Val::nan()
+            }
+            ShapeFn::Spline | ShapeFn::CurveFit => {
+                problems.error(format!("'{}' draws on a row of its own", curvefit::name(f)));
                 Val::nan()
             }
         }

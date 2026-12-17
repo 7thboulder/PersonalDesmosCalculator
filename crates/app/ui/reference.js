@@ -989,7 +989,10 @@
       { m: ['0<' + A('x-a') + '<\\delta', '\\Rightarrow', A('f' + P('x') + '-L') + '<\\varepsilon'] }] },
     { h: 'Solid of revolution', type: 'revolve(f, a, b) or revolve(f, g, a, b), in 3D', domain: 'Hold the colour circle for the axis (y = k or x = k), the angle and the slices. The row shows the exact volume', k: 'revolve solid revolution volume disc washer shell', items: [
       { m: ['V', '=', '\\pi' + DI('a', 'b', B('R' + P('x')) + '^2-' + B('r' + P('x')) + '^2', 'x')], n: 'Discs and washers, about a horizontal axis' },
-      { m: ['V', '=', '2\\pi' + DI('a', 'b', A('x-k') + B('f' + P('x') + '-g' + P('x')), 'x')], n: 'Shells, about x = k' }] }
+      { m: ['V', '=', '2\\pi' + DI('a', 'b', A('x-k') + B('f' + P('x') + '-g' + P('x')), 'x')], n: 'Shells, about x = k' }] },
+    { h: 'Curve through points', type: 'spline(P) or curvefit(P, n), or + → calculus tool → Curve through points', domain: 'P is a list of points, in 3D or flat. spline goes through every point in order (a cubic spline) and closes up when the last point is the first. curvefit gives the degree-n curve closest to them by least squares, for points with noise; leave n out and it picks the degree. Both run over 0 ≤ t ≤ 1, spaced by distance along the points', k: 'spline curve fit through points interpolate smooth 3d regression least squares polynomial', items: [
+      { m: [op('spline') + P('P')], n: 'Through every point; a list (x₁, y₁, z₁) of table columns works too' },
+      { m: [op('curvefit') + P('P,n'), '=', P('x' + P('t') + ',\\ y' + P('t') + ',\\ z' + P('t'))], n: 'Each a degree-n polynomial in t, shown under the row with the RMS error' }] }
   ];
 
   // Geometry: the functions geometry mode's toolbar writes, which work in
