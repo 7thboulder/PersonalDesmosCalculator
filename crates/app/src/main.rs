@@ -3,6 +3,7 @@
 
 mod axes;
 mod daily;
+mod deep;
 mod docs;
 mod engine;
 mod files;

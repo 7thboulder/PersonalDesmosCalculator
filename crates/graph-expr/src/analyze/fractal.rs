@@ -41,6 +41,11 @@ pub struct Recurrence {
     /// Set when the recurrence is `z^d + c`, which can be drawn by
     /// perturbation and so zoomed in as far as f64 goes.
     pub power: Option<Power>,
+    /// The formula reads z_{n-1}.
+    pub uses_previous: bool,
+    /// z_0 is 0 everywhere, so a pixel may move onto the start of another
+    /// orbit (a perturbation renderer's rebasing).
+    pub starts_at_zero: bool,
 }
 
 /// `z^d + c` from z = 0 with c the point (a multibrot set), or from z the
@@ -440,17 +445,22 @@ impl Env {
                 ));
             }
             let start = [Program::compile(&start_re)?, Program::compile(&start_im)?];
+            let zero = matches!(
+                (start_re.clone().fold(), start_im.clone().fold()),
+                (Low::Const(a), Low::Const(b)) if a == 0.0 && b == 0.0
+            );
+            let previous = [&re, &im]
+                .iter()
+                .any(|l| l.uses(PREV_RE) || l.uses(PREV_IM));
             Ok::<_, String>((
                 step,
                 start,
-                (start_val.is_none() && step_reads_point)
-                    || matches!(
-                        (start_re.clone().fold(), start_im.clone().fold()),
-                        (Low::Const(a), Low::Const(b)) if a == 0.0 && b == 0.0
-                    ),
+                (start_val.is_none() && step_reads_point) || zero,
+                zero,
+                previous,
             ))
         })();
-        let (step, start, starts_at_zero) = match compiled {
+        let (step, start, mandelbrot_like, zero, uses_previous) = match compiled {
             Ok(v) => v,
             Err(e) => {
                 row.error = Some(e);
@@ -461,7 +471,7 @@ impl Env {
             .or_else(|| power_form(&rhs, letter).filter(|_| !self.vars.contains_key(letter)))
             .and_then(|d| {
                 if c_is_point {
-                    starts_at_zero.then_some(Power { d, julia: None })
+                    mandelbrot_like.then_some(Power { d, julia: None })
                 } else if start_val.is_none() {
                     let mut p = Problems::default();
                     match self.constant(&Expr::Var("c".into()), &mut p) {
@@ -479,7 +489,13 @@ impl Env {
                     None
                 }
             });
-        let recurrence = Recurrence { step, start, power };
+        let recurrence = Recurrence {
+            step,
+            start,
+            power,
+            uses_previous,
+            starts_at_zero: zero,
+        };
         if crate::wgsl::recurrence_body(&recurrence).is_none() {
             row.error = Some(
                 "This formula can't run on the graphics card; use arithmetic and the usual functions"

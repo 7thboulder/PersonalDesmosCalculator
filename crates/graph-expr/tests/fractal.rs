@@ -228,3 +228,25 @@ fn recurrences_become_shaders() {
     );
     assert!(shader.constants.contains(&0.3));
 }
+
+#[test]
+fn recurrences_have_perturbed_shaders() {
+    // Every formula the fractal mode draws also has a delta form for deep zoom,
+    // trig and exp included, with sin and exp in their cancellation-free forms.
+    for latex in [
+        "z_{n+1}=z_n-\\frac{z_n^3-1}{3z_n^2}",
+        "z_{n+1}=\\sin\\left(z_n\\right)c",
+        "z_{n+1}=e^{z_n}+c",
+    ] {
+        let row = last(&[latex]);
+        let s = graph_expr::wgsl::perturbed_body(recurrence(&row)).unwrap();
+        assert!(s.step.contains("return D2("), "{latex}: {}", s.step);
+    }
+    let row = last(&["z_{n+1}=\\sin\\left(z_n\\right)c"]);
+    let s = graph_expr::wgsl::perturbed_body(recurrence(&row)).unwrap();
+    assert!(
+        s.step.contains("d_sinhalf") || s.step.contains("d_sinhhalf"),
+        "{}",
+        s.step
+    );
+}

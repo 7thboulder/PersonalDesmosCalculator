@@ -9,7 +9,7 @@ mod fractal;
 mod shade;
 mod three;
 pub use fractal::{
-    Bifurcation, Escape, Formula, Fractal, FractalRenderer, Palette, Scale, MAX_STOPS,
+    Bifurcation, Escape, Formula, Fractal, FractalRenderer, Palette, Perturbed, Scale, MAX_STOPS,
 };
 pub use shade::{Shading, ShadingRenderer, Test, MAX_CONSTANTS};
 pub use three::{Frame3, Renderer3};
