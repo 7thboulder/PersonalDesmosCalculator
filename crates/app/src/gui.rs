@@ -886,8 +886,20 @@ impl Running {
     fn zoom(&mut self, factor: f64) {
         if self.three_d() {
             // About the box's centre, not toward the mouse. Shift zooms z
-            // alone, Alt x and y alone.
-            let at = [0.0; 3];
+            // alone, Alt x and y alone. A 3D fractal is the exception: the
+            // box closes in on its surface under the mouse, so the view
+            // moves toward it rather than cutting through it.
+            let one_axis = self.modifiers.shift_key() || self.modifiers.alt_key();
+            let (at, factor) = if one_axis {
+                ([0.0; 3], factor)
+            } else {
+                let area = self.graph_area();
+                let px = self
+                    .cursor_in_graph()
+                    .unwrap_or((area.width as f64 / 2.0, area.height as f64 / 2.0));
+                self.engine
+                    .zoom_3d_target(&self.view3, [px.0, px.1], factor)
+            };
             let factors = if self.modifiers.shift_key() {
                 [1.0, 1.0, factor]
             } else if self.modifiers.alt_key() {
@@ -948,7 +960,10 @@ impl Running {
                         1.0 / BUTTON_ZOOM
                     };
                     let mut to = self.glide.as_ref().map_or(self.view3, |g| g.to);
-                    to.zoom(factor);
+                    // Toward a 3D fractal's surface in the middle of the view.
+                    let middle = [to.width_px / 2.0, to.height_px / 2.0];
+                    let (at, factor) = self.engine.zoom_3d_target(&to, middle, factor);
+                    to.zoom_about(at, [factor; 3]);
                     to
                 }
                 Button::Home => self.view3.home(),

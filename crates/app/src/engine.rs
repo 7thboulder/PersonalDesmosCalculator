@@ -561,45 +561,152 @@ fn fractal_hides(
     b: [f64; 3],
     budget: &std::cell::Cell<u32>,
 ) -> bool {
-    let (axes, focal, eye_distance) = view.camera();
+    let (axes, _, eye_distance) = view.camera();
     let eye = axes[2].map(|v| v * eye_distance);
     let to = [b[0] - eye[0], b[1] - eye[1], b[2] - eye[2]];
     let length = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();
     let dir = to.map(|v| v / length);
-    // Where the ray enters the box.
-    let mut t: f64 = 0.0;
+    // Stop short of the number's own spot, which may sit on the surface.
+    fractal_march(view, fractals, eye, dir, length - 0.03, 24, budget).is_some()
+}
+
+/// How far along the ray from `eye` (box coordinates, `dir` of length 1)
+/// the first 3D fractal surface is, within `end`: marched by the fractals'
+/// distance estimates until within a pixel. Each estimate spends one of
+/// `budget`; once it runs out the ray counts as clear.
+fn fractal_march(
+    view: &View3,
+    fractals: &[(&graph_expr::Recurrence3, &graph_render::Fractal3)],
+    eye: [f64; 3],
+    dir: [f64; 3],
+    end: f64,
+    iterations: u32,
+    budget: &std::cell::Cell<u32>,
+) -> Option<f64> {
+    march_ray(view, fractals, eye, dir, end, iterations, 1.5, budget).hit
+}
+
+/// What a march along one ray found: where it met the surface, and the
+/// nearest it came to it (`t`, distance in box units) on the way.
+struct March {
+    hit: Option<f64>,
+    closest: Option<(f64, f64)>,
+}
+
+/// The 3D fractals' distance estimate at box point `b`, in box units.
+fn fractal_gap(
+    view: &View3,
+    fractals: &[(&graph_expr::Recurrence3, &graph_render::Fractal3)],
+    b: [f64; 3],
+    iterations: u32,
+    h: f64,
+) -> f64 {
+    let largest = view.half.iter().fold(0.0f64, |a, &v| a.max(v));
+    let p = [0, 1, 2].map(|i| view.center[i] + b[i] * view.half[i]);
+    fractals
+        .iter()
+        .map(|(r, f)| {
+            r.distance(
+                p,
+                f.iterations.min(iterations),
+                f.bailout as f64,
+                (h * largest).max(1e-12),
+            ) / largest
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn march_ray(
+    view: &View3,
+    fractals: &[(&graph_expr::Recurrence3, &graph_render::Fractal3)],
+    eye: [f64; 3],
+    dir: [f64; 3],
+    end: f64,
+    iterations: u32,
+    pixels: f64,
+    budget: &std::cell::Cell<u32>,
+) -> March {
+    let (_, focal, _) = view.camera();
+    let mut found = March {
+        hit: None,
+        closest: None,
+    };
+    // Where the ray enters and leaves the box.
+    let (mut t, mut out) = (0.0f64, end);
     for i in 0..3 {
         if dir[i].abs() > 1e-12 {
             let a = (-1.0 - eye[i]) / dir[i];
             let c = (1.0 - eye[i]) / dir[i];
             t = t.max(a.min(c));
+            out = out.min(a.max(c));
+        } else if eye[i].abs() > 1.0 {
+            return found;
         }
     }
-    let largest = view.half.iter().fold(0.0f64, |a, &h| a.max(h));
-    // Stop short of the number's own spot, which may sit on the surface.
-    let end = length - 0.03;
-    for _ in 0..96 {
-        if t >= end {
-            return false;
+    for _ in 0..240 {
+        if t >= out || budget.get() < fractals.len() as u32 {
+            return found;
         }
-        let p = [0, 1, 2].map(|i| view.center[i] + (eye[i] + dir[i] * t) * view.half[i]);
-        let eps = t / focal * 1.5;
-        let mut nearest = f64::INFINITY;
-        for (r, f) in fractals {
-            if budget.get() == 0 {
-                return false;
-            }
-            budget.set(budget.get() - 1);
-            let h = (eps * largest).max(1e-9);
-            let d = r.distance(p, f.iterations.min(24), f.bailout as f64, h) / largest;
-            nearest = nearest.min(d);
+        budget.set(budget.get() - fractals.len() as u32);
+        let b = [0, 1, 2].map(|i| eye[i] + dir[i] * t);
+        let eps = t / focal * pixels;
+        let nearest = fractal_gap(view, fractals, b, iterations, eps);
+        if found.closest.is_none_or(|(_, d)| nearest < d) {
+            found.closest = Some((t, nearest));
         }
         if nearest < eps {
-            return true;
+            found.hit = Some(t);
+            return found;
         }
         t += nearest * 0.9;
     }
-    false
+    found
+}
+
+/// The surface point nearest box point `b`, by a few steps down the
+/// distance estimate's slope, if one lies within the box and near `b`.
+fn settle_on_surface(
+    view: &View3,
+    fractals: &[(&graph_expr::Recurrence3, &graph_render::Fractal3)],
+    mut b: [f64; 3],
+    iterations: u32,
+    budget: &std::cell::Cell<u32>,
+) -> Option<[f64; 3]> {
+    let (_, focal, eye) = view.camera();
+    // Within half a pixel at the box's middle.
+    let close = eye / focal * 0.5;
+    let start = b;
+    for _ in 0..12 {
+        let cost = 7 * fractals.len() as u32;
+        if budget.get() < cost {
+            return None;
+        }
+        budget.set(budget.get() - cost);
+        let d = fractal_gap(view, fractals, b, iterations, close);
+        if d < close {
+            let moved = (0..3)
+                .map(|i| (b[i] - start[i]).powi(2))
+                .sum::<f64>()
+                .sqrt();
+            let inside = b.iter().all(|v| v.abs() <= 1.0);
+            return (inside && moved < 0.5).then_some(b);
+        }
+        let step = (d * 0.25).max(close);
+        let slope = [0, 1, 2].map(|i| {
+            let (mut up, mut down) = (b, b);
+            up[i] += step;
+            down[i] -= step;
+            fractal_gap(view, fractals, up, iterations, close)
+                - fractal_gap(view, fractals, down, iterations, close)
+        });
+        let size = slope.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if !(size > 0.0) || !d.is_finite() {
+            return None;
+        }
+        b = [0, 1, 2].map(|i| b[i] - slope[i] / size * d * 0.9);
+    }
+    None
 }
 
 /// A gradient from the row's colour, for `mandelbrot()` and `julia()`
@@ -1898,16 +2005,8 @@ impl Engine {
         let fractals = self.fractals_3d(view);
         // Numbers behind a 3D fractal are hidden, as behind a surface: a ray
         // marched on the CPU, with a budget so turning stays smooth.
-        let solid: Vec<(&graph_expr::Recurrence3, &graph_render::Fractal3)> = self
-            .fractals
-            .iter()
-            .filter_map(|f| match &f.fractal {
-                Fractal::Recurrence3(r) => Some(r),
-                _ => None,
-            })
-            .zip(&fractals)
-            .filter(|(_, f)| f.opacity > 0.5)
-            .collect();
+        let mut solid = self.solid_fractals(&fractals);
+        solid.retain(|(_, f)| f.opacity > 0.5);
         let budget = std::cell::Cell::new(4000u32);
         let hidden = |b: [f64; 3]| !solid.is_empty() && fractal_hides(view, &solid, b, &budget);
         let mut overlay = three::box_labels_hiding(view, scale, &style, text, hiding, &hidden);
@@ -1948,6 +2047,82 @@ impl Engine {
             }),
         };
         draw(&frame, &overlay, text)
+    }
+
+    /// The 3D fractal rows with what the GPU would draw them with.
+    fn solid_fractals<'a>(
+        &'a self,
+        drawn: &'a [graph_render::Fractal3],
+    ) -> Vec<(&'a graph_expr::Recurrence3, &'a graph_render::Fractal3)> {
+        self.fractals
+            .iter()
+            .filter_map(|f| match &f.fractal {
+                Fractal::Recurrence3(r) => Some(r),
+                _ => None,
+            })
+            .zip(drawn)
+            .collect()
+    }
+
+    /// Where a 3D zoom should close in on, and how far, so that zooming
+    /// into a 3D fractal moves toward its surface rather than through it:
+    /// the box shrinks about the fractal's surface under graph-area pixel
+    /// `px` (or under the middle of the view). With neither over the
+    /// fractal it shrinks about the box's centre, more slowly the nearer
+    /// the fractal is. Without 3D fractals, the centre and `factor` as
+    /// they are.
+    pub fn zoom_3d_target(&self, view: &View3, px: [f64; 2], factor: f64) -> ([f64; 3], f64) {
+        let drawn = self.fractals_3d(view);
+        let fractals = self.solid_fractals(&drawn);
+        if fractals.is_empty() {
+            return ([0.0; 3], factor);
+        }
+        // The surface as drawn, so the anchor sits on what's on screen.
+        let iterations = 120;
+        let budget = std::cell::Cell::new(40_000u32);
+        let middle = [view.width_px / 2.0, view.height_px / 2.0];
+        let mut near = Vec::new();
+        for at in [px, middle] {
+            let (eye, dir) = view.ray(at);
+            let length = dir.iter().map(|v| v * v).sum::<f64>().sqrt();
+            let dir = dir.map(|v| v / length);
+            let found = march_ray(
+                view,
+                &fractals,
+                eye,
+                dir,
+                f64::INFINITY,
+                iterations,
+                0.5,
+                &budget,
+            );
+            if let Some(t) = found.hit {
+                return (
+                    [0, 1, 2].map(|i| (eye[i] + dir[i] * t).clamp(-1.0, 1.0)),
+                    factor,
+                );
+            }
+            if let Some((t, _)) = found.closest {
+                near.push([0, 1, 2].map(|i| eye[i] + dir[i] * t));
+            }
+        }
+        // The rays only pass by it (the drawn surface recedes a little as
+        // more iterations show finer detail): close in on the surface point
+        // nearest where they came closest, found by stepping down the
+        // distance estimate's slope.
+        for start in near {
+            if let Some(b) = settle_on_surface(view, &fractals, start, iterations, &budget) {
+                return (b, factor);
+            }
+        }
+        if factor <= 1.0 {
+            return ([0.0; 3], factor);
+        }
+        // Nothing near the view: close in on the centre, slowing down as
+        // the fractal's surface comes near it so it can't jump inside.
+        let gap = fractal_gap(view, &fractals, [0.0; 3], iterations, 1e-6);
+        let slow = (gap / 0.5).clamp(0.1, 1.0);
+        ([0.0; 3], 1.0 + (factor - 1.0) * slow)
     }
 
     /// The 3D fractal rows, ready for the GPU to march rays through.
@@ -3628,6 +3803,68 @@ mod tests {
             (f.fractals.len(), f.rays.is_some())
         });
         assert_eq!((n, rays), (2, true));
+    }
+
+    #[test]
+    fn zooming_into_a_3d_fractal_closes_in_on_its_surface() {
+        let mut engine = Engine {
+            mode: Mode::ThreeD,
+            ..Engine::default()
+        };
+        engine.update(&json!([{"id": 1, "latex": "p_{n+1}=p_n^8+c"}]));
+        let mut view = View3::new(400.0, 300.0);
+        let middle = [200.0, 150.0];
+        let world = |v: &View3, b: [f64; 3]| [0, 1, 2].map(|i| v.center[i] + b[i] * v.half[i]);
+        let (at, factor) = engine.zoom_3d_target(&view, middle, 1.25);
+        assert_eq!(factor, 1.25, "full speed toward a surface");
+        let first = world(&view, at);
+        let r = first.iter().map(|v| v * v).sum::<f64>().sqrt();
+        assert!((0.5..1.3).contains(&r), "on the bulb's surface: {first:?}");
+        // Forty steps in, 7,500 times closer: still on the same surface
+        // point, with empty space between it and the camera.
+        for _ in 0..40 {
+            let (at, factor) = engine.zoom_3d_target(&view, middle, 1.25);
+            view.zoom_about(at, [factor; 3]);
+        }
+        assert!(view.half[0] < 1e-3, "{:?}", view.half);
+        let (at, _) = engine.zoom_3d_target(&view, middle, 1.25);
+        let now = world(&view, at);
+        let moved = (0..3)
+            .map(|i| (now[i] - first[i]).abs())
+            .fold(0.0, f64::max);
+        assert!(moved < 0.05, "kept near {first:?}, now {now:?}");
+        let (eye, dir) = view.ray(middle);
+        let length = dir.iter().map(|v| v * v).sum::<f64>().sqrt();
+        let enters = (0..3)
+            .map(|i| {
+                let d = dir[i] / length;
+                ((-1.0 - eye[i]) / d).min((1.0 - eye[i]) / d)
+            })
+            .fold(f64::NEG_INFINITY, f64::max);
+        let hit = (0..3).map(|i| (at[i] - eye[i]).powi(2)).sum::<f64>().sqrt();
+        assert!(hit > enters + 1e-3, "the box's face doesn't cut through it");
+        // A Mandelbox (no bulb shortcut) closes in on its surface too.
+        let mut boxed = Engine {
+            mode: Mode::ThreeD,
+            ..Engine::default()
+        };
+        boxed.update(&json!([{"id": 1, "latex":
+            "p_{n+1}=-1.5\\operatorname{spherefold}(\\operatorname{boxfold}(p_n))+c"}]));
+        let mut view = View3::new(400.0, 300.0);
+        for _ in 0..20 {
+            let (at, factor) = boxed.zoom_3d_target(&view, [150.0, 120.0], 1.25);
+            assert!(
+                factor == 1.25 && at != [0.0; 3],
+                "toward its surface: {at:?}"
+            );
+            view.zoom_about(at, [factor; 3]);
+        }
+        // Without a 3D fractal, zoom stays about the centre.
+        let plain = Engine {
+            mode: Mode::ThreeD,
+            ..Engine::default()
+        };
+        assert_eq!(plain.zoom_3d_target(&view, middle, 1.25), ([0.0; 3], 1.25));
     }
 
     #[test]
