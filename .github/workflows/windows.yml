@@ -190,6 +190,17 @@ jobs:
           Get-Content render.txt
           if ($p.ExitCode -ne 0) { exit 1 }
 
+      - name: 3D fractal render
+        # The Mandelbulb and a Mandelbox ray marched on the software adapter,
+        # which compiles the marcher's shader the way DirectX 12 does.
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath ./target/release/graphcalc.exe `
+            -ArgumentList '--render-png','fractal3d.png','600x500','--3d','"p_{n+1}=p_n^8+c"','s=-1.5','"q_{n+1}=s\operatorname{spherefold}\left(\operatorname{boxfold}\left(q_n\right)\right)+c"','--bounds=-2,2,-2,2,-2,2' `
+            -Wait -PassThru -NoNewWindow -RedirectStandardOutput fractal3d.txt
+          Get-Content fractal3d.txt
+          if ($p.ExitCode -ne 0) { exit 1 }
+
       - name: Graph block render
         # A document's graph block, drawn the way the page asks for it.
         shell: pwsh
