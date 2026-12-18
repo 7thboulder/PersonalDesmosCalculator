@@ -811,6 +811,8 @@ mod tests {
             color: blue,
             power,
             palette: None,
+            // One sample, to match the CPU pixel for pixel.
+            aa: 1,
         });
         let mut text = graph_core::TextAtlas::empty();
         let mut vp = Viewport::new(size as f64, size as f64);
@@ -919,6 +921,7 @@ mod tests {
                 by_root: false,
             },
             opacity: 1.0,
+            aa: 2,
         });
         let mut text = graph_core::TextAtlas::empty();
         let mut vp = Viewport::new(size as f64, size as f64);
@@ -1009,6 +1012,7 @@ mod tests {
                 by_root: false,
             },
             opacity: 1.0,
+            aa: 2,
         };
         let frame = Frame3 {
             matrix: view.matrix(),

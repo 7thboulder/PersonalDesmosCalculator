@@ -829,6 +829,9 @@ pub struct Engine {
     /// Extreme zoom's centre with all its digits, while the view is that
     /// deep: `fractals` then takes its origin as an offset from it.
     pub anchor: Option<deep::Anchor>,
+    /// The view is moving: fractals draw one sample per pixel, quickly,
+    /// and smooth again once it stops.
+    pub fractal_draft: bool,
     /// The last reference orbit worked out with more digits than f64,
     /// kept while it stays in view, as it is slow to work out.
     deep_orbit: std::sync::Mutex<Option<deep::CachedOrbit>>,
@@ -2125,6 +2128,20 @@ impl Engine {
         ([0.0; 3], 1.0 + (factor - 1.0) * slow)
     }
 
+    /// Whether any row draws as a fractal.
+    pub fn has_fractals(&self) -> bool {
+        !self.fractals.is_empty()
+    }
+
+    /// Samples per pixel along each side for fractals this frame.
+    pub fn fractal_aa(&self) -> u32 {
+        if self.fractal_draft {
+            1
+        } else {
+            self.grid.fractal_quality.clamp(1, 4)
+        }
+    }
+
     /// The 3D fractal rows, ready for the GPU to march rays through.
     pub fn fractals_3d(&self, view: &View3) -> Vec<graph_render::Fractal3> {
         // More iterations as the box shrinks, so finer detail shows.
@@ -2151,6 +2168,7 @@ impl Engine {
                     trap: f.style.trap,
                     palette: f.style.palette.clone()?,
                     opacity: f.color[3],
+                    aa: self.fractal_aa(),
                 })
             })
             .collect()
@@ -2198,6 +2216,7 @@ impl Engine {
                 color: f.color,
                 power,
                 palette: f.style.palette.clone(),
+                aa: self.fractal_aa(),
             })
         };
         // Extreme zoom's deep views: the origin is an offset from the
@@ -2274,6 +2293,7 @@ impl Engine {
                                     converge: f.style.converge,
                                     palette: f.style.palette.clone()?,
                                     opacity: f.color[3],
+                                    aa: self.fractal_aa(),
                                 })
                             }
                         }
@@ -2448,6 +2468,7 @@ impl Engine {
             converge,
             palette,
             opacity: f.color[3],
+            aa: self.fractal_aa(),
         }))
     }
 
@@ -3250,6 +3271,8 @@ mod tests {
     ) -> Option<(Vec<Option<u32>>, Vec<Option<u32>>)> {
         let gpu = graph_render::Gpu::new(&graph_render::new_instance(), None).ok()?;
         let mut engine = Engine::default();
+        // One sample per pixel, to compare pixel for pixel.
+        engine.grid.fractal_quality = 1;
         engine.update(&rows);
         let f = engine.fractals.last()?;
         let Fractal::Recurrence(r) = f.fractal.clone() else {
@@ -3387,6 +3410,8 @@ mod tests {
     ) -> Option<(Vec<Option<u32>>, Vec<Option<u32>>)> {
         let gpu = graph_render::Gpu::new(&graph_render::new_instance(), None).ok()?;
         let mut engine = Engine::default();
+        // One sample per pixel, to compare pixel for pixel.
+        engine.grid.fractal_quality = 1;
         engine.update(&rows);
         let f = engine.fractals.last()?;
         let r = match &f.fractal {

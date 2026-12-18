@@ -212,6 +212,9 @@ pub fn settings_json(s: &GridSettings) -> Value {
     if s.extreme_zoom {
         v["extremeZoom"] = json!(true);
     }
+    if s.fractal_quality != GridSettings::default().fractal_quality {
+        v["fractalQuality"] = json!(s.fractal_quality);
+    }
     if s.round_script_data {
         v["roundScriptData"] = json!(true);
     }
@@ -277,6 +280,9 @@ pub fn settings_from(v: &Value) -> GridSettings {
         all_complex: flag("allComplex", false),
         round_script_data: flag("roundScriptData", false),
         extreme_zoom: flag("extremeZoom", false),
+        fractal_quality: v["fractalQuality"]
+            .as_u64()
+            .map_or(d.fractal_quality, |q| q.clamp(1, 4) as u32),
     }
 }
 
@@ -1484,6 +1490,23 @@ pub fn with_extension(path: PathBuf) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fractal_smoothing_is_saved_only_when_changed() {
+        let d = GridSettings::default();
+        assert_eq!(d.fractal_quality, 2);
+        assert!(settings_json(&d).get("fractalQuality").is_none());
+        let s = GridSettings {
+            fractal_quality: 4,
+            ..d
+        };
+        assert_eq!(settings_json(&s)["fractalQuality"], 4);
+        assert_eq!(settings_from(&settings_json(&s)).fractal_quality, 4);
+        assert_eq!(
+            settings_from(&json!({"fractalQuality": 9})).fractal_quality,
+            4
+        );
+    }
 
     #[test]
     fn proof_symbols_warn_on_desmos_export() {

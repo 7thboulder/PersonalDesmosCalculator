@@ -40,6 +40,9 @@ pub struct Fractal3 {
     pub trap: bool,
     pub palette: Palette,
     pub opacity: f32,
+    /// Rays per pixel along each side (1 to 4), averaged: more smooths
+    /// detail finer than a pixel.
+    pub aa: u32,
 }
 
 /// Where the box is and how the camera sees it, shared by every 3D
@@ -75,12 +78,13 @@ struct Uniforms {
     center_lo: [f32; 4],
     /// xyz: half the box on each axis; w: the largest of them.
     half: [f32; 4],
-    /// Iterations, |p| to escape, the bulb's power, unused.
+    /// Iterations, |p| to escape, the bulb's power, the share of the
+    /// distance estimate each step goes.
     params: [f32; 4],
     /// A Julia bulb's c.
     julia: [f32; 4],
     /// 0 for any formula, 1 for a Mandelbulb, 2 for a Julia bulb; colour
-    /// by orbit trap; unused, unused.
+    /// by orbit trap; most steps per ray; unused.
     flags: [u32; 4],
     k: [[f32; 4]; crate::MAX_CONSTANTS / 4],
 }
@@ -134,7 +138,7 @@ impl Fractal3Renderer {
         self.frame += 1;
         self.prepared.clear();
         for f in fractals {
-            let source = source(&f.step, &f.start);
+            let source = smoothed(&source(&f.step, &f.start), f.aa);
             let key = format!("{format:?}/{samples}/{source}");
             if !self.pipelines.contains_key(&key) {
                 let pipeline = pipeline(gpu, format, samples, depth, &self.layout, &source);
@@ -154,6 +158,13 @@ impl Fractal3Renderer {
             let c = rays.center.map(split);
             let h = rays.half.map(|v| v as f32);
             let [r, up, t] = rays.axes;
+            // Shorter, more steps as the box shrinks: the estimates get
+            // rougher deep in, and a full step can skip a thin piece.
+            let zoom = (5.0 / rays.half.iter().fold(0.0f64, |a, &v| a.max(v)))
+                .log2()
+                .max(0.0);
+            let stride = (0.9 - 0.025 * zoom).max(0.55) as f32;
+            let max_steps = (320.0 + 40.0 * zoom).min(1000.0) as u32;
             let (mode, d, julia) = match f.bulb {
                 None => (0, 2.0, [0.0; 3]),
                 Some((d, None)) => (1, d, [0.0; 3]),
@@ -173,9 +184,9 @@ impl Fractal3Renderer {
                 center_hi: [c[0].0, c[1].0, c[2].0, 0.0],
                 center_lo: [c[0].1, c[1].1, c[2].1, 0.0],
                 half: [h[0], h[1], h[2], h[0].max(h[1]).max(h[2])],
-                params: [f.iterations.max(1) as f32, f.bailout.max(1.0001), d, 0.0],
+                params: [f.iterations.max(1) as f32, f.bailout.max(1.0001), d, stride],
                 julia: [julia[0], julia[1], julia[2], 0.0],
-                flags: [mode, f.trap as u32, 0, 0],
+                flags: [mode, f.trap as u32, max_steps, 0],
                 k,
             };
             let palette = PaletteUniforms::new(Some(&f.palette), f.iterations, f.opacity);
@@ -276,6 +287,11 @@ fn pipeline(
 }
 
 /// The ray marcher for one formula.
+/// The marcher's source with `aa` by `aa` rays per pixel.
+fn smoothed(source: &str, aa: u32) -> String {
+    format!("{source}\nconst AA: u32 = {}u;\n", aa.clamp(1, 4))
+}
+
 pub(crate) fn source(step: &str, start: &str) -> String {
     format!(
         r#"
@@ -497,10 +513,16 @@ struct Out {
     @builtin(frag_depth) depth: f32,
 };
 
-const MAX_STEPS: u32 = 320u;
+// A ray that meets nothing.
+fn missed() -> Out {
+    var out: Out;
+    out.color = vec4<f32>(0.0);
+    out.depth = 2.0;
+    return out;
+}
 
-@fragment
-fn fs(@builtin(position) pos: vec4<f32>) -> Out {
+fn shade(pos: vec4<f32>) -> Out {
+    let max_steps = u.flags.z;
     let focal = u.right.w;
     let px = pos.xy - u.area.xy;
     let sx = (px.x - u.area.z * 0.5) / focal;
@@ -516,7 +538,7 @@ fn fs(@builtin(position) pos: vec4<f32>) -> Out {
     let t_in = max(max(tmin.x, tmin.y), max(tmin.z, 0.0));
     let t_out = min(min(tmax.x, tmax.y), tmax.z);
     if (t_in >= t_out) {
-        discard;
+        return missed();
     }
     // A pixel's width in box units, per unit of distance from the eye.
     let spread = 1.0 / focal;
@@ -525,7 +547,7 @@ fn fs(@builtin(position) pos: vec4<f32>) -> Out {
     var steps = 0u;
     var o: Orbit;
     loop {
-        if (steps >= MAX_STEPS || t > t_out) {
+        if (steps >= max_steps || t > t_out) {
             break;
         }
         let b = eye + dir * t;
@@ -536,14 +558,16 @@ fn fs(@builtin(position) pos: vec4<f32>) -> Out {
             hit = true;
             break;
         }
-        t += d * 0.9;
+        t += d * u.params.w;
         steps += 1u;
     }
     if (!hit) {
-        discard;
+        return missed();
     }
     let b = eye + dir * t;
     let eps = t * spread;
+    // Steps smaller than this (box units) are lost in f32's last digits.
+    let floor = 4e-6 * (1.0 + length(world(b))) / u.half.w;
     var n: vec3<f32>;
     if (steps == 0u && !o.escaped) {
         // Where the box cuts through the set: the face's own direction.
@@ -556,8 +580,10 @@ fn fs(@builtin(position) pos: vec4<f32>) -> Out {
             n = vec3<f32>(0.0, 0.0, sign(b.z));
         }
     } else {
-        // Which way the distance grows, from four nearby points.
-        let e = eps * 0.5;
+        // Which way the distance grows, from four nearby points: half a
+        // pixel apart, but never so close that f32's last digits decide
+        // it, which shades as grain.
+        let e = max(eps * 0.5, floor);
         let k = vec2<f32>(1.0, -1.0);
         let px_world = eps * u.half.w;
         n = k.xyy * distance(b + k.xyy * e, px_world)
@@ -583,12 +609,12 @@ fn fs(@builtin(position) pos: vec4<f32>) -> Out {
     var occlusion = 0.0;
     var weight = 1.0;
     for (var i = 1u; i <= 3u; i += 1u) {
-        let reach = eps * 6.0 * f32(i);
+        let reach = max(eps * 6.0, floor * 4.0) * f32(i);
         let free = distance(b + n * reach, reach * u.half.w);
         occlusion += weight * max(reach - free, 0.0) / reach;
         weight *= 0.5;
     }
-    let ao = clamp(1.0 - 0.45 * occlusion, 0.35, 1.0) * clamp(1.0 - f32(steps) / f32(MAX_STEPS) * 0.6, 0.4, 1.0);
+    let ao = clamp(1.0 - 0.45 * occlusion, 0.35, 1.0) * clamp(1.0 - f32(steps) / f32(max_steps) * 0.6, 0.4, 1.0);
     // The colour, from the row's gradient.
     var base: vec4<f32>;
     if (u.flags.y != 0u) {
@@ -611,6 +637,31 @@ fn fs(@builtin(position) pos: vec4<f32>) -> Out {
     return out;
 }
 
+@fragment
+fn fs(@builtin(position) pos: vec4<f32>) -> Out {
+    // AA by AA rays through each pixel, averaged by their cover; the
+    // nearest hit sets the depth.
+    var sum = vec4<f32>(0.0);
+    var depth = 2.0;
+    for (var i = 0u; i < AA; i += 1u) {
+        for (var j = 0u; j < AA; j += 1u) {
+            let at = (vec2<f32>(f32(i), f32(j)) + 0.5) / f32(AA) - 0.5;
+            let o = shade(vec4<f32>(pos.xy + at, pos.zw));
+            sum += vec4<f32>(o.color.rgb * o.color.a, o.color.a);
+            if (o.color.a > 0.0) {
+                depth = min(depth, o.depth);
+            }
+        }
+    }
+    if (depth > 1.5) {
+        discard;
+    }
+    var out: Out;
+    out.color = vec4<f32>(sum.rgb / max(sum.a, 1e-6), sum.a / f32(AA * AA));
+    out.depth = depth;
+    return out;
+}
+
 // The gradient at a trap value (the orbit's nearest distance to the
 // origin): once through it per 2 units of distance at the menu's usual
 // "repeat every" of 20, shifted and stretched as the menu says.
@@ -620,3 +671,17 @@ fn pal_gradient_at(v: f32) -> vec3<f32> {
     return pal_gradient(t, true);
 }
 "#;
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn marcher_is_valid_wgsl_at_every_smoothing() {
+        let body = "    return vec3<f32>(x, y, z);\n";
+        for aa in 1..=4 {
+            let source = super::smoothed(&super::source(body, body), aa);
+            if let Err(e) = crate::fractal::tests::valid(&source) {
+                panic!("at {aa}:\n{e}");
+            }
+        }
+    }
+}

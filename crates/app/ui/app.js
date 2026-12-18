@@ -4440,7 +4440,8 @@
     xAxisScale: 'linear', yAxisScale: 'linear',
     showZAxis: true, zAxisNumbers: true, showBox: true, translucentSurfaces: false,
     xStep: '', yStep: '', xCenter: '', normal: Object.assign({}, NORMAL_DEFAULTS),
-    complexLetters: null, allComplex: false, roundScriptData: false, extremeZoom: false
+    complexLetters: null, allComplex: false, roundScriptData: false, extremeZoom: false,
+    fractalQuality: 2
   };
   var settingsMenu = document.getElementById('settings-menu');
   var normalBox = settingsMenu.querySelector('.normal');
@@ -4535,6 +4536,8 @@
     // Written only when on, so a graph without it has it off.
     graphSettings.roundScriptData = !!s.roundScriptData;
     graphSettings.extremeZoom = !!s.extremeZoom;
+    graphSettings.fractalQuality = s.fractalQuality >= 1 && s.fractalQuality <= 4
+      ? Math.round(s.fractalQuality) : 2;
     var g = graphSettings;
     // A graph that never chose its complex letters shows the last choice.
     var cx = complexChoice();
@@ -4546,6 +4549,9 @@
     });
     settingsMenu.querySelectorAll('[data-degrees]').forEach(function (b) {
       b.classList.toggle('on', (b.dataset.degrees === 'true') === g.degreeMode);
+    });
+    settingsMenu.querySelectorAll('[data-quality]').forEach(function (b) {
+      b.classList.toggle('on', Number(b.dataset.quality) === g.fractalQuality);
     });
     // Linear or logarithmic per axis; the polar grid is always linear.
     settingsMenu.querySelectorAll('[data-axis-scale]').forEach(function (box) {
@@ -4673,6 +4679,7 @@
     if (b.dataset.facing) send({ type: 'facing', facing: b.dataset.facing });
     else if (b.dataset.grid) changeSettings({ polarMode: b.dataset.grid === 'polar', showGrid: true });
     else if (b.dataset.degrees) changeSettings({ degreeMode: b.dataset.degrees === 'true' });
+    else if (b.dataset.quality) changeSettings({ fractalQuality: Number(b.dataset.quality) });
     else if (b.dataset.scale) {
       var box = b.closest('[data-axis-scale]');
       if (graphSettings.polarMode) return;

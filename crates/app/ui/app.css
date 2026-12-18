@@ -994,7 +994,9 @@ button.icon:disabled { color: #bbb; cursor: default; }
 #settings-menu .label-kinds button:first-child,
 #settings-menu .facings button:first-child,
 #settings-menu .angle-kinds button:first-child { border-radius: 4px 0 0 4px; }
-#settings-menu .facings button + button { border-left: 0; }
+#settings-menu .facings button + button,
+#settings-menu .quality-kinds button + button { border-left: 0; }
+#settings-menu .quality-kinds { display: flex; margin: 3px 0 6px; }
 #settings-menu .facings button:hover { background: #eef3fc; }
 #settings-menu .scale-kinds button:last-child,
 #settings-menu .label-kinds button:last-child,

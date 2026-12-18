@@ -57,6 +57,9 @@ pub struct Perturbed {
     pub converge: bool,
     pub palette: Palette,
     pub opacity: f32,
+    /// Samples per pixel along each side (1 to 4), averaged: more smooths
+    /// detail finer than a pixel.
+    pub aa: u32,
 }
 
 /// Most colour stops a gradient can have.
@@ -114,6 +117,9 @@ pub struct Formula {
     pub palette: Palette,
     /// The row's opacity.
     pub opacity: f32,
+    /// Samples per pixel along each side (1 to 4), averaged: more smooths
+    /// detail finer than a pixel.
+    pub aa: u32,
 }
 
 /// A Mandelbrot or Julia set, by perturbation around a reference orbit.
@@ -140,6 +146,9 @@ pub struct Escape {
     /// Colours by escape time; without one, the row's colour shades the
     /// set and its filaments.
     pub palette: Option<Palette>,
+    /// Samples per pixel along each side (1 to 4), averaged: more smooths
+    /// detail finer than a pixel.
+    pub aa: u32,
 }
 
 /// Where x → f(r, x) settles for each r across the view.
@@ -294,7 +303,7 @@ enum Prepared {
 
 pub struct FractalRenderer {
     escape_layout: wgpu::BindGroupLayout,
-    escape: Option<(wgpu::TextureFormat, u32, wgpu::RenderPipeline)>,
+    escape: Option<(wgpu::TextureFormat, u32, u32, wgpu::RenderPipeline)>,
     count_layout: wgpu::BindGroupLayout,
     ink_layout: wgpu::BindGroupLayout,
     bifurcations: HashMap<String, BifurcationPipelines>,
@@ -388,15 +397,16 @@ impl FractalRenderer {
         for fractal in fractals {
             match fractal {
                 Fractal::Escape(e) => {
-                    if !matches!(&self.escape, Some((f, s, _)) if *f == format && *s == samples) {
+                    if !matches!(&self.escape, Some((f, s, aa, _)) if *f == format && *s == samples && *aa == e.aa)
+                    {
                         let pipeline = self.render_pipeline(
                             gpu,
                             format,
                             samples,
                             &self.escape_layout,
-                            &escape_source(),
+                            &smoothed(&escape_source(), e.aa),
                         );
-                        self.escape = Some((format, samples, pipeline));
+                        self.escape = Some((format, samples, e.aa, pipeline));
                     }
                     let crit_len = e.orbits.len() as u32 - e.start_len;
                     let uniforms = EscapeUniforms {
@@ -433,7 +443,10 @@ impl FractalRenderer {
                     self.prepared.push(Prepared::Escape(bind));
                 }
                 Fractal::Perturbed(f) => {
-                    let source = perturbed_source(&f.step_d, &f.start_d, &f.step_f, f.wide);
+                    let source = smoothed(
+                        &perturbed_source(&f.step_d, &f.start_d, &f.step_f, f.wide),
+                        f.aa,
+                    );
                     let key = format!("{format:?}/{samples}/{source}");
                     if !self.formulas.contains_key(&key) {
                         let pipeline = self.render_pipeline(
@@ -488,7 +501,7 @@ impl FractalRenderer {
                     self.prepared.push(Prepared::Perturbed(key, bind));
                 }
                 Fractal::Formula(f) => {
-                    let source = formula_source(&f.step, &f.start);
+                    let source = smoothed(&formula_source(&f.step, &f.start), f.aa);
                     let key = format!("{format:?}/{samples}/{source}");
                     if !self.formulas.contains_key(&key) {
                         let pipeline = self.render_pipeline(
@@ -646,7 +659,7 @@ impl FractalRenderer {
         for prepared in &self.prepared {
             let (pipeline, bind) = match prepared {
                 Prepared::Escape(bind) => match &self.escape {
-                    Some((_, _, pipeline)) => (pipeline, bind),
+                    Some((_, _, _, pipeline)) => (pipeline, bind),
                     None => continue,
                 },
                 Prepared::Bifurcation(body, bind) => match self.bifurcations.get(body) {
@@ -872,6 +885,38 @@ fn pal_color(mu: f32, n: u32, root: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(rgb, pal.params.w);
 }
 "#;
+
+/// `source` with its fragment entry point sampled `aa` by `aa` times
+/// within each pixel and averaged, so detail finer than a pixel blends
+/// instead of jumping between colours (grain).
+pub(crate) fn smoothed(source: &str, aa: u32) -> String {
+    let aa = aa.clamp(1, 4);
+    let entry = "@fragment\nfn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {";
+    if aa == 1 || !source.contains(entry) {
+        return source.to_owned();
+    }
+    let body = source.replacen(entry, "fn shade(pos: vec4<f32>) -> vec4<f32> {", 1);
+    format!(
+        r#"{body}
+const AA: u32 = {aa}u;
+
+@fragment
+fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
+    // Colours weighted by their cover, so a see-through sample counts less.
+    var sum = vec4<f32>(0.0);
+    for (var i = 0u; i < AA; i += 1u) {{
+        for (var j = 0u; j < AA; j += 1u) {{
+            let at = (vec2<f32>(f32(i), f32(j)) + 0.5) / f32(AA) - 0.5;
+            let c = shade(vec4<f32>(pos.xy + at, pos.zw));
+            sum += vec4<f32>(c.rgb * c.a, c.a);
+        }}
+    }}
+    let a = sum.a / f32(AA * AA);
+    return vec4<f32>(sum.rgb / max(sum.a, 1e-6), a);
+}}
+"#
+    )
+}
 
 fn escape_source() -> String {
     format!(
@@ -1452,4 +1497,42 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
 }}
 "#
     )
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// Parses and validates WGSL as wgpu would.
+    pub(crate) fn valid(source: &str) -> Result<(), String> {
+        let module = naga::front::wgsl::parse_str(source).map_err(|e| e.emit_to_string(source))?;
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .map(|_| ())
+        .map_err(|e| format!("{e:?}"))
+    }
+
+    #[test]
+    fn smoothed_fractal_shaders_are_valid_wgsl() {
+        let step = "    return vec2<f32>(x * x - y * y + z, 2.0 * x * y + e0);\n";
+        let start = "    return vec2<f32>(0.0, 0.0);\n";
+        let delta = "    return D2(dx, dy);\n";
+        for aa in 1..=4 {
+            for (name, source) in [
+                ("escape", escape_source()),
+                ("formula", formula_source(step, start)),
+                ("perturbed", perturbed_source(delta, delta, step, false)),
+                ("wide perturbed", perturbed_source(delta, delta, step, true)),
+            ] {
+                let smooth = smoothed(&source, aa);
+                assert_eq!(smooth.contains("fn shade("), aa > 1, "{name} at {aa}");
+                if let Err(e) = valid(&smooth) {
+                    panic!("{name} at {aa}:\n{e}");
+                }
+            }
+        }
+    }
 }

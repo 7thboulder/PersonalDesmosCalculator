@@ -57,6 +57,9 @@ const GEO_REACH_PX: f64 = 12.0;
 const BUTTON_ZOOM: f64 = 1.5;
 /// How far a press may move, in logical pixels, and still be a click.
 const CLICK_SLOP_PX: f64 = 4.0;
+/// How long the view must rest before fractals are drawn smoothed.
+const SMOOTH_AFTER: Duration = Duration::from_millis(150);
+
 /// How long the 3D camera takes to glide to a new view.
 const GLIDE_TIME: Duration = Duration::from_millis(350);
 /// How far an arrow key turns the 3D box, in radians (5 degrees).
@@ -240,6 +243,12 @@ struct Running {
     bounds_shown: Option<[[f64; 2]; 3]>,
     bounds_at: Instant,
     bounds_due: Option<Instant>,
+    /// The view the last frame drew (2D, then 3D): fractals draw quickly,
+    /// one sample per pixel, while it changes from frame to frame.
+    drawn_view: Option<graph_core::Viewport>,
+    drawn_view3: Option<View3>,
+    /// When to draw fractals smoothed again, once the view has stopped.
+    smooth_due: Option<Instant>,
 }
 
 /// A press on a 3D graph, until it is released.
@@ -393,6 +402,21 @@ impl ApplicationHandler<UserEvent> for App {
         if let Some(state) = &mut self.state {
             // Every queued key has arrived: analyze the last rows once.
             state.flush_rows();
+            if let Some(due) = state.smooth_due {
+                if Instant::now() >= due {
+                    state.smooth_due = None;
+                    state.window.request_redraw();
+                } else if self.smoke_deadline.is_none() {
+                    let wake = [state.bounds_due, state.autosave_due]
+                        .into_iter()
+                        .flatten()
+                        .fold(due, Instant::min);
+                    if Instant::now() < wake {
+                        event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
+                        return;
+                    }
+                }
+            }
             if let Some(due) = state.bounds_due {
                 if Instant::now() >= due {
                     state.show_bounds(true);
@@ -543,6 +567,9 @@ impl Running {
             bounds_shown: None,
             bounds_at: Instant::now(),
             bounds_due: None,
+            drawn_view: None,
+            drawn_view3: None,
+            smooth_due: None,
         };
         let area = state.graph_area();
         state.viewport = Viewport::new(area.width as f64, area.height as f64);
@@ -1154,6 +1181,9 @@ impl Running {
         let scale = self.window.scale_factor() as f32;
         if self.three_d() {
             let moving = self.move_camera();
+            let changed = moving || self.dragging || self.drawn_view3 != Some(self.view3);
+            self.drawn_view3 = Some(self.view3);
+            self.draft_fractals(changed);
             let view = frame.texture.create_view(&Default::default());
             let size = (self.config.width, self.config.height);
             let area = self.graph_area();
@@ -1205,6 +1235,9 @@ impl Running {
             return;
         }
         self.interact.scale = scale as f64;
+        let changed = self.dragging || self.drawn_view != Some(self.viewport);
+        self.drawn_view = Some(self.viewport);
+        self.draft_fractals(changed);
         self.settle_anchor();
         // Extreme zoom's deep views show only fractals: the grid, axes and
         // other rows can't be placed that finely.
@@ -1710,6 +1743,16 @@ impl Running {
     /// f64 can place near the view, the view's centre moves into the anchor
     /// (kept with as many digits as needed) and the viewport keeps only the
     /// offset from it; zooming back out puts it back.
+    /// Fractals draw one sample per pixel while the view changes, so it
+    /// keeps up, and smoothed again a moment after it stops.
+    fn draft_fractals(&mut self, changed: bool) {
+        let smoothing = self.engine.grid.fractal_quality > 1 && self.engine.has_fractals();
+        self.engine.fractal_draft = changed && smoothing;
+        if self.engine.fractal_draft {
+            self.smooth_due = Some(Instant::now() + SMOOTH_AFTER);
+        }
+    }
+
     fn settle_anchor(&mut self) {
         let extreme = self.engine.grid.extreme_zoom && !self.viewport.any_log();
         self.viewport.extreme = extreme;
