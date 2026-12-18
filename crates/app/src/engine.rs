@@ -292,6 +292,9 @@ pub struct GraphRegion {
     pub color: [f32; 4],
     pub width: f32,
     pub style: LineStyle,
+    /// Dashed only because the inequality is strict (< or >): the GPU dashes
+    /// it itself, so it needn't be traced on the CPU.
+    pub strict_dash: bool,
     /// The relation as WGSL, when the GPU can evaluate it.
     pub shader: Option<wgsl::Shader>,
     /// As [`GraphCurve::key`].
@@ -303,7 +306,7 @@ impl GraphRegion {
     /// as a shader and the line is solid; a dashed or dotted boundary has
     /// to be traced on the CPU, which gives a path to run the pattern along.
     fn boundary_on_gpu(&self) -> bool {
-        self.shader.is_some() && self.style == LineStyle::Solid
+        self.shader.is_some() && (self.style == LineStyle::Solid || self.strict_dash)
     }
 }
 
@@ -761,6 +764,7 @@ impl Engine {
                     } else {
                         style
                     },
+                    strict_dash: region.compare.is_strict() && style == LineStyle::Solid,
                 });
             }
             for f in &result.fields3 {
@@ -1789,8 +1793,13 @@ impl Engine {
                 Compare::Ge => Some(Test::GreaterOrEqual),
                 Compare::Eq => None,
             };
+            // A negative width asks the shader for a dashed line.
             let line_px = if r.boundary_on_gpu() {
-                r.width * scale
+                if r.strict_dash {
+                    -r.width * scale
+                } else {
+                    r.width * scale
+                }
             } else {
                 0.0
             };
