@@ -20,3 +20,8 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Extreme fractal zoom works out reference orbits with many-digit numbers;
+# unoptimized they are too slow even for tests.
+[profile.dev.package.astro-float-num]
+opt-level = 3

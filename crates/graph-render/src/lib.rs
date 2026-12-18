@@ -8,7 +8,9 @@ use wgpu::util::DeviceExt;
 mod fractal;
 mod shade;
 mod three;
-pub use fractal::{Bifurcation, Escape, Fractal, FractalRenderer};
+pub use fractal::{
+    Bifurcation, Escape, Formula, Fractal, FractalRenderer, Palette, Perturbed, Scale, MAX_STOPS,
+};
 pub use shade::{Shading, ShadingRenderer, Test, MAX_CONSTANTS};
 pub use three::{Frame3, Renderer3};
 
@@ -772,7 +774,15 @@ mod tests {
         width: f64,
         size: u32,
         iterations: u32,
+        power: u32,
     ) -> (Vec<bool>, Vec<bool>) {
+        let pow = |z: [f64; 2]| {
+            let mut w = [1.0, 0.0];
+            for _ in 0..power {
+                w = [w[0] * z[0] - w[1] * z[1], w[0] * z[1] + w[1] * z[0]];
+            }
+            w
+        };
         let upp = width / size as f64;
         let origin = [
             center[0] - size as f64 / 2.0 * upp,
@@ -781,10 +791,8 @@ mod tests {
         let mut orbits = vec![[0.0f32, 0.0]];
         let mut z = [0.0f64, 0.0];
         for _ in 0..iterations {
-            z = [
-                z[0] * z[0] - z[1] * z[1] + center[0],
-                2.0 * z[0] * z[1] + center[1],
-            ];
+            let w = pow(z);
+            z = [w[0] + center[0], w[1] + center[1]];
             orbits.push([z[0] as f32, z[1] as f32]);
             if z[0] * z[0] + z[1] * z[1] > 4096.0 {
                 break;
@@ -799,6 +807,8 @@ mod tests {
             units_per_px: upp as f32,
             iterations,
             color: blue,
+            power,
+            palette: None,
         });
         let mut text = graph_core::TextAtlas::empty();
         let mut vp = Viewport::new(size as f64, size as f64);
@@ -819,7 +829,8 @@ mod tests {
                 ];
                 let mut z = [0.0f64, 0.0];
                 (0..iterations).all(|_| {
-                    z = [z[0] * z[0] - z[1] * z[1] + c[0], 2.0 * z[0] * z[1] + c[1]];
+                    let w = pow(z);
+                    z = [w[0] + c[0], w[1] + c[1]];
                     z[0] * z[0] + z[1] * z[1] <= 4096.0
                 })
             })
@@ -841,16 +852,88 @@ mod tests {
         };
         // The whole set: the middle of the cardioid is in it, the corners
         // are not.
-        let (gpu_inside, cpu_inside) = mandelbrot_both_ways(&gpu, [-0.5, 0.0], 3.0, 64, 200);
+        let (gpu_inside, cpu_inside) = mandelbrot_both_ways(&gpu, [-0.5, 0.0], 3.0, 64, 200, 2);
         assert!(cpu_inside[25 * 64 + 40] && gpu_inside[25 * 64 + 40] && !gpu_inside[0]);
         let (share, _) = agree((gpu_inside, cpu_inside));
         // (Less where the axes cross it.)
         assert!(share > 0.95, "agrees on {share}");
         // 300 billion times closer, where f32 alone can't tell pixels apart.
         let deep = [-0.7436438870371587, 0.13182590420531197];
-        let (share, inside) = agree(mandelbrot_both_ways(&gpu, deep, 1e-11, 48, 3000));
+        let (share, inside) = agree(mandelbrot_both_ways(&gpu, deep, 1e-11, 48, 3000, 2));
         assert!(inside > 50, "the view has some of the set in it: {inside}");
         assert!(share > 0.98, "agrees on {share}");
+    }
+
+    #[test]
+    fn multibrot_matches_f64_deep_in() {
+        let Ok(gpu) = Gpu::new(&new_instance(), None) else {
+            return;
+        };
+        let agree = |(a, b): (Vec<bool>, Vec<bool>)| {
+            let same = a.iter().zip(&b).filter(|(x, y)| x == y).count();
+            (
+                same as f64 / a.len() as f64,
+                b.iter().filter(|x| **x).count(),
+            )
+        };
+        let (share, _) = agree(mandelbrot_both_ways(&gpu, [0.0, 0.0], 3.0, 64, 200, 3));
+        assert!(share > 0.95, "z^3 + c agrees on {share}");
+        // On the edge of z^3 + c's set, far past f32 alone.
+        let edge = [-0.3105409628967554, 0.6785443831050268];
+        let (share, inside) = agree(mandelbrot_both_ways(&gpu, edge, 1e-9, 48, 2000, 3));
+        assert!(
+            inside > 20 && inside < 48 * 48 - 20,
+            "the view is on the edge: {inside}"
+        );
+        assert!(share > 0.97, "deep z^3 + c agrees on {share}");
+    }
+
+    /// A formula fractal (here z^2 + c, in f32) colours points that never
+    /// escape in its interior colour, and the rest from its gradient.
+    #[test]
+    fn formula_fractal_uses_its_palette() {
+        let Ok(gpu) = Gpu::new(&new_instance(), None) else {
+            return;
+        };
+        let size = 64u32;
+        let upp = 3.0 / size as f64;
+        let fractal = Fractal::Formula(Formula {
+            step: "    return vec2<f32>(x * x - y * y + z, 2.0 * x * y + e0);\n".into(),
+            start: "    return vec2<f32>(0.0, 0.0);\n".into(),
+            constants: Vec::new(),
+            center: [-0.5, 0.0],
+            reference_px: [size as f32 / 2.0; 2],
+            units_per_px: upp as f32,
+            iterations: 200,
+            bailout: 16.0,
+            converge: false,
+            palette: Palette {
+                stops: vec![([0.0, 1.0, 0.0], 0.0), ([0.0, 0.0, 1.0], 1.0)],
+                interior: [1.0, 0.0, 0.0, 1.0],
+                cycle: 0.0,
+                offset: 0.0,
+                scale: Scale::Linear,
+                smooth: true,
+                by_root: false,
+            },
+            opacity: 1.0,
+        });
+        let mut text = graph_core::TextAtlas::empty();
+        let mut vp = Viewport::new(size as f64, size as f64);
+        vp.center = [-0.5, 0.0];
+        vp.units_per_px = upp;
+        let scene = build_scene(&vp, 1.0, &Plot::default(), &mut text);
+        let px = render_offscreen(&gpu, size, size, &scene, &text, &[], &[fractal]);
+        let at = |x: u32, y: u32| &px[((y * size + x) * 4) as usize..][..3];
+        // The middle of the cardioid (c = -0.2 + 0.1i) never escapes: red.
+        let inside = at(40, 30);
+        assert!(
+            inside[0] > 240 && inside[1] < 15 && inside[2] < 15,
+            "{inside:?}"
+        );
+        // A corner escapes at once: near the gradient's start, green.
+        let corner = at(1, 1);
+        assert!(corner[1] > 200 && corner[0] < 15, "{corner:?}");
     }
 
     #[test]

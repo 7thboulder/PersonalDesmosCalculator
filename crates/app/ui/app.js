@@ -373,6 +373,7 @@
       color: t.color, hidden: t.hidden, style: t.style, width: t.width,
       opacity: t.opacity, pointStyle: t.pointStyle, pointSize: t.pointSize,
       dots: t.dots, connect: t.connect, fillOpacity: t.fillOpacity, complex: t.complex,
+      fractal: t.fractalStyle || undefined,
       field: t.vfield || undefined, slice: t.sliceAt || undefined, tool: t.toolOptions || undefined,
       label: t.label || undefined, showLabel: t.showLabel || undefined, dragMode: t.dragMode || undefined,
       colorLatex: t.colorLatex || undefined
@@ -1164,6 +1165,13 @@
         sendRows();
       });
     });
+    window.fractalMenu.build(menu.querySelector('.fractal-options'),
+      function () { return menuRow; },
+      function () {
+        if (!menuRow) return;
+        paintTarget(menuRow);
+        sendRows();
+      });
     document.addEventListener('mousedown', closeMenu);
   }
 
@@ -1234,6 +1242,9 @@
     // A complex plot is drawn as colors or as a warped grid.
     menu.classList.toggle('has-complex', !!r.complex);
     menu.classList.toggle('has-field', !!r.field);
+    // An escape-time fractal is colored by a gradient.
+    menu.classList.toggle('has-fractal', !!r.fractal);
+    if (r.fractal) window.fractalMenu.refresh();
     menu.classList.toggle('has-riemann', r.tool === 'riemann');
     menu.classList.toggle('has-revolve', r.tool === 'revolve');
     menu.querySelector('.fill-opacity').value = String(menuRow.fillOpacity);
@@ -1348,6 +1359,11 @@
     menu.style.left = (box.right + 8) + 'px';
     menu.classList.add('open');
     refreshMenu();
+    // A tall menu (a fractal's) stays on screen.
+    var height = menu.offsetHeight;
+    if (box.top + height > window.innerHeight - 8) {
+      menu.style.top = Math.max(8, window.innerHeight - height - 8) + 'px';
+    }
   }
 
   function closeMenu() {
@@ -1435,7 +1451,7 @@
     // A color taken from a name (c = rgb(…)) shows as the engine found it.
     var shown = (row.colorLatex && row.result && row.result.colorOf) || row.color;
     row.swatch.style.borderColor = shown;
-    row.swatch.style.background = row.hidden ? '#fff' : shown;
+    row.swatch.style.background = window.fractalMenu.swatch(row) || (row.hidden ? '#fff' : shown);
     row.swatch.style.opacity = String(0.35 + 0.65 * row.opacity);
     row.swatch.title = row.hidden ? 'Show (hold for style)' : 'Hide (hold for style)';
     row.play.style.color = row.color;
@@ -1448,6 +1464,9 @@
     row.resultKey = key;
     row.result = r;
     var el = row.el;
+    // A fractal's color circle shows its gradient.
+    if (row.play && (!!r.fractal || row.wasFractal)) paintRow(row);
+    row.wasFractal = !!r.fractal;
 
     var warn = r.error && r.kind !== 'empty';
     el.classList.toggle('has-error', !!warn);
@@ -3779,6 +3798,12 @@
       ['\\operatorname{area}\\left(p\\right)', 'Area of a polygon or circle; also perimeter, vertices, segments, angles'],
       ['\\operatorname{rotate}\\left(p,C,90\\right)', 'Also translate(o, A, B), reflect(o, l) and dilate(o, C, k)']]],
     ['FRACTALS AND ITERATION', [
+      ['z_{n+1}=z_n^{2}+c', 'Any recurrence draws a fractal. With no row defining c, c is each point and z starts at 0; + \u2192 fractal has more'],
+      ['z_{0}=c', 'Where z starts, for the fractal z_{n+1} = \u2026 (may read c, x and y)'],
+      ['c=-0.8+0.156i', 'With c defined, z starts at each point instead: a Julia set'],
+      ['z_{n+1}=z_n^{2}+c+pz_{n-1}', 'A formula can also use the term before, z_{n-1}, and n'],
+      ['z_{n+1}=z_n-\\frac{z_n^{3}-1}{3z_n^{2}}', 'Without c, z starts at each point; colored by how fast it settles (Newton\u2019s method)'],
+      ['', 'Hold a fractal\u2019s color circle for its gradient, colors, iterations and bailout'],
       ['\\operatorname{mandelbrot}\\left(\\right)', 'Mandelbrot set, sharp however far you zoom; mandelbrot(n) sets the iterations'],
       ['\\operatorname{julia}\\left(-0.8+0.156i\\right)', 'Julia set of z^2+c; julia(c, n) sets the iterations'],
       ['\\operatorname{cobweb}\\left(f,0.2,30\\right)', 'Cobweb of x \u2192 f(x) from 0.2, 30 steps; f(x) = \u2026 on its own row'],
@@ -3928,6 +3953,8 @@
   addMenu.addEventListener('click', function (e) {
     var b = e.target.closest('button');
     if (!b) return;
+    // Where the item was, for a submenu beside it, before the menu closes.
+    var box = b.getBoundingClientRect();
     addMenu.classList.remove('open');
     var at = activeIndex() + 1 || rows.length;
     if (b.dataset.add === 'ticker') {
@@ -3949,11 +3976,11 @@
     } else if (b.dataset.add === 'matrix') {
       matrixFocus(addMatrix(at), 0, 0);
       sendRows();
-    } else if (b.dataset.add === 'calculus') {
-      var box = b.getBoundingClientRect();
-      calcTools.style.top = box.top + 'px';
-      calcTools.style.left = (box.right + 4) + 'px';
-      calcTools.classList.add('open');
+    } else if (b.dataset.add === 'calculus' || b.dataset.add === 'fractal') {
+      var tools = b.dataset.add === 'fractal' ? fractalTools : calcTools;
+      tools.style.top = box.top + 'px';
+      tools.style.left = (box.right + 4) + 'px';
+      tools.classList.add('open');
     } else {
       addRow('', at).field.focus();
     }
@@ -3961,6 +3988,7 @@
   document.addEventListener('mousedown', function () {
     addMenu.classList.remove('open');
     calcTools.classList.remove('open');
+    fractalTools.classList.remove('open');
   });
 
   // ---- Calculus tools ---------------------------------------------------------
@@ -3969,6 +3997,29 @@
   // tool row itself, with names no other row uses. {f} is the function,
   // other braces the sliders.
   var calcTools = document.getElementById('calc-tools');
+  var fractalTools = document.getElementById('fractal-tools');
+  // Fractals typed as recurrences: with no row defining c, c is each point
+  // of the plane; with c defined, z starts at each point.
+  var FRACTAL_TOOLS = {
+    mandelbrot: { rows: ['z_{n+1}=z_n^{2}+c'] },
+    julia: {
+      rows: ['{a}=-0.8', '{b}=0.156', 'c={a}+{b}i', 'z_{n+1}=z_n^{2}+c'],
+      sliders: { a: [-2, 2, null], b: [-2, 2, null] }
+    },
+    multibrot: {
+      rows: ['{d}=3', 'z_{n+1}=z_n^{{d}}+c'],
+      sliders: { d: [2, 8, null] }
+    },
+    ship: {
+      rows: ['z_{n+1}=\\left(\\left|\\operatorname{real}\\left(z_n\\right)\\right|+i\\left|\\operatorname{imag}\\left(z_n\\right)\\right|\\right)^{2}+c']
+    },
+    tricorn: { rows: ['z_{n+1}=\\operatorname{conj}\\left(z_n\\right)^{2}+c'] },
+    newton3: { rows: ['z_{n+1}=z_n-\\frac{z_n^{3}-1}{3z_n^{2}}'] },
+    phoenix: {
+      rows: ['{p}=-0.5', 'z_{n+1}=z_n^{2}+0.5667+{p}z_{n-1}'],
+      sliders: { p: [-1, 1, null] }
+    }
+  };
   var CALC_TOOLS = {
     taylor: {
       rows: ['{f}\\left(x\\right)=\\sin x', '{a}=0', '{n}=3',
@@ -4021,6 +4072,8 @@
     h: ['h', 'k', 'h_{1}', 'h_{2}'],
     x: ['x_{0}', 'x_{1}', 'x_{2}', 'x_{3}'],
     e: ['\\varepsilon', '\\varepsilon_{1}', '\\varepsilon_{2}'],
+    b: ['b', 'd', 'b_{1}', 'b_{2}'],
+    d: ['d', 'k', 'd_{1}', 'd_{2}'],
     p: ['P', 'Q', 'P_{1}', 'P_{2}', 'P_{3}']
   };
   function usedNames() {
@@ -4033,12 +4086,21 @@
     return used;
   }
   calcTools.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+  fractalTools.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+  fractalTools.addEventListener('click', function (e) {
+    var b = e.target.closest('button');
+    if (!b) return;
+    fractalTools.classList.remove('open');
+    if (FRACTAL_TOOLS[b.dataset.tool]) insertTool(FRACTAL_TOOLS[b.dataset.tool]);
+  });
   calcTools.addEventListener('click', function (e) {
     var b = e.target.closest('button');
     if (!b) return;
     calcTools.classList.remove('open');
-    var spec = CALC_TOOLS[b.dataset.tool];
-    if (!spec) return;
+    if (CALC_TOOLS[b.dataset.tool]) insertTool(CALC_TOOLS[b.dataset.tool]);
+  });
+  // Adds a tool's rows where the cursor is, with names no other row uses.
+  function insertTool(spec) {
     if (spec.threeD && !document.querySelector('#mode button[data-mode="3d"].on')) {
       showMode(true);
       send({ type: 'mode', mode: '3d' });
@@ -4073,7 +4135,7 @@
     renumber();
     sendRows();
     if (last) last.field.focus();
-  });
+  }
   list.addEventListener('mousedown', function (e) {
     // Clicking the empty space under the rows adds a row, like Desmos.
     if (e.target === list) { e.preventDefault(); addRow('', rows.length).field.focus(); }
@@ -4218,6 +4280,7 @@
     if (saved.field && typeof saved.field === 'object') target.vfield = saved.field;
     if (saved.slice && typeof saved.slice === 'object') target.sliceAt = saved.slice;
     if (saved.tool && typeof saved.tool === 'object') target.toolOptions = saved.tool;
+    if (saved.fractal && typeof saved.fractal === 'object') target.fractalStyle = saved.fractal;
   }
 
   function loadTransform(row, saved) {
@@ -4343,7 +4406,7 @@
     xAxisScale: 'linear', yAxisScale: 'linear',
     showZAxis: true, zAxisNumbers: true, showBox: true, translucentSurfaces: false,
     xStep: '', yStep: '', xCenter: '', normal: Object.assign({}, NORMAL_DEFAULTS),
-    complexLetters: null, allComplex: false, roundScriptData: false
+    complexLetters: null, allComplex: false, roundScriptData: false, extremeZoom: false
   };
   var settingsMenu = document.getElementById('settings-menu');
   var normalBox = settingsMenu.querySelector('.normal');
@@ -4437,6 +4500,7 @@
     graphSettings.complexLetters = typeof s.complexLetters === 'string' ? s.complexLetters : null;
     // Written only when on, so a graph without it has it off.
     graphSettings.roundScriptData = !!s.roundScriptData;
+    graphSettings.extremeZoom = !!s.extremeZoom;
     var g = graphSettings;
     // A graph that never chose its complex letters shows the last choice.
     var cx = complexChoice();

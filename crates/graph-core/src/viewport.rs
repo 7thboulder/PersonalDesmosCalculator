@@ -26,11 +26,18 @@ pub struct Viewport {
     pub y_scale: f64,
     /// Whether x and y are logarithmic.
     pub log: [bool; 2],
+    /// The wrench menu's extreme fractal zoom: the view may then shrink
+    /// far below what f64 places near 1, its centre being kept elsewhere
+    /// with more digits while it is that small.
+    pub extreme: bool,
 }
 
 /// About as fine as f64 can place a pixel near 1, which fractal rows zoom
 /// all the way down to.
-const MIN_UNITS_PER_PX: f64 = 1e-15;
+pub const MIN_UNITS_PER_PX: f64 = 1e-15;
+/// How small a pixel gets with extreme zoom: f64's own range, with room
+/// for a view's offsets and their products.
+pub const EXTREME_MIN_UNITS_PER_PX: f64 = 1e-280;
 const MAX_UNITS_PER_PX: f64 = 1e12;
 
 impl Viewport {
@@ -44,6 +51,7 @@ impl Viewport {
             height_px: height_px.max(1.0),
             y_scale: 1.0,
             log: [false; 2],
+            extreme: false,
         }
     }
 
@@ -222,7 +230,12 @@ impl Viewport {
     /// cursor fixed, as Desmos does with the scroll wheel.
     pub fn zoom_at(&mut self, px: f64, py: f64, factor: f64) {
         let before = self.screen_to_paper(px, py);
-        self.units_per_px = (self.units_per_px / factor).clamp(MIN_UNITS_PER_PX, MAX_UNITS_PER_PX);
+        let min = if self.extreme {
+            EXTREME_MIN_UNITS_PER_PX
+        } else {
+            MIN_UNITS_PER_PX
+        };
+        self.units_per_px = (self.units_per_px / factor).clamp(min, MAX_UNITS_PER_PX);
         let after = self.screen_to_paper(px, py);
         self.center[0] += before[0] - after[0];
         self.center[1] += before[1] - after[1];

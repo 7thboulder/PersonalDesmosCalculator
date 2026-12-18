@@ -12,6 +12,7 @@ const DAILY_SCRIPT: &str = include_str!("../ui/daily.js");
 const DAILY_STYLE: &str = include_str!("../ui/daily.css");
 const UPDATE_SCRIPT: &str = include_str!("../ui/update.js");
 const GEOMETRY_SCRIPT: &str = include_str!("../ui/geometry.js");
+const FRACTAL_SCRIPT: &str = include_str!("../ui/fractal.js");
 const PYTHON_SCRIPT: &str = include_str!("../ui/script.js");
 const MAC_SCRIPT: &str = include_str!("../ui/mac.js");
 const JQUERY: &str = include_str!("../ui/vendor/jquery.min.js");
@@ -49,6 +50,7 @@ pub fn panel_html_for(mac: bool) -> String {
         .replace("{{REFERENCE_SCRIPT}}", REFERENCE_SCRIPT)
         .replace("{{UPDATE_SCRIPT}}", UPDATE_SCRIPT)
         .replace("{{GEOMETRY_SCRIPT}}", GEOMETRY_SCRIPT)
+        .replace("{{FRACTAL_SCRIPT}}", FRACTAL_SCRIPT)
         .replace("{{PYTHON_SCRIPT}}", PYTHON_SCRIPT)
         .replace("{{SCRIPT}}", SCRIPT)
 }
@@ -100,6 +102,7 @@ mod tests {
             ("daily.js", DAILY_SCRIPT),
             ("update.js", UPDATE_SCRIPT),
             ("geometry.js", GEOMETRY_SCRIPT),
+            ("fractal.js", FRACTAL_SCRIPT),
             ("script.js", PYTHON_SCRIPT),
             ("mac.js", MAC_SCRIPT),
         ] {

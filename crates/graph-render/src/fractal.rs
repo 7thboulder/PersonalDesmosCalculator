@@ -22,6 +22,98 @@ use wgpu::util::DeviceExt;
 pub enum Fractal {
     Escape(Escape),
     Bifurcation(Bifurcation),
+    Formula(Formula),
+    Perturbed(Perturbed),
+}
+
+/// A formula fractal zoomed in past f32, by perturbation around a
+/// reference orbit worked out on the CPU.
+#[derive(Clone, Debug)]
+pub struct Perturbed {
+    /// The bodies of `step_d` and `start_d` from graph-expr's
+    /// `perturbed_body`, and of the plain f32 `step` for pixels that
+    /// outlast the reference.
+    pub step_d: String,
+    pub start_d: String,
+    pub step_f: String,
+    pub constants: Vec<f32>,
+    pub constants_f: Vec<f32>,
+    /// The reference's orbit, z_0 first, as far as it goes.
+    pub orbit: Vec<[f32; 2]>,
+    /// The reference point, in f32 (only a coefficient).
+    pub reference: [f32; 2],
+    pub reference_px: [f32; 2],
+    /// World units per physical pixel, as mantissa and power of two, so it
+    /// can be far below f32's range.
+    pub units_per_px: (f32, i32),
+    /// Differences carry their own exponent, for views narrower than
+    /// about 1e-30.
+    pub wide: bool,
+    /// A pixel that passes nearer 0 than its difference moves onto the
+    /// reference orbit's start (valid when z starts at 0).
+    pub rebase: bool,
+    pub iterations: u32,
+    pub bailout: f32,
+    pub converge: bool,
+    pub palette: Palette,
+    pub opacity: f32,
+}
+
+/// Most colour stops a gradient can have.
+pub const MAX_STOPS: usize = 16;
+
+/// How an escape-time fractal is coloured: a gradient along how fast each
+/// point escapes (or settles), and one colour for points that never do.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Palette {
+    /// Straight sRGB colours and where they sit along the gradient, 0 to 1,
+    /// in order.
+    pub stops: Vec<([f32; 3], f32)>,
+    /// Points that never escape (or never settle).
+    pub interior: [f32; 4],
+    /// Iterations for one pass through the gradient, which then repeats;
+    /// 0 spreads the gradient once over all the iterations.
+    pub cycle: f32,
+    /// Shifts where the gradient starts, as a share of it.
+    pub offset: f32,
+    pub scale: Scale,
+    /// Smooth escape time rather than whole steps, which band.
+    pub smooth: bool,
+    /// For settling fractals, hue by where a point settles (which root),
+    /// darker the longer it takes.
+    pub by_root: bool,
+}
+
+/// How escape time is stretched before it picks a colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scale {
+    Linear,
+    Log,
+    Sqrt,
+}
+
+/// A fractal from any recurrence z_{n+1} = f(z_n, p), one pixel per point
+/// p, in f32 on the GPU.
+#[derive(Clone, Debug)]
+pub struct Formula {
+    /// The WGSL bodies of `step` and `start`, as graph-expr writes them.
+    pub step: String,
+    pub start: String,
+    pub constants: Vec<f32>,
+    /// The world point at `reference_px`, split into a large part and
+    /// the small rest, so pixels just off it keep their digits.
+    pub center: [f64; 2],
+    pub reference_px: [f32; 2],
+    pub units_per_px: f32,
+    pub iterations: u32,
+    /// Escape when |z| passes this.
+    pub bailout: f32,
+    /// Colour by how fast z settles (|z_{n+1} - z_n| small) rather than by
+    /// how fast it escapes.
+    pub converge: bool,
+    pub palette: Palette,
+    /// The row's opacity.
+    pub opacity: f32,
 }
 
 /// A Mandelbrot or Julia set, by perturbation around a reference orbit.
@@ -43,6 +135,11 @@ pub struct Escape {
     pub iterations: u32,
     /// Straight (not premultiplied) colour.
     pub color: [f32; 4],
+    /// z → z^power + c; 2 for the Mandelbrot set.
+    pub power: u32,
+    /// Colours by escape time; without one, the row's colour shades the
+    /// set and its filaments.
+    pub palette: Option<Palette>,
 }
 
 /// Where x → f(r, x) settles for each r across the view.
@@ -80,7 +177,88 @@ struct EscapeUniforms {
     crit_len: u32,
     julia: u32,
     linearize: u32,
-    _pad: [u32; 3],
+    power: u32,
+    _pad: [u32; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct PaletteUniforms {
+    /// sRGB colour, then position.
+    stops: [[f32; 4]; MAX_STOPS],
+    interior: [f32; 4],
+    /// cycle, offset, iterations, opacity.
+    params: [f32; 4],
+    /// stop count (0 for none), scale, smooth, by root.
+    flags: [u32; 4],
+}
+
+impl PaletteUniforms {
+    fn new(palette: Option<&Palette>, iterations: u32, opacity: f32) -> Self {
+        let mut out = PaletteUniforms {
+            stops: [[0.0; 4]; MAX_STOPS],
+            interior: [0.0; 4],
+            params: [0.0, 0.0, iterations as f32, opacity],
+            flags: [0; 4],
+        };
+        let Some(p) = palette else {
+            return out;
+        };
+        let n = p.stops.len().min(MAX_STOPS);
+        for (i, (rgb, at)) in p.stops.iter().take(n).enumerate() {
+            out.stops[i] = [rgb[0], rgb[1], rgb[2], *at];
+        }
+        out.interior = [
+            p.interior[0],
+            p.interior[1],
+            p.interior[2],
+            p.interior[3] * opacity,
+        ];
+        out.params[0] = p.cycle.max(0.0);
+        out.params[1] = p.offset;
+        out.flags = [
+            n as u32,
+            match p.scale {
+                Scale::Linear => 0,
+                Scale::Log => 1,
+                Scale::Sqrt => 2,
+            },
+            p.smooth as u32,
+            p.by_root as u32,
+        ];
+        out
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct PerturbUniforms {
+    reference: [f32; 2],
+    reference_px: [f32; 2],
+    units_per_px: [f32; 2],
+    iterations: u32,
+    orbit_len: u32,
+    bailout: f32,
+    converge: u32,
+    linearize: u32,
+    rebase: u32,
+    k: [[f32; 4]; crate::MAX_CONSTANTS / 4],
+    kf: [[f32; 4]; crate::MAX_CONSTANTS / 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct FormulaUniforms {
+    center_hi: [f32; 2],
+    center_lo: [f32; 2],
+    reference_px: [f32; 2],
+    units_per_px: f32,
+    iterations: u32,
+    bailout: f32,
+    converge: u32,
+    linearize: u32,
+    _pad: u32,
+    k: [[f32; 4]; crate::MAX_CONSTANTS / 4],
 }
 
 #[repr(C)]
@@ -109,7 +287,9 @@ struct BifurcationPipelines {
 /// What a prepared fractal draws with.
 enum Prepared {
     Escape(wgpu::BindGroup),
+    Perturbed(String, wgpu::BindGroup),
     Bifurcation(String, wgpu::BindGroup),
+    Formula(String, wgpu::BindGroup),
 }
 
 pub struct FractalRenderer {
@@ -118,6 +298,9 @@ pub struct FractalRenderer {
     count_layout: wgpu::BindGroupLayout,
     ink_layout: wgpu::BindGroupLayout,
     bifurcations: HashMap<String, BifurcationPipelines>,
+    /// Formula fractals' pipelines, by their source, with the frame each
+    /// was last used.
+    formulas: HashMap<String, (wgpu::RenderPipeline, u64)>,
     /// One count buffer per bifurcation row, kept between frames.
     counts: Vec<wgpu::Buffer>,
     prepared: Vec<Prepared>,
@@ -160,6 +343,7 @@ impl FractalRenderer {
                 &[
                     entry(0, fragment, uniform),
                     entry(1, fragment, storage(true)),
+                    entry(2, fragment, uniform),
                 ],
             ),
             escape: None,
@@ -178,6 +362,7 @@ impl FractalRenderer {
                 ],
             ),
             bifurcations: HashMap::new(),
+            formulas: HashMap::new(),
             counts: Vec::new(),
             prepared: Vec::new(),
             frame: 0,
@@ -224,14 +409,17 @@ impl FractalRenderer {
                         crit_len,
                         julia: e.julia as u32,
                         linearize,
-                        _pad: [0; 3],
+                        power: e.power.max(2),
+                        _pad: [0; 2],
                     };
+                    let palette =
+                        PaletteUniforms::new(e.palette.as_ref(), e.iterations, e.color[3]);
                     let orbits = if e.orbits.is_empty() {
                         &[[0.0, 0.0]][..]
                     } else {
                         &e.orbits[..]
                     };
-                    let bind = self.bind(
+                    let bind = self.bind_with(
                         gpu,
                         &self.escape_layout,
                         bytemuck::bytes_of(&uniforms),
@@ -240,8 +428,118 @@ impl FractalRenderer {
                             contents: bytemuck::cast_slice(orbits),
                             usage: wgpu::BufferUsages::STORAGE,
                         }),
+                        Some(bytemuck::bytes_of(&palette)),
                     );
                     self.prepared.push(Prepared::Escape(bind));
+                }
+                Fractal::Perturbed(f) => {
+                    let source = perturbed_source(&f.step_d, &f.start_d, &f.step_f, f.wide);
+                    let key = format!("{format:?}/{samples}/{source}");
+                    if !self.formulas.contains_key(&key) {
+                        let pipeline = self.render_pipeline(
+                            gpu,
+                            format,
+                            samples,
+                            &self.escape_layout,
+                            &source,
+                        );
+                        self.formulas.insert(key.clone(), (pipeline, self.frame));
+                    }
+                    if let Some(entry) = self.formulas.get_mut(&key) {
+                        entry.1 = self.frame;
+                    }
+                    let pack = |c: &[f32]| {
+                        let mut k = [[0.0; 4]; crate::MAX_CONSTANTS / 4];
+                        for (i, &v) in c.iter().take(crate::MAX_CONSTANTS).enumerate() {
+                            k[i / 4][i % 4] = v;
+                        }
+                        k
+                    };
+                    let uniforms = PerturbUniforms {
+                        reference: f.reference,
+                        reference_px: f.reference_px,
+                        units_per_px: [f.units_per_px.0, f.units_per_px.1 as f32],
+                        iterations: f.iterations,
+                        orbit_len: f.orbit.len() as u32,
+                        bailout: f.bailout * f.bailout,
+                        converge: f.converge as u32,
+                        linearize,
+                        rebase: f.rebase as u32,
+                        k: pack(&f.constants),
+                        kf: pack(&f.constants_f),
+                    };
+                    let palette = PaletteUniforms::new(Some(&f.palette), f.iterations, f.opacity);
+                    let orbit = if f.orbit.is_empty() {
+                        &[[0.0, 0.0]][..]
+                    } else {
+                        &f.orbit[..]
+                    };
+                    let bind = self.bind_with(
+                        gpu,
+                        &self.escape_layout,
+                        bytemuck::bytes_of(&uniforms),
+                        &device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("reference orbit"),
+                            contents: bytemuck::cast_slice(orbit),
+                            usage: wgpu::BufferUsages::STORAGE,
+                        }),
+                        Some(bytemuck::bytes_of(&palette)),
+                    );
+                    self.prepared.push(Prepared::Perturbed(key, bind));
+                }
+                Fractal::Formula(f) => {
+                    let source = formula_source(&f.step, &f.start);
+                    let key = format!("{format:?}/{samples}/{source}");
+                    if !self.formulas.contains_key(&key) {
+                        let pipeline = self.render_pipeline(
+                            gpu,
+                            format,
+                            samples,
+                            &self.escape_layout,
+                            &source,
+                        );
+                        self.formulas.insert(key.clone(), (pipeline, self.frame));
+                    }
+                    if let Some(entry) = self.formulas.get_mut(&key) {
+                        entry.1 = self.frame;
+                    }
+                    let split = |v: f64| {
+                        let hi = v as f32;
+                        (hi, (v - hi as f64) as f32)
+                    };
+                    let (cx, cx_lo) = split(f.center[0]);
+                    let (cy, cy_lo) = split(f.center[1]);
+                    let mut k = [[0.0; 4]; crate::MAX_CONSTANTS / 4];
+                    for (i, &v) in f.constants.iter().take(crate::MAX_CONSTANTS).enumerate() {
+                        k[i / 4][i % 4] = v;
+                    }
+                    let uniforms = FormulaUniforms {
+                        center_hi: [cx, cy],
+                        center_lo: [cx_lo, cy_lo],
+                        reference_px: f.reference_px,
+                        units_per_px: f.units_per_px,
+                        iterations: f.iterations,
+                        bailout: f.bailout * f.bailout,
+                        converge: f.converge as u32,
+                        linearize,
+                        _pad: 0,
+                        k,
+                    };
+                    let palette = PaletteUniforms::new(Some(&f.palette), f.iterations, f.opacity);
+                    // The layout wants a storage buffer; this pass reads none.
+                    let empty = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("formula unused"),
+                        contents: bytemuck::cast_slice(&[[0.0f32; 2]]),
+                        usage: wgpu::BufferUsages::STORAGE,
+                    });
+                    let bind = self.bind_with(
+                        gpu,
+                        &self.escape_layout,
+                        bytemuck::bytes_of(&uniforms),
+                        &empty,
+                        Some(bytemuck::bytes_of(&palette)),
+                    );
+                    self.prepared.push(Prepared::Formula(key, bind));
                 }
                 Fractal::Bifurcation(b) => {
                     if !self.bifurcations.contains_key(&b.body) {
@@ -338,6 +636,8 @@ impl FractalRenderer {
         let frame = self.frame;
         self.bifurcations
             .retain(|_, p| frame - p.last_used < PIPELINE_LIFETIME);
+        self.formulas
+            .retain(|_, (_, used)| frame - *used < PIPELINE_LIFETIME);
         self.counts.truncate(bifurcation);
     }
 
@@ -353,6 +653,12 @@ impl FractalRenderer {
                     Some(p) => (&p.render, bind),
                     None => continue,
                 },
+                Prepared::Formula(key, bind) | Prepared::Perturbed(key, bind) => {
+                    match self.formulas.get(key) {
+                        Some((p, _)) => (p, bind),
+                        None => continue,
+                    }
+                }
             };
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, bind, &[]);
@@ -371,6 +677,25 @@ impl FractalRenderer {
         uniforms: &[u8],
         storage: &wgpu::Buffer,
     ) -> wgpu::BindGroup {
+        self.bind_with(gpu, layout, uniforms, storage, None)
+    }
+
+    fn bind_with(
+        &self,
+        gpu: &crate::Gpu,
+        layout: &wgpu::BindGroupLayout,
+        uniforms: &[u8],
+        storage: &wgpu::Buffer,
+        palette: Option<&[u8]>,
+    ) -> wgpu::BindGroup {
+        let palette = palette.map(|bytes| {
+            gpu.device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("fractal palette"),
+                    contents: bytes,
+                    usage: wgpu::BufferUsages::UNIFORM,
+                })
+        });
         let uniforms = gpu
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -390,7 +715,13 @@ impl FractalRenderer {
                     binding: 1,
                     resource: storage.as_entire_binding(),
                 },
-            ],
+            ]
+            .into_iter()
+            .chain(palette.as_ref().map(|p| wgpu::BindGroupEntry {
+                binding: 2,
+                resource: p.as_entire_binding(),
+            }))
+            .collect::<Vec<_>>(),
         })
     }
 
@@ -468,6 +799,80 @@ fn ink(color: vec4<f32>, alpha: f32, linearize: u32) -> vec4<f32> {
 }
 "#;
 
+/// The gradient colouring escape-time fractals share. `mu` is the smooth
+/// escape time and `n` the whole one; `root` where a settling point ends.
+const PALETTE: &str = r#"
+struct Palette {
+    stops: array<vec4<f32>, 16>,
+    interior: vec4<f32>,
+    params: vec4<f32>,
+    flags: vec4<u32>,
+};
+@group(0) @binding(2) var<uniform> pal: Palette;
+
+fn pal_scaled(v: f32) -> f32 {
+    let m = max(v, 0.0);
+    switch pal.flags.y {
+        case 1u: { return log(1.0 + m); }
+        case 2u: { return sqrt(m); }
+        default: { return m; }
+    }
+}
+
+// The gradient at t in [0, 1). When it repeats, the last stop blends back
+// into the first across the gap, so the bands have no seam.
+fn pal_gradient(t: f32, wrap: bool) -> vec3<f32> {
+    let n = pal.flags.x;
+    let first = pal.stops[0];
+    let last = pal.stops[n - 1u];
+    if (t <= first.w || t >= last.w) {
+        if (!wrap) {
+            return select(last.rgb, first.rgb, t <= first.w);
+        }
+        let gap = 1.0 - last.w + first.w;
+        var s = t - last.w;
+        if (t <= first.w) {
+            s = t + 1.0 - last.w;
+        }
+        let f = select(0.0, clamp(s / gap, 0.0, 1.0), gap > 1e-6);
+        return mix(last.rgb, first.rgb, f);
+    }
+    for (var i = 1u; i < n; i += 1u) {
+        let b = pal.stops[i];
+        if (t <= b.w) {
+            let a = pal.stops[i - 1u];
+            let f = select(0.0, (t - a.w) / (b.w - a.w), b.w - a.w > 1e-6);
+            return mix(a.rgb, b.rgb, f);
+        }
+    }
+    return last.rgb;
+}
+
+fn pal_color(mu: f32, n: u32, root: vec2<f32>) -> vec4<f32> {
+    var m = f32(n);
+    if (pal.flags.z != 0u) {
+        m = mu;
+    }
+    let cycle = pal.params.x;
+    let offset = pal.params.y;
+    var rgb: vec3<f32>;
+    if (pal.flags.w != 0u) {
+        // Hue by which point it settles on, darker the longer it took.
+        let t = fract(atan2(root.y, root.x) / 6.2831853 + offset);
+        let speed = select(pal_scaled(m) / max(pal_scaled(pal.params.z), 1e-6),
+            pal_scaled(m) / max(pal_scaled(cycle), 1e-6), cycle > 0.0);
+        rgb = pal_gradient(t, true) * (0.25 + 0.75 * exp(-2.0 * speed));
+    } else if (cycle > 0.0) {
+        let t = fract(pal_scaled(m) / max(pal_scaled(cycle), 1e-6) + offset);
+        rgb = pal_gradient(t, true);
+    } else {
+        let t = clamp(pal_scaled(m) / max(pal_scaled(pal.params.z), 1e-6) + offset, 0.0, 1.0);
+        rgb = pal_gradient(t, false);
+    }
+    return vec4<f32>(rgb, pal.params.w);
+}
+"#;
+
 fn escape_source() -> String {
     format!(
         r#"
@@ -481,16 +886,43 @@ struct Uniforms {{
     crit_len: u32,
     julia: u32,
     linearize: u32,
+    power: u32,
 }};
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var<storage, read> orbits: array<vec2<f32>>;
 {COMMON}
+{PALETTE}
 
 fn mul(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {{
     return vec2<f32>(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
 }}
 
 const BAILOUT: f32 = 4096.0;
+
+// a to the power k, for a whole k from 0 up.
+fn cpow(a: vec2<f32>, k: u32) -> vec2<f32> {{
+    var r = vec2<f32>(1.0, 0.0);
+    for (var i = 0u; i < k; i += 1u) {{
+        r = mul(r, a);
+    }}
+    return r;
+}}
+
+// (Z + dz)^d - Z^d, without subtracting two nearly equal numbers: the sum
+// of C(d, j) Z^(d-j) dz^j for j from 1 to d, by Horner's rule in dz.
+fn pdelta(zr: vec2<f32>, dz: vec2<f32>, d: u32) -> vec2<f32> {{
+    if (d == 2u) {{
+        return mul(2.0 * zr + dz, dz);
+    }}
+    var acc = vec2<f32>(0.0);
+    var binom = 1.0;
+    for (var j = d; j >= 1u; j -= 1u) {{
+        acc = mul(acc + binom * cpow(zr, d - j), dz);
+        // C(d, j - 1) from C(d, j).
+        binom = binom * f32(j) / f32(d - j + 1u);
+    }}
+    return acc;
+}}
 
 @fragment
 fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
@@ -514,10 +946,10 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
         if (n >= u.iterations || r2 > BAILOUT) {{
             break;
         }}
-        der = 2.0 * mul(z, der) + one;
-        // (Z + dz)² + c = Z² + C + (2Z + dz) dz + dc, and Z² + C is the
-        // next step of the orbit.
-        dz = mul(2.0 * orbits[base + m] + dz, dz) + dc;
+        der = f32(u.power) * mul(cpow(z, u.power - 1u), der) + one;
+        // (Z + dz)^d + c = Z^d + C + ((Z + dz)^d - Z^d) + dc, and Z^d + C
+        // is the next step of the orbit.
+        dz = pdelta(orbits[base + m], dz, u.power) + dc;
         m += 1u;
         z = orbits[base + m] + dz;
         r2 = dot(z, z);
@@ -531,6 +963,14 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
             m = 0u;
         }}
     }}
+    let logd = log2(f32(u.power));
+    if (pal.flags.x != 0u) {{
+        if (r2 <= BAILOUT) {{
+            return ink(pal.interior, 1.0, u.linearize);
+        }}
+        let mu = f32(n) + 1.0 - log2(max(log2(r2) * 0.5, 1.0)) / logd;
+        return ink(pal_color(mu, n, vec2<f32>(0.0)), 1.0, u.linearize);
+    }}
     if (r2 <= BAILOUT) {{
         return ink(u.color, 1.0, u.linearize); // Never escaped: in the set.
     }}
@@ -540,13 +980,388 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
     let edge = select(1.0, 1.0 / (1.0 + 4.0 * distance * distance), distance == distance);
     // Escape time, smoothed so it doesn't step, gives bands between, darker
     // nearer the set.
-    let mu = f32(n) + 1.0 - log2(max(log2(r2) * 0.5, 1.0));
+    let mu = f32(n) + 1.0 - log2(max(log2(r2) * 0.5, 1.0)) / logd;
     let wave = 0.5 - 0.5 * cos(log2(mu + 1.0) * 3.0);
     let glow = 1.0 / (1.0 + distance * 0.05);
     // Never quite solid, so the set itself stands out from its filaments.
     return ink(u.color, max(0.9 * edge, 0.05 + (0.1 + 0.25 * wave) * glow), u.linearize);
 }}
 "#
+    )
+}
+
+fn formula_source(step: &str, start: &str) -> String {
+    format!(
+        r#"
+struct Uniforms {{
+    center_hi: vec2<f32>,
+    center_lo: vec2<f32>,
+    reference_px: vec2<f32>,
+    units_per_px: f32,
+    iterations: u32,
+    bailout: f32,
+    converge: u32,
+    linearize: u32,
+    k: array<vec4<f32>, {constants}>,
+}};
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var<storage, read> unused: array<vec2<f32>>;
+{COMMON}
+{PALETTE}
+{prelude}
+
+fn step(x: f32, y: f32, z: f32, e0: f32, e1: f32, e2: f32, e3: f32) -> vec2<f32> {{
+{step}}}
+
+fn start(x: f32, y: f32, z: f32, e0: f32, e1: f32, e2: f32, e3: f32) -> vec2<f32> {{
+{start}}}
+
+// Settled once a step moves z less than this (squared).
+const SETTLED: f32 = 1e-10;
+
+@fragment
+fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
+    let d = (pos.xy - u.reference_px) * vec2<f32>(u.units_per_px, -u.units_per_px);
+    let p = u.center_hi + (u.center_lo + d);
+    var w = start(0.0, 0.0, p.x, p.y, 0.0, 0.0, 0.0);
+    var prev = vec2<f32>(0.0);
+    var n = 0u;
+    var r2 = dot(w, w);
+    var last = r2;
+    var moved = 1e30;
+    var moved_before = 1e30;
+    var done = false;
+    loop {{
+        if (n >= u.iterations) {{
+            break;
+        }}
+        let next = step(w.x, w.y, p.x, p.y, prev.x, prev.y, f32(n));
+        n += 1u;
+        if (!(abs(next.x) < 3.0e38 && abs(next.y) < 3.0e38)) {{
+            // Undefined or overflowed: it has gone.
+            done = u.converge == 0u;
+            r2 = 3.0e38;
+            break;
+        }}
+        prev = w;
+        w = next;
+        last = r2;
+        r2 = dot(w, w);
+        if (u.converge != 0u) {{
+            moved_before = moved;
+            let s = w - prev;
+            moved = dot(s, s);
+            if (moved < SETTLED) {{
+                done = true;
+                break;
+            }}
+        }} else if (r2 > u.bailout) {{
+            done = true;
+            break;
+        }}
+    }}
+    if (!done) {{
+        return ink(pal.interior, 1.0, u.linearize);
+    }}
+    var mu = f32(n);
+    if (u.converge != 0u) {{
+        // How far past the threshold the last step went, against how fast
+        // the steps are shrinking.
+        if (moved > 0.0 && moved_before < 1e29 && moved_before > moved) {{
+            let rate = clamp(log(moved) / log(min(moved_before, 0.999)), 1.05, 8.0);
+            mu = f32(n) + 1.0 - log(max(log(moved) / log(SETTLED), 1.0)) / log(rate);
+        }}
+    }} else if (r2 < 3.0e38) {{
+        // How fast |z| grows: the formula's degree, as last seen.
+        var degree = 2.0;
+        if (last > 1.0001 && r2 > last) {{
+            degree = clamp(log(r2) / log(last), 1.05, 64.0);
+        }}
+        mu = f32(n) + 1.0 - log(max(log(r2) / log(u.bailout), 1.0)) / log(degree);
+    }}
+    return ink(pal_color(max(mu, 0.0), n, w), 1.0, u.linearize);
+}}
+"#,
+        prelude = graph_core::shader::PRELUDE,
+        constants = crate::MAX_CONSTANTS / 4,
+    )
+}
+
+/// Differences as plain f32, for views down to about 1e-30 wide.
+const DIFF_F32: &str = r#"
+alias DT = f32;
+fn d0() -> f32 { return 0.0; }
+fn df(x: f32) -> f32 { return x; }
+fn dv(a: f32) -> f32 { return a; }
+fn d_me(m: f32, e: f32) -> f32 { return ldexp(m, i32(clamp(e, -149.0, 127.0))); }
+fn d_add(a: f32, b: f32) -> f32 { return a + b; }
+fn d_sub(a: f32, b: f32) -> f32 { return a - b; }
+fn d_neg(a: f32) -> f32 { return -a; }
+fn d_mul(a: f32, b: f32) -> f32 { return a * b; }
+fn d_mulf(a: f32, f: f32) -> f32 { return a * f; }
+fn d_divf(a: f32, f: f32) -> f32 { return a / f; }
+fn d_small(a: f32) -> bool { return abs(a) < 0.01; }
+// The library functions are only good to an absolute error near 0, so
+// small arguments use their series.
+fn d_sinhalf(a: f32) -> f32 {
+    let h = 0.5 * a;
+    if (abs(h) < 0.01) { return h * (1.0 - h * h / 6.0); }
+    return sin(h);
+}
+fn d_sinhhalf(a: f32) -> f32 {
+    let h = 0.5 * a;
+    if (abs(h) < 0.01) { return h * (1.0 + h * h / 6.0); }
+    return sinh(h);
+}
+fn d_expm1(a: f32) -> f32 {
+    if (abs(a) < 0.01) { return a * (1.0 + a * (0.5 + a * (0.16666667 + a / 24.0))); }
+    return exp(a) - 1.0;
+}
+fn d_log1p(a: f32) -> f32 {
+    if (abs(a) < 0.01) { return a * (1.0 - a * (0.5 - a * (0.33333334 - a * 0.25))); }
+    return log(1.0 + a);
+}
+fn d_atan(a: f32) -> f32 {
+    if (abs(a) < 0.01) { return a * (1.0 - a * a / 3.0); }
+    return atan(a);
+}
+"#;
+
+/// Differences as a mantissa and a power of two, so they stay exact far
+/// below f32's smallest number.
+const DIFF_WIDE: &str = r#"
+alias DT = vec2<f32>;
+fn fx(m: f32, e: f32) -> vec2<f32> {
+    if (m == 0.0 || m != m || abs(m) > 3.0e38) { return vec2<f32>(m, 0.0); }
+    let f = frexp(m);
+    return vec2<f32>(f.fract, e + f32(f.exp));
+}
+fn d0() -> vec2<f32> { return vec2<f32>(0.0, 0.0); }
+fn df(x: f32) -> vec2<f32> { return fx(x, 0.0); }
+fn dv(a: vec2<f32>) -> f32 {
+    if (a.y < -160.0) { return 0.0; }
+    if (a.y > 127.0) { return a.x * 3.4e38; }
+    return ldexp(a.x, i32(a.y));
+}
+fn d_me(m: f32, e: f32) -> vec2<f32> { return fx(m, e); }
+fn d_add(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
+    if (a.x == 0.0) { return b; }
+    if (b.x == 0.0) { return a; }
+    let k = a.y - b.y;
+    if (k > 40.0) { return a; }
+    if (k < -40.0) { return b; }
+    if (k >= 0.0) { return fx(a.x + ldexp(b.x, i32(-k)), a.y); }
+    return fx(ldexp(a.x, i32(k)) + b.x, b.y);
+}
+fn d_neg(a: vec2<f32>) -> vec2<f32> { return vec2<f32>(-a.x, a.y); }
+fn d_sub(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> { return d_add(a, d_neg(b)); }
+fn d_mul(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> { return fx(a.x * b.x, a.y + b.y); }
+fn d_mulf(a: vec2<f32>, f: f32) -> vec2<f32> { return fx(a.x * f, a.y); }
+fn d_divf(a: vec2<f32>, f: f32) -> vec2<f32> { return fx(a.x / f, a.y); }
+fn d_small(a: vec2<f32>) -> bool { return a.x == 0.0 || a.y < -7.0; }
+fn d_sinhalf(a: vec2<f32>) -> vec2<f32> {
+    let h = vec2<f32>(a.x, a.y - 1.0);
+    if (d_small(h)) { return d_sub(h, d_mulf(d_mul(d_mul(h, h), h), 0.16666667)); }
+    return df(sin(dv(h)));
+}
+fn d_sinhhalf(a: vec2<f32>) -> vec2<f32> {
+    let h = vec2<f32>(a.x, a.y - 1.0);
+    if (d_small(h)) { return d_add(h, d_mulf(d_mul(d_mul(h, h), h), 0.16666667)); }
+    return df(sinh(dv(h)));
+}
+fn d_expm1(a: vec2<f32>) -> vec2<f32> {
+    if (d_small(a)) {
+        let a2 = d_mul(a, a);
+        return d_add(d_add(a, d_mulf(a2, 0.5)), d_mulf(d_mul(a2, a), 0.16666667));
+    }
+    return df(exp(dv(a)) - 1.0);
+}
+fn d_log1p(a: vec2<f32>) -> vec2<f32> {
+    if (d_small(a)) {
+        let a2 = d_mul(a, a);
+        return d_add(d_sub(a, d_mulf(a2, 0.5)), d_mulf(d_mul(a2, a), 0.33333334));
+    }
+    return df(log(1.0 + dv(a)));
+}
+fn d_atan(a: vec2<f32>) -> vec2<f32> {
+    if (d_small(a)) { return d_sub(a, d_mulf(d_mul(d_mul(a, a), a), 0.33333334)); }
+    return df(atan(dv(a)));
+}
+"#;
+
+fn perturbed_source(step_d: &str, start_d: &str, step_f: &str, wide: bool) -> String {
+    // The plain step reads its own numbers.
+    let step_f = step_f.replace("u.k[", "u.kf[");
+    format!(
+        r#"
+struct Uniforms {{
+    reference: vec2<f32>,
+    reference_px: vec2<f32>,
+    units_per_px: vec2<f32>,
+    iterations: u32,
+    orbit_len: u32,
+    bailout: f32,
+    converge: u32,
+    linearize: u32,
+    rebase: u32,
+    k: array<vec4<f32>, {constants}>,
+    kf: array<vec4<f32>, {constants}>,
+}};
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var<storage, read> orbit: array<vec2<f32>>;
+{COMMON}
+{PALETTE}
+{prelude}
+{diff}
+struct D2 {{ re: DT, im: DT }};
+
+fn step_f(x: f32, y: f32, z: f32, e0: f32, e1: f32, e2: f32, e3: f32) -> vec2<f32> {{
+{step_f}}}
+
+fn step_d(x: f32, y: f32, z: f32, e0: f32, e1: f32, e2: f32, e3: f32,
+          dx: DT, dy: DT, dz: DT, de0: DT, de1: DT, de2: DT, de3: DT) -> D2 {{
+{step_d}}}
+
+fn start_d(x: f32, y: f32, z: f32, e0: f32, e1: f32, e2: f32, e3: f32,
+           dx: DT, dy: DT, dz: DT, de0: DT, de1: DT, de2: DT, de3: DT) -> D2 {{
+{start_d}}}
+
+const SETTLED: f32 = 1e-10;
+
+@fragment
+fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
+    // The pixel's offset from the reference point; y grows upwards.
+    let unit = d_me(u.units_per_px.x, u.units_per_px.y);
+    let off = pos.xy - u.reference_px;
+    let dcr = d_mulf(unit, off.x);
+    let dci = d_mulf(unit, -off.y);
+    let P = u.reference;
+    let s = start_d(0.0, 0.0, P.x, P.y, 0.0, 0.0, 0.0, d0(), d0(), dcr, dci, d0(), d0(), d0());
+    var dzr = s.re;
+    var dzi = s.im;
+    var dpr = d0();
+    var dpi = d0();
+    var m = 0u;
+    var n = 0u;
+    var w = orbit[0] + vec2<f32>(dv(dzr), dv(dzi));
+    var prev = vec2<f32>(0.0);
+    var r2 = dot(w, w);
+    var last = r2;
+    var moved = 1e30;
+    var moved_before = 1e30;
+    var done = false;
+    var plain = false;
+    loop {{
+        if (n >= u.iterations) {{
+            break;
+        }}
+        if (m + 1u >= u.orbit_len) {{
+            if (u.rebase != 0u && m > 0u) {{
+                // The reference escaped first: carry on from its start.
+                dzr = df(w.x);
+                dzi = df(w.y);
+                m = 0u;
+            }} else {{
+                // Nothing to follow: finish in plain f32.
+                plain = true;
+                break;
+            }}
+        }}
+        let Z = orbit[m];
+        var ZP = vec2<f32>(0.0);
+        if (m > 0u) {{
+            ZP = orbit[m - 1u];
+        }}
+        let next = step_d(Z.x, Z.y, P.x, P.y, ZP.x, ZP.y, f32(m),
+            dzr, dzi, dcr, dci, dpr, dpi, df(f32(n) - f32(m)));
+        dpr = dzr;
+        dpi = dzi;
+        dzr = next.re;
+        dzi = next.im;
+        m += 1u;
+        n += 1u;
+        prev = w;
+        w = orbit[m] + vec2<f32>(dv(dzr), dv(dzi));
+        if (!(abs(w.x) < 3.0e38 && abs(w.y) < 3.0e38)) {{
+            done = u.converge == 0u;
+            r2 = 3.0e38;
+            break;
+        }}
+        last = r2;
+        r2 = dot(w, w);
+        if (u.converge != 0u) {{
+            moved_before = moved;
+            let st = w - prev;
+            moved = dot(st, st);
+            if (moved < SETTLED) {{
+                done = true;
+                break;
+            }}
+        }} else if (r2 > u.bailout) {{
+            done = true;
+            break;
+        }}
+        // Nearer 0 than to the reference orbit: carry on from its start.
+        let dd = vec2<f32>(dv(dzr), dv(dzi));
+        if (u.rebase != 0u && r2 < dot(dd, dd)) {{
+            dzr = df(w.x);
+            dzi = df(w.y);
+            m = 0u;
+        }}
+    }}
+    if (plain) {{
+        let p = P + vec2<f32>(dv(dcr), dv(dci));
+        loop {{
+            if (n >= u.iterations) {{
+                break;
+            }}
+            let next = step_f(w.x, w.y, p.x, p.y, prev.x, prev.y, f32(n));
+            n += 1u;
+            if (!(abs(next.x) < 3.0e38 && abs(next.y) < 3.0e38)) {{
+                done = u.converge == 0u;
+                r2 = 3.0e38;
+                break;
+            }}
+            prev = w;
+            w = next;
+            last = r2;
+            r2 = dot(w, w);
+            if (u.converge != 0u) {{
+                moved_before = moved;
+                let st = w - prev;
+                moved = dot(st, st);
+                if (moved < SETTLED) {{
+                    done = true;
+                    break;
+                }}
+            }} else if (r2 > u.bailout) {{
+                done = true;
+                break;
+            }}
+        }}
+    }}
+    if (!done) {{
+        return ink(pal.interior, 1.0, u.linearize);
+    }}
+    var mu = f32(n);
+    if (u.converge != 0u) {{
+        if (moved > 0.0 && moved_before < 1e29 && moved_before > moved) {{
+            let rate = clamp(log(moved) / log(min(moved_before, 0.999)), 1.05, 8.0);
+            mu = f32(n) + 1.0 - log(max(log(moved) / log(SETTLED), 1.0)) / log(rate);
+        }}
+    }} else if (r2 < 3.0e38) {{
+        var degree = 2.0;
+        if (last > 1.0001 && r2 > last) {{
+            degree = clamp(log(r2) / log(last), 1.05, 64.0);
+        }}
+        mu = f32(n) + 1.0 - log(max(log(r2) / log(u.bailout), 1.0)) / log(degree);
+    }}
+    return ink(pal_color(max(mu, 0.0), n, w), 1.0, u.linearize);
+}}
+"#,
+        prelude = graph_core::shader::PRELUDE,
+        constants = crate::MAX_CONSTANTS / 4,
+        diff = if wide { DIFF_WIDE } else { DIFF_F32 },
     )
 }
 

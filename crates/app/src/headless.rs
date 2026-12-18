@@ -225,6 +225,15 @@ pub fn render_png(path: &str, width: u32, height: u32, latex: &[String]) -> Resu
         None => (rows(latex), latex.to_vec()),
     };
     let latex = &latex[..];
+    // --fractal=JSON gives every row those fractal colour settings.
+    let mut rows = rows;
+    if let Some(json) = flag("--fractal=") {
+        let value: serde_json::Value =
+            serde_json::from_str(&json).map_err(|e| format!("--fractal: {e}"))?;
+        for r in rows.as_array_mut().into_iter().flatten() {
+            r["fractal"] = value.clone();
+        }
+    }
     let results = engine.update(&rows);
     // The axis steps set y's scale; --fit zooms to the normal helper's bell.
     vp.y_scale = engine.axes.steps.y_scale();
@@ -241,6 +250,27 @@ pub fn render_png(path: &str, width: u32, height: u32, latex: &[String]) -> Resu
         let (center, units) = crate::axes::fit(normal, vp.y_scale, width as f64, height as f64);
         vp.center = center;
         vp.units_per_px = units;
+    }
+    // --deep-view=X,Y,WIDTH is extreme zoom's view: X and Y keep every
+    // digit typed, and WIDTH may be as small as 1e-250.
+    if let Some(view) = flag("--deep-view=") {
+        let parts: Vec<&str> = view.split(',').collect();
+        let [x, y, w] = parts[..] else {
+            return Err("--deep-view=X,Y,WIDTH".into());
+        };
+        let upp = w
+            .trim()
+            .parse::<f64>()
+            .map_err(|e| format!("--deep-view: {e}"))?
+            / width as f64;
+        engine.grid.extreme_zoom = true;
+        engine.anchor = Some(
+            crate::deep::Anchor::parse(x, y, crate::deep::bits_for(upp))
+                .ok_or("--deep-view: X and Y must be numbers")?,
+        );
+        vp.extreme = true;
+        vp.center = [0.0, 0.0];
+        vp.units_per_px = upp;
     }
     for (l, r) in latex.iter().zip(results.as_array().into_iter().flatten()) {
         if let Some(e) = r["error"].as_str() {
@@ -331,9 +361,18 @@ pub fn render_png(path: &str, width: u32, height: u32, latex: &[String]) -> Resu
         interact.moved(&engine, &vp, vp.to_screen(x, y));
     }
     let marks = interact.marks(&engine, &vp);
-    let scene = engine.with_plot_marks(&vp, 1.0, &marks, |plot| {
-        build_scene(&vp, 1.0, plot, &mut text)
-    });
+    // Extreme zoom's deep views show only fractals.
+    let scene = if engine.anchor.is_some() {
+        graph_core::Scene {
+            vertices: Vec::new(),
+            grid_after: 0,
+            shade_after: 0,
+        }
+    } else {
+        engine.with_plot_marks(&vp, 1.0, &marks, |plot| {
+            build_scene(&vp, 1.0, plot, &mut text)
+        })
+    };
     let build = start.elapsed();
     let shadings = engine.shadings(
         vp.screen_to_paper(0.0, 0.0),

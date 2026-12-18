@@ -115,6 +115,11 @@
     <label><input type="checkbox" class="complex-all"> Every letter is complex</label>
     <div class="set-note">A row's {x&isin;&#8477;} keeps x real; w&isin;&#8450; makes w complex.</div>
   </div>
+  <div class="script-data flat-only" title="Fractal rows zoom far past 1e-15, trig and exp included; deeper views take longer to draw">
+    <div class="set-head">Fractals</div>
+    <label><input type="checkbox" data-set="extremeZoom"> Extreme zoom</label>
+    <div class="set-note">Past about 1e-11 wide only fractal rows show.</div>
+  </div>
   <div class="script-data" title="Python script rows write their numbers with 6 significant figures, so big point lists are shorter and faster">
     <div class="set-head">Python</div>
     <label><input type="checkbox" data-set="roundScriptData"> Round script data (faster)</label>
@@ -306,6 +311,16 @@
   <button data-add="ticker"><span class="glyph">&#x23F1;</span> ticker</button>
   <button data-add="script"><span class="glyph">py</span> python script</button>
   <button data-add="calculus"><span class="glyph">&#x222B;</span> calculus tool &#x25B8;</button>
+  <button data-add="fractal"><span class="glyph">&#x2744;</span> fractal &#x25B8;</button>
+</div>
+<div id="fractal-tools" class="tool-menu" title="">
+  <button data-tool="mandelbrot">Mandelbrot set</button>
+  <button data-tool="julia">Julia set</button>
+  <button data-tool="multibrot">Multibrot (z^d + c)</button>
+  <button data-tool="ship">Burning ship</button>
+  <button data-tool="tricorn">Tricorn</button>
+  <button data-tool="newton3">Newton's method (z^3 - 1)</button>
+  <button data-tool="phoenix">Phoenix</button>
 </div>
 <div id="calc-tools" title="">
   <button data-tool="taylor">Taylor polynomial</button>
@@ -324,6 +339,7 @@
     <button data-complex="colors" title="Color the plane by the value of f(z)">Colors</button>
     <button data-complex="grid" title="Draw where the grid lines go under f(z)">Grid</button>
   </div>
+  <div class="fractal-options"></div>
   <div class="riemann-options">
     <div class="styles">
       <button data-method="left" title="Left endpoints">Left</button>
@@ -516,6 +532,7 @@
 </div>
 <script>{{JQUERY}}</script>
 <script>{{MATHQUILL_JS}}</script>
+<script>{{FRACTAL_SCRIPT}}</script>
 <script>{{SCRIPT}}</script>
 <script>{{SHORTCUTS_SCRIPT}}</script>
 <script>{{DOC_SCRIPT}}</script>
