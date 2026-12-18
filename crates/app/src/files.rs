@@ -576,12 +576,28 @@ fn desmos_style(e: &Value) -> serde_json::Map<String, Value> {
     if let Some(b) = e["lines"].as_bool() {
         out.insert("connect".into(), json!(b));
     }
+    // A point's label, shown or not, and how it may be dragged.
+    if let Some(l) = e["label"].as_str() {
+        out.insert("label".into(), json!(l));
+    }
+    if let Some(b) = e["showLabel"].as_bool() {
+        out.insert("showLabel".into(), json!(b));
+    }
+    if let Some(c) = e["colorLatex"].as_str().filter(|c| !c.is_empty()) {
+        out.insert("colorLatex".into(), json!(c));
+    }
+    if let Some(d) = e["dragMode"]
+        .as_str()
+        .filter(|d| ["NONE", "X", "Y", "XY"].contains(d))
+    {
+        out.insert("dragMode".into(), json!(d));
+    }
     out
 }
 
 /// Converts a Desmos graph state to the panel's rows and view. Expressions,
-/// tables and the ticker come across; folders, notes and images, which the
-/// calculator has no use for, are left out.
+/// tables, notes, folders, labels and the ticker come across; images, which
+/// the calculator has no use for, are left out.
 fn from_desmos(state: &Value) -> (Value, Option<View>) {
     let mut rows = Vec::new();
     let ticker = &state["expressions"]["ticker"];
@@ -600,6 +616,7 @@ fn from_desmos(state: &Value) -> (Value, Option<View>) {
         .into_iter()
         .flatten()
     {
+        let before = rows.len();
         match e["type"].as_str() {
             Some("expression") => {
                 let mut row = desmos_style(e);
@@ -657,7 +674,23 @@ fn from_desmos(state: &Value) -> (Value, Option<View>) {
             Some("text") => {
                 rows.push(json!({"latex": "", "note": e["text"].as_str().unwrap_or("")}));
             }
+            Some("folder") => {
+                rows.push(json!({
+                    "latex": "",
+                    "folder": {
+                        "title": e["title"].as_str().unwrap_or(""),
+                        "collapsed": e["collapsed"].as_bool().unwrap_or(false),
+                    },
+                    "hidden": e["hidden"].as_bool().unwrap_or(false),
+                }));
+            }
             _ => {}
+        }
+        // A row in a folder: Desmos lists them right after the folder.
+        if e["folderId"].as_str().is_some_and(|f| !f.is_empty()) && rows.len() > before {
+            if let Some(Value::Object(row)) = rows.last_mut() {
+                row.insert("inFolder".into(), json!(true));
+            }
         }
     }
     let v = &state["graph"]["viewport"];
@@ -739,6 +772,12 @@ const DESMOS_ROW_KEYS: &[&str] = &[
     "pointSize",
     "dots",
     "connect",
+    "label",
+    "showLabel",
+    "dragMode",
+    "colorLatex",
+    "inFolder",
+    "folderHidden",
     "domain",
     "slider",
     "ticker",
@@ -809,6 +848,18 @@ fn desmos_style_of(r: &Value, out: &mut serde_json::Map<String, Value>) {
         if let Some(x) = r[from].as_f64().filter(|x| x.is_finite() && *x != default) {
             out.insert(to.into(), json!(desmos_number(x)));
         }
+    }
+    if let Some(l) = r["label"].as_str().filter(|l| !l.is_empty()) {
+        out.insert("label".into(), json!(l));
+    }
+    if r["showLabel"].as_bool() == Some(true) {
+        out.insert("showLabel".into(), json!(true));
+    }
+    if let Some(c) = r["colorLatex"].as_str().filter(|c| !c.is_empty()) {
+        out.insert("colorLatex".into(), json!(c));
+    }
+    if let Some(d) = r["dragMode"].as_str() {
+        out.insert("dragMode".into(), json!(d));
     }
 }
 
@@ -1065,7 +1116,42 @@ pub fn to_desmos(rows: &Value, vp: &Viewport, space: &Space) -> (Value, Vec<Stri
         json!(next_id.to_string())
     };
     let mut number = 0;
+    // The folder being filled, and where its rows start in the list.
+    let mut folder: Option<Value> = None;
+    let mut filled_from = 0;
+    let mark_folder = |list: &mut Vec<Value>, folder: &Option<Value>, from: usize| {
+        if let Some(f) = folder {
+            for e in &mut list[from..] {
+                e["folderId"] = f.clone();
+            }
+        }
+    };
     for r in rows.as_array().map_or(&[][..], Vec::as_slice) {
+        // The previous row's entries join its folder.
+        mark_folder(&mut list, &folder, filled_from);
+        filled_from = list.len();
+        if let Some(f) = r.get("folder").filter(|f| f.is_object()) {
+            number += 1;
+            let fid = id();
+            let mut out = json!({
+                "type": "folder",
+                "id": fid.clone(),
+                "title": f["title"].as_str().unwrap_or(""),
+            });
+            if f["collapsed"].as_bool() == Some(true) {
+                out["collapsed"] = json!(true);
+            }
+            if r["hidden"].as_bool() == Some(true) {
+                out["hidden"] = json!(true);
+            }
+            list.push(out);
+            filled_from = list.len();
+            folder = Some(fid);
+            continue;
+        }
+        if r["inFolder"].as_bool() != Some(true) {
+            folder = None;
+        }
         if let Some(t) = r.get("ticker").filter(|t| t.is_object()) {
             let mut out = json!({
                 "handlerLatex": r["latex"].as_str().unwrap_or(""),
@@ -1218,6 +1304,7 @@ pub fn to_desmos(rows: &Value, vp: &Viewport, space: &Space) -> (Value, Vec<Stri
         }
         list.push(Value::Object(out));
     }
+    mark_folder(&mut list, &folder, filled_from);
 
     let mut expressions = json!({ "list": list });
     if let Some(t) = ticker {
@@ -1594,24 +1681,55 @@ mod tests {
             })
         );
         let rows = rows.as_array().unwrap();
-        assert_eq!(rows.len(), 5, "the folder is left out");
-        assert_eq!(rows[3], json!({"latex": "", "note": "a note"}));
+        assert_eq!(rows.len(), 6, "the folder comes across as a row");
+        assert_eq!(rows[1]["folder"]["title"], "stuff");
+        assert_eq!(rows[4], json!({"latex": "", "note": "a note"}));
         assert_eq!(rows[0]["ticker"]["step"], "50");
         assert_eq!(rows[0]["latex"], "a\\to a+1");
         assert_eq!(
-            rows[1]["slider"],
+            rows[2]["slider"],
             json!({"min": 0.0, "max": 10.0, "step": 0.01, "loop": "once", "speed": 0.1})
         );
-        assert_eq!(rows[1]["color"], "#c74440");
-        assert_eq!(rows[2]["style"], "dashed");
-        assert_eq!(rows[2]["width"], 5.0);
-        assert_eq!(rows[2]["domain"], json!(["-1", "\\pi"]));
-        assert_eq!(rows[4]["table"][1]["cells"], json!(["3", ""]));
-        assert_eq!(rows[4]["table"][1]["connect"], true);
+        assert_eq!(rows[2]["color"], "#c74440");
+        assert_eq!(rows[3]["style"], "dashed");
+        assert_eq!(rows[3]["width"], 5.0);
+        assert_eq!(rows[3]["domain"], json!(["-1", "\\pi"]));
+        assert_eq!(rows[5]["table"][1]["cells"], json!(["3", ""]));
+        assert_eq!(rows[5]["table"][1]["connect"], true);
 
         // The app's own files open as before.
         let own = r#"{"format":"graphcalc","version":1,"rows":[]}"#;
         assert_eq!(open_any(own).unwrap(), (json!([]), None, false));
+    }
+
+    #[test]
+    fn folders_labels_and_drag_modes_go_both_ways() {
+        let state = json!({
+            "expressions": {"list": [
+                {"type": "folder", "id": "f", "title": "Points", "collapsed": true},
+                {"type": "expression", "id": "1", "folderId": "f", "latex": "(1,2)",
+                 "label": "P ${a}", "showLabel": true, "dragMode": "X"},
+                {"type": "expression", "id": "2", "latex": "y=x", "colorLatex": "c"}
+            ]}
+        });
+        let (rows, _, _) = open_any(&state.to_string()).unwrap();
+        let list = rows.as_array().unwrap();
+        assert_eq!(list[2]["colorLatex"], "c");
+        assert_eq!(list[0]["folder"]["collapsed"], true);
+        assert_eq!(list[1]["inFolder"], true);
+        assert_eq!(list[1]["label"], "P ${a}");
+        assert_eq!(list[1]["dragMode"], "X");
+        assert!(list[2].get("inFolder").is_none());
+        let vp = Viewport::new(800.0, 600.0);
+        let (back, warnings) = to_desmos(&rows, &vp, &Space::default());
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let out = back["expressions"]["list"].as_array().unwrap();
+        assert_eq!(out[0]["type"], "folder");
+        assert_eq!(out[0]["collapsed"], true);
+        assert_eq!(out[1]["folderId"], out[0]["id"]);
+        assert_eq!(out[1]["showLabel"], true);
+        assert_eq!(out[1]["dragMode"], "X");
+        assert!(out[2].get("folderId").is_none());
     }
 
     #[test]

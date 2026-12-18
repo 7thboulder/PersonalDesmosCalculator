@@ -58,7 +58,8 @@ pub struct Shading {
     pub color: [f32; 4],
     /// How much colour the filled side gets; Desmos uses 0.4.
     pub fill_opacity: f32,
-    /// Thickness of the boundary curve in physical pixels, or 0 to leave it
+    /// Thickness of the boundary curve in physical pixels, negative for a
+    /// dashed line (a strict inequality's boundary), or 0 to leave it
     /// to the CPU tracer (dashed and dotted styles, which a per-pixel
     /// shader cannot follow).
     pub line_px: f32,
@@ -480,9 +481,20 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
     if (u.fill_opacity > 0.0) {{
         alpha = clamp(u.sense * d + 0.5, 0.0, 1.0) * u.fill_opacity;
     }}
-    if (u.line_px > 0.0) {{
+    if (u.line_px != 0.0) {{
         // A line of its own width, centred on the curve.
-        alpha = max(alpha, clamp(u.line_px * 0.5 + 0.5 - abs(d), 0.0, 1.0));
+        let w = abs(u.line_px);
+        var line = clamp(w * 0.5 + 0.5 - abs(d), 0.0, 1.0);
+        if (u.line_px < 0.0) {{
+            // Dashed: on and off in squares of the screen, so a boundary in
+            // any direction is broken into dashes.
+            let period = max(w * 5.0, 10.0);
+            let cell = floor(pos.xy / period);
+            if (((i32(cell.x) + i32(cell.y)) & 1) == 1) {{
+                line = 0.0;
+            }}
+        }}
+        alpha = max(alpha, line);
     }}
     if (alpha <= 0.0) {{
         discard;

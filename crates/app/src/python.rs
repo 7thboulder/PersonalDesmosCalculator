@@ -219,7 +219,7 @@ fn run(
     for r in &analysis {
         match (&r.kind, &r.value, r.slider) {
             (RowKind::Variable(name), _, Some(v)) => {
-                values.insert(name.clone(), json!(v));
+                values.insert(name.clone(), value_json(&Val::Number(v)));
             }
             (RowKind::Variable(name), Some(v), _) => {
                 values.insert(name.clone(), value_json(v));
@@ -464,6 +464,9 @@ fn inputs_of(rows: &Value, script_id: u64) -> Vec<RowInput> {
 fn value_json(v: &Val) -> Value {
     let n = |x: f64| if x.is_finite() { json!(x) } else { Value::Null };
     match v {
+        // A whole number comes across as a Python int, so a = 2 gives
+        // a * 3 == 6, not 6.0.
+        Val::Number(x) if x.fract() == 0.0 && x.abs() < 9.0e15 => json!(*x as i64),
         Val::Number(x) => n(*x),
         Val::Point(a, b) => json!([n(*a), n(*b)]),
         Val::Numbers(xs) => Value::Array(xs.iter().map(|x| n(*x)).collect()),
@@ -693,7 +696,7 @@ mod tests {
                     calc.row('y=2x')";
         let reply = run_script(&rows, 9, 1, code, 0, false, None, &|_| {});
         assert_eq!(reply["error"], Value::Null, "{reply}");
-        assert_eq!(reply["output"], "6.0\n[1.0, 4.0]\n10.0\n6.0\n", "{reply}");
+        assert_eq!(reply["output"], "6\n[1.0, 4.0]\n10\n6.0\n", "{reply}");
         assert_eq!(reply["set"]["a"], "5");
         assert_eq!(reply["rows"][1]["latex"], "y=2x");
         assert_eq!(reply["rows"][0]["connect"], true);
@@ -725,7 +728,7 @@ mod tests {
                     print(calc.eval('a+b'))";
         let reply = run_script(&rows, 2, 1, code, 0, false, Some(SCRIPT_DIGITS), &|_| {});
         assert_eq!(reply["error"], Value::Null, "{reply}");
-        assert_eq!(reply["output"], "False 5.0\n8.0\n", "{reply}");
+        assert_eq!(reply["output"], "False 5\n8\n", "{reply}");
         assert_eq!(
             reply["rows"][0]["latex"],
             "\\left[\\left(0.333333,2,1\\cdot10^{-7}\\right)\\right]"
@@ -788,7 +791,7 @@ mod tests {
         assert_eq!(reply["stopped"], true, "{reply}");
         // Python starts again for the next run.
         let reply = run_script(&rows, 1, 111, "print(a)", 0, false, None, &|_| {});
-        assert_eq!(reply["output"], "3.0\n", "{reply}");
+        assert_eq!(reply["output"], "3\n", "{reply}");
         // A run stopped while it waited to start never runs.
         cancel(112);
         let reply = run_script(&rows, 1, 112, "print('no')", 0, false, None, &|_| {});

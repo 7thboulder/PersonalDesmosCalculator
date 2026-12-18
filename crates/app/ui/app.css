@@ -31,8 +31,20 @@ html, body {
    are a little narrower here, and when the panel is dragged narrower they
    shrink first, so the 2D/3D switch and Doc are never cut off. */
 #topbar { gap: 2px; }
-#topbar button.icon { width: 28px; min-width: 22px; padding: 0; flex-shrink: 1; }
+#topbar button.icon { width: 28px; min-width: 24px; padding: 0; flex-shrink: 1; }
 #topbar #mode, #topbar #to-doc { flex-shrink: 0; }
+/* Narrower still, the bar takes a second line instead of cutting buttons
+   off, so the wrench menu and help stay in reach. */
+#topbar {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 44px;
+  align-content: center;
+  row-gap: 2px;
+  box-sizing: border-box;
+}
+#topbar > * { flex-shrink: 0; }
+#topbar > button.icon { flex-shrink: 1; }
 /* A document's graph block is open in the graph view. */
 #block-bar {
   display: flex;
@@ -48,6 +60,9 @@ html, body {
 /* Python script rows. */
 .script-row .body { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; min-width: 0; }
 .script-row .tab { background: #eef3f9; }
+/* The delete button sits on the Run bar's line, clear of the code. */
+.row.script-row .remove { top: 8px; transform: none; }
+.script-row .script-bar { padding-right: 28px; }
 .script-bar { display: flex; align-items: center; gap: 8px; font: 12px "Segoe UI", Arial, sans-serif; color: #555; }
 .script-bar label { display: flex; align-items: center; gap: 3px; cursor: pointer; }
 .script-run {
@@ -1828,3 +1843,37 @@ button.update-toggle.has-update::after {
 /* Formulas in the reference panel: an operator with no limits shows no
    empty boxes for them. */
 #reference .mq-empty { background: transparent !important; }
+
+/* A point's label and drag mode, in its style menu. */
+#style-menu .label-options, #style-menu .drag-options { display: none; }
+#style-menu.has-label .label-options { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+#style-menu.has-label .drag-options { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+#style-menu .label-text { flex: 1; min-width: 0; padding: 2px 5px; border: 1px solid #ccc; border-radius: 3px; font: 12px "Segoe UI", Arial, sans-serif; }
+#style-menu .drag-mode { font: 12px "Segoe UI", Arial, sans-serif; }
+
+/* Folders: a title row, and the rows inside it set in under it. */
+.row.folder-row .body { display: flex; flex-direction: row; align-items: center; gap: 6px; padding: 8px 36px 8px 6px; min-height: 30px; }
+.folder-row .tab { background: #f4f4f4; }
+.folder-toggle {
+  width: 22px; height: 22px; border: 0; padding: 0; background: transparent; cursor: pointer; color: #666;
+}
+.folder-toggle::before { content: "\25BE"; font-size: 14px; }
+.folder-row.collapsed .folder-toggle::before { content: "\25B8"; }
+.folder-icon { font-size: 15px; opacity: 0.7; }
+.folder-title {
+  flex: 1; min-width: 0; border: 0; background: transparent; outline: none;
+  font: 600 15px "Segoe UI", Arial, sans-serif; color: #333;
+}
+.folder-eye {
+  display: block; width: 22px; height: 22px; margin: 6px auto 0; border: 2px solid #888; border-radius: 50%;
+  background: #888; cursor: pointer; padding: 0;
+}
+.folder-row.folder-hidden .folder-eye { background: #fff; }
+.row.in-folder { margin-left: 18px; border-left: 3px solid #dde5ee; }
+.row.folded-away { display: none; }
+
+/* rgb(…) and hsv(…) rows: their colors. */
+.color-swatches { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 8px 6px 4px; justify-content: flex-end; }
+.color-swatches span { width: 22px; height: 22px; border-radius: 4px; border: 1px solid rgba(0,0,0,.2); }
+#style-menu .color-name { display: flex; align-items: center; gap: 6px; margin: 4px 0 2px; }
+#style-menu .color-latex { width: 90px; font: inherit; padding: 2px 4px; border: 1px solid #ccc; border-radius: 3px; }

@@ -275,7 +275,9 @@ fn absorb_all(s: &Sym, consts: &[String]) -> Sym {
         // -C is as good a constant as C.
         if out.has(c) && out.size() < 80 {
             let flipped = flat_nice(&out.subs_var(c, &neg(var(c))));
-            if latex(&flipped).len() < latex(&out).len() {
+            let (f, o) = (latex(&flipped), latex(&out));
+            let minuses = |t: &str| t.matches('-').count();
+            if f.len() < o.len() || (f.len() == o.len() && minuses(&f) < minuses(&o)) {
                 out = flipped;
             }
         }

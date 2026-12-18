@@ -49,9 +49,26 @@ except Exception:  # pragma: no cover - only without numpy
     np = None
 
 
+def _unstoppable(work):
+    """Runs work() with no stop landing inside it, then stops if one came.
+    A stop halfway through a line to or from the app would leave half a
+    line behind (on Windows an interrupted read loses its place)."""
+    was = _in_script[0]
+    _in_script[0] = False
+    try:
+        result = work()
+    finally:
+        _in_script[0] = was
+    if was and _stop.is_set():
+        raise KeyboardInterrupt
+    return result
+
+
 def _send(prefix, obj):
-    _real_stdout.write(prefix + json.dumps(obj, default=_plain) + "\n")
-    _real_stdout.flush()
+    def write():
+        _real_stdout.write(prefix + json.dumps(obj, default=_plain) + "\n")
+        _real_stdout.flush()
+    _unstoppable(write)
 
 
 def _plain(x):
@@ -101,11 +118,13 @@ def _check_stop():
 
 def _ask(obj):
     _check_stop()
-    _send("\x01", obj)
-    line = _real_stdin.readline()
+    # The question and its answer as one: the app always answers.
+    def ask():
+        _send("\x01", obj)
+        return _real_stdin.readline()
+    line = _unstoppable(ask)
     if not line:
         raise SystemExit(0)
-    _check_stop()
     reply = json.loads(line)
     if reply.get("error"):
         raise CalcError(reply["error"])
@@ -114,6 +133,11 @@ def _ask(obj):
 
 class CalcError(Exception):
     """Something the calculator couldn't do, such as an unknown name."""
+
+
+# Significant figures rows are written with, when the graph's wrench menu
+# rounds script data (None: every digit).
+_digits = [None]
 
 
 def _number(v):
@@ -125,7 +149,7 @@ def _number(v):
         return "\\infty" if v > 0 else "-\\infty"
     if v == int(v) and abs(v) < 1e15:
         return str(int(v))
-    s = repr(v)
+    s = repr(v) if _digits[0] is None else format(v, f".{_digits[0]}g")
     if "e" in s or "E" in s:
         mant, exp = s.lower().split("e")
         return f"{mant}\\cdot10^{{{int(exp)}}}"
@@ -341,6 +365,8 @@ def _convert(v):
 
 
 def _run(request):
+    digits = request.get("digits")
+    _digits[0] = int(digits) if isinstance(digits, (int, float)) and digits >= 1 else None
     calc = _Calc(request)
     out = io.StringIO()
     names = {"calc": calc, "np": np, "math": math, "__name__": "__script__"}
@@ -401,15 +427,30 @@ def _run(request):
             "stopped": stopped}
 
 
+def _preload():
+    """scipy's parts scripts use most, imported while Python waits for the
+    first run (a script that imports one meanwhile waits for it here)."""
+    for name in ("scipy.integrate", "scipy.optimize", "scipy.interpolate",
+                 "scipy.special", "scipy.linalg", "scipy.fft"):
+        try:
+            __import__(name)
+        except Exception:  # noqa: BLE001 - only without scipy
+            pass
+
+
 def main():
     signal.signal(signal.SIGINT, _on_interrupt)
     threading.Thread(target=_watch_stop, daemon=True).start()
+    threading.Thread(target=_preload, daemon=True).start()
     for line in _real_stdin:
         line = line.strip()
         if not line:
             continue
         try:
-            request = json.loads(line)
+            try:
+                request = json.loads(line)
+            except ValueError:
+                continue
             if not isinstance(request, dict) or request.get("type") != "run":
                 continue
             with _lock:

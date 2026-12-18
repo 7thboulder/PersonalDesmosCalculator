@@ -154,6 +154,92 @@ pub struct GeoHit {
 }
 
 /// A name as text: `A_1` as A₁ and `theta` as θ.
+/// The ids of the rows that read a label's ${...} parts.
+const LABEL_PROBE_ID: u64 = u64::MAX - 1_000_000;
+/// The most points of one row that get a label.
+const MAX_LABELS: usize = 200;
+
+/// Every ${...} in the labels shown, once each.
+fn label_expressions(rows: &[Value]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for row in rows {
+        if !row["showLabel"].as_bool().unwrap_or(false) {
+            continue;
+        }
+        for e in label_parts(row["label"].as_str().unwrap_or("")) {
+            if !out.contains(&e) {
+                out.push(e);
+            }
+        }
+    }
+    out
+}
+
+/// The expressions inside ${...} in a label, in order.
+fn label_parts(label: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = label;
+    while let Some(at) = rest.find("${") {
+        let after = &rest[at + 2..];
+        let Some(end) = after.find('}') else { break };
+        out.push(after[..end].trim().to_owned());
+        rest = &after[end + 1..];
+    }
+    out
+}
+
+/// A label with each ${...} replaced by its value.
+fn fill_label(label: &str, values: &HashMap<String, String>) -> String {
+    let mut out = String::new();
+    let mut rest = label;
+    while let Some(at) = rest.find("${") {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 2..];
+        let Some(end) = after.find('}') else {
+            out.push_str(&rest[at..]);
+            return out;
+        };
+        let key = after[..end].trim();
+        out.push_str(values.get(key).map_or("undefined", String::as_str));
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A number as a label shows it: at most four decimals, and a real minus.
+fn label_number(v: f64) -> String {
+    if !v.is_finite() {
+        return "undefined".into();
+    }
+    let s = if v.fract() == 0.0 && v.abs() < 1e15 {
+        format!("{}", v as i64)
+    } else {
+        let s = format!("{v:.4}");
+        s.trim_end_matches('0').trim_end_matches('.').to_owned()
+    };
+    let s = if s == "-0" { "0".to_owned() } else { s };
+    s.replace('-', "\u{2212}")
+}
+
+/// What a label's ${...} comes to.
+fn label_value(r: &RowAnalysis) -> String {
+    match &r.value {
+        Some(graph_expr::Value::Number(v)) => label_number(*v),
+        Some(graph_expr::Value::Point(x, y)) => {
+            format!("({}, {})", label_number(*x), label_number(*y))
+        }
+        Some(graph_expr::Value::Numbers(xs)) => format!(
+            "[{}]",
+            xs.iter()
+                .map(|x| label_number(*x))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        _ => "undefined".into(),
+    }
+}
+
 fn point_name(name: &str) -> String {
     let (base, sub) = name.split_once('_').unwrap_or((name, ""));
     let base: String = match graph_expr::lexer::greek_char(base) {
@@ -206,6 +292,9 @@ pub struct GraphRegion {
     pub color: [f32; 4],
     pub width: f32,
     pub style: LineStyle,
+    /// Dashed only because the inequality is strict (< or >): the GPU dashes
+    /// it itself, so it needn't be traced on the CPU.
+    pub strict_dash: bool,
     /// The relation as WGSL, when the GPU can evaluate it.
     pub shader: Option<wgsl::Shader>,
     /// As [`GraphCurve::key`].
@@ -217,7 +306,7 @@ impl GraphRegion {
     /// as a shader and the line is solid; a dashed or dotted boundary has
     /// to be traced on the CPU, which gives a path to run the pattern along.
     fn boundary_on_gpu(&self) -> bool {
-        self.shader.is_some() && self.style == LineStyle::Solid
+        self.shader.is_some() && (self.style == LineStyle::Solid || self.strict_dash)
     }
 }
 
@@ -512,8 +601,21 @@ impl Engine {
         if self.mode == Mode::Flat {
             inputs.extend(crate::axes::probes(&self.grid.axes));
         }
+        // ${...} in point labels are read the same way.
+        let label_exprs = label_expressions(rows);
+        let probes_at = inputs.len();
+        inputs.extend(label_exprs.iter().enumerate().map(|(i, e)| RowInput {
+            id: LABEL_PROBE_ID + i as u64,
+            latex: format!("\\left({e}\\right)"),
+            ..Default::default()
+        }));
         let mut results = analyze_angles(&inputs, &mut self.cache, self.mode, self.grid.degrees);
-        self.axes = crate::axes::resolve(&self.grid.axes, &results[panel_rows..]);
+        let label_values: HashMap<String, String> = label_exprs
+            .iter()
+            .zip(&results[probes_at..])
+            .map(|(e, r)| (e.clone(), label_value(r)))
+            .collect();
+        self.axes = crate::axes::resolve(&self.grid.axes, &results[panel_rows..probes_at]);
         results.truncate(panel_rows);
         inputs.truncate(panel_rows);
 
@@ -526,6 +628,49 @@ impl Engine {
                 _ => None,
             })
             .collect();
+        // A row whose color is a name, as `c` for c = rgb(255, 0, 0), takes
+        // that row's color.
+        let named_colors: HashMap<String, String> = results
+            .iter()
+            .filter_map(|r| match (&r.kind, r.colors.first()) {
+                (RowKind::Variable(name), Some(c)) => {
+                    Some((name.clone(), graph_expr::colors::hex(*c)))
+                }
+                _ => None,
+            })
+            .collect();
+        let recolored: Vec<Value>;
+        let rows: &[Value] = if named_colors.is_empty()
+            || rows
+                .iter()
+                .all(|r| r["colorLatex"].as_str().is_none_or(str::is_empty))
+        {
+            rows
+        } else {
+            recolored = rows
+                .iter()
+                .map(|r| {
+                    let named = r["colorLatex"]
+                        .as_str()
+                        .and_then(|l| graph_expr::parse(l).ok())
+                        .and_then(|s| match s {
+                            graph_expr::ast::Statement::Expr(graph_expr::ast::Expr::Var(n)) => {
+                                named_colors.get(&n).cloned()
+                            }
+                            _ => None,
+                        });
+                    match named {
+                        Some(hex) => {
+                            let mut r = r.clone();
+                            r["color"] = Value::String(hex);
+                            r
+                        }
+                        None => r.clone(),
+                    }
+                })
+                .collect();
+            &recolored
+        };
         self.curves.clear();
         self.parametrics.clear();
         self.regions.clear();
@@ -543,7 +688,9 @@ impl Engine {
         self.polygons3.clear();
         self.fractals.clear();
         for (row, result) in rows.iter().zip(&results) {
-            if row["hidden"].as_bool().unwrap_or(false) {
+            if row["hidden"].as_bool().unwrap_or(false)
+                || row["folderHidden"].as_bool().unwrap_or(false)
+            {
                 continue;
             }
             let (color, width, style) = (style_color(row), style_width(row), style_line(row));
@@ -610,7 +757,14 @@ impl Engine {
                     compare: region.compare,
                     color,
                     width,
-                    style,
+                    // As in Desmos, < and > draw their boundary dashed: the
+                    // line itself isn't part of the region.
+                    style: if region.compare.is_strict() && style == LineStyle::Solid {
+                        LineStyle::Dashed
+                    } else {
+                        style
+                    },
+                    strict_dash: region.compare.is_strict() && style == LineStyle::Solid,
                 });
             }
             for f in &result.fields3 {
@@ -855,6 +1009,40 @@ impl Engine {
                 let mut points = GraphPoints::styled(result.id, result.points.clone(), row);
                 points.drag = result.drag.clone();
                 points.moves = result.moves.clone();
+                // Desmos's drag modes: none, or along one axis only.
+                match row["dragMode"].as_str() {
+                    Some("NONE") => {
+                        points.drag = None;
+                        points.moves = None;
+                    }
+                    Some("X") => {
+                        if let Some(d) = points.drag.as_mut() {
+                            d[1] = None;
+                        }
+                    }
+                    Some("Y") => {
+                        if let Some(d) = points.drag.as_mut() {
+                            d[0] = None;
+                        }
+                    }
+                    _ => {}
+                }
+                if row["showLabel"].as_bool().unwrap_or(false) {
+                    let template = row["label"].as_str().unwrap_or("");
+                    for p in result.points.iter().take(MAX_LABELS) {
+                        let text = if template.trim().is_empty() {
+                            format!("({}, {})", label_number(p[0]), label_number(p[1]))
+                        } else {
+                            fill_label(template, &label_values)
+                        };
+                        self.names.push(graph_core::scene::Mark {
+                            at: *p,
+                            color: style_color(row),
+                            kind: graph_core::scene::MarkKind::Name,
+                            label: Some(text),
+                        });
+                    }
+                }
                 self.points.push(points);
             }
             for stroke in &result.picture {
@@ -883,11 +1071,16 @@ impl Engine {
             results
                 .iter()
                 .zip(checks)
-                .map(|(r, check)| {
+                .zip(rows)
+                .map(|((r, check), row)| {
                     let mut json = row_json(r, &defined, degrees);
                     if let Some(check) = check {
                         json["kind"] = json!("step");
                         json["check"] = check;
+                    }
+                    // The color a row takes from a color name, for its circle.
+                    if row["colorLatex"].as_str().is_some_and(|l| !l.is_empty()) {
+                        json["colorOf"] = row["color"].clone();
                     }
                     json
                 })
@@ -1466,7 +1659,9 @@ impl Engine {
         let style = three::BoxStyle::of(&self.grid);
         let lines = three::box_lines(view, scale, &style);
         let marks = self.lines3.as_ref().map_or(&[][..], |(_, l)| &l[..]);
-        let mut overlay = three::box_labels(view, scale, &style, text);
+        // Opaque surfaces hide the numbers behind them; see-through ones don't.
+        let hiding: &[&Mesh] = if self.grid.translucent { &[] } else { &meshes };
+        let mut overlay = three::box_labels(view, scale, &style, text, hiding);
         overlay.extend_from_slice(extra);
         let step = three::steps(view);
         // Surfaces carry the square grid's lines; without it, lines so far
@@ -1598,8 +1793,13 @@ impl Engine {
                 Compare::Ge => Some(Test::GreaterOrEqual),
                 Compare::Eq => None,
             };
+            // A negative width asks the shader for a dashed line.
             let line_px = if r.boundary_on_gpu() {
-                r.width * scale
+                if r.strict_dash {
+                    -r.width * scale
+                } else {
+                    r.width * scale
+                }
             } else {
                 0.0
             };
@@ -2009,6 +2209,8 @@ fn row_json(r: &RowAnalysis, defined: &HashMap<&str, u64>, degrees: bool) -> Val
             parts.join("\\quad ")
         }),
         "slider": r.slider.filter(|v| v.is_finite()),
+        // rgb(…) and hsv(…) rows: their colors, for swatches.
+        "colors": r.colors.iter().map(|c| graph_expr::colors::hex(*c)).collect::<Vec<_>>(),
         "missing": r.missing.iter().map(|n| json!({"name": n, "latex": name_latex(n)})).collect::<Vec<_>>(),
         "graphed": r.graphed(),
         "points": !(r.points.is_empty() && r.points3.is_empty()),
@@ -2464,8 +2666,9 @@ mod tests {
         let mut engine = Engine::default();
         let reply = engine.update(&json!([
             {"id": 1, "latex": "x^2+y^2=25", "color": "#c74440"},
-            {"id": 2, "latex": "y>x^2", "color": "#2d70b3"},
-            {"id": 3, "latex": "x!>y", "color": "#388c46"},
+            // ≥: a strict > is drawn dashed, which the CPU traces.
+            {"id": 2, "latex": "y\\ge x^2", "color": "#2d70b3"},
+            {"id": 3, "latex": "x!\\ge y", "color": "#388c46"},
         ]));
         assert_eq!(engine.regions.len(), 3);
         assert_eq!(reply[0]["graphed"], true);
@@ -2477,7 +2680,7 @@ mod tests {
         assert_eq!(shadings.len(), 2);
         assert_eq!(shadings[0].test, None, "an equation has no inside");
         assert!(shadings[0].line_px > 0.0);
-        assert_eq!(shadings[1].test, Some(Test::Greater));
+        assert_eq!(shadings[1].test, Some(Test::GreaterOrEqual));
         assert!((shadings[1].fill_opacity - 0.4).abs() < 1e-6);
 
         // A factorial has no GPU form, so that row is traced on the CPU.

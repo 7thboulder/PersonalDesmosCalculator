@@ -176,15 +176,17 @@ fn zero(f: Sym, v: &str, st: &mut Steps, depth: usize) -> Outcome {
     numeric(&f, v, st)
 }
 
-/// sin 2u = 2 sin u cos u and cos 2u = 1 − 2 sin²u, so that a common factor
-/// can come out: cos x − 2 sin 2x = cos x (1 − 4 sin x).
+/// sin 2u = 2 sin u cos u and cos 2u = 1 − 2 sin²u (or 2 cos²u − 1), so
+/// that a common factor can come out, cos x − 2 sin 2x = cos x (1 − 4 sin x),
+/// or the equation becomes a polynomial in one trig function, as
+/// cos 2x = cos x becomes 2cos²x − cos x − 1 = 0.
 fn double_angles(f: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Outcome> {
-    fn halve(s: &Sym, v: &str) -> Sym {
+    fn halve(s: &Sym, v: &str, cos_form: bool) -> Sym {
         let inner = match s {
-            Sym::Add(xs) => add(xs.iter().map(|x| halve(x, v)).collect()),
-            Sym::Mul(xs) => mul(xs.iter().map(|x| halve(x, v)).collect()),
-            Sym::Pow(a, b) => pow(halve(a, v), halve(b, v)),
-            Sym::Fn(g, a) => func(*g, halve(a, v)),
+            Sym::Add(xs) => add(xs.iter().map(|x| halve(x, v, cos_form)).collect()),
+            Sym::Mul(xs) => mul(xs.iter().map(|x| halve(x, v, cos_form)).collect()),
+            Sym::Pow(a, b) => pow(halve(a, v, cos_form), halve(b, v, cos_form)),
+            Sym::Fn(g, a) => func(*g, halve(a, v, cos_form)),
             other => other.clone(),
         };
         match &inner {
@@ -196,6 +198,8 @@ fn double_angles(f: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Outco
                 let (s1, c1) = (func(Func::Sin, rest.clone()), func(Func::Cos, rest));
                 if *g == Func::Sin {
                     mul(vec![n(2), s1, c1])
+                } else if cos_form {
+                    sub(mul2(n(2), powi(c1, 2)), n(1))
                 } else {
                     sub(n(1), mul2(n(2), powi(s1, 2)))
                 }
@@ -203,30 +207,42 @@ fn double_angles(f: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Outco
             _ => inner,
         }
     }
-    let g = expand(&halve(f, v));
-    if g == *f {
-        return None;
-    }
-    let common = common_factor(&g);
-    let Sym::Mul(fs) = &common else { return None };
-    if fs.iter().filter(|h| h.has(v)).count() < 2 {
-        return None;
-    }
-    let mark = st.mark();
-    st.push(
-        "Use the double-angle formulas $\\sin 2u=2\\sin u\\cos u$ and $\\cos 2u=1-2\\sin^2 u$",
-        eq(&g, &n(0)),
-    );
-    st.push("Take out the common factor", eq(&common, &n(0)));
-    let varying = fs.iter().filter(|h| h.has(v)).cloned().collect();
-    let out = product(varying, v, st, depth + 1);
-    match &out {
-        Outcome::Roots(r) if r.iter().all(|x| !matches!(x, Sym::Real(_))) => Some(out),
-        _ => {
-            st.undo(mark);
-            None
+    let exact = |out: &Outcome| matches!(out, Outcome::Roots(r) if r.iter().all(|x| !matches!(x, Sym::Real(_))));
+    for cos_form in [false, true] {
+        let g = expand(&halve(f, v, cos_form));
+        if g == *f {
+            return None;
         }
+        let formula = if cos_form {
+            "Use the double-angle formulas $\\sin 2u=2\\sin u\\cos u$ and $\\cos 2u=2\\cos^2 u-1$"
+        } else {
+            "Use the double-angle formulas $\\sin 2u=2\\sin u\\cos u$ and $\\cos 2u=1-2\\sin^2 u$"
+        };
+        let common = common_factor(&g);
+        if let Sym::Mul(fs) = &common {
+            if fs.iter().filter(|h| h.has(v)).count() >= 2 {
+                let mark = st.mark();
+                st.push(formula, eq(&g, &n(0)));
+                st.push("Take out the common factor", eq(&common, &n(0)));
+                let varying = fs.iter().filter(|h| h.has(v)).cloned().collect();
+                let out = product(varying, v, st, depth + 1);
+                if exact(&out) {
+                    return Some(out);
+                }
+                st.undo(mark);
+            }
+        }
+        // A polynomial in one trig function.
+        let mark = st.mark();
+        st.push(formula, eq(&g, &n(0)));
+        if let Some(out) = substitute(&g, v, st, depth + 1) {
+            if exact(&out) {
+                return Some(out);
+            }
+        }
+        st.undo(mark);
     }
+    None
 }
 
 /// A product is zero where one of its factors is.

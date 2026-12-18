@@ -284,6 +284,9 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
             report.answer = Some(shown);
         }
     }
+    if !approximate {
+        symbolic::with_sliders(&mut report, &others);
+    }
     for l in &called {
         let only_unknown = symbolic::feed::Letters {
             var: "x".into(),
@@ -312,6 +315,14 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
         symbolic::feed::back_to_typed(&mut report, l);
     }
     symbolic::in_typed_letters(&mut report, latex);
+    // A step that only repeats the line above it ("So", or "Take out x"
+    // from what was already x(3 − x)) says nothing new.
+    report.steps.dedup_by(|later, earlier| {
+        !later.latex.is_empty()
+            && later.latex == earlier.latex
+            && !later.note.contains("already")
+            && !later.note.starts_with("Check")
+    });
     json!({
         "id": id,
         "op": report.op,
@@ -637,6 +648,28 @@ fn solve_in(
     let angles = cas::uses_angles(latex) || others.iter().any(|o| cas::uses_angles(o));
     if !degrees || !angles {
         return polished(solve(latex, others, op, initial, giac), others);
+    }
+    // sin x = 1/2 in degrees: solved in radians, where Solve's own algebra
+    // gives every solution (with k), then turned into degrees.
+    if op.is_none()
+        && others.iter().all(|o| !cas::uses_angles(o))
+        && cas::radians_then_degrees(latex)
+    {
+        let mut report = polished(solve(latex, others, op, initial, false), others);
+        let numeric = report.steps.iter().any(|s| s.note.contains("numerically"));
+        if report.error.is_none() && !numeric && symbolic::answers_to_degrees(&mut report) {
+            // A list of radian values in degree mode would only confuse.
+            report
+                .steps
+                .retain(|s| !s.note.starts_with("The solutions from"));
+            if let Some(first) = report.steps.first_mut() {
+                first.note = format!(
+                    "{} (worked in radians, then turned into degrees)",
+                    first.note
+                );
+            }
+            return report;
+        }
     }
     if !giac {
         return symbolic::Report {
@@ -2111,7 +2144,7 @@ mod tests {
         ]);
         expect(&r, "x=3", &[]);
         let r = solve_with(&[("y'=(x+y)^{2}", Some("(0,0)"), &[])]);
-        expect(&r, "y=-x+\\tan\\left(x\\right)", &["substitute $v=x+y$"]);
+        expect(&r, "y=\\tan\\left(x\\right)-x", &["substitute $v=x+y$"]);
         // √y: native separation, no false warning.
         let r = solve_with(&[("y'=6x^{2}\\sqrt{y}", Some("(1,9)"), &[])]);
         expect(&r, "y=x^{6}+4x^{3}+4", &["Separate the variables"]);

@@ -7,13 +7,73 @@ use crate::builtins::{self, Builtin};
 use crate::lexer::{tokenize, Tok};
 use crate::logic::{NumSet, Prop, Quant, SetExpr, SetOp};
 
+/// `a + b with a = 2, b = [1...3]`: each name before `with` stands for
+/// its value, as Desmos reads it.
+fn with_values(toks: Vec<Tok>) -> Result<Vec<Tok>, String> {
+    let depth_change = |t: &Tok| match t {
+        Tok::LParen | Tok::LBrace | Tok::LBracket | Tok::LCurly | Tok::AbsOpen => 1,
+        Tok::RParen | Tok::RBrace | Tok::RBracket | Tok::RCurly | Tok::AbsClose => -1,
+        _ => 0,
+    };
+    let mut depth = 0;
+    let mut at = None;
+    for (i, t) in toks.iter().enumerate() {
+        depth += depth_change(t);
+        if depth == 0 && matches!(t, Tok::OpName(n) if n == "with") {
+            at = Some(i);
+            break;
+        }
+    }
+    let Some(at) = at else {
+        return Ok(toks);
+    };
+    let (body, rest) = (&toks[..at], &toks[at + 1..]);
+    // The assignments, split at top-level commas.
+    let mut parts: Vec<&[Tok]> = Vec::new();
+    let (mut depth, mut start) = (0, 0);
+    for (i, t) in rest.iter().enumerate() {
+        depth += depth_change(t);
+        if depth == 0 && *t == Tok::Comma {
+            parts.push(&rest[start..i]);
+            start = i + 1;
+        }
+    }
+    parts.push(&rest[start..]);
+    let hint = "After 'with', give each value as name = value, like a + 1 with a = 2";
+    let mut out = body.to_vec();
+    for part in parts {
+        let eq = part.iter().position(|t| *t == Tok::Eq).ok_or(hint)?;
+        let (name, value) = (&part[..eq], &part[eq + 1..]);
+        if name.is_empty() || value.is_empty() || !matches!(name[0], Tok::Letter(_)) {
+            return Err(hint.into());
+        }
+        let mut next = Vec::with_capacity(out.len());
+        let mut i = 0;
+        while i < out.len() {
+            let after_sub = i > 0 && out[i - 1] == Tok::Underscore;
+            let followed = matches!(out.get(i + name.len()), Some(Tok::Underscore));
+            if !after_sub && !followed && out[i..].starts_with(name) {
+                next.push(Tok::LParen);
+                next.extend(value.iter().cloned());
+                next.push(Tok::RParen);
+                i += name.len();
+            } else {
+                next.push(out[i].clone());
+                i += 1;
+            }
+        }
+        out = next;
+    }
+    Ok(out)
+}
+
 pub fn parse(latex: &str) -> Result<Statement, String> {
     parse_with_units(latex).map(crate::units::lower_statement)
 }
 
 /// As `parse`, keeping units and conversions as written, for checking them.
 pub fn parse_with_units(latex: &str) -> Result<Statement, String> {
-    let toks = derivatives(crate::dots::rewrite(tokenize(latex)?)?);
+    let toks = derivatives(crate::dots::rewrite(with_values(tokenize(latex)?)?)?);
     let mut p = Parser {
         toks,
         pos: 0,
@@ -881,6 +941,17 @@ impl Parser {
         loop {
             if self.eat(&Tok::Bang) {
                 e = Expr::Factorial(Box::new(e));
+            } else if self.eat(&Tok::Percent) {
+                // 15% is 15/100, and 15% of 80 is 15/100 times 80.
+                e = Expr::bin(Expr::Div, e, Expr::Num(100.0));
+                let of_name = matches!(self.peek(), Some(Tok::OpName(n)) if n == "of");
+                let of_letters = matches!(self.peek(), Some(Tok::Letter(l)) if l == "o")
+                    && matches!(self.toks.get(self.pos + 1), Some(Tok::Letter(l)) if l == "f");
+                if of_name || of_letters {
+                    self.pos += if of_name { 1 } else { 2 };
+                    let of = self.power()?;
+                    e = Expr::bin(Expr::Mul, e, of);
+                }
             } else if self.peek() == Some(&Tok::LBracket) && indexable(&e) {
                 self.pos += 1;
                 if let Some(mask) = self.filter() {
@@ -913,9 +984,32 @@ impl Parser {
                         }
                         Expr::Shape(ShapeFn::Method(method), args)
                     }
+                    // L.sort, L.max, L.mean(), L.count: any function whose
+                    // first argument is a list, as Desmos allows.
+                    Some(Tok::OpName(n)) if ShapeFn::from_name(&n).is_some() || builtins::from_name(&n).is_some() => {
+                        let mut args = vec![e];
+                        if self.peek() == Some(&Tok::LParen) {
+                            if self.toks.get(self.pos + 1) == Some(&Tok::RParen) {
+                                self.pos += 2;
+                            } else {
+                                args.extend(self.paren_args()?);
+                            }
+                        }
+                        match ShapeFn::from_name(&n) {
+                            Some(shape) => Expr::Shape(shape, args),
+                            None => {
+                                let b = builtins::from_name(&n).expect("checked");
+                                let arity = b.arity();
+                                if args.len() < arity.min || args.len() > arity.max {
+                                    return Err(format!("'.{n}' doesn't fit here: try {n}(...) instead"));
+                                }
+                                Expr::Call(b, args)
+                            }
+                        }
+                    }
                     _ => {
                         return Err(
-                            "Only .x, .y, .z, .length, .pdf, .cdf and .random can follow a '.'"
+                            "Only .x, .y, .z, .length, .pdf, .cdf, .random or a list function such as .sort or .max can follow a '.'"
                                 .into(),
                         )
                     }
@@ -1555,6 +1649,28 @@ impl Parser {
                 return Ok(Expr::Shape(shape, Vec::new()));
             }
             return Ok(Expr::Shape(shape, self.paren_args()?));
+        }
+        // cdf(D, x) and pdf(D, x): D.cdf(x) and D.pdf(x) written as calls.
+        if let Some(method @ (crate::ast::Method::Cdf | crate::ast::Method::Pdf)) =
+            crate::ast::Method::from_name(name)
+        {
+            if self.peek() != Some(&Tok::LParen) {
+                return Err(format!(
+                    "Try {name}(D, x), with D a distribution like normaldist(0, 1)"
+                ));
+            }
+            let args = self.paren_args()?;
+            if args.len() < 2 {
+                return Err(format!(
+                    "Try {name}(D, x), with D a distribution like normaldist(0, 1)"
+                ));
+            }
+            return Ok(Expr::Shape(ShapeFn::Method(method), args));
+        }
+        if name == "tone" {
+            return Err(
+                "tone() plays a sound in Desmos; this calculator doesn't play sounds".into(),
+            );
         }
         // div(F) and curl(F) of a vector field: worked out once every
         // row's definitions are known (see `analyze::vector_ops`).

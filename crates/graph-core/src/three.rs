@@ -1207,11 +1207,18 @@ fn polar_grid(view: &View3, z: f64, scale: f32, out: &mut Vec<LineVertex>) {
 /// Numbers along each axis and the axes' names, as 2D triangles over the
 /// graph area. They are placed by projecting, so they are rebuilt whenever
 /// the camera turns.
-pub fn box_labels(view: &View3, scale: f32, style: &BoxStyle, text: &mut TextAtlas) -> Vec<Vertex> {
+pub fn box_labels(
+    view: &View3,
+    scale: f32,
+    style: &BoxStyle,
+    text: &mut TextAtlas,
+    surfaces: &[&Mesh],
+) -> Vec<Vertex> {
     let mut out = Vec::new();
     if !text.has_font() {
         return out;
     }
+    let occluder = Occluder::new(view, surfaces);
     let origin = view.to_box([0.0; 3]);
     let inside = |v: f64| (-1.0..=1.0).contains(&v);
     let size = (LABEL_SIZE * scale).round();
@@ -1222,6 +1229,23 @@ pub fn box_labels(view: &View3, scale: f32, style: &BoxStyle, text: &mut TextAtl
         let x = at[0] as f32 - w / 2.0;
         let baseline = at[1] as f32 + size * 0.36;
         text.draw(s, size, halo, x, baseline, LABEL, out);
+    };
+    // Numbers that would overlap one already placed, or crowd the origin
+    // where the three axes meet, are left out.
+    let o = view.project(origin);
+    let mut placed: Vec<[f32; 4]> = Vec::new();
+    if inside(origin[0]) && inside(origin[1]) && inside(origin[2]) {
+        let r = size * 0.9;
+        placed.push([
+            o[0] as f32 - r,
+            o[1] as f32 - r,
+            o[0] as f32 + r,
+            o[1] as f32 + r,
+        ]);
+    }
+    let overlaps = |a: &[f32; 4], b: &[f32; 4]| {
+        let m = 2.0 * scale;
+        a[0] < b[2] + m && b[0] < a[2] + m && a[1] < b[3] + m && b[1] < a[3] + m
     };
     for axis in 0..3 {
         if !style.axes[axis] {
@@ -1254,14 +1278,38 @@ pub fn box_labels(view: &View3, scale: f32, style: &BoxStyle, text: &mut TextAtl
                 None => label,
             };
             let at = view.project(b);
-            let offset = 10.0 * scale as f64;
-            centre(
-                text,
-                &label,
-                size,
-                [at[0] + offset, at[1] + offset],
-                &mut out,
-            );
+            // Beside the axis, at right angles to it on screen, on the
+            // side away from the middle of the box.
+            let mut ahead = b;
+            ahead[axis] += 0.05;
+            let ahead = view.project(ahead);
+            let (dx, dy) = (ahead[0] - at[0], ahead[1] - at[1]);
+            let len = (dx * dx + dy * dy).sqrt();
+            let (mut nx, mut ny) = if len > 1e-9 {
+                (-dy / len, dx / len)
+            } else {
+                (0.7, 0.7)
+            };
+            let mid = view.project([0.0; 3]);
+            if (at[0] - mid[0]) * nx + (at[1] - mid[1]) * ny < 0.0 {
+                nx = -nx;
+                ny = -ny;
+            }
+            let reach = size as f64 * 0.9;
+            let spot = [at[0] + nx * reach, at[1] + ny * reach];
+            let w = text.measure(&label, size);
+            let rect = [
+                spot[0] as f32 - w / 2.0,
+                spot[1] as f32 - size * 0.5,
+                spot[0] as f32 + w / 2.0,
+                spot[1] as f32 + size * 0.5,
+            ];
+            // A number on the axis where a surface hides it stays hidden.
+            if placed.iter().any(|p| overlaps(p, &rect)) || occluder.hides(view, b) {
+                continue;
+            }
+            placed.push(rect);
+            centre(text, &label, size, spot, &mut out);
         }
         let mut end = base;
         end[axis] = 1.12;
@@ -1278,6 +1326,80 @@ pub fn box_labels(view: &View3, scale: f32, style: &BoxStyle, text: &mut TextAtl
         spoke_labels(view, scale, style.degrees, text, &mut out);
     }
     out
+}
+
+/// Whether a surface is in front of a point, seen from the camera: each
+/// surface vertex projected once, then each triangle tested.
+struct Occluder<'a> {
+    surfaces: &'a [&'a Mesh],
+    /// Screen x, y and depth of each vertex of each surface.
+    projected: Vec<Vec<[f64; 3]>>,
+}
+
+impl<'a> Occluder<'a> {
+    fn new(view: &View3, surfaces: &'a [&'a Mesh]) -> Occluder<'a> {
+        let toward = view.toward();
+        let projected = surfaces
+            .iter()
+            .map(|m| {
+                m.vertices
+                    .iter()
+                    .map(|v| {
+                        let b = v.pos.map(f64::from);
+                        let at = view.project(b);
+                        [at[0], at[1], EYE_DISTANCE - dot(b, toward)]
+                    })
+                    .collect()
+            })
+            .collect();
+        Occluder {
+            surfaces,
+            projected,
+        }
+    }
+
+    fn hides(&self, view: &View3, b: [f64; 3]) -> bool {
+        let at = view.project(b);
+        let depth = EYE_DISTANCE - dot(b, view.toward());
+        for (mesh, proj) in self.surfaces.iter().zip(&self.projected) {
+            for tri in mesh.indices.chunks_exact(3) {
+                let (i, j, k) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+                let (Some(p), Some(q), Some(r)) = (proj.get(i), proj.get(j), proj.get(k)) else {
+                    continue;
+                };
+                if at[0] < p[0].min(q[0]).min(r[0])
+                    || at[0] > p[0].max(q[0]).max(r[0])
+                    || at[1] < p[1].min(q[1]).min(r[1])
+                    || at[1] > p[1].max(q[1]).max(r[1])
+                {
+                    continue;
+                }
+                let d = (q[1] - r[1]) * (p[0] - r[0]) + (r[0] - q[0]) * (p[1] - r[1]);
+                if d.abs() < 1e-12 {
+                    continue;
+                }
+                let u = ((q[1] - r[1]) * (at[0] - r[0]) + (r[0] - q[0]) * (at[1] - r[1])) / d;
+                let v = ((r[1] - p[1]) * (at[0] - r[0]) + (p[0] - r[0]) * (at[1] - r[1])) / d;
+                let w = 1.0 - u - v;
+                if u < 0.0 || v < 0.0 || w < 0.0 {
+                    continue;
+                }
+                let z = u * p[2] + v * q[2] + w * r[2];
+                if z >= depth - 0.02 {
+                    continue;
+                }
+                // Only the part of the surface inside the box is drawn.
+                let vs = &mesh.vertices;
+                let pos = |n: usize, c: usize| f64::from(vs[n].pos[c]);
+                let inside =
+                    (0..3).all(|c| (u * pos(i, c) + v * pos(j, c) + w * pos(k, c)).abs() <= 1.0);
+                if inside {
+                    return true;
+                }
+            }
+        }
+        false
+    }
 }
 
 /// The polar grid's spokes, as Desmos labels them in 2D.
@@ -1629,7 +1751,7 @@ mod tests {
         // 12 edges, 5 grid lines each way at step 5 (-10 to 10), 3 axes.
         assert_eq!(lines.len(), (12 + 10 + 3) * 6);
         let mut text = TextAtlas::system();
-        let labels = box_labels(&v, 1.0, &style, &mut text);
+        let labels = box_labels(&v, 1.0, &style, &mut text, &[]);
         assert!(!text.has_font() || !labels.is_empty());
     }
 }
