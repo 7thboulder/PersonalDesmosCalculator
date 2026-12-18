@@ -149,6 +149,12 @@ enum Kind {
         var: String,
         original: String,
     },
+    /// The Z-transform Σ f(n) z⁻ⁿ, or back from z.
+    ZTransform {
+        inverse: bool,
+        var: String,
+        original: String,
+    },
     /// Several equations; `residuals` are each one's left side minus its
     /// right, in LaTeX, for the check.
     System {
@@ -730,8 +736,31 @@ pub fn plan(latex: &str, others: &[String], op: Option<&str>) -> Result<Plan, St
                             // The transform works in plain t and s, so the
                             // answer is in s (or t) whatever the row's
                             // variable was called.
-                            "laplace" => format!("laplace(subst({g},{v}=t),t,s)"),
+                            "laplace" => {
+                                let from = if used.iter().any(|n| n == "t") {
+                                    w.names.var("t")
+                                } else {
+                                    v.clone()
+                                };
+                                format!("laplace(subst({g},{from}=t),t,s)")
+                            }
                             "ilaplace" => format!("ilaplace(subst({g},{v}=s),s,t)"),
+                            "ztrans" => {
+                                let from = if used.iter().any(|n| n == "n") {
+                                    w.names.var("n")
+                                } else {
+                                    v.clone()
+                                };
+                                format!("ztrans(subst({g},{from}=n),n,z)")
+                            }
+                            "iztrans" => {
+                                let from = if used.iter().any(|n| n == "z") {
+                                    w.names.var("z")
+                                } else {
+                                    v.clone()
+                                };
+                                format!("invztrans(subst({g},{from}=z),z,n)")
+                            }
                             "integrate" => format!("integrate({g},{v})"),
                             "nicest" => format!(
                                 "[simplify({g}),factor({g}),normal({g}),partfrac({g},{v}),expand({g}),tcollect({g}),simplify(texpand({g}))]"
@@ -746,7 +775,22 @@ pub fn plan(latex: &str, others: &[String], op: Option<&str>) -> Result<Plan, St
                             },
                             "laplace" | "ilaplace" => Kind::Laplace {
                                 inverse: what == "ilaplace",
-                                var: var.clone(),
+                                var: if what == "laplace" && used.iter().any(|n| n == "t") {
+                                    "t".into()
+                                } else {
+                                    var.clone()
+                                },
+                                original: latex.into(),
+                            },
+                            "ztrans" | "iztrans" => Kind::ZTransform {
+                                inverse: what == "iztrans",
+                                var: if what == "ztrans" && used.iter().any(|n| n == "n") {
+                                    "n".into()
+                                } else if what == "iztrans" && used.iter().any(|n| n == "z") {
+                                    "z".into()
+                                } else {
+                                    var.clone()
+                                },
                                 original: latex.into(),
                             },
                             "nicest" => Kind::Nicest {
@@ -776,6 +820,13 @@ pub fn plan(latex: &str, others: &[String], op: Option<&str>) -> Result<Plan, St
                                 name_latex(&var)
                             ),
                             "laplace" => format!("\\mathcal{{L}}\\left\\{{{latex}\\right\\}}"),
+                            "ilaplace" => {
+                                format!("\\mathcal{{L}}^{{-1}}\\left\\{{{latex}\\right\\}}")
+                            }
+                            "ztrans" => format!("\\mathcal{{Z}}\\left\\{{{latex}\\right\\}}"),
+                            "iztrans" => {
+                                format!("\\mathcal{{Z}}^{{-1}}\\left\\{{{latex}\\right\\}}")
+                            }
                             _ => latex.into(),
                         };
                         chosen = Some(what);
@@ -790,13 +841,21 @@ pub fn plan(latex: &str, others: &[String], op: Option<&str>) -> Result<Plan, St
                                 choice("giac:integrate", &format!("Integrate in ${vl}$")),
                                 choice("giac:diff", &format!("Differentiate in ${vl}$")),
                             ];
-                            if used.iter().any(|n| n == "t") {
+                            // The transform from any variable but s (t when
+                            // it's there), and back from s.
+                            if used.iter().any(|n| n != "s") {
                                 choices.push(choice("giac:laplace", "Laplace transform"));
                             }
                             if used.iter().any(|n| n == "s") {
                                 choices.push(choice("giac:ilaplace", "Inverse Laplace transform"));
                             }
-                            choices.push(choice("giac:fourier", "Fourier transform"));
+                            // Sequences in n, and back from z.
+                            if used.iter().any(|n| n == "n" || n == "k") {
+                                choices.push(choice("giac:ztrans", "Z-transform"));
+                            }
+                            if used.iter().any(|n| n == "z") {
+                                choices.push(choice("giac:iztrans", "Inverse Z-transform"));
+                            }
                         }
                     }
                 }
@@ -2308,11 +2367,48 @@ pub fn finish(plan: &Plan, answer: Result<(String, String), String>) -> Report {
                 check = series_check(original, poly, var, others);
             }
         }
+        Kind::ZTransform {
+            inverse,
+            var,
+            original,
+        } => {
+            if !*inverse {
+                let v = name_latex(var);
+                report.steps.push(Step {
+                    note: "The Z-transform is this sum".into(),
+                    latex: format!(
+                        "\\mathcal{{Z}}\\left\\{{{original}\\right\\}}=\\sum_{{{v}=0}}^{{\\infty}}\\left({original}\\right)z^{{-{v}}}"
+                    ),
+                });
+            }
+            report.steps.push(Step {
+                note: "Giac transforms it".into(),
+                latex: format!("{q}={shown}"),
+            });
+            report.result = Some(shown.clone());
+            if readable {
+                report.answer = Some(shown.clone());
+                check = if *inverse {
+                    z_check(&shown, "n", original, var, others)
+                } else {
+                    z_check(original, var, &shown, "z", others)
+                };
+            }
+        }
         Kind::Laplace {
             inverse,
             var,
             original,
         } => {
+            if !*inverse {
+                let v = name_latex(var);
+                report.steps.push(Step {
+                    note: "The Laplace transform is this integral".into(),
+                    latex: format!(
+                        "\\mathcal{{L}}\\left\\{{{original}\\right\\}}=\\int_{{0}}^{{\\infty}}\\left({original}\\right)e^{{-s{v}}}d{v}"
+                    ),
+                });
+            }
             report.steps.push(Step {
                 note: "Giac transforms it".into(),
                 latex: format!("{q}={shown}"),
@@ -2392,6 +2488,37 @@ fn laplace_check(f: &str, t: &str, big: &str, s: &str, others: &[String]) -> Che
         let end = crate::format::value_latex(80.0 / p);
         rows.push(format!(
             "\\int_{{0}}^{{{end}}}e^{{-{p}u_{{chk}}}}F_{{chk}}\\left(u_{{chk}}\\right)du_{{chk}}"
+        ));
+        rows.push(format!("G_{{chk}}\\left({p}\\right)"));
+    }
+    let vals = values(&rows);
+    let mut passed = 0;
+    for k in 0..at.len() {
+        if let (Some(a), Some(b)) = (vals[base + 2 * k], vals[base + 2 * k + 1]) {
+            if !close(a, b, 1e-6) {
+                return Check::Failed;
+            }
+            passed += 1;
+        }
+    }
+    if passed >= 2 {
+        Check::Passed(passed)
+    } else {
+        Check::NotDone
+    }
+}
+
+/// Σ f(n) z⁻ⁿ added up to n = 400 against F(z), at z well outside every
+/// pole; a sum that grows too fast is skipped.
+fn z_check(f: &str, n: &str, big: &str, z: &str, others: &[String]) -> Check {
+    let mut rows = others.to_vec();
+    rows.push(format!("F_{{chk}}\\left({}\\right)={f}", name_latex(n)));
+    rows.push(format!("G_{{chk}}\\left({}\\right)={big}", name_latex(z)));
+    let at = [7.3, 11.9];
+    let base = rows.len();
+    for p in at {
+        rows.push(format!(
+            "\\sum_{{k_{{chk}}=0}}^{{400}}F_{{chk}}\\left(k_{{chk}}\\right){p}^{{-k_{{chk}}}}"
         ));
         rows.push(format!("G_{{chk}}\\left({p}\\right)"));
     }

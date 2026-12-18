@@ -201,9 +201,19 @@ on the right. What you type is graphed as you type it:
   own: `y(0)=1` and `y'(0)=2`, or `y(0)=1, y'(0)=2` on one line; values
   at two points, `y(0)=0` and `y(π/2)=2`, are boundary conditions; a
   system takes `x(0)=1` and `y(0)=0`.
+- **Transforms.** Solve offers the Fourier transform, its inverse and the
+  cosine and sine transforms (worked by rules, each step naming its rule:
+  the table, linearity, shifts, modulation, duality, partial fractions in
+  iω, and integration over pieces, so steps `{x≥0: e^{-x}, 0}`, boxes,
+  `u(x)` and `δ(x−a)` work), the Hilbert and Mellin transforms, and the
+  Laplace (from any variable, and from `f(t) = …` rows) and Z-transforms.
+  Typing `;ft`, `;ift`, `;fct`, `;fst`, `;lt`, `;ilt`, `;zt`, `;izt`,
+  `;mt`, `;hil` or `;hank` gives 𝓕{ }, 𝓛{ }, 𝒵{ }, ℳ{ }, ℋ{ } and the rest,
+  and Solve works out the inside. The reference panel has Fourier and
+  Other transforms sections.
 - When Solve's own algebra can't do a row, it hands the row to **Giac**, a
   computer algebra system built into the exe: limits (`\lim_{x\to0^+}`),
-  infinite sums, series, Laplace transforms and their inverses, harder
+  infinite sums, series, Laplace and Z-transforms and their inverses, harder
   integrals and ODEs, and answers in terms of special functions such as
   erf, Γ, Si or Bessel functions. Giac's choices (factor, partial
   fractions, series, Laplace and so on) appear after Solve's own. Every

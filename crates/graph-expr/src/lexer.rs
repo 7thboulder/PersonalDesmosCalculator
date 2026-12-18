@@ -777,6 +777,19 @@ fn command(name: &str, chars: &[char], mut i: usize, toks: &mut Vec<Tok>) -> Res
         "mathit" => {
             return Err(format!("text (\\{name}) is not supported"));
         }
+        "mathcal" => {
+            // 𝓕{f}, 𝓛{f}, 𝒵{f}, ℳ{f}, ℋ{f}: transforms, worked out by Solve.
+            let (text, _) = text_block(chars, i)?;
+            let what = match text.trim() {
+                "F" => "A Fourier transform",
+                "L" => "A Laplace transform",
+                "Z" => "A Z-transform",
+                "M" => "A Mellin transform",
+                "H" => "A Hilbert (or, with a subscript, Hankel) transform",
+                _ => return Err("\\mathcal letters are for transforms: F, L, Z, M or H".into()),
+            };
+            return Err(format!("{what}: press Solve to work it out"));
+        }
         "mathbb" | "Bbb" => {
             let (text, end) = text_block(chars, i)?;
             let mut letters = text.trim().chars();

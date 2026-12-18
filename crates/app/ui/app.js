@@ -3439,7 +3439,8 @@
       ['\\int_0^{\\infty}e^{-x}dx', 'Type infinity (or infty) for \u221e, as in improper integrals and bounds'],
       ['\\sum_{n=1}^{\\infty}\\frac{1}{n^2}', 'Infinite sums and products; divergent ones show \u221e or undefined'],
       ['\\lim_{x\\to0}\\frac{\\sin x}{x}', 'Limit (type lim_, or ;lim+ / ;lim- for one side); Solve finds it exactly'],
-      ['\\lim_{x\\to0^+}\\frac{1}{x}', 'One side: ^ then + or \u2212 after the point']]],
+      ['\\lim_{x\\to0^+}\\frac{1}{x}', 'One side: ^ then + or \u2212 after the point'],
+      ['\\mathcal{F}\\left\\{e^{-\\left|x\\right|}\\right\\}', 'Transforms: ;ft Fourier, ;lt Laplace, ;zt Z, ;mt Mellin, ;hil Hilbert, ;hank Hankel (;ift, ;ilt, ;izt for inverses); press Solve']]],
     ['POINTS AND GEOMETRY', [
       ['p=\\left(1,2\\right),\\ p.x', 'Point and its coordinates'],
       ['\\operatorname{distance}\\left(p,q\\right)', 'Distance between points'],

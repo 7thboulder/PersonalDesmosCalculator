@@ -35,6 +35,42 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
     let reduced;
     let mut operator_steps = Vec::new();
     let mut latex = latex;
+    // 𝓕{…}, 𝓛{…} and the other transform symbols typed: the transform
+    // of the inside. The Mellin transform (chosen or typed) is its integral.
+    let requested: String;
+    let wanted: String;
+    let mut intro = None;
+    let mut op = op;
+    let request = transform_request(latex).or_else(|| {
+        let x = op?.strip_prefix("mellin:")?;
+        let x = if x.is_empty() { "x" } else { x };
+        Some(mellin_integral(latex, x))
+    });
+    match request {
+        Some(Transform::Op(inner, o)) => {
+            requested = inner;
+            latex = &requested;
+            wanted = o;
+            op = op.or(Some(wanted.as_str()));
+        }
+        Some(Transform::Integral {
+            latex: l,
+            note,
+            shown,
+        }) => {
+            requested = l;
+            latex = &requested;
+            op = None;
+            intro = Some(symbolic::Step { note, latex: shown });
+        }
+        Some(Transform::No(e)) => {
+            return json!({
+                "id": id, "op": "", "choices": [], "steps": [],
+                "result": null, "answer": null, "error": e,
+            });
+        }
+        None => {}
+    }
     match symbolic::feed::operator_series(latex, &others) {
         // Σ from n = 0: no derivative is left, y is the answer.
         Some(Ok((row, steps))) if !row.contains('\'') => {
@@ -267,6 +303,10 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
     if !operator_steps.is_empty() && report.error.is_none() {
         operator_steps.append(&mut report.steps);
         report.steps = operator_steps;
+    }
+    // What the transform symbol means, even when the integral beats Solve.
+    if let Some(step) = intro {
+        report.steps.insert(0, step);
     }
     if let Some(l) = &own_letters {
         symbolic::feed::back_to_typed(&mut report, l);
@@ -637,6 +677,15 @@ fn solve(
     giac: bool,
 ) -> symbolic::Report {
     if let Some(op) = op.filter(|o| o.starts_with("giac:")) {
+        // The Laplace transform of f(t) = … or y = … is of its right side.
+        let body;
+        let latex = match (op, definition_body(latex)) {
+            ("giac:laplace" | "giac:ilaplace", Some(b)) => {
+                body = b;
+                body.as_str()
+            }
+            _ => latex,
+        };
         return with_giac(latex, others, Some(op), giac);
     }
     let ours = {
@@ -694,9 +743,136 @@ fn solve(
         ours = tidier(ours, latex, others);
     }
     // Giac's other ways of working on the row, after Solve's own.
-    match cas::plan(latex, others, None) {
+    let ours = match cas::plan(latex, others, None) {
         Ok(plan) => merge_choices(ours, &plan.choices),
         Err(_) => ours,
+    };
+    // f(t) = … and y = …: the Laplace transforms of the right side.
+    match definition_body(latex).and_then(|b| cas::plan(&b, others, None).ok()) {
+        Some(plan) => {
+            let laplace: Vec<symbolic::Choice> = plan
+                .choices
+                .into_iter()
+                .filter(|c| c.op.contains("laplace"))
+                .collect();
+            merge_choices(ours, &laplace)
+        }
+        None => ours,
+    }
+}
+
+/// The right side of `f(t) = …` or `y = …`, when the left is just that.
+fn definition_body(latex: &str) -> Option<String> {
+    use graph_expr::ast::{Expr, Relation, Statement};
+    let defines = match graph_expr::parse(latex).ok()? {
+        Statement::Relation(Expr::Apply(_, params), Relation::Eq, _) => {
+            params.len() == 1 && matches!(params[0], Expr::Var(_))
+        }
+        Statement::Relation(Expr::Var(y), Relation::Eq, body) => {
+            let mut uses_y = false;
+            body.visit_names(&mut |n, _| uses_y |= n == "y");
+            y == "y" && !uses_y
+        }
+        _ => false,
+    };
+    if !defines {
+        return None;
+    }
+    let mut depth = 0i32;
+    for (k, c) in latex.char_indices() {
+        match c {
+            '{' | '(' | '[' => depth += 1,
+            '}' | ')' | ']' => depth -= 1,
+            '=' if depth == 0 => return Some(latex[k + 1..].to_owned()),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// What a transform symbol typed before `\left\{…\right\}` asks for.
+enum Transform {
+    /// Solve the inside with this op.
+    Op(String, String),
+    /// Solve this integral instead, after a step saying what it is.
+    Integral {
+        latex: String,
+        note: String,
+        shown: String,
+    },
+    /// Not something Solve can do.
+    No(String),
+}
+
+/// `\mathcal{F}\left\{…\right\}` and the like, typed or put in from the
+/// reference panel: 𝓕, 𝓕⁻¹, 𝓕_c, 𝓕_s, 𝓛, 𝓛⁻¹, 𝒵, 𝒵⁻¹, ℋ (Hilbert),
+/// ℳ (Mellin) and ℋ_ν (Hankel).
+fn transform_request(latex: &str) -> Option<Transform> {
+    let rest = latex.trim().strip_prefix("\\mathcal{")?;
+    let (letter, rest) = (rest.get(..1)?, rest.get(1..)?.strip_prefix('}')?);
+    let (kind, rest) = if let Some(r) = rest.strip_prefix("^{-1}") {
+        ("inverse".to_owned(), r)
+    } else if let Some(r) = rest.strip_prefix("_{") {
+        let end = r.find('}')?;
+        (r[..end].to_owned(), &r[end + 1..])
+    } else if let Some(r) = rest.strip_prefix('_') {
+        (r.get(..1)?.to_owned(), r.get(1..)?)
+    } else {
+        (String::new(), rest)
+    };
+    let inner = rest
+        .trim()
+        .strip_prefix("\\left\\{")?
+        .strip_suffix("\\right\\}")?
+        .to_owned();
+    let letter_of = |default: &str| -> String {
+        symbolic::fourier::main_letter(&inner).unwrap_or_else(|| default.to_owned())
+    };
+    let op = |o: &str| Some(Transform::Op(inner.clone(), o.to_owned()));
+    match (letter, kind.as_str()) {
+        ("F", "") => op("fourier:"),
+        ("F", "inverse") => op("ifourier:"),
+        ("F", "c") => op("fcos:"),
+        ("F", "s") => op("fsin:"),
+        ("L", "") => op("giac:laplace"),
+        ("L", "inverse") => op("giac:ilaplace"),
+        ("Z", "") => op("giac:ztrans"),
+        ("Z", "inverse") => op("giac:iztrans"),
+        ("H", "") => op("hilbert:"),
+        ("M", "") => Some(mellin_integral(&inner, &letter_of("x"))),
+        ("M", "inverse") => Some(Transform::No(
+            "Solve can't take inverse Mellin transforms yet; the reference panel has the table"
+                .into(),
+        )),
+        ("H", "inverse") => None,
+        ("H", nu) => Some(hankel_integral(&inner, &letter_of("r"), nu)),
+        _ => None,
+    }
+}
+
+/// ℳ{f}(s) = ∫₀^∞ x^{s−1} f(x) dx.
+fn mellin_integral(inner: &str, x: &str) -> Transform {
+    let xl = graph_expr::symbolic::latex::name(x);
+    let integral = format!("\\int_{{0}}^{{\\infty}}{xl}^{{s-1}}\\left({inner}\\right)d{xl}");
+    Transform::Integral {
+        latex: integral.clone(),
+        note: "The Mellin transform is this integral".into(),
+        shown: format!("\\mathcal{{M}}\\left\\{{{inner}\\right\\}}\\left(s\\right)={integral}"),
+    }
+}
+
+/// ℋ_ν{f}(k) = ∫₀^∞ f(r) J_ν(kr) r dr.
+fn hankel_integral(inner: &str, r: &str, nu: &str) -> Transform {
+    let rl = graph_expr::symbolic::latex::name(r);
+    let integral = format!(
+        "\\int_{{0}}^{{\\infty}}\\left({inner}\\right)J_{{{nu}}}\\left(k{rl}\\right){rl}d{rl}"
+    );
+    Transform::Integral {
+        latex: integral.clone(),
+        note: format!("The Hankel transform of order ${nu}$ is this integral"),
+        shown: format!(
+            "\\mathcal{{H}}_{{{nu}}}\\left\\{{{inner}\\right\\}}\\left(k\\right)={integral}"
+        ),
     }
 }
 
@@ -987,6 +1163,52 @@ pub fn ode_start(v: &serde_json::Value) -> [String; 2] {
 mod tests {
     use super::*;
 
+    /// 𝓕{…}, ℋ{…} and the rest typed as symbols: Solve works out the inside.
+    #[test]
+    fn transform_symbols() {
+        let ask = |latex: &str| {
+            let rows = json!([{ "id": 1, "latex": latex }]);
+            reply(&rows, 1, latex, None)
+        };
+        let r = ask("\\mathcal{F}\\left\\{e^{-\\left|x\\right|}\\right\\}");
+        assert!(
+            r["result"]
+                .as_str()
+                .unwrap()
+                .ends_with("\\frac{2}{\\omega ^{2}+1}"),
+            "{r}"
+        );
+        let r = ask("\\mathcal{F}^{-1}\\left\\{\\frac{1}{1+i\\omega}\\right\\}");
+        assert!(
+            r["result"].as_str().unwrap().contains("u\\left(x\\right)"),
+            "{r}"
+        );
+        let r = ask("\\mathcal{F}_c\\left\\{e^{-2x}\\right\\}");
+        assert!(r["result"].as_str().unwrap().starts_with("F_c"), "{r}");
+        let r = ask("\\mathcal{H}\\left\\{\\frac{1}{x^{2}+1}\\right\\}");
+        assert!(
+            r["result"]
+                .as_str()
+                .unwrap()
+                .ends_with("\\frac{x}{x^{2}+1}"),
+            "{r}"
+        );
+        // The Mellin transform is its integral, after a step saying so.
+        let r = ask("\\mathcal{M}\\left\\{e^{-x}\\right\\}");
+        assert_eq!(
+            r["steps"][0]["note"], "The Mellin transform is this integral",
+            "{r}"
+        );
+        assert!(matches!(
+            transform_request("\\mathcal{H}_{0}\\left\\{e^{-r}\\right\\}"),
+            Some(Transform::Integral { .. })
+        ));
+        assert!(matches!(
+            transform_request("\\mathcal{L}\\left\\{t\\right\\}"),
+            Some(Transform::Op(_, ref o)) if o == "giac:laplace"
+        ));
+    }
+
     #[test]
     fn checks_documents_steps() {
         let r = check_reply(&json!({
@@ -1161,6 +1383,16 @@ mod tests {
             ("x^{4}-1", &[], Some("giac:factor"), "x^{2}+1"),
             ("t^{2}", &[], Some("giac:laplace"), "s"),
             ("\\frac{1}{s^{2}+1}", &[], Some("giac:ilaplace"), "\\sin"),
+            // Laplace from any variable and from f(t) = …; Z-transforms.
+            ("x^{2}", &[], Some("giac:laplace"), "\\frac{2}{s^{3}}"),
+            (
+                "f\\left(t\\right)=e^{2t}",
+                &[],
+                Some("giac:laplace"),
+                "\\frac{1}{s-2}",
+            ),
+            ("2^{n}", &[], Some("giac:ztrans"), "\\frac{z}{z-2}"),
+            ("\\frac{z}{z-3}", &[], Some("giac:iztrans"), "3^{n}"),
             (
                 "y''+y=\\sin\\left(x\\right)",
                 &[],

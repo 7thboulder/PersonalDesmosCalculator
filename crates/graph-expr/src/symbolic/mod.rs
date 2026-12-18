@@ -7,6 +7,7 @@ pub(crate) mod convert;
 pub mod cplx;
 pub mod diff;
 pub mod feed;
+pub mod fourier;
 pub(crate) mod infinite;
 pub mod integrate;
 pub mod latex;
@@ -619,6 +620,9 @@ fn choices(form: &Form) -> Vec<Choice> {
                 out.push(choice(&format!("diff:{v}"), &format!("d/d{x}")));
             }
             out.push(choice(&format!("int:{v}"), &format!("∫ d{x}")));
+            if names.len() <= 3 {
+                out.extend(fourier::choices(v));
+            }
         }
     };
     match form {
@@ -822,6 +826,10 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
     if let Some(r) = cplx::run(source, others, &defs, op) {
         return r;
     }
+    // Fourier transforms, their inverse, cosine and sine transforms.
+    if let Some(r) = fourier::run(source, &defs, op) {
+        return r;
+    }
     // The engine works limits out numerically; Giac finds them exactly.
     if source.contains("\\lim") {
         report.op = "limit".into();
@@ -927,6 +935,14 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
     let form = match read(source, &defs) {
         Ok(f) => f,
         Err(e) => {
+            // Steps, boxes and δ that only the transforms read.
+            if op.is_none() {
+                if let Some(v) = fourier::accepts(source, &defs) {
+                    if let Some(r) = fourier::run(source, &defs, Some(&format!("fourier:{v}"))) {
+                        return r;
+                    }
+                }
+            }
             report.error = Some(e);
             return report;
         }
@@ -1199,6 +1215,7 @@ pub fn polish(report: &mut Report, others: &[String]) {
         || result.contains("\\text{every")
         || cplx::is_complex_op(&report.op)
         || vecalc::is_vector_op(&report.op)
+        || fourier::is_fourier_op(&report.op)
     {
         return;
     }
