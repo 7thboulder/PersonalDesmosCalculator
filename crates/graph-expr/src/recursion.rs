@@ -242,3 +242,62 @@ impl Limit {
         }
     }
 }
+
+/// The functions of a group a body calls whatever its inputs: calls inside
+/// a piecewise branch, or a sum's or integral's body, may never happen, so
+/// they don't count.
+fn sure_calls(low: &Low, out: &mut Vec<u16>) {
+    match low {
+        Low::Const(_) | Low::Arg(_) | Low::Hole(_) => {}
+        Low::Neg(a) => sure_calls(a, out),
+        Low::Bin(_, a, b) => {
+            sure_calls(a, out);
+            sure_calls(b, out);
+        }
+        Low::Call(_, args) | Low::Recur(_, _, args) => args.iter().for_each(|a| sure_calls(a, out)),
+        Low::Select(c, _, _) => sure_calls(c, out),
+        Low::Integral { lo, hi, .. } => {
+            sure_calls(lo, out);
+            sure_calls(hi, out);
+        }
+        Low::SelfCall(i, args) => {
+            out.push(*i);
+            args.iter().for_each(|a| sure_calls(a, out));
+        }
+    }
+}
+
+/// The first function of a group that calls itself (perhaps through others
+/// in the group) on every input, so its calls can never stop: there is no
+/// base case.
+pub fn without_base_case(bodies: &[Body]) -> Option<usize> {
+    let edges: Vec<Vec<u16>> = bodies
+        .iter()
+        .map(|b| {
+            let mut out = Vec::new();
+            sure_calls(&b.low, &mut out);
+            out
+        })
+        .collect();
+    (0..bodies.len()).find(|&start| {
+        // Whether following sure calls from `start` comes back to it.
+        let mut seen = vec![false; bodies.len()];
+        let mut stack: Vec<usize> = edges[start].iter().map(|&i| i as usize).collect();
+        while let Some(i) = stack.pop() {
+            if i == start {
+                return true;
+            }
+            if i < seen.len() && !std::mem::replace(&mut seen[i], true) {
+                stack.extend(edges[i].iter().map(|&j| j as usize));
+            }
+        }
+        false
+    })
+}
+
+/// The message for a function with no base case.
+pub fn no_base_case_message(name: &str) -> String {
+    format!(
+        "'{name}' always calls itself again, so it never stops. Give it a base case, like {{n = 0: 1, n {name}(n - 1)}}"
+    )
+}

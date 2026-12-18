@@ -3345,11 +3345,11 @@ impl Env {
         if row.error.is_some() {
             return row;
         }
-        let mut constant = None;
+        let mut constants = Vec::new();
         for item in &difference.items {
             let Item::Num(low) = item else { continue };
             match Program::compile(low) {
-                Ok(program) if !program.uses_arg() => constant = program.constant(),
+                Ok(program) if !program.uses_arg() => constants.push(program.constant()),
                 Ok(program) => row.implicits3.push(Implicit3 {
                     program,
                     shade: None,
@@ -3359,7 +3359,7 @@ impl Env {
         }
         if row.implicits3.is_empty() && row.error.is_none() {
             row.kind = RowKind::Value;
-            row.value = constant.map(Value::Number);
+            row.verdict = Some(truth_latex(&constants, Compare::Eq));
         }
         row
     }
@@ -3829,7 +3829,14 @@ impl Env {
                 _ => Err("Points can't be compared".into()),
             }
         });
-        self.region_from(id, difference, compare, problems)
+        let mut row = self.region_from(id, difference, compare, problems);
+        let polar = |e: &Expr| e.mentions("r") || e.mentions("theta") || e.mentions("\u{3b8}");
+        if row.error.as_deref() == Some(EVERYWHERE) && (polar(lhs) || polar(rhs)) {
+            row.error = Some(format!(
+                "{EVERYWHERE} Here r is the distance from the origin (and \u{3b8} the angle), not a slider: use another letter, like a."
+            ));
+        }
+        row
     }
 
     /// `a < b < c` is shaded where both comparisons hold, which is where
@@ -3911,11 +3918,16 @@ impl Env {
         if row.error.is_some() {
             return row;
         }
-        let mut constant = None;
+        let mut constants = Vec::new();
         for item in &val.items {
             let Item::Num(low) = item else { continue };
             match Program::compile(low) {
-                Ok(program) if !program.uses_arg() => constant = program.constant(),
+                Ok(program) if !program.uses_arg() => constants.push(program.constant()),
+                Ok(program) if compare == Compare::Eq && zero_everywhere(&program) => {
+                    row.error = Some(
+                        EVERYWHERE.into(),
+                    );
+                }
                 Ok(program) => row.regions.push(Region { program, compare }),
                 Err(e) => row.error = Some(e),
             }
@@ -3923,7 +3935,7 @@ impl Env {
         if row.regions.is_empty() && row.error.is_none() {
             // Something like 1 = 2 or 3 < 4: true or false everywhere.
             row.kind = RowKind::Value;
-            row.value = constant.map(Value::Number);
+            row.verdict = Some(truth_latex(&constants, compare));
         }
         row
     }
@@ -5900,6 +5912,9 @@ impl Env {
         if let Some(e) = problems.first_message().or(failed) {
             return Err(e);
         }
+        if let Some(i) = crate::recursion::without_base_case(&bodies) {
+            return Err(crate::recursion::no_base_case_message(&group[i]));
+        }
         let rec = Arc::new(Recursion::new(group.clone(), bodies));
         for (i, g) in group.iter().enumerate() {
             self.recursions
@@ -7075,6 +7090,49 @@ fn direction(c: &Condition) -> Option<bool> {
         Some(false)
     } else {
         None
+    }
+}
+
+const EVERYWHERE: &str = "This is true everywhere, so there's nothing to draw.";
+
+/// Whether an equation's left side minus its right is 0 wherever it's
+/// defined, as `x^2 + y^2 = r^2` is (r is the distance from the origin):
+/// there is no curve, and tracing one draws noise.
+fn zero_everywhere(program: &Program) -> bool {
+    let mut defined = 0;
+    for i in 0..23 {
+        let x = -9.3 + 0.83 * i as f64;
+        let y = 7.1 - 0.61 * ((i * 7) % 23) as f64;
+        let v = program.eval2(x, y);
+        if v.is_nan() {
+            continue;
+        }
+        if v.abs() > 1e-9 * (1.0 + x.abs() + y.abs()).powi(4) {
+            return false;
+        }
+        defined += 1;
+    }
+    defined >= 8
+}
+
+/// What a comparison with nothing to plot comes to: `true` or `false`
+/// (a list of them for a list), or undefined where a side is. Each constant
+/// is the left side minus the right.
+fn truth_latex(constants: &[Option<f64>], compare: Compare) -> String {
+    let word = |c: &Option<f64>| match c {
+        Some(v) if v.is_finite() => {
+            // Rounding in the subtraction shouldn't make 0.1+0.2=0.3 false.
+            let v = if v.abs() < 1e-12 { 0.0 } else { *v };
+            if compare.holds(v) { "\\text{true}" } else { "\\text{false}" }
+        }
+        _ => "\\operatorname{undefined}",
+    };
+    match constants {
+        [one] => word(one).to_owned(),
+        many => format!(
+            "\\left[{}\\right]",
+            many.iter().map(word).collect::<Vec<_>>().join(",")
+        ),
     }
 }
 

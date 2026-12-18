@@ -154,6 +154,87 @@ pub struct GeoHit {
 }
 
 /// A name as text: `A_1` as A₁ and `theta` as θ.
+/// The ids of the rows that read a label's ${...} parts.
+const LABEL_PROBE_ID: u64 = u64::MAX - 1_000_000;
+/// The most points of one row that get a label.
+const MAX_LABELS: usize = 200;
+
+/// Every ${...} in the labels shown, once each.
+fn label_expressions(rows: &[Value]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for row in rows {
+        if !row["showLabel"].as_bool().unwrap_or(false) {
+            continue;
+        }
+        for e in label_parts(row["label"].as_str().unwrap_or("")) {
+            if !out.contains(&e) {
+                out.push(e);
+            }
+        }
+    }
+    out
+}
+
+/// The expressions inside ${...} in a label, in order.
+fn label_parts(label: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = label;
+    while let Some(at) = rest.find("${") {
+        let after = &rest[at + 2..];
+        let Some(end) = after.find('}') else { break };
+        out.push(after[..end].trim().to_owned());
+        rest = &after[end + 1..];
+    }
+    out
+}
+
+/// A label with each ${...} replaced by its value.
+fn fill_label(label: &str, values: &HashMap<String, String>) -> String {
+    let mut out = String::new();
+    let mut rest = label;
+    while let Some(at) = rest.find("${") {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 2..];
+        let Some(end) = after.find('}') else {
+            out.push_str(&rest[at..]);
+            return out;
+        };
+        let key = after[..end].trim();
+        out.push_str(values.get(key).map_or("undefined", String::as_str));
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A number as a label shows it: at most four decimals, and a real minus.
+fn label_number(v: f64) -> String {
+    if !v.is_finite() {
+        return "undefined".into();
+    }
+    let s = if v.fract() == 0.0 && v.abs() < 1e15 {
+        format!("{}", v as i64)
+    } else {
+        let s = format!("{v:.4}");
+        s.trim_end_matches('0').trim_end_matches('.').to_owned()
+    };
+    let s = if s == "-0" { "0".to_owned() } else { s };
+    s.replace('-', "\u{2212}")
+}
+
+/// What a label's ${...} comes to.
+fn label_value(r: &RowAnalysis) -> String {
+    match &r.value {
+        Some(graph_expr::Value::Number(v)) => label_number(*v),
+        Some(graph_expr::Value::Point(x, y)) => format!("({}, {})", label_number(*x), label_number(*y)),
+        Some(graph_expr::Value::Numbers(xs)) => format!(
+            "[{}]",
+            xs.iter().map(|x| label_number(*x)).collect::<Vec<_>>().join(", ")
+        ),
+        _ => "undefined".into(),
+    }
+}
+
 fn point_name(name: &str) -> String {
     let (base, sub) = name.split_once('_').unwrap_or((name, ""));
     let base: String = match graph_expr::lexer::greek_char(base) {
@@ -512,8 +593,21 @@ impl Engine {
         if self.mode == Mode::Flat {
             inputs.extend(crate::axes::probes(&self.grid.axes));
         }
+        // ${...} in point labels are read the same way.
+        let label_exprs = label_expressions(rows);
+        let probes_at = inputs.len();
+        inputs.extend(label_exprs.iter().enumerate().map(|(i, e)| RowInput {
+            id: LABEL_PROBE_ID + i as u64,
+            latex: format!("\\left({e}\\right)"),
+            ..Default::default()
+        }));
         let mut results = analyze_angles(&inputs, &mut self.cache, self.mode, self.grid.degrees);
-        self.axes = crate::axes::resolve(&self.grid.axes, &results[panel_rows..]);
+        let label_values: HashMap<String, String> = label_exprs
+            .iter()
+            .zip(&results[probes_at..])
+            .map(|(e, r)| (e.clone(), label_value(r)))
+            .collect();
+        self.axes = crate::axes::resolve(&self.grid.axes, &results[panel_rows..probes_at]);
         results.truncate(panel_rows);
         inputs.truncate(panel_rows);
 
@@ -543,7 +637,9 @@ impl Engine {
         self.polygons3.clear();
         self.fractals.clear();
         for (row, result) in rows.iter().zip(&results) {
-            if row["hidden"].as_bool().unwrap_or(false) {
+            if row["hidden"].as_bool().unwrap_or(false)
+                || row["folderHidden"].as_bool().unwrap_or(false)
+            {
                 continue;
             }
             let (color, width, style) = (style_color(row), style_width(row), style_line(row));
@@ -610,7 +706,13 @@ impl Engine {
                     compare: region.compare,
                     color,
                     width,
-                    style,
+                    // As in Desmos, < and > draw their boundary dashed: the
+                    // line itself isn't part of the region.
+                    style: if region.compare.is_strict() && style == LineStyle::Solid {
+                        LineStyle::Dashed
+                    } else {
+                        style
+                    },
                 });
             }
             for f in &result.fields3 {
@@ -855,6 +957,40 @@ impl Engine {
                 let mut points = GraphPoints::styled(result.id, result.points.clone(), row);
                 points.drag = result.drag.clone();
                 points.moves = result.moves.clone();
+                // Desmos's drag modes: none, or along one axis only.
+                match row["dragMode"].as_str() {
+                    Some("NONE") => {
+                        points.drag = None;
+                        points.moves = None;
+                    }
+                    Some("X") => {
+                        if let Some(d) = points.drag.as_mut() {
+                            d[1] = None;
+                        }
+                    }
+                    Some("Y") => {
+                        if let Some(d) = points.drag.as_mut() {
+                            d[0] = None;
+                        }
+                    }
+                    _ => {}
+                }
+                if row["showLabel"].as_bool().unwrap_or(false) {
+                    let template = row["label"].as_str().unwrap_or("");
+                    for p in result.points.iter().take(MAX_LABELS) {
+                        let text = if template.trim().is_empty() {
+                            format!("({}, {})", label_number(p[0]), label_number(p[1]))
+                        } else {
+                            fill_label(template, &label_values)
+                        };
+                        self.names.push(graph_core::scene::Mark {
+                            at: *p,
+                            color: style_color(row),
+                            kind: graph_core::scene::MarkKind::Name,
+                            label: Some(text),
+                        });
+                    }
+                }
                 self.points.push(points);
             }
             for stroke in &result.picture {

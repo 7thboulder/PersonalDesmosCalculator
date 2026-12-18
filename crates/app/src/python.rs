@@ -464,6 +464,9 @@ fn inputs_of(rows: &Value, script_id: u64) -> Vec<RowInput> {
 fn value_json(v: &Val) -> Value {
     let n = |x: f64| if x.is_finite() { json!(x) } else { Value::Null };
     match v {
+        // A whole number comes across as a Python int, so a = 2 gives
+        // a * 3 == 6, not 6.0.
+        Val::Number(x) if x.fract() == 0.0 && x.abs() < 9.0e15 => json!(*x as i64),
         Val::Number(x) => n(*x),
         Val::Point(a, b) => json!([n(*a), n(*b)]),
         Val::Numbers(xs) => Value::Array(xs.iter().map(|x| n(*x)).collect()),
@@ -693,7 +696,7 @@ mod tests {
                     calc.row('y=2x')";
         let reply = run_script(&rows, 9, 1, code, 0, false, None, &|_| {});
         assert_eq!(reply["error"], Value::Null, "{reply}");
-        assert_eq!(reply["output"], "6.0\n[1.0, 4.0]\n10.0\n6.0\n", "{reply}");
+        assert_eq!(reply["output"], "6\n[1.0, 4.0]\n10\n6.0\n", "{reply}");
         assert_eq!(reply["set"]["a"], "5");
         assert_eq!(reply["rows"][1]["latex"], "y=2x");
         assert_eq!(reply["rows"][0]["connect"], true);
