@@ -183,7 +183,7 @@ struct EscapeUniforms {
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct PaletteUniforms {
+pub(crate) struct PaletteUniforms {
     /// sRGB colour, then position.
     stops: [[f32; 4]; MAX_STOPS],
     interior: [f32; 4],
@@ -194,7 +194,7 @@ struct PaletteUniforms {
 }
 
 impl PaletteUniforms {
-    fn new(palette: Option<&Palette>, iterations: u32, opacity: f32) -> Self {
+    pub(crate) fn new(palette: Option<&Palette>, iterations: u32, opacity: f32) -> Self {
         let mut out = PaletteUniforms {
             stops: [[0.0; 4]; MAX_STOPS],
             interior: [0.0; 4],
@@ -801,7 +801,7 @@ fn ink(color: vec4<f32>, alpha: f32, linearize: u32) -> vec4<f32> {
 
 /// The gradient colouring escape-time fractals share. `mu` is the smooth
 /// escape time and `n` the whole one; `root` where a settling point ends.
-const PALETTE: &str = r#"
+pub(crate) const PALETTE: &str = r#"
 struct Palette {
     stops: array<vec4<f32>, 16>,
     interior: vec4<f32>,

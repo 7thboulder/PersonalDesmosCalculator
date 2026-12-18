@@ -469,6 +469,9 @@ pub struct FractalStyle {
     pub bailout: f64,
     /// Colour by how fast points settle rather than escape.
     pub converge: bool,
+    /// 3D fractals: colour by how near each orbit comes to the origin (the
+    /// orbit trap) rather than by escape time.
+    pub trap: bool,
 }
 
 /// The gradient a fractal gets until its row picks another.
@@ -543,8 +546,60 @@ impl FractalStyle {
                 .filter(|b| *b > 0.0)
                 .unwrap_or(DEFAULT_BAILOUT),
             converge,
+            trap: s["color3"].as_str() != Some("escape"),
         }
     }
+}
+
+/// Whether a 3D fractal hides the box point `b` from the camera: a ray
+/// marched from the camera toward it, by the fractals' distance estimates.
+/// Each estimate spends one of `budget`; once it runs out, nothing more
+/// counts as hidden.
+fn fractal_hides(
+    view: &View3,
+    fractals: &[(&graph_expr::Recurrence3, &graph_render::Fractal3)],
+    b: [f64; 3],
+    budget: &std::cell::Cell<u32>,
+) -> bool {
+    let (axes, focal, eye_distance) = view.camera();
+    let eye = axes[2].map(|v| v * eye_distance);
+    let to = [b[0] - eye[0], b[1] - eye[1], b[2] - eye[2]];
+    let length = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();
+    let dir = to.map(|v| v / length);
+    // Where the ray enters the box.
+    let mut t: f64 = 0.0;
+    for i in 0..3 {
+        if dir[i].abs() > 1e-12 {
+            let a = (-1.0 - eye[i]) / dir[i];
+            let c = (1.0 - eye[i]) / dir[i];
+            t = t.max(a.min(c));
+        }
+    }
+    let largest = view.half.iter().fold(0.0f64, |a, &h| a.max(h));
+    // Stop short of the number's own spot, which may sit on the surface.
+    let end = length - 0.03;
+    for _ in 0..96 {
+        if t >= end {
+            return false;
+        }
+        let p = [0, 1, 2].map(|i| view.center[i] + (eye[i] + dir[i] * t) * view.half[i]);
+        let eps = t / focal * 1.5;
+        let mut nearest = f64::INFINITY;
+        for (r, f) in fractals {
+            if budget.get() == 0 {
+                return false;
+            }
+            budget.set(budget.get() - 1);
+            let h = (eps * largest).max(1e-9);
+            let d = r.distance(p, f.iterations.min(24), f.bailout as f64, h) / largest;
+            nearest = nearest.min(d);
+        }
+        if nearest < eps {
+            return true;
+        }
+        t += nearest * 0.9;
+    }
+    false
 }
 
 /// A gradient from the row's colour, for `mandelbrot()` and `julia()`
@@ -1130,6 +1185,11 @@ impl Engine {
                     _ => None,
                 };
                 let (formula, perturb, style) = match fractal {
+                    Fractal::Recurrence3(r) => (
+                        wgsl::recurrence3_body(r),
+                        None,
+                        FractalStyle::read(row, true, false),
+                    ),
                     Fractal::Recurrence(r) => {
                         let formula = wgsl::recurrence_body(r);
                         let perturb = wgsl::perturbed_body(r);
@@ -1835,7 +1895,22 @@ impl Engine {
         let marks = self.lines3.as_ref().map_or(&[][..], |(_, l)| &l[..]);
         // Opaque surfaces hide the numbers behind them; see-through ones don't.
         let hiding: &[&Mesh] = if self.grid.translucent { &[] } else { &meshes };
-        let mut overlay = three::box_labels(view, scale, &style, text, hiding);
+        let fractals = self.fractals_3d(view);
+        // Numbers behind a 3D fractal are hidden, as behind a surface: a ray
+        // marched on the CPU, with a budget so turning stays smooth.
+        let solid: Vec<(&graph_expr::Recurrence3, &graph_render::Fractal3)> = self
+            .fractals
+            .iter()
+            .filter_map(|f| match &f.fractal {
+                Fractal::Recurrence3(r) => Some(r),
+                _ => None,
+            })
+            .zip(&fractals)
+            .filter(|(_, f)| f.opacity > 0.5)
+            .collect();
+        let budget = std::cell::Cell::new(4000u32);
+        let hidden = |b: [f64; 3]| !solid.is_empty() && fractal_hides(view, &solid, b, &budget);
+        let mut overlay = three::box_labels_hiding(view, scale, &style, text, hiding, &hidden);
         overlay.extend_from_slice(extra);
         let step = three::steps(view);
         // Surfaces carry the square grid's lines; without it, lines so far
@@ -1859,8 +1934,51 @@ impl Engine {
             lines: &lines,
             marks,
             marks_key: lines_key,
+            fractals: &fractals,
+            rays: (!fractals.is_empty()).then(|| {
+                let (axes, focal, eye) = view.camera();
+                graph_render::Rays {
+                    matrix: view.matrix(),
+                    axes: axes.map(|a| a.map(|v| v as f32)),
+                    focal: focal as f32,
+                    eye: eye as f32,
+                    center: view.center,
+                    half: view.half,
+                }
+            }),
         };
         draw(&frame, &overlay, text)
+    }
+
+    /// The 3D fractal rows, ready for the GPU to march rays through.
+    pub fn fractals_3d(&self, view: &View3) -> Vec<graph_render::Fractal3> {
+        // More iterations as the box shrinks, so finer detail shows.
+        let zoom = (5.0 / view.half.iter().fold(0.0f64, |a, &b| a.max(b)))
+            .log2()
+            .max(0.0);
+        let auto = (12.0 + 3.0 * zoom).min(60.0) as u32;
+        self.fractals
+            .iter()
+            .filter_map(|f| {
+                let Fractal::Recurrence3(r) = &f.fractal else {
+                    return None;
+                };
+                let shader = f.formula.as_ref()?;
+                Some(graph_render::Fractal3 {
+                    step: shader.step.clone(),
+                    start: shader.start.clone(),
+                    constants: shader.constants.clone(),
+                    bulb: r
+                        .bulb
+                        .map(|b| (b.d as f32, b.julia.map(|c| c.map(|v| v as f32)))),
+                    iterations: f.style.iterations.unwrap_or(auto).min(5000),
+                    bailout: f.style.bailout as f32,
+                    trap: f.style.trap,
+                    palette: f.style.palette.clone()?,
+                    opacity: f.color[3],
+                })
+            })
+            .collect()
     }
 
     /// What the GPU draws for this frame's fractal rows. `origin` is the
@@ -1985,6 +2103,7 @@ impl Engine {
                             }
                         }
                     }
+                    Fractal::Recurrence3(_) => return None,
                     Fractal::Bifurcation { start, .. } => {
                         let shader = f.shader.as_ref()?;
                         graph_render::Fractal::Bifurcation(graph_render::Bifurcation {
@@ -2659,6 +2778,7 @@ fn row_json(r: &RowAnalysis, defined: &HashMap<&str, u64>, degrees: bool) -> Val
         // as a recurrence also settling, and says which it guessed.
         "fractal": r.fractals.iter().find_map(|f| match f {
             Fractal::Recurrence(_) => Some("formula"),
+            Fractal::Recurrence3(_) => Some("formula3"),
             Fractal::Mandelbrot { .. } | Fractal::Julia { .. } => Some("escape"),
             Fractal::Bifurcation { .. } => None,
         }),
@@ -3469,6 +3589,45 @@ mod tests {
             assert_eq!(plot.parametrics.len(), 2);
             assert_eq!(plot.points[0].points.len(), 2);
         });
+    }
+
+    #[test]
+    fn three_d_fractals_march_with_their_style() {
+        let mut engine = Engine {
+            mode: Mode::ThreeD,
+            ..Engine::default()
+        };
+        let reply = engine.update(&json!([
+            {"id": 1, "latex": "p_{n+1}=p_n^8+c"},
+            {"id": 2, "latex": "s=2"},
+            {"id": 3, "latex": "q_{n+1}=s\\operatorname{spherefold}\\left(\\operatorname{boxfold}\\left(q_n\\right)\\right)+c",
+             "fractal": {"color3": "escape", "iterations": 20, "bailout": 50}},
+            {"id": 4, "latex": "\\operatorname{mandelbrot}\\left(\\right)"},
+        ]));
+        assert_eq!(reply[0]["fractal"], "formula3");
+        assert_eq!(reply[2]["fractal"], "formula3");
+        assert!(
+            reply[3]["error"].is_string(),
+            "flat fractals need a flat graph"
+        );
+        let mut view = View3::new(400.0, 300.0);
+        view.zoom(4.0);
+        let jobs = engine.fractals_3d(&view);
+        assert_eq!(jobs.len(), 2);
+        assert_eq!(jobs[0].bulb, Some((8.0, None)));
+        assert!(jobs[0].trap, "orbit trap colours by default");
+        assert!(jobs[0].iterations > 12, "more iterations once zoomed in");
+        assert_eq!(jobs[1].bulb, None);
+        assert!(!jobs[1].trap);
+        assert_eq!((jobs[1].iterations, jobs[1].bailout), (20, 50.0));
+        assert!(jobs[1].step.contains("vec3<f32>("));
+        // Flat views draw no 3D fractals, and 3D frames carry them.
+        assert!(engine.fractals([-2.0, 1.0], 0.01, (40, 20)).is_empty());
+        let mut text = TextAtlas::empty();
+        let (n, rays) = engine.with_frame_3d(&view, 1.0, &mut text, &[], |f, _, _| {
+            (f.fractals.len(), f.rays.is_some())
+        });
+        assert_eq!((n, rays), (2, true));
     }
 
     #[test]

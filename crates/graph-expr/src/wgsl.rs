@@ -89,6 +89,37 @@ pub fn recurrence_body(r: &crate::Recurrence) -> Option<RecurrenceShader> {
     })
 }
 
+/// A 3D fractal's recurrence as WGSL: the bodies of
+/// `fn step3(x: f32, y: f32, z: f32, e0: f32, e1: f32, e2: f32, e3: f32) -> vec3<f32>`
+/// and `fn start3(…)`, with p_n as (x, y, z), the point as (e0, e1, e2)
+/// and n as e3 (see [`crate::Recurrence3`]). Repeated parts are worked
+/// out once, which matters here: a fold or a power of a point repeats
+/// its operand in each coordinate.
+pub fn recurrence3_body(r: &crate::Recurrence3) -> Option<RecurrenceShader> {
+    let mut emitter = Emitter {
+        extra: true,
+        shared: Some(Default::default()),
+        ..Default::default()
+    };
+    let triple = |emitter: &mut Emitter, p: &[Program; 3]| -> Option<String> {
+        let x = emitter.emit(&p[0])?;
+        let y = emitter.emit(&p[1])?;
+        let z = emitter.emit(&p[2])?;
+        emitter
+            .lines
+            .push_str(&format!("    return vec3<f32>({x}, {y}, {z});\n"));
+        emitter.shared = Some(Default::default());
+        Some(std::mem::take(&mut emitter.lines))
+    };
+    let step = triple(&mut emitter, &r.step)?;
+    let start = triple(&mut emitter, &r.start)?;
+    Some(RecurrenceShader {
+        step,
+        start,
+        constants: emitter.constants,
+    })
+}
+
 /// A recurrence written for perturbation, which lets a fractal zoom past
 /// what f32 can tell apart: each pixel follows one reference orbit (worked
 /// out on the CPU in f64 or more) and the GPU tracks only the pixel's small
@@ -499,6 +530,10 @@ struct Emitter {
     next: usize,
     /// z and the extra values are arguments named `z`, `e0`, `e1`, ….
     extra: bool,
+    /// Expressions already bound to a name, so a repeat reuses it; equal
+    /// numbers share one constant too, so repeats read the same. `None`
+    /// keeps every number its own constant, as sliders expect.
+    shared: Option<std::collections::HashMap<String, String>>,
 }
 
 impl Emitter {
@@ -514,6 +549,12 @@ impl Emitter {
                     // The largest finite float behaves like infinity in every
                     // comparison a relation makes.
                     if v > 0.0 { "3.4e38" } else { "-3.4e38" }.into()
+                } else if let Some(i) = self
+                    .shared
+                    .as_ref()
+                    .and_then(|_| self.constants.iter().position(|c| *c == v as f32))
+                {
+                    format!("u.k[{}][{}]", i / 4, i % 4)
                 } else if self.constants.len() < MAX_CONSTANTS {
                     let i = self.constants.len();
                     self.constants.push(v as f32);
@@ -572,9 +613,14 @@ impl Emitter {
     fn push(&mut self, expr: String, stack: &mut Vec<String>) {
         if expr.len() <= 24 {
             stack.push(expr);
+        } else if let Some(name) = self.shared.as_ref().and_then(|m| m.get(&expr)) {
+            stack.push(name.clone());
         } else {
             let name = format!("t{}", self.next);
             self.lines.push_str(&format!("    let {name} = {expr};\n"));
+            if let Some(m) = &mut self.shared {
+                m.insert(expr, name.clone());
+            }
             stack.push(name);
             self.next += 1;
         }

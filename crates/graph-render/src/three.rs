@@ -164,6 +164,10 @@ pub struct Frame3<'a> {
     pub marks: &'a [LineVertex],
     /// Changes whenever `marks` do, as `surfaces_key`.
     pub marks_key: u64,
+    /// 3D fractals, drawn by marching rays through the box.
+    pub fractals: &'a [crate::Fractal3],
+    /// The camera, for the fractals' rays.
+    pub rays: Option<crate::Rays>,
 }
 
 pub struct Renderer3 {
@@ -185,6 +189,8 @@ pub struct Renderer3 {
     uploaded: Option<u64>,
     depth: Option<(wgpu::TextureView, u32, u32)>,
     samples: u32,
+    format: wgpu::TextureFormat,
+    fractals: crate::fractal3::Fractal3Renderer,
 }
 
 /// A buffer that grows to fit what is written to it.
@@ -226,6 +232,15 @@ impl Grown {
 }
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+
+const NO_RAYS: crate::Rays = crate::Rays {
+    matrix: [[0.0; 4]; 4],
+    axes: [[0.0; 3]; 3],
+    focal: 1.0,
+    eye: 1.0,
+    center: [0.0; 3],
+    half: [1.0; 3],
+};
 
 impl Renderer3 {
     pub fn new(gpu: &crate::Gpu, format: wgpu::TextureFormat, samples: u32) -> Self {
@@ -353,6 +368,8 @@ impl Renderer3 {
             uploaded: None,
             depth: None,
             samples,
+            format,
+            fractals: crate::fractal3::Fractal3Renderer::new(device),
         }
     }
 
@@ -408,6 +425,29 @@ impl Renderer3 {
         };
         gpu.queue
             .write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
+        if let Some(rays) = &frame.rays {
+            self.fractals.prepare(
+                gpu,
+                self.format,
+                self.samples,
+                DEPTH_FORMAT,
+                area,
+                linearize,
+                rays,
+                frame.fractals,
+            );
+        } else {
+            self.fractals.prepare(
+                gpu,
+                self.format,
+                self.samples,
+                DEPTH_FORMAT,
+                area,
+                linearize,
+                &NO_RAYS,
+                &[],
+            );
+        }
         let (w, h) = target_size;
         if !matches!(self.depth, Some((_, dw, dh)) if dw == w && dh == h) {
             let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
@@ -433,6 +473,8 @@ impl Renderer3 {
     }
 
     pub(crate) fn draw(&self, rp: &mut wgpu::RenderPass<'_>, frame: &Frame3) {
+        // Fractals first: they write their depth like any surface.
+        self.fractals.draw(rp);
         rp.set_bind_group(0, &self.bind_group, &[]);
         if self.opaque_count > 0 {
             rp.set_pipeline(&self.surface_pipeline);

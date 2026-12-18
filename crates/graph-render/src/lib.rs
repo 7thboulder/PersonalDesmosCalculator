@@ -6,11 +6,13 @@ use graph_core::{Scene, TextAtlas, Vertex};
 use wgpu::util::DeviceExt;
 
 mod fractal;
+mod fractal3;
 mod shade;
 mod three;
 pub use fractal::{
     Bifurcation, Escape, Formula, Fractal, FractalRenderer, Palette, Perturbed, Scale, MAX_STOPS,
 };
+pub use fractal3::{Fractal3, Rays};
 pub use shade::{Shading, ShadingRenderer, Test, MAX_CONSTANTS};
 pub use three::{Frame3, Renderer3};
 
@@ -978,6 +980,67 @@ mod tests {
     }
 
     #[test]
+    fn mandelbulb_is_ray_marched_inside_the_box() {
+        let Ok(gpu) = Gpu::new(&new_instance(), None) else {
+            return;
+        };
+        use graph_core::three::View3;
+        let (w, h) = (200, 180);
+        let mut view = View3::new(w as f64, h as f64);
+        view.half = [1.3; 3];
+        let (axes, focal, eye) = view.camera();
+        // A bulb draws from its own code; the formula is never called.
+        let unused = "    return vec3<f32>(x, y, z);\n".to_string();
+        let bulb = Fractal3 {
+            step: unused.clone(),
+            start: unused,
+            constants: Vec::new(),
+            bulb: Some((8.0, None)),
+            iterations: 12,
+            bailout: 256.0,
+            trap: true,
+            palette: Palette {
+                stops: vec![([1.0, 0.0, 0.0], 0.0), ([1.0, 0.0, 0.0], 1.0)],
+                interior: [0.0, 0.0, 0.0, 1.0],
+                cycle: 20.0,
+                offset: 0.0,
+                scale: Scale::Linear,
+                smooth: true,
+                by_root: false,
+            },
+            opacity: 1.0,
+        };
+        let frame = Frame3 {
+            matrix: view.matrix(),
+            toward: view.toward().map(|v| v as f32),
+            grid: [1e6, 1e6, 5e5, 5e5],
+            surfaces: &[],
+            surfaces_key: 1,
+            lines: &[],
+            marks: &[],
+            marks_key: 0,
+            fractals: std::slice::from_ref(&bulb),
+            rays: Some(Rays {
+                matrix: view.matrix(),
+                axes: axes.map(|a| a.map(|v| v as f32)),
+                focal: focal as f32,
+                eye: eye as f32,
+                center: view.center,
+                half: view.half,
+            }),
+        };
+        let text = graph_core::TextAtlas::empty();
+        let px = render_offscreen_3d(&gpu, w, h, &frame, &[], &text);
+        let at = |x: u32, y: u32| &px[((y * w + x) * 4) as usize..][..4];
+        assert_eq!(at(2, 2), &[255, 255, 255, 255], "paper outside the box");
+        let c = at(w / 2, h / 2);
+        assert!(
+            c[0] > c[1] + 30 && c[0] > c[2] + 30,
+            "the bulb is red, lit: {c:?}"
+        );
+    }
+
+    #[test]
     fn surface_fills_the_middle_of_the_box() {
         let Ok(gpu) = Gpu::new(&new_instance(), None) else {
             return;
@@ -998,6 +1061,8 @@ mod tests {
             lines: &lines,
             marks: &[],
             marks_key: 0,
+            fractals: &[],
+            rays: None,
         };
         let text = graph_core::TextAtlas::empty();
         let px = render_offscreen_3d(&gpu, w, h, &frame, &[], &text);

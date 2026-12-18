@@ -25,6 +25,9 @@ pub enum Fractal {
     /// Any recurrence `z_{n+1} = f(z_n, c)`, colored by how fast each
     /// point of the plane escapes (or settles).
     Recurrence(Recurrence),
+    /// A 3D fractal, `p_{n+1} = f(p_n, c)` on 3D points, drawn by
+    /// marching rays through the box.
+    Recurrence3(super::fractal3::Recurrence3),
 }
 
 /// A fractal typed as its recurrence, as in `z_{n+1} = z_n^2 + c`.

@@ -1278,6 +1278,131 @@
       { m: [OI(A('z') + '=1', F('1', 'z')), '=', '2\\pi i'] }] }
   ];
 
+  // Fractals: how a recurrence draws one, interesting ones to type, the
+  // functions that build them, and 3D fractals. Formulas typed as rows
+  // insert as they are; + → fractal adds most of them with sliders.
+  var zn = 'z_n', zn1 = 'z_{n+1}', pn = 'p_n', pn1 = 'p_{n+1}';
+  function re(x) { return op('real') + P(x); }
+  function im(x) { return op('imag') + P(x); }
+  var th = '\\theta ', ph = '\\phi ';
+  var RECURRENCES = [
+    { h: 'A recurrence', type: 'Type z_{n+1} = … on its own row (z_n is z sub n)', domain: 'Start at z₀ and apply the formula over and over: z₁ = f(z₀), z₂ = f(z₁), … The list z₀, z₁, z₂, … is the orbit. Each point of the plane gets its own orbit, and its colour says what the orbit does', k: 'recurrence recursion iteration orbit sequence fractal how', items: [
+      { m: [zn1, '=', 'f' + P(zn)], n: 'The next term from the one before' },
+      { m: ['z_2', '=', 'f' + P('f' + P('z_0'))], n: 'Two steps: f composed with itself' },
+      { m: [zn1, '=', zn + '^2+c'], n: 'The Mandelbrot formula' }] },
+    { h: 'Which number is the point', type: 'Leave c undefined, or define c on another row', domain: 'With no row defining c, c is each point x + iy and z starts at 0 (or at a z₀ = … row): a Mandelbrot-type set. Define c (c = −0.8 + 0.156i) and z starts at each point instead: a Julia set. x, y (and z in 3D) read the point too', k: 'mandelbrot julia parameter plane dynamical plane c point start z0', items: [
+      { m: ['z_0', '=', '0'], n: 'Mandelbrot-type: c = x + iy changes across the plane' },
+      { m: ['z_0', '=', 'x+iy'], n: 'Julia-type: z starts at the point, c is fixed' },
+      { m: ['z_0', '=', 'c'], n: 'A start row may read c, x and y' }] },
+    { h: 'Escape time', type: 'Hold the row’s colour circle: Escape, iterations, bailout', domain: 'A point escapes at the first n with |zₙ| past the bailout R. The gradient colours by that n; points that never escape within the iterations get the "never escapes" colour. Smooth blends between whole steps (d is the power of z, read from how fast |z| grows)', k: 'escape time bailout iterations divergence colour smooth banding', items: [
+      { m: ['N', '=', '\\min\\left\\{n:' + A(zn) + '>R\\right\\}'] },
+      { m: ['\\mu', '=', 'N+1-' + F(ln(F(ln(A('z_N')), ln('R'))), ln('d'))], n: 'Smooth (continuous) escape time' },
+      { m: [A(zn) + '>\\max' + P('2,' + A('c')), '\\Rightarrow', A('z_{n+k}') + '\\to\\infty'], n: 'For z² + c: past 2 it never comes back, so R = 2 is enough' }] },
+    { h: 'Settling instead of escaping', type: 'Hold the colour circle → Settle (chosen for you for Newton-like formulas)', domain: 'Some formulas pull points in to a fixed value instead. A point settles once a step moves it less than ε; it is coloured by how many steps that took, and with "Color by where it settles" by which root it reached', k: 'converge settle newton root basin attraction fixed point', items: [
+      { m: [A(zn1 + '-' + zn), '<\\varepsilon'], n: 'Settled' },
+      { m: ['z^*', '=', 'f' + P('z^*')], n: 'A fixed point' },
+      { m: [A("f'" + P('z^*')), '<1'], n: 'Attracting: nearby orbits fall in. Above 1 it repels' }] },
+    { h: 'Using n and the term before', type: 'z_{n-1} is the previous term; n counts the steps from 0', domain: 'A formula may read the step number n and the term before, z_{n−1} (0 at the first step). The Phoenix fractal uses the term before', k: 'previous term phoenix n step count memory', items: [
+      { m: [zn1, '=', zn + '^2+0.5667+p\\cdot z_{n-1}'], n: 'Phoenix, p a slider near −0.5' },
+      { m: [zn1, '=', zn + '^2+' + F('c', 'n+1')], n: 'c fading as the steps go on' }] },
+    { h: 'The Mandelbrot set’s shape', domain: 'Where the orbit of 0 under z² + c settles into a cycle', k: 'cardioid bulb period main cardioid boundary', items: [
+      { m: ['c', '=', F('e^{i' + th + '}', '2') + '-' + F('e^{2i' + th + '}', '4')], n: 'The main cardioid’s edge: a fixed point attracts inside it' },
+      { m: [A('c+1'), '<', F('1', '4')], n: 'The period-2 bulb' },
+      { m: ['d', '\\approx', F(A('z_N') + ln(A('z_N')), '2' + A("z'_N"))], n: 'Distance to the set, which draws its thin filaments' },
+      { m: ["z'_{n+1}", '=', "2z_nz'_n+1"], n: 'The derivative it needs, from z′₀ = 0' }] },
+    { h: 'Orbit trap', type: '3D fractals colour this way unless set to Escape', domain: 'Colour by how near the orbit ever comes to a shape, here the origin. Points on the same layer of the fractal come near in the same way, so their colours match', k: 'orbit trap minimum distance colour layers', items: [
+      { m: ['T', '=', '\\min_{n\\ge1}' + A(zn)] }] }
+  ];
+
+  var FRACTALS_2D = [
+    { h: 'Mandelbrot and Multibrot', type: '+ → fractal → Mandelbrot set or Multibrot', domain: 'c is each point. Zoom anywhere on the edge: it never runs out of detail', k: 'mandelbrot multibrot power cardioid', items: [
+      { m: [zn1, '=', zn + '^2+c'], n: 'Spans −2 to 0.47 along x' },
+      { m: [zn1, '=', zn + '^d+c'], n: 'd − 1 bulbs round the edge; d a slider' },
+      { m: [zn1, '=', zn + '^{-2}+c'], n: 'A negative power: holes instead of bulbs' }] },
+    { h: 'Places to zoom into the Mandelbrot set', domain: 'Centre the view here and zoom; extreme zoom (wrench → Fractals) goes as deep as you like', k: 'zoom seahorse elephant valley minibrot misiurewicz spiral', items: [
+      { m: ['-0.75+0.1i'], n: 'Seahorse valley' },
+      { m: ['0.275+0.007i'], n: 'Elephant valley' },
+      { m: ['-1.7549'], n: 'A small copy of the whole set (minibrot) on the real axis' },
+      { m: ['-0.1011+0.9563i'], n: 'A Misiurewicz point: spirals that look the same at every zoom' },
+      { m: ['-0.7453+0.1127i'], n: 'Double spirals' }] },
+    { h: 'Julia sets', type: '+ → fractal → Julia set, or define c and type the formula', domain: 'c fixed, z starts at each point. Connected when c is in the Mandelbrot set, dust when it is not; the most detail is near its edge', k: 'julia set rabbit basilica dendrite san marco siegel disc', items: [
+      { m: ['c', '=', '-0.8+0.156i'], n: 'Classic swirls' },
+      { m: ['c', '=', '-0.123+0.745i'], n: 'Douady’s rabbit' },
+      { m: ['c', '=', '-1'], n: 'The basilica' },
+      { m: ['c', '=', 'i'], n: 'A dendrite: all branches, no inside' },
+      { m: ['c', '=', '-0.391-0.587i'], n: 'A Siegel disc' },
+      { m: ['c', '=', '0.285+0.01i'], n: 'Near the elephant valley' },
+      { m: [zn1, '=', zn + '^2+c'], n: 'With c defined above' }] },
+    { h: 'Burning ship, tricorn and celtic', type: '+ → fractal → Burning ship or Tricorn', domain: 'Folding z (absolute values, conjugates) before squaring breaks the smooth symmetry and gives sharp, flame-like edges. Flip the y axis to see the ship upright', k: 'burning ship tricorn mandelbar celtic absolute fold', items: [
+      { m: [zn1, '=', P(A(re(zn)) + '+i' + A(im(zn))) + '^2+c'], n: 'Burning ship; its fleet near −1.76 − 0.03i' },
+      { m: [zn1, '=', op('conj') + P(zn) + '^2+c'], n: 'Tricorn (Mandelbar)' },
+      { m: [zn1, '=', A(re(zn + '^2')) + '+i' + im(zn + '^2') + '+c'], n: 'Celtic' }] },
+    { h: 'Newton fractals', type: '+ → fractal → Newton’s method; coloured by which root each point reaches', domain: 'Newton’s method for f(z) = 0 from every point. The boundaries between the roots’ basins are fractals', k: 'newton fractal roots basins nova relaxed', items: [
+      { m: [zn1, '=', zn + '-' + F(zn + '^3-1', '3' + zn + '^2')], n: 'z³ = 1: three basins' },
+      { m: [zn1, '=', zn + '-' + F(zn + '^4-1', '4' + zn + '^3')], n: 'z⁴ = 1' },
+      { m: [zn1, '=', zn + '-a' + F(zn + '^3-1', '3' + zn + '^2')], n: 'Relaxed Newton; a a slider from 0.5 to 2' },
+      { m: [zn1, '=', zn + '-' + F(zn + '^3-1', '3' + zn + '^2') + '+c'], n: 'Nova: Newton plus c, with z₀ = 1 on its own row' }] },
+    { h: 'Transcendental Julia sets', domain: 'Julia sets of exp, sin and cosh: long hairs and tendrils. Escape is slow, so try a bailout of 50 and more iterations', k: 'exponential sine cosine transcendental hairs julia', items: [
+      { m: [zn1, '=', 'c\\cdot e^{' + zn + '}'], n: 'c = 0.36 (define it): Cantor bouquets of hairs' },
+      { m: [zn1, '=', 'c\\cdot' + sin(zn)], n: 'c = 1 + 0.3i' },
+      { m: [zn1, '=', fn('cosh', zn) + '+c'], n: 'Mandelbrot-type, c each point' }] },
+    { h: 'More to try', k: 'magnet lambda logistic collatz phoenix mandelbrot variants', items: [
+      { m: [zn1, '=', P(F(zn + '^2+c-1', '2' + zn + '+c-2')) + '^2'], n: 'Magnet I, from a model of magnetism' },
+      { m: [zn1, '=', 'c' + zn + P('1-' + zn)], n: 'The logistic map in the complex plane, with z₀ = 0.5 on its own row' },
+      { m: [zn1, '=', zn + '^2+0.5667+p\\cdot z_{n-1}'], n: 'Phoenix: + → fractal → Phoenix' },
+      { m: [zn1, '=', F('1', '4') + P('2+7' + zn + '-' + P('2+5' + zn) + cos('\\pi ' + zn))], n: 'The Collatz fractal: 3z + 1 and z/2 joined smoothly' }] },
+    { h: 'Real dynamics', type: 'cobweb(f, x₀, n), bifurcation(f, x₀)', domain: 'One real number instead of a point: the logistic map, where steady states split in two again and again on the way to chaos', k: 'logistic map cobweb bifurcation feigenbaum chaos period doubling', items: [
+      { m: ['f' + P('r,x'), '=', 'rx' + P('1-x')], n: 'Then bifurcation(f, 0.5): r along x' },
+      { m: [op('cobweb') + P('g,0.2,40')], n: 'With g(x) = 3.7x(1 − x): steps to the curve and across to y = x' },
+      { m: ['\\delta', '\\approx', '4.6692'], n: 'Feigenbaum’s constant: each split comes about 4.67 times sooner' }] }
+  ];
+
+  var FRACTALS_3D = [
+    { h: 'Typing a 3D fractal', type: 'In a 3D graph: p_{n+1} = … with p_n a point (x, y, z). + → fractal → Mandelbulb, Mandelbox, …', domain: 'Works as in 2D: with no row defining c, c is each point of space and p starts at (0, 0, 0) (or a p₀ = … row); define c = (a, b, c) and p starts at each point. p_n.x, .y, .z are its coordinates and x, y, z the point’s. Drawn by marching rays through the box, trimmed to it; the colour circle sets the gradient, Orbit trap or Escape colouring, iterations and bailout. Detail holds down to a box about 10⁻⁴ wide (100,000× zoom)', k: '3d fractal ray march mandelbulb point type how', items: [
+      { m: [pn1, '=', pn + '^8+c'], n: 'The Mandelbulb' },
+      { m: ['p_0', '=', P('0,0,0')] },
+      { m: [pn1, '=', P(pn + '.x^2-' + pn + '.y^2-' + pn + '.z^2,\\ 2' + pn + '.x' + pn + '.y,\\ 2' + pn + '.x' + pn + '.z') + '+c'], n: 'Written by coordinates (a squaring) — any formula in p_n.x, .y, .z works' }] },
+    { h: 'Mandelbulb', type: '+ → fractal → Mandelbulb', domain: 'p^d on a point is the "triplex" power: its distance to the d, and both its angles times d (θ from the z axis, φ around it). d = 8 is the famous one; d = 2 is the closest to the Mandelbrot set', k: 'mandelbulb triplex power white nylander', items: [
+      { m: ['p^d', '=', 'r^d' + P(sin('d' + th) + cos('d' + ph) + ',\\ ' + sin('d' + th) + sin('d' + ph) + ',\\ ' + cos('d' + th))], n: 'r = |p|, θ = arccos(z/r), φ = arctan(y, x)' },
+      { m: [pn1, '=', pn + '^8+c'], n: 'Box ±1.2' },
+      { m: [pn1, '=', pn + '^d+c'], n: 'd a slider: 2 to 16' },
+      { m: ['c', '=', P('0.45,0.5,-0.2')], n: 'With the row above: a Julia bulb, c fixed and p starting at each point' }] },
+    { h: 'Mandelbox', type: '+ → fractal → Mandelbox', domain: 'Fold each coordinate back into a box, turn the inside of a ball inside out, scale by s and add c. s = 2 fills a cube from −6 to 6; s = −1.5 a cube from −2 to 2', k: 'mandelbox box fold sphere fold scale amazing box', items: [
+      { m: [pn1, '=', 's\\cdot' + op('spherefold') + P(op('boxfold') + P(pn)) + '+c'] },
+      { m: [op('boxfold') + P('p'), '=', '2\\max' + P('-1,\\min' + P('1,p')) + '-p'], n: 'Per coordinate; boxfold(p, L) folds at ±L' },
+      { m: [op('spherefold') + P('p'), '=', '\\left\\{' + A('p') + '<0.5:4p,\\ ' + A('p') + '<1:' + F('p', A('p') + '^2') + ',\\ p\\right\\}'], n: 'spherefold(p, r_min, r_fixed) for other radii' }] },
+    { h: 'Quaternion Julia sets', type: '+ → fractal → Quaternion Julia', domain: 'qpow(p, d) raises (x, y, z) as the quaternion x + yi + zj. Such a slice is the complex Julia set of the same c spun about the x axis, with all its detail', k: 'quaternion julia qpow hypercomplex', items: [
+      { m: [op('qpow') + P('p,2'), '=', P('x^2-y^2-z^2,\\ 2xy,\\ 2xz')] },
+      { m: ['q_{n+1}', '=', op('qpow') + P('q_n,2') + '+c'], n: 'With c = (−0.8, 0.156, 0) on another row' },
+      { m: ['q_{n+1}', '=', op('qpow') + P('q_n,3') + '+c'], n: 'Cubic, with c left undefined: a 3D Multibrot' }] },
+    { h: 'More 3D fractals', k: 'burning ship bulb 3d abs fold juliabox variations', items: [
+      { m: [pn1, '=', P(A(pn + '.x') + ',' + A(pn + '.y') + ',' + pn + '.z') + '^8+c'], n: 'Burning ship bulb: fold before the power' },
+      { m: [pn1, '=', '2' + op('spherefold') + P(op('boxfold') + P(pn)) + '+c'], n: 'A Julia Mandelbox, with c = (1, 1, 1) on another row' },
+      { m: [pn1, '=', op('boxfold') + P(pn) + '^2+c'], n: 'Folds and powers mix freely' }] },
+    { h: 'Distance estimates', domain: 'How the rays find the surface: from how fast the orbit escapes and how fast it stretches space (its derivative), a radius that the set cannot reach into. The ray steps that far, again and again, until it is within a pixel', k: 'distance estimate estimator ray marching sphere tracing derivative', items: [
+      { m: ['d', '\\approx', F(A('p_N') + ln(A('p_N')), '2' + A("p'_N"))], n: 'For powers, as the Mandelbulb' },
+      { m: ["p'_{n+1}", '=', 'd' + A(pn) + "^{d-1}p'_n+1"], n: 'The Mandelbulb’s derivative, tracked with the orbit' },
+      { m: ['d', '\\approx', F(A('p_N'), A("p'_N"))], n: 'For folds and scales, as the Mandelbox' }] }
+  ];
+
+  var FRACTAL_PARTS = [
+    { h: 'Powers', domain: 'zᵈ + c gives d − 1-fold symmetry. Higher powers escape faster, so fewer iterations do', k: 'power exponent symmetry multibrot building blocks', items: [
+      { m: [zn + '^d+c'] }, { m: [zn + '^{2.5}+c'], n: 'A fractional power: a cut where the angle jumps' }, { m: [zn + '^2+' + zn + '+c'], n: 'Any polynomial' }] },
+    { h: 'Folds', domain: 'Absolute values and conjugates reflect part of the plane onto the rest before the next step: sharp edges and lost symmetry', k: 'fold absolute value conjugate reflect mirror', items: [
+      { m: [A(re(zn)) + '+i' + A(im(zn))] }, { m: [op('conj') + P(zn)] }, { m: [A(re(zn)) + '+i' + im(zn)], n: 'Fold one way only' }] },
+    { h: 'Exponentials and trig', domain: 'exp, sin, cos, sinh, cosh grow so fast off the real axis that their sets are made of hairs. Raise the bailout to 50 or more', k: 'exponential trig sin cos sinh cosh transcendental', items: [
+      { m: ['e^{' + zn + '}+c'] }, { m: ['c\\cdot' + sin(zn)] }, { m: [fn('cosh', zn) + '+c'] }, { m: [zn + '^2+e^{-' + zn + '}+c'] }] },
+    { h: 'Division and inversion', domain: 'Dividing (1/z, rational functions) brings infinity in close, so the set fills the plane with copies', k: 'inversion rational division magnet 1/z', items: [
+      { m: [F('1', zn + '^2') + '+c'] }, { m: [zn + '^2+' + F('c', zn)], n: 'The McMullen family, with c defined' }, { m: [F(zn + '^2+c', zn + '-1')] }] },
+    { h: 'Root-finding', domain: 'Any equation f(z) = 0 makes a Newton fractal: write the step with f and f′ (or define f and use f′(z_n))', k: 'newton halley root finding f prime', items: [
+      { m: [zn + '-' + F('f' + P(zn), "f'" + P(zn))], n: 'Newton' },
+      { m: [zn + '-' + F('2f' + P(zn) + "f'" + P(zn), "2f'" + P(zn) + '^2-f' + P(zn) + "f''" + P(zn))], n: 'Halley' }] },
+    { h: '3D building blocks', domain: 'In a 3D graph: points add and scale as vectors, p^d is the triplex power, and these reshape space', k: '3d boxfold spherefold qpow rotate scale building', items: [
+      { m: [op('boxfold') + P('p')] }, { m: [op('spherefold') + P('p')] }, { m: [op('qpow') + P('p,d')] },
+      { m: ['s\\cdot p+c'], n: 'Scale' },
+      { m: [P('p.x' + cos('a') + '-p.y' + sin('a') + ',\\ p.x' + sin('a') + '+p.y' + cos('a') + ',\\ p.z')], n: 'Turn by a about the z axis between steps: twisted fractals' }] }
+  ];
+
   var SECTIONS = [
     { title: 'Trig basics', groups: TRIG },
     { title: 'Trig identities', groups: IDENTITIES },
@@ -1294,6 +1419,10 @@
     { title: 'Other transforms', groups: OTHER },
     { title: 'Special functions', groups: SPECIAL },
     { title: 'Complex analysis', groups: COMPLEX },
+    { title: 'Fractals: how they work', groups: RECURRENCES },
+    { title: 'Fractals (2D)', groups: FRACTALS_2D },
+    { title: 'Fractals (3D)', groups: FRACTALS_3D },
+    { title: 'Fractal building blocks', groups: FRACTAL_PARTS },
     { title: 'Vectors & multivariable', groups: VECTORS },
     { title: 'Vector fields', groups: FIELDS },
     { title: 'Calculus tools', groups: TOOLS_CALC },
