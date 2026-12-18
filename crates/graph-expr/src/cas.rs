@@ -42,6 +42,148 @@ pub fn uses_angles(latex: &str) -> bool {
     .any(|t| latex.contains(t))
 }
 
+/// Whether a degree-mode problem can be solved in radians and its answers
+/// turned into degrees afterwards: one unknown, found only inside sin, cos,
+/// tan, csc, sec or cot as a plain multiple (`3x`, `x/2`), and no inverse
+/// trig. Then x radians solves it exactly when 180x/π degrees does.
+pub fn radians_then_degrees(latex: &str) -> bool {
+    use Builtin::*;
+    let Ok(Statement::Relation(lhs, Relation::Eq, rhs)) = crate::parse(latex) else {
+        return false;
+    };
+    let mut names = HashSet::new();
+    for side in [&lhs, &rhs] {
+        side.visit_names(&mut |n, call| {
+            if !call && !matches!(n, "pi" | "e") {
+                names.insert(n.to_owned());
+            }
+        });
+    }
+    if names.len() != 1 {
+        return false;
+    }
+    let u = names.into_iter().next().unwrap();
+    fn constant(e: &Expr) -> bool {
+        let mut ok = true;
+        e.visit_names(&mut |n, _| ok &= matches!(n, "pi" | "e"));
+        ok
+    }
+    fn multiple(e: &Expr, u: &str) -> bool {
+        match e {
+            Expr::Var(n) => n == u,
+            Expr::Neg(a) => multiple(a, u),
+            Expr::Add(a, b) | Expr::Sub(a, b) => multiple(a, u) && multiple(b, u),
+            Expr::Mul(a, b) => {
+                (constant(a) && multiple(b, u)) || (multiple(a, u) && constant(b))
+            }
+            Expr::Div(a, b) => multiple(a, u) && constant(b),
+            _ => false,
+        }
+    }
+    fn fine(e: &Expr, u: &str) -> bool {
+        match e {
+            Expr::Var(n) => n != u,
+            Expr::Num(_) => true,
+            Expr::Call(Arcsin | Arccos | Arctan | Arccsc | Arcsec | Arccot, _) => false,
+            Expr::Call(Sin | Cos | Tan | Csc | Sec | Cot, args) => {
+                args.len() == 1 && multiple(&args[0], u)
+            }
+            Expr::Call(_, args) => args.iter().all(|a| fine(a, u)),
+            Expr::Neg(a) => fine(a, u),
+            Expr::Add(a, b)
+            | Expr::Sub(a, b)
+            | Expr::Mul(a, b)
+            | Expr::Div(a, b)
+            | Expr::Pow(a, b) => fine(a, u) && fine(b, u),
+            _ => false,
+        }
+    }
+    fine(&lhs, &u) && fine(&rhs, &u)
+}
+
+/// `s` with erf(iu) written as i erfi(u) and erfi(iu) as i erf(u), so the
+/// i's cancel. None when nothing changed.
+fn real_erf(s: &crate::symbolic::sym::Sym) -> Option<crate::symbolic::sym::Sym> {
+    use crate::symbolic::sym::{add, func, mul, mul2, pow, var, Func, Sym};
+    fn go(s: &Sym, hit: &mut bool) -> Sym {
+        match s {
+            Sym::Add(xs) => add(xs.iter().map(|x| go(x, hit)).collect()),
+            Sym::Mul(xs) => mul(xs.iter().map(|x| go(x, hit)).collect()),
+            Sym::Pow(a, b) => pow(go(a, hit), go(b, hit)),
+            Sym::Fn(f @ (Func::Erf | Func::Erfi), a) => {
+                let i = var("i");
+                let rest = match &**a {
+                    Sym::Mul(fs) if fs.iter().filter(|f| **f == i).count() == 1 => {
+                        Some(mul(fs.iter().filter(|f| **f != i).cloned().collect()))
+                    }
+                    a if *a == i => Some(crate::symbolic::sym::n(1)),
+                    _ => None,
+                };
+                match rest {
+                    Some(u) => {
+                        *hit = true;
+                        let other = if *f == Func::Erf { Func::Erfi } else { Func::Erf };
+                        mul2(i, func(other, u))
+                    }
+                    None => func(*f, go(a, hit)),
+                }
+            }
+            Sym::Fn(f, a) => func(*f, go(a, hit)),
+            other => other.clone(),
+        }
+    }
+    let mut hit = false;
+    let out = go(s, &mut hit);
+    hit.then_some(out)
+}
+
+/// A number Giac printed as `1.99e-27` without the e: rounding noise is 0,
+/// and anything else is written out (`e-27` would read as Euler's e).
+fn plain_decimal(s: &str) -> String {
+    match s.parse::<f64>() {
+        Ok(v) if s.contains('e') && v.abs() < 1e-12 => "0".into(),
+        Ok(v) if s.contains('e') => {
+            let exp = v.abs().log10().floor() as i32;
+            let mant = v / 10f64.powi(exp);
+            format!("{}\\times10^{{{exp}}}", (mant * 1e9).round() / 1e9)
+        }
+        _ => s.to_owned(),
+    }
+}
+
+/// Whether Giac's answer has one of its integer parameters `n_0`, `n_1`...
+fn has_integer_parameter(text: &str) -> bool {
+    integer_parameters_as(text, "\u{1}") != text
+}
+
+/// `text` with each of Giac's integer parameters `n_0`, `n_1`... renamed.
+fn integer_parameters_as(text: &str, name: &str) -> String {
+    let b = text.as_bytes();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < b.len() {
+        let starts = b[i] == b'n'
+            && b.get(i + 1) == Some(&b'_')
+            && b.get(i + 2).is_some_and(u8::is_ascii_digit)
+            && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_'));
+        if starts {
+            let mut j = i + 2;
+            while j < b.len() && b[j].is_ascii_digit() {
+                j += 1;
+            }
+            if j == b.len() || !(b[j].is_ascii_alphanumeric() || b[j] == b'_') {
+                out.push_str(name);
+                i = j;
+                continue;
+            }
+        }
+        let c = text[i..].chars().next().unwrap();
+        out.push(c);
+        i += c.len_utf8();
+    }
+    out
+}
+
 /// How names in the problem are written for Giac. Every name the person
 /// wrote gets a `QQ` in front, so `D`, `E` or `beta` can't clash with one of
 /// Giac's own commands; Giac's answers have it taken off again.
@@ -918,6 +1060,11 @@ fn setup_lines(
         "restart".to_owned(),
         format!("angle_radian:={}", if degrees() { 0 } else { 1 }),
     ];
+    // In degrees, every solution of a trig equation (360n + 30, ...), as
+    // the radian solver gives them with k.
+    if degrees() {
+        setup.push("all_trig_solutions:=1".to_owned());
+    }
     for d in defs {
         let mut w = Writer {
             names: &mut *names,
@@ -1881,11 +2028,22 @@ fn simplified(shown: &str, others: &[String]) -> Option<(String, Vec<Step>)> {
     };
     let defs = crate::symbolic::convert::Defs::from_rows(others);
     let s = crate::symbolic::convert::to_sym(&e, &defs).ok()?;
+    let mut st = crate::symbolic::Steps::new();
+    // −i erf(ix)·√π/2 is √π/2 erfi(x): erf(iu) = i erfi(u).
+    let s = match real_erf(&s) {
+        Some(r) if r != s && !r.has("i") => {
+            st.push(
+                "Use $\\operatorname{erf}(iu)=i\\operatorname{erfi}(u)$",
+                format!("={}", crate::symbolic::latex::latex(&r)),
+            );
+            r
+        }
+        _ => s,
+    };
     let names = s.names();
     if names.len() > 1 || s.has("i") {
         return None;
     }
-    let mut st = crate::symbolic::Steps::new();
     let nice = crate::symbolic::nice(&s);
     let tidy_note = |a: &str| {
         a.replace("\\left", "")
@@ -1940,7 +2098,16 @@ pub fn finish(plan: &Plan, answer: Result<(String, String), String>) -> Report {
         }
     };
     let others = &plan.others;
-    let ours = latex_of(&text, &plan.names);
+    // Giac's integer parameters n_0, n_1, ... are any integer: k.
+    let mut names = plan.names.clone();
+    let k_name = names.var("k");
+    let periodic = matches!(plan.kind, Kind::Solve { .. }) && has_integer_parameter(&text);
+    let text = if periodic {
+        integer_parameters_as(&text, &k_name)
+    } else {
+        text
+    };
+    let ours = latex_of(&text, &names);
     let shown = match &ours {
         Ok(l) => l.clone(),
         Err(_) => tidy_tex(&tex, &plan.names),
@@ -2165,7 +2332,11 @@ pub fn finish(plan: &Plan, answer: Result<(String, String), String>) -> Report {
                 Err(_) => Vec::new(),
             };
             let p = Printer { names: &plan.names };
-            let sols: Vec<String> = items.iter().filter_map(|g| p.latex(g).ok()).collect();
+            let sols: Vec<String> = items
+                .iter()
+                .filter_map(|g| p.latex(g).ok())
+                .map(|s| plain_decimal(&s))
+                .collect();
             if readable && sols.is_empty() {
                 report.steps.push(Step {
                     note: "Giac solves it".into(),
@@ -2197,12 +2368,24 @@ pub fn finish(plan: &Plan, answer: Result<(String, String), String>) -> Report {
                 format!("{v}\\in {shown}")
             };
             report.steps.push(Step {
-                note: "Giac solves it".into(),
+                note: if periodic {
+                    "Giac solves it, for any integer $k$".into()
+                } else {
+                    "Giac solves it".into()
+                },
                 latex: joined.clone(),
             });
             report.result = Some(joined);
+            // Checked at k = 1, one of the solutions.
+            let others = &if periodic && var != "k" {
+                [others.clone(), vec!["k=1".to_owned()]].concat()
+            } else {
+                others.clone()
+            };
             if readable {
-                report.answer = Some(format!("{v}=\\left[{}\\right]", sols.join(",")));
+                if !periodic {
+                    report.answer = Some(format!("{v}=\\left[{}\\right]", sols.join(",")));
+                }
                 let mut all = Check::NotDone;
                 for s in &sols {
                     match value_check(

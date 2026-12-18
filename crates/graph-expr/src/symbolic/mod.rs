@@ -1306,6 +1306,133 @@ pub fn polish(report: &mut Report, others: &[String]) {
     report.result = Some(new_result);
 }
 
+/// Turns a report whose answers are angles in radians into degrees: each
+/// `x = θ` becomes `x = 180θ/π`, with a step saying so. False (and the report
+/// unchanged) when an answer isn't a plain `name = value`.
+pub fn answers_to_degrees(report: &mut Report) -> bool {
+    let Some(result) = report.result.clone() else {
+        return false;
+    };
+    let defs = Defs::from_rows(&[]);
+    let mut out = Vec::new();
+    for part in result.split("\\quad\\text{or}\\quad") {
+        let exact = part.split("\\approx").next().unwrap_or(part).trim();
+        let Some((lhs, rhs)) = exact.rsplit_once('=') else {
+            return false;
+        };
+        let lhs = lhs.trim();
+        if lhs.is_empty() || lhs.contains('<') || lhs.contains('>') || lhs.contains('=') {
+            return false;
+        }
+        let value = match crate::parse(rhs.trim()) {
+            Ok(Statement::Expr(e)) => match to_sym(&e, &defs) {
+                Ok(v) => v,
+                Err(_) => return false,
+            },
+            _ => return false,
+        };
+        let scaled = mul(vec![value, div(n(180), pi())]);
+        let best = tidy::final_form(&scaled, &mut Steps::quiet());
+        out.push(format!("{lhs}={}", with_approx(&best)));
+    }
+    let new_result = out.join("\\quad\\text{or}\\quad ");
+    let periodic = new_result.contains('k');
+    report.steps.push(Step {
+        note: format!(
+            "Degree mode: multiply by $\\frac{{180}}{{\\pi}}$ to turn radians into degrees{}",
+            if periodic { ", for any integer $k$" } else { "" }
+        ),
+        latex: new_result.clone(),
+    });
+    if report.answer.is_some() {
+        report.answer = (out.len() == 1)
+            .then(|| out[0].split("\\approx").next().unwrap_or(&out[0]).trim().to_owned());
+    }
+    report.result = Some(new_result);
+    true
+}
+
+/// Answers in terms of a slider (`x = √a` with `a = 9` on the graph) get
+/// the slider's value put in too, as a last step: `x = √a = 3`. The answer
+/// row keeps the letter, so the graph follows the slider.
+pub fn with_sliders(report: &mut Report, others: &[String]) {
+    let Some(result) = report.result.clone() else {
+        return;
+    };
+    if report.error.is_some() || result.replace("\\text{or}", "").contains("\\text")
+        || result.contains('k') && result.contains("\\pi")
+    {
+        return;
+    }
+    let defs = Defs::from_rows(&[]);
+    let mut sliders: Vec<(String, Sym, String)> = Vec::new();
+    for o in others {
+        if let Ok(Statement::Relation(Expr::Var(name), Relation::Eq, value)) = crate::parse(o) {
+            if value.as_literal().is_some() {
+                if let Ok(v) = to_sym(&value, &defs) {
+                    let shown = o.split_once('=').map(|(_, r)| r.trim().to_owned()).unwrap_or_default();
+                    sliders.push((name, v, shown));
+                }
+            }
+        }
+    }
+    if sliders.is_empty() {
+        return;
+    }
+    let mut used: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    for part in result.split("\\quad\\text{or}\\quad") {
+        let part = part.trim();
+        let exact = part.split("\\approx").next().unwrap_or(part).trim();
+        let (lhs, rhs) = match exact.rsplit_once('=') {
+            Some((l, r)) if !l.contains('<') && !l.contains('>') => (Some(l.trim()), r.trim()),
+            Some(_) => return,
+            None => (None, exact),
+        };
+        let plus_c = rhs.ends_with("+C");
+        let body = rhs.strip_suffix("+C").unwrap_or(rhs);
+        let Ok(Statement::Expr(e)) = crate::parse(body) else {
+            return;
+        };
+        let Ok(mut value) = to_sym(&e, &defs) else {
+            return;
+        };
+        let names = value.names();
+        let mut hit = false;
+        for (name, v, _) in &sliders {
+            if names.iter().any(|n| n == name) && lhs != Some(name.as_str()) {
+                value = value.subs_var(name, v);
+                hit = true;
+                if !used.contains(name) {
+                    used.push(name.clone());
+                }
+            }
+        }
+        if !hit {
+            out.push(part.to_owned());
+            continue;
+        }
+        let best = tidy::final_form(&value, &mut Steps::quiet());
+        let shown_lhs = lhs.map(|l| format!("{l}=")).unwrap_or_default();
+        let tail = if plus_c { "+C" } else { "" };
+        out.push(format!("{shown_lhs}{rhs}={}{tail}", with_approx(&best)));
+    }
+    if used.is_empty() {
+        return;
+    }
+    let values: Vec<String> = sliders
+        .iter()
+        .filter(|(n, _, _)| used.contains(n))
+        .map(|(n, _, shown)| format!("${}={shown}$", name(n)))
+        .collect();
+    let new_result = out.join("\\quad\\text{or}\\quad ");
+    report.steps.push(Step {
+        note: format!("Put in {} from the graph", values.join(", ")),
+        latex: new_result.clone(),
+    });
+    report.result = Some(new_result);
+}
+
 /// The form an operation asks for, which [`polish`] must not undo:
 /// Factor keeps a product, Expand and Partial fractions keep a sum.
 fn requested_shape(op: &str) -> Option<tidy::Shape> {
