@@ -98,6 +98,8 @@ pub enum Tok {
     /// A bare `\mid` (|), as in a set builder or `a \mid b`.
     Divides,
     NotDivides,
+    /// `\%`: a percent, so 15\% is 0.15 (and 15\% of 80 is 12).
+    Percent,
     /// A command this calculator does not understand yet.
     Unsupported(String),
 }
@@ -350,7 +352,7 @@ pub fn tokenize(src: &str) -> Result<Vec<Tok>, String> {
                         '}' => toks.push(Tok::RCurly),
                         '\\' => toks.push(Tok::RowBreak),
                         ' ' | ',' | ';' | ':' | '!' => {}
-                        '%' => toks.push(Tok::Unsupported("%".into())),
+                        '%' => toks.push(Tok::Percent),
                         other => toks.push(Tok::Unsupported(other.to_string())),
                     }
                     continue;

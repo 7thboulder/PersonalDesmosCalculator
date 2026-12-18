@@ -163,7 +163,7 @@
     autoOperatorNames: 'sin cos tan sec csc cot arcsin arccos arctan arcsec arccsc arccot ' +
       'sinh cosh tanh sech csch coth arcsinh arccosh arctanh ' +
       'ln log exp min max round sign sgn mod mean median total length ' +
-      'gcd lcm nCr nPr for with and or polygon join sort unique distance midpoint real imag conj arg Re Im Arg Log Res ' +
+      'gcd lcm nCr nPr for with of and or rgb hsv cdf pdf signum polygon join sort unique distance midpoint real imag conj arg Re Im Arg Log Res ' +
       'det inv transpose rref trace rank eigenvalues eigenvectors identity ' +
       'mandelbrot julia cobweb bifurcation lim ' +
       // Geometry, as desmos.com/geometry names its functions.
@@ -374,7 +374,8 @@
       opacity: t.opacity, pointStyle: t.pointStyle, pointSize: t.pointSize,
       dots: t.dots, connect: t.connect, fillOpacity: t.fillOpacity, complex: t.complex,
       field: t.vfield || undefined, slice: t.sliceAt || undefined, tool: t.toolOptions || undefined,
-      label: t.label || undefined, showLabel: t.showLabel || undefined, dragMode: t.dragMode || undefined
+      label: t.label || undefined, showLabel: t.showLabel || undefined, dragMode: t.dragMode || undefined,
+      colorLatex: t.colorLatex || undefined
     };
   }
 
@@ -504,14 +505,36 @@
   function undoTo(at) {
     if (at < 0 || at >= history.length || at === historyAt) return;
     var focused = activeIndex();
+    var before = historyAt >= 0 ? JSON.parse(history[historyAt]) : [];
     historyAt = at;
     restoring = true;
-    loadRows(JSON.parse(history[at]));
+    var after = JSON.parse(history[at]);
+    // Only some rows' text changed (the usual undo): change just those,
+    // rather than building every row again, which is slow for big rows.
+    if (!quickRestore(before, after)) loadRows(after);
     restoring = false;
     // The next change starts a new step.
     lastChange = 0;
     if (focused >= 0) focusRow(Math.min(focused, rows.length - 1));
     showUndoState();
+  }
+
+  function quickRestore(before, after) {
+    if (before.length !== after.length || before.length !== rows.length) return false;
+    var changes = [];
+    for (var i = 0; i < after.length; i++) {
+      var a = before[i], b = after[i];
+      if (JSON.stringify(a) === JSON.stringify(b)) continue;
+      var r = rows[i];
+      if (a.ticker || b.ticker || !r || r.kind || !r.field) return false;
+      var a2 = Object.assign({}, a, { latex: '' }), b2 = Object.assign({}, b, { latex: '' });
+      if (JSON.stringify(a2) !== JSON.stringify(b2)) return false;
+      if (r.field.latex() !== (a.latex || '')) return false;
+      changes.push([r, b.latex || '']);
+    }
+    changes.forEach(function (c) { c[0].field.latex(c[1]); });
+    sendRows();
+    return true;
   }
 
   function undo() { undoTo(historyAt - 1); }
@@ -1118,6 +1141,16 @@
       e.stopPropagation();
       if (e.key === 'Enter' || e.key === 'Escape') e.target.blur();
     });
+    var colorLatex = menu.querySelector('.color-latex');
+    colorLatex.addEventListener('input', function (e) {
+      if (!menuRow) return;
+      menuRow.colorLatex = e.target.value.trim() || undefined;
+      sendRows();
+    });
+    colorLatex.addEventListener('keydown', function (e) {
+      e.stopPropagation();
+      if (e.key === 'Enter' || e.key === 'Escape') e.target.blur();
+    });
     menu.querySelector('.drag-mode').addEventListener('change', function (e) {
       if (!menuRow) return;
       menuRow.dragMode = e.target.value || undefined;
@@ -1193,6 +1226,8 @@
     menu.querySelector('.show-label').checked = !!menuRow.showLabel;
     if (document.activeElement !== labelTextField()) labelTextField().value = menuRow.label || '';
     menu.querySelector('.drag-mode').value = menuRow.dragMode || '';
+    var colorField = menu.querySelector('.color-latex');
+    if (document.activeElement !== colorField) colorField.value = menuRow.colorLatex || '';
     menu.querySelector('.width').value = String(menuRow.width);
     menu.querySelector('.opacity').value = String(menuRow.opacity);
     menu.classList.toggle('has-fill', !!r.polygons);
@@ -1375,9 +1410,32 @@
     };
   }
 
+  // rgb(…) and hsv(…) rows show their colors as swatches.
+  function showColors(row, colors) {
+    var box = row.el.querySelector('.color-swatches');
+    if (!colors.length) {
+      if (box) box.parentNode.removeChild(box);
+      return;
+    }
+    if (!box) {
+      box = document.createElement('div');
+      box.className = 'color-swatches';
+      row.el.querySelector('.body').appendChild(box);
+    }
+    box.textContent = '';
+    colors.slice(0, 50).forEach(function (c) {
+      var s = document.createElement('span');
+      s.style.background = c;
+      s.title = c;
+      box.appendChild(s);
+    });
+  }
+
   function paintRow(row) {
-    row.swatch.style.borderColor = row.color;
-    row.swatch.style.background = row.hidden ? '#fff' : row.color;
+    // A color taken from a name (c = rgb(…)) shows as the engine found it.
+    var shown = (row.colorLatex && row.result && row.result.colorOf) || row.color;
+    row.swatch.style.borderColor = shown;
+    row.swatch.style.background = row.hidden ? '#fff' : shown;
     row.swatch.style.opacity = String(0.35 + 0.65 * row.opacity);
     row.swatch.title = row.hidden ? 'Show (hold for style)' : 'Hide (hold for style)';
     row.play.style.color = row.color;
@@ -1414,6 +1472,8 @@
     var showValue = (r.value != null || r.fit != null) && !hasSlider && !warn;
     el.classList.toggle('has-value', showValue);
     if (showValue) row.valueMath.latex(r.fit != null ? r.fit : '=' + r.value);
+    showColors(row, warn ? [] : (r.colors || []));
+    if (row.colorLatex) paintRow(row);
     showMatrixValue(row, warn ? null : r.matrix);
     showTransform(row, r);
     showStats(row, r);
@@ -4151,7 +4211,7 @@
 
   function applyStyle(target, saved) {
     ['color', 'hidden', 'style', 'width', 'opacity', 'fillOpacity', 'pointStyle', 'pointSize',
-      'dots', 'connect', 'complex', 'label', 'showLabel', 'dragMode']
+      'dots', 'connect', 'complex', 'label', 'showLabel', 'dragMode', 'colorLatex']
       .forEach(function (k) { if (saved[k] !== undefined && saved[k] !== null) target[k] = saved[k]; });
     // A vector field's settings and a slice plane's place.
     if (saved.field && typeof saved.field === 'object') target.vfield = saved.field;
@@ -4742,7 +4802,8 @@
   });
 
   addRow('y=\\sin\\left(x\\right)', 0);
-  addRow('', 1);
+  // The empty row after it comes from keepEmptyLastRow.
+  keepEmptyLastRow();
   focusRow(0);
   // Rows first, so a graph the engine loads on 'ready' replaces them. History
   // starts from here, not from the rows being built.

@@ -73,9 +73,7 @@ pub fn radians_then_degrees(latex: &str) -> bool {
             Expr::Var(n) => n == u,
             Expr::Neg(a) => multiple(a, u),
             Expr::Add(a, b) | Expr::Sub(a, b) => multiple(a, u) && multiple(b, u),
-            Expr::Mul(a, b) => {
-                (constant(a) && multiple(b, u)) || (multiple(a, u) && constant(b))
-            }
+            Expr::Mul(a, b) => (constant(a) && multiple(b, u)) || (multiple(a, u) && constant(b)),
             Expr::Div(a, b) => multiple(a, u) && constant(b),
             _ => false,
         }
@@ -122,7 +120,11 @@ fn real_erf(s: &crate::symbolic::sym::Sym) -> Option<crate::symbolic::sym::Sym> 
                 match rest {
                     Some(u) => {
                         *hit = true;
-                        let other = if *f == Func::Erf { Func::Erfi } else { Func::Erf };
+                        let other = if *f == Func::Erf {
+                            Func::Erfi
+                        } else {
+                            Func::Erf
+                        };
                         mul2(i, func(other, u))
                     }
                     None => func(*f, go(a, hit)),

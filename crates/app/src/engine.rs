@@ -226,10 +226,15 @@ fn label_number(v: f64) -> String {
 fn label_value(r: &RowAnalysis) -> String {
     match &r.value {
         Some(graph_expr::Value::Number(v)) => label_number(*v),
-        Some(graph_expr::Value::Point(x, y)) => format!("({}, {})", label_number(*x), label_number(*y)),
+        Some(graph_expr::Value::Point(x, y)) => {
+            format!("({}, {})", label_number(*x), label_number(*y))
+        }
         Some(graph_expr::Value::Numbers(xs)) => format!(
             "[{}]",
-            xs.iter().map(|x| label_number(*x)).collect::<Vec<_>>().join(", ")
+            xs.iter()
+                .map(|x| label_number(*x))
+                .collect::<Vec<_>>()
+                .join(", ")
         ),
         _ => "undefined".into(),
     }
@@ -620,6 +625,49 @@ impl Engine {
                 _ => None,
             })
             .collect();
+        // A row whose color is a name, as `c` for c = rgb(255, 0, 0), takes
+        // that row's color.
+        let named_colors: HashMap<String, String> = results
+            .iter()
+            .filter_map(|r| match (&r.kind, r.colors.first()) {
+                (RowKind::Variable(name), Some(c)) => {
+                    Some((name.clone(), graph_expr::colors::hex(*c)))
+                }
+                _ => None,
+            })
+            .collect();
+        let recolored: Vec<Value>;
+        let rows: &[Value] = if named_colors.is_empty()
+            || rows
+                .iter()
+                .all(|r| r["colorLatex"].as_str().is_none_or(str::is_empty))
+        {
+            rows
+        } else {
+            recolored = rows
+                .iter()
+                .map(|r| {
+                    let named = r["colorLatex"]
+                        .as_str()
+                        .and_then(|l| graph_expr::parse(l).ok())
+                        .and_then(|s| match s {
+                            graph_expr::ast::Statement::Expr(graph_expr::ast::Expr::Var(n)) => {
+                                named_colors.get(&n).cloned()
+                            }
+                            _ => None,
+                        });
+                    match named {
+                        Some(hex) => {
+                            let mut r = r.clone();
+                            r["color"] = Value::String(hex);
+                            r
+                        }
+                        None => r.clone(),
+                    }
+                })
+                .collect();
+            &recolored
+        };
         self.curves.clear();
         self.parametrics.clear();
         self.regions.clear();
@@ -1019,11 +1067,16 @@ impl Engine {
             results
                 .iter()
                 .zip(checks)
-                .map(|(r, check)| {
+                .zip(rows)
+                .map(|((r, check), row)| {
                     let mut json = row_json(r, &defined, degrees);
                     if let Some(check) = check {
                         json["kind"] = json!("step");
                         json["check"] = check;
+                    }
+                    // The color a row takes from a color name, for its circle.
+                    if row["colorLatex"].as_str().is_some_and(|l| !l.is_empty()) {
+                        json["colorOf"] = row["color"].clone();
                     }
                     json
                 })
@@ -1602,7 +1655,9 @@ impl Engine {
         let style = three::BoxStyle::of(&self.grid);
         let lines = three::box_lines(view, scale, &style);
         let marks = self.lines3.as_ref().map_or(&[][..], |(_, l)| &l[..]);
-        let mut overlay = three::box_labels(view, scale, &style, text);
+        // Opaque surfaces hide the numbers behind them; see-through ones don't.
+        let hiding: &[&Mesh] = if self.grid.translucent { &[] } else { &meshes };
+        let mut overlay = three::box_labels(view, scale, &style, text, hiding);
         overlay.extend_from_slice(extra);
         let step = three::steps(view);
         // Surfaces carry the square grid's lines; without it, lines so far
@@ -2145,6 +2200,8 @@ fn row_json(r: &RowAnalysis, defined: &HashMap<&str, u64>, degrees: bool) -> Val
             parts.join("\\quad ")
         }),
         "slider": r.slider.filter(|v| v.is_finite()),
+        // rgb(…) and hsv(…) rows: their colors, for swatches.
+        "colors": r.colors.iter().map(|c| graph_expr::colors::hex(*c)).collect::<Vec<_>>(),
         "missing": r.missing.iter().map(|n| json!({"name": n, "latex": name_latex(n)})).collect::<Vec<_>>(),
         "graphed": r.graphed(),
         "points": !(r.points.is_empty() && r.points3.is_empty()),
@@ -2600,8 +2657,9 @@ mod tests {
         let mut engine = Engine::default();
         let reply = engine.update(&json!([
             {"id": 1, "latex": "x^2+y^2=25", "color": "#c74440"},
-            {"id": 2, "latex": "y>x^2", "color": "#2d70b3"},
-            {"id": 3, "latex": "x!>y", "color": "#388c46"},
+            // ≥: a strict > is drawn dashed, which the CPU traces.
+            {"id": 2, "latex": "y\\ge x^2", "color": "#2d70b3"},
+            {"id": 3, "latex": "x!\\ge y", "color": "#388c46"},
         ]));
         assert_eq!(engine.regions.len(), 3);
         assert_eq!(reply[0]["graphed"], true);
@@ -2613,7 +2671,7 @@ mod tests {
         assert_eq!(shadings.len(), 2);
         assert_eq!(shadings[0].test, None, "an equation has no inside");
         assert!(shadings[0].line_px > 0.0);
-        assert_eq!(shadings[1].test, Some(Test::Greater));
+        assert_eq!(shadings[1].test, Some(Test::GreaterOrEqual));
         assert!((shadings[1].fill_opacity - 0.4).abs() < 1e-6);
 
         // A factorial has no GPU form, so that row is traced on the CPU.

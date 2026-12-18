@@ -1340,13 +1340,23 @@ pub fn answers_to_degrees(report: &mut Report) -> bool {
     report.steps.push(Step {
         note: format!(
             "Degree mode: multiply by $\\frac{{180}}{{\\pi}}$ to turn radians into degrees{}",
-            if periodic { ", for any integer $k$" } else { "" }
+            if periodic {
+                ", for any integer $k$"
+            } else {
+                ""
+            }
         ),
         latex: new_result.clone(),
     });
     if report.answer.is_some() {
-        report.answer = (out.len() == 1)
-            .then(|| out[0].split("\\approx").next().unwrap_or(&out[0]).trim().to_owned());
+        report.answer = (out.len() == 1).then(|| {
+            out[0]
+                .split("\\approx")
+                .next()
+                .unwrap_or(&out[0])
+                .trim()
+                .to_owned()
+        });
     }
     report.result = Some(new_result);
     true
@@ -1359,7 +1369,8 @@ pub fn with_sliders(report: &mut Report, others: &[String]) {
     let Some(result) = report.result.clone() else {
         return;
     };
-    if report.error.is_some() || result.replace("\\text{or}", "").contains("\\text")
+    if report.error.is_some()
+        || result.replace("\\text{or}", "").contains("\\text")
         || result.contains('k') && result.contains("\\pi")
     {
         return;
@@ -1370,7 +1381,10 @@ pub fn with_sliders(report: &mut Report, others: &[String]) {
         if let Ok(Statement::Relation(Expr::Var(name), Relation::Eq, value)) = crate::parse(o) {
             if value.as_literal().is_some() {
                 if let Ok(v) = to_sym(&value, &defs) {
-                    let shown = o.split_once('=').map(|(_, r)| r.trim().to_owned()).unwrap_or_default();
+                    let shown = o
+                        .split_once('=')
+                        .map(|(_, r)| r.trim().to_owned())
+                        .unwrap_or_default();
                     sliders.push((name, v, shown));
                 }
             }

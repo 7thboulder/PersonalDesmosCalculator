@@ -140,7 +140,7 @@ fn potentials_jacobians_and_hessians() {
         "\\left(-1,0\\right)\\ \\text{saddle point},\\ \\left(1,0\\right)\\ \\text{local minimum}"
     );
     let r = result("x^2y+y^3", &[], Some("hessian"));
-    assert!(r.contains("\\det H=-4x^{2}+12y^{2}"), "{r}");
+    assert!(r.contains("\\det H=12y^{2}-4x^{2}"), "{r}");
 }
 
 #[test]

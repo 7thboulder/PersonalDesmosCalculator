@@ -619,9 +619,14 @@ fn solve_in(
         let numeric = report.steps.iter().any(|s| s.note.contains("numerically"));
         if report.error.is_none() && !numeric && symbolic::answers_to_degrees(&mut report) {
             // A list of radian values in degree mode would only confuse.
-            report.steps.retain(|s| !s.note.starts_with("The solutions from"));
+            report
+                .steps
+                .retain(|s| !s.note.starts_with("The solutions from"));
             if let Some(first) = report.steps.first_mut() {
-                first.note = format!("{} (worked in radians, then turned into degrees)", first.note);
+                first.note = format!(
+                    "{} (worked in radians, then turned into degrees)",
+                    first.note
+                );
             }
             return report;
         }
@@ -1907,7 +1912,7 @@ mod tests {
         ]);
         expect(&r, "x=3", &[]);
         let r = solve_with(&[("y'=(x+y)^{2}", Some("(0,0)"), &[])]);
-        expect(&r, "y=-x+\\tan\\left(x\\right)", &["substitute $v=x+y$"]);
+        expect(&r, "y=\\tan\\left(x\\right)-x", &["substitute $v=x+y$"]);
         // √y: native separation, no false warning.
         let r = solve_with(&[("y'=6x^{2}\\sqrt{y}", Some("(1,9)"), &[])]);
         expect(&r, "y=x^{6}+4x^{3}+4", &["Separate the variables"]);

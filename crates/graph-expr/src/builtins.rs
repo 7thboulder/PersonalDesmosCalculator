@@ -166,6 +166,7 @@ const NAMES: &[(&str, Builtin)] = &[
     ("round", Round),
     ("sign", Sign),
     ("sgn", Sign),
+    ("signum", Sign),
     ("mod", Mod),
     ("min", Min),
     ("max", Max),

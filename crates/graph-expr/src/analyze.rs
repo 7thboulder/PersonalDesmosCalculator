@@ -430,6 +430,9 @@ pub struct RowAnalysis {
     /// A point written with plain numbers, or a glider, that can be
     /// dragged: dragging rewrites its numbers.
     pub moves: Option<Move>,
+    /// For `c = rgb(255, 0, 0)` or `hsv(120, 1, 1)`: the colors, each red,
+    /// green and blue from 0 to 255 (one per list element).
+    pub colors: Vec<[f64; 3]>,
 }
 
 /// How a point written with plain numbers moves when dragged.
@@ -503,6 +506,7 @@ impl RowAnalysis {
             fields3: Vec::new(),
             geo: Vec::new(),
             moves: None,
+            colors: Vec::new(),
             heat: Vec::new(),
             slices: Vec::new(),
             tool: None,
@@ -1417,6 +1421,41 @@ pub fn analyze_angles(
     mode: Mode,
     degrees: bool,
 ) -> Vec<RowAnalysis> {
+    // rgb(r, g, b) and hsv(h, s, v) rows are read as the point (r, g, b),
+    // then shown as colors.
+    let mut color_rows = HashMap::new();
+    let rewritten: Vec<RowInput>;
+    let rows = if rows.iter().any(|r| crate::colors::is_color_row(&r.latex)) {
+        rewritten = rows
+            .iter()
+            .map(|r| match crate::colors::as_point(&r.latex) {
+                Some((latex, hsv)) => {
+                    color_rows.insert(r.id, hsv);
+                    RowInput { latex, ..r.clone() }
+                }
+                None => r.clone(),
+            })
+            .collect();
+        &rewritten[..]
+    } else {
+        rows
+    };
+    let mut out = analyze_rows_in(rows, cache, mode, degrees, &color_rows);
+    for row in &mut out {
+        if let Some(&hsv) = color_rows.get(&row.id) {
+            crate::colors::finish(row, hsv);
+        }
+    }
+    out
+}
+
+fn analyze_rows_in(
+    rows: &[RowInput],
+    cache: &mut Cache,
+    mode: Mode,
+    degrees: bool,
+    color_rows: &HashMap<u64, bool>,
+) -> Vec<RowAnalysis> {
     // Statements (∀n∈ℕ: …, 3 ∈ A, A ⊆ B) show true or false; they define
     // nothing and draw nothing.
     let mut statements: HashMap<u64, Result<crate::logic::Prop, String>> = rows
@@ -1876,6 +1915,13 @@ pub fn analyze_angles(
                 out.drag3 = point.as_ref().and_then(|e| env.drag3_of(e));
             }
             show_units(&mut out, shown);
+            if color_rows.contains_key(&out.id) {
+                // Its point (r, g, b) is a color, not something to draw.
+                out.colors = std::mem::take(&mut out.points3);
+                out.value = None;
+                out.drag3 = None;
+                return out;
+            }
             match mode {
                 Mode::ThreeD => into_3d(&mut out),
                 Mode::Flat => flat(&mut out),
@@ -3924,9 +3970,7 @@ impl Env {
             match Program::compile(low) {
                 Ok(program) if !program.uses_arg() => constants.push(program.constant()),
                 Ok(program) if compare == Compare::Eq && zero_everywhere(&program) => {
-                    row.error = Some(
-                        EVERYWHERE.into(),
-                    );
+                    row.error = Some(EVERYWHERE.into());
                 }
                 Ok(program) => row.regions.push(Region { program, compare }),
                 Err(e) => row.error = Some(e),
@@ -7123,7 +7167,11 @@ fn truth_latex(constants: &[Option<f64>], compare: Compare) -> String {
         Some(v) if v.is_finite() => {
             // Rounding in the subtraction shouldn't make 0.1+0.2=0.3 false.
             let v = if v.abs() < 1e-12 { 0.0 } else { *v };
-            if compare.holds(v) { "\\text{true}" } else { "\\text{false}" }
+            if compare.holds(v) {
+                "\\text{true}"
+            } else {
+                "\\text{false}"
+            }
         }
         _ => "\\operatorname{undefined}",
     };

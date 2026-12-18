@@ -25,13 +25,19 @@ body.doc-view #doc {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 44px;
-  padding: 0 8px;
+  /* A narrow window wraps the buttons onto a second line rather than
+     cutting them off. */
+  flex-wrap: wrap;
+  row-gap: 4px;
+  min-height: 44px;
+  padding: 4px 8px;
+  box-sizing: border-box;
   background: #f2f2f2;
   border-bottom: 1px solid #ccc;
   flex: none;
 }
 #doc-bar .spacer { flex: 1; }
+#doc-bar > * { flex-shrink: 0; }
 #doc-bar #doc-help { font: 600 16px "Segoe UI", Arial, sans-serif; color: #555; }
 #views {
   display: flex;

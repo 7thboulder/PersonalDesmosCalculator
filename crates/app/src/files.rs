@@ -583,7 +583,13 @@ fn desmos_style(e: &Value) -> serde_json::Map<String, Value> {
     if let Some(b) = e["showLabel"].as_bool() {
         out.insert("showLabel".into(), json!(b));
     }
-    if let Some(d) = e["dragMode"].as_str().filter(|d| ["NONE", "X", "Y", "XY"].contains(d)) {
+    if let Some(c) = e["colorLatex"].as_str().filter(|c| !c.is_empty()) {
+        out.insert("colorLatex".into(), json!(c));
+    }
+    if let Some(d) = e["dragMode"]
+        .as_str()
+        .filter(|d| ["NONE", "X", "Y", "XY"].contains(d))
+    {
         out.insert("dragMode".into(), json!(d));
     }
     out
@@ -769,6 +775,7 @@ const DESMOS_ROW_KEYS: &[&str] = &[
     "label",
     "showLabel",
     "dragMode",
+    "colorLatex",
     "inFolder",
     "folderHidden",
     "domain",
@@ -847,6 +854,9 @@ fn desmos_style_of(r: &Value, out: &mut serde_json::Map<String, Value>) {
     }
     if r["showLabel"].as_bool() == Some(true) {
         out.insert("showLabel".into(), json!(true));
+    }
+    if let Some(c) = r["colorLatex"].as_str().filter(|c| !c.is_empty()) {
+        out.insert("colorLatex".into(), json!(c));
     }
     if let Some(d) = r["dragMode"].as_str() {
         out.insert("dragMode".into(), json!(d));
@@ -1699,11 +1709,12 @@ mod tests {
                 {"type": "folder", "id": "f", "title": "Points", "collapsed": true},
                 {"type": "expression", "id": "1", "folderId": "f", "latex": "(1,2)",
                  "label": "P ${a}", "showLabel": true, "dragMode": "X"},
-                {"type": "expression", "id": "2", "latex": "y=x"}
+                {"type": "expression", "id": "2", "latex": "y=x", "colorLatex": "c"}
             ]}
         });
         let (rows, _, _) = open_any(&state.to_string()).unwrap();
         let list = rows.as_array().unwrap();
+        assert_eq!(list[2]["colorLatex"], "c");
         assert_eq!(list[0]["folder"]["collapsed"], true);
         assert_eq!(list[1]["inFolder"], true);
         assert_eq!(list[1]["label"], "P ${a}");

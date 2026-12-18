@@ -219,7 +219,7 @@ fn run(
     for r in &analysis {
         match (&r.kind, &r.value, r.slider) {
             (RowKind::Variable(name), _, Some(v)) => {
-                values.insert(name.clone(), json!(v));
+                values.insert(name.clone(), value_json(&Val::Number(v)));
             }
             (RowKind::Variable(name), Some(v), _) => {
                 values.insert(name.clone(), value_json(v));
@@ -728,7 +728,7 @@ mod tests {
                     print(calc.eval('a+b'))";
         let reply = run_script(&rows, 2, 1, code, 0, false, Some(SCRIPT_DIGITS), &|_| {});
         assert_eq!(reply["error"], Value::Null, "{reply}");
-        assert_eq!(reply["output"], "False 5.0\n8.0\n", "{reply}");
+        assert_eq!(reply["output"], "False 5\n8\n", "{reply}");
         assert_eq!(
             reply["rows"][0]["latex"],
             "\\left[\\left(0.333333,2,1\\cdot10^{-7}\\right)\\right]"
@@ -791,7 +791,7 @@ mod tests {
         assert_eq!(reply["stopped"], true, "{reply}");
         // Python starts again for the next run.
         let reply = run_script(&rows, 1, 111, "print(a)", 0, false, None, &|_| {});
-        assert_eq!(reply["output"], "3.0\n", "{reply}");
+        assert_eq!(reply["output"], "3\n", "{reply}");
         // A run stopped while it waited to start never runs.
         cancel(112);
         let reply = run_script(&rows, 1, 112, "print('no')", 0, false, None, &|_| {});

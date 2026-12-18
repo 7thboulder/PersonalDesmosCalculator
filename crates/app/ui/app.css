@@ -1871,3 +1871,9 @@ button.update-toggle.has-update::after {
 .folder-row.folder-hidden .folder-eye { background: #fff; }
 .row.in-folder { margin-left: 18px; border-left: 3px solid #dde5ee; }
 .row.folded-away { display: none; }
+
+/* rgb(…) and hsv(…) rows: their colors. */
+.color-swatches { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 8px 6px 4px; justify-content: flex-end; }
+.color-swatches span { width: 22px; height: 22px; border-radius: 4px; border: 1px solid rgba(0,0,0,.2); }
+#style-menu .color-name { display: flex; align-items: center; gap: 6px; margin: 4px 0 2px; }
+#style-menu .color-latex { width: 90px; font: inherit; padding: 2px 4px; border: 1px solid #ccc; border-radius: 3px; }

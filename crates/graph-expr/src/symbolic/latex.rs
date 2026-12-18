@@ -167,9 +167,10 @@ fn write(s: &Sym) -> (String, Level) {
         Sym::Add(xs) => {
             // A number reads better starting with a positive term: 1 − π/4,
             // not −π/4 + 1.
-            // So does any sum: 3 − x, not −x + 3.
+            // So does a sum of two terms: 3 − x, not −x + 3. Longer sums
+            // keep their order, highest power first.
             let mut xs = xs.clone();
-            if xs[0].is_negative() {
+            if xs[0].is_negative() && (xs.len() == 2 || xs.iter().all(Sym::is_constant)) {
                 if let Some(k) = xs.iter().position(|t| !t.is_negative()) {
                     let t = xs.remove(k);
                     xs.insert(0, t);
@@ -201,6 +202,27 @@ fn write(s: &Sym) -> (String, Level) {
                 Sym::Add(ts) => Sym::Add(ts.iter().map(|t| neg(t.clone())).collect()),
                 t => t.clone(),
             };
+            // −tan(−C − x) is tan(C + x): sin, tan and the like are odd.
+            if let Sym::Fn(f, a) = &positive {
+                let odd = matches!(
+                    f,
+                    Func::Sin
+                        | Func::Tan
+                        | Func::Csc
+                        | Func::Cot
+                        | Func::Asin
+                        | Func::Atan
+                        | Func::Sinh
+                        | Func::Tanh
+                        | Func::Asinh
+                        | Func::Atanh
+                        | Func::Erf
+                        | Func::Erfi
+                );
+                if odd && mostly_negative(a) {
+                    return write(&Sym::Fn(*f, Box::new(flip(a))));
+                }
+            }
             match &positive {
                 Sym::Add(_) if mostly_negative(&positive) => {
                     return write(&flip(&positive));
@@ -230,7 +252,11 @@ fn write(s: &Sym) -> (String, Level) {
                             _ => None,
                         }
                     };
-                    if let Some((k, f)) = fs.iter().enumerate().find_map(|(k, t)| Some((k, small_log(t)?))) {
+                    if let Some((k, f)) = fs
+                        .iter()
+                        .enumerate()
+                        .find_map(|(k, t)| Some((k, small_log(t)?)))
+                    {
                         let mut fs = fs.clone();
                         fs[k] = f;
                         return write(&Sym::Mul(fs));
