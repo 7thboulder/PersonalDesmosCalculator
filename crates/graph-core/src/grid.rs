@@ -39,6 +39,9 @@ pub struct GridSettings {
     /// `python::SCRIPT_DIGITS` significant figures): shorter rows, so
     /// big point lists go to the graph and into files faster.
     pub round_script_data: bool,
+    /// Fractals zoom past f64, whatever their formula: the view's centre
+    /// is then kept with as many digits as the depth needs.
+    pub extreme_zoom: bool,
 }
 
 /// The wrench menu's axis steps, as typed: LaTeX that may name slider
@@ -205,6 +208,7 @@ impl Default for GridSettings {
             complex_letters: None,
             all_complex: false,
             round_script_data: false,
+            extreme_zoom: false,
         }
     }
 }

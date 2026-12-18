@@ -363,6 +363,9 @@ pub struct GraphFractal {
     pub formula: Option<wgsl::RecurrenceShader>,
     /// The same, for following a reference orbit when zoomed in deep.
     pub perturb: Option<wgsl::PerturbShader>,
+    /// `mandelbrot()` and `julia(c)` as typed recurrences, which extreme
+    /// zoom draws them as.
+    pub twin: Option<graph_expr::Recurrence>,
     pub color: [f32; 4],
     pub style: FractalStyle,
 }
@@ -452,6 +455,26 @@ impl FractalStyle {
                 .unwrap_or(DEFAULT_BAILOUT),
             converge,
         }
+    }
+}
+
+/// A gradient from the row's colour, for `mandelbrot()` and `julia()`
+/// rows without one of their own when extreme zoom draws them: dark far
+/// out, the colour itself near the set, and the set solid.
+fn row_color_palette(color: [f32; 4]) -> graph_render::Palette {
+    let mix = |t: f32, to: f32| [0, 1, 2].map(|i| color[i] + (to - color[i]) * t);
+    graph_render::Palette {
+        stops: vec![
+            (mix(0.85, 1.0), 0.0),
+            (color[..3].try_into().unwrap_or([0.0; 3]), 0.5),
+            (mix(0.6, 0.0), 1.0),
+        ],
+        interior: color,
+        cycle: DEFAULT_CYCLE as f32,
+        offset: 0.0,
+        scale: graph_render::Scale::Linear,
+        smooth: true,
+        by_root: false,
     }
 }
 
@@ -552,6 +575,12 @@ pub struct Engine {
     /// The x and y ranges last plotted, which heat maps scale their
     /// colors to.
     last_view: std::sync::Mutex<Option<[f64; 4]>>,
+    /// Extreme zoom's centre with all its digits, while the view is that
+    /// deep: `fractals` then takes its origin as an offset from it.
+    pub anchor: Option<deep::Anchor>,
+    /// The last reference orbit worked out with more digits than f64,
+    /// kept while it stays in view, as it is slow to work out.
+    deep_orbit: std::sync::Mutex<Option<deep::CachedOrbit>>,
 }
 
 impl Engine {
@@ -941,6 +970,11 @@ impl Engine {
                     Fractal::Bifurcation { program, .. } => wgsl::body(program),
                     _ => None,
                 };
+                let twin = match fractal {
+                    Fractal::Mandelbrot { .. } => deep::twin(None),
+                    Fractal::Julia { c, .. } => deep::twin(Some(*c)),
+                    _ => None,
+                };
                 let (formula, perturb, style) = match fractal {
                     Fractal::Recurrence(r) => {
                         let formula = wgsl::recurrence_body(r);
@@ -948,13 +982,18 @@ impl Engine {
                         let settles = row["fractal"]["mode"].is_null() && mostly_settles(r);
                         (formula, perturb, FractalStyle::read(row, true, settles))
                     }
-                    _ => (None, None, FractalStyle::read(row, false, false)),
+                    _ => (
+                        twin.as_ref().and_then(wgsl::recurrence_body),
+                        twin.as_ref().and_then(wgsl::perturbed_body),
+                        FractalStyle::read(row, false, false),
+                    ),
                 };
                 self.fractals.push(GraphFractal {
                     fractal: fractal.clone(),
                     shader,
                     formula,
                     perturb,
+                    twin,
                     color,
                     style,
                 });
@@ -1673,6 +1712,34 @@ impl Engine {
                 palette: f.style.palette.clone(),
             })
         };
+        // Extreme zoom's deep views: the origin is an offset from the
+        // anchor, and every fractal follows a reference orbit worked out
+        // with as many digits as the view needs. Nothing else is drawn.
+        if self.anchor.is_some() {
+            return self
+                .fractals
+                .iter()
+                .filter_map(|f| {
+                    let r = match &f.fractal {
+                        Fractal::Recurrence(r) => r,
+                        Fractal::Mandelbrot { .. } | Fractal::Julia { .. } => f.twin.as_ref()?,
+                        _ => return None,
+                    };
+                    let explicit = match &f.fractal {
+                        Fractal::Mandelbrot { iterations } | Fractal::Julia { iterations, .. } => {
+                            *iterations
+                        }
+                        _ => None,
+                    };
+                    let n = f
+                        .style
+                        .iterations
+                        .or(explicit)
+                        .unwrap_or_else(auto_iterations);
+                    self.perturbed(f, r, origin, units_per_px, size, n)
+                })
+                .collect();
+        }
         self.fractals
             .iter()
             .filter_map(|f| {
@@ -1739,6 +1806,75 @@ impl Engine {
             .collect()
     }
 
+    /// Extreme zoom's reference orbit: a point of the view `center` (an
+    /// offset from `anchor`) whose orbit lasts, worked out with as many
+    /// digits as `units_per_px` needs, and its offset from `center`. The
+    /// last one is kept while it stays in view, since trig and exp at a
+    /// few hundred bits take a while.
+    #[allow(clippy::too_many_arguments)]
+    fn big_reference(
+        &self,
+        r: &graph_expr::Recurrence,
+        anchor: &deep::Anchor,
+        center: [f64; 2],
+        half_world: [f64; 2],
+        units_per_px: f64,
+        iterations: u32,
+        bailout2: f64,
+        converge: bool,
+        rebase: bool,
+    ) -> Option<([f64; 2], Vec<[f32; 2]>)> {
+        use std::hash::{Hash, Hasher};
+        let bits = deep::bits_for(units_per_px);
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for p in r.step.iter().chain(&r.start) {
+            p.fingerprint().hash(&mut h);
+        }
+        (iterations, bailout2.to_bits(), converge, bits).hash(&mut h);
+        let key = h.finish();
+        let mut cache = self.deep_orbit.lock().ok()?;
+        let offset_of = |point: &deep::Anchor| {
+            let d = point.minus(anchor);
+            [d[0] - center[0], d[1] - center[1]]
+        };
+        if let Some(c) = cache.as_ref().filter(|c| c.key == key) {
+            let o = offset_of(&c.point);
+            let inside = o[0].abs() <= half_world[0] && o[1].abs() <= half_world[1];
+            let full = c.orbit.len() > iterations as usize;
+            if inside && (full || rebase || c.chosen) {
+                return Some((o, c.orbit.clone()));
+            }
+        }
+        let mut eval = deep::BigEval::new(bits)?;
+        let offsets = if rebase {
+            vec![[0.0, 0.0]]
+        } else {
+            deep::candidate_offsets(half_world)
+        };
+        let start = std::time::Instant::now();
+        let mut best: Option<(deep::Anchor, Vec<[f32; 2]>)> = None;
+        for o in offsets {
+            let point = anchor.shifted([center[0] + o[0], center[1] + o[1]], bits);
+            let orbit = eval.orbit(r, &point, iterations, bailout2, converge);
+            let full = orbit.len() > iterations as usize;
+            if best.as_ref().is_none_or(|(_, b)| orbit.len() > b.len()) {
+                best = Some((point, orbit));
+            }
+            if full || start.elapsed() > std::time::Duration::from_millis(800) {
+                break;
+            }
+        }
+        let (point, orbit) = best?;
+        let o = offset_of(&point);
+        *cache = Some(deep::CachedOrbit {
+            key,
+            point,
+            orbit: orbit.clone(),
+            chosen: true,
+        });
+        Some((o, orbit))
+    }
+
     /// A typed fractal zoomed in past f32: the GPU follows each pixel's
     /// difference from a reference point's orbit, worked out here in f64.
     fn perturbed(
@@ -1762,20 +1898,47 @@ impl Engine {
         // A pixel may move onto the start of the reference orbit when z
         // starts at 0 for every point and nothing else carries over.
         let rebase = r.starts_at_zero && !r.uses_previous && !converge;
-        let offsets = if rebase {
-            vec![[0.0, 0.0]]
-        } else {
-            deep::candidate_offsets([half[0] * units_per_px, half[1] * units_per_px])
+        let half_world = [half[0] * units_per_px, half[1] * units_per_px];
+        let (offset, orbit, point) = match &self.anchor {
+            Some(anchor) => {
+                let (offset, orbit) = self.big_reference(
+                    r,
+                    anchor,
+                    center,
+                    half_world,
+                    units_per_px,
+                    iterations,
+                    bailout2,
+                    converge,
+                    rebase,
+                )?;
+                let at = anchor.to_f64();
+                let point = [at[0] + center[0] + offset[0], at[1] + center[1] + offset[1]];
+                (offset, orbit, point)
+            }
+            None => {
+                let offsets = if rebase {
+                    vec![[0.0, 0.0]]
+                } else {
+                    deep::candidate_offsets(half_world)
+                };
+                let candidates: Vec<([f64; 2], [f64; 2])> = offsets
+                    .iter()
+                    .map(|o| (*o, [center[0] + o[0], center[1] + o[1]]))
+                    .collect();
+                let (offset, orbit) = deep::choose_reference(&candidates, iterations, &mut |p| {
+                    deep::orbit_f64(r, p, iterations, bailout2, converge)
+                })?;
+                let point = [center[0] + offset[0], center[1] + offset[1]];
+                (offset, orbit, point)
+            }
         };
-        let candidates: Vec<([f64; 2], [f64; 2])> = offsets
-            .iter()
-            .map(|o| (*o, [center[0] + o[0], center[1] + o[1]]))
-            .collect();
-        let (offset, orbit) = deep::choose_reference(&candidates, iterations, &mut |p| {
-            deep::orbit_f64(r, p, iterations, bailout2, converge)
-        })?;
-        let point = [center[0] + offset[0], center[1] + offset[1]];
-        let palette = f.style.palette.clone()?;
+        // mandelbrot() and julia() without a gradient keep their row's colour.
+        let palette = f
+            .style
+            .palette
+            .clone()
+            .unwrap_or_else(|| row_color_palette(f.color));
         Some(graph_render::Fractal::Perturbed(graph_render::Perturbed {
             step_d: shader.step.clone(),
             start_d: shader.start.clone(),
@@ -2645,12 +2808,21 @@ mod tests {
 
     /// The share of pixels whose step agrees to within one, and how many
     /// different steps the view has (so it isn't one flat color).
-    fn agreement((gpu, cpu): (Vec<Option<u32>>, Vec<Option<u32>>)) -> (f64, usize) {
+    fn agreement(both: (Vec<Option<u32>>, Vec<Option<u32>>)) -> (f64, usize) {
+        agreement_within(both, 1)
+    }
+
+    /// `agreement`, with steps `within` apart counted as the same (the
+    /// read-back gradient has only 256 levels).
+    fn agreement_within(
+        (gpu, cpu): (Vec<Option<u32>>, Vec<Option<u32>>),
+        within: u32,
+    ) -> (f64, usize) {
         let same = gpu
             .iter()
             .zip(&cpu)
             .filter(|(g, c)| match (g, c) {
-                (Some(a), Some(b)) => a.abs_diff(*b) <= 1,
+                (Some(a), Some(b)) => a.abs_diff(*b) <= within,
                 (None, None) => true,
                 _ => false,
             })
@@ -2660,9 +2832,13 @@ mod tests {
     }
 
     fn stepped(latex: &[&str], converge: bool) -> serde_json::Value {
+        stepped_with(latex, converge, STEPS)
+    }
+
+    fn stepped_with(latex: &[&str], converge: bool, steps: u32) -> serde_json::Value {
         let style = json!({
             "stops": [{"at": 0, "color": "#000000"}, {"at": 1, "color": "#ffffff"}],
-            "interior": "#ff0000", "cycle": 0, "smooth": false, "iterations": STEPS,
+            "interior": "#ff0000", "cycle": 0, "smooth": false, "iterations": steps,
             "bailout": 16, "mode": if converge { "converge" } else { "escape" }, "byRoot": false
         });
         serde_json::Value::Array(
@@ -2698,6 +2874,119 @@ mod tests {
             let (share, kinds) = agreement(both);
             eprintln!("{latex:?}: agrees on {share}, {kinds} different steps");
             assert!(kinds > 4, "{latex:?}: the view has detail ({kinds} steps)");
+            assert!(share > 0.9, "{latex:?}: agrees on {share}");
+        }
+    }
+
+    /// `deep_both_ways` for extreme zoom: the view's centre is decimal
+    /// text, and the true steps come from orbits worked out with as many
+    /// digits as the GPU's reference orbit.
+    fn extreme_both_ways(
+        rows: serde_json::Value,
+        center: [&str; 2],
+        width: f64,
+        size: u32,
+        steps: u32,
+    ) -> Option<(Vec<Option<u32>>, Vec<Option<u32>>)> {
+        let gpu = graph_render::Gpu::new(&graph_render::new_instance(), None).ok()?;
+        let mut engine = Engine::default();
+        engine.update(&rows);
+        let f = engine.fractals.last()?;
+        let r = match &f.fractal {
+            Fractal::Recurrence(r) => r.clone(),
+            _ => f.twin.clone()?,
+        };
+        let (bailout, converge) = (f.style.bailout, f.style.converge);
+        let upp = width / size as f64;
+        let bits = deep::bits_for(upp);
+        let anchor = deep::Anchor::parse(center[0], center[1], bits)?;
+        engine.anchor = Some(anchor.clone());
+        let half = size as f64 / 2.0;
+        let origin = [-half * upp, half * upp];
+        let jobs = engine.fractals(origin, upp, (size, size));
+        assert!(
+            matches!(jobs.last(), Some(graph_render::Fractal::Perturbed(_))),
+            "an extreme view goes by perturbation"
+        );
+        let scene = graph_core::Scene {
+            vertices: Vec::new(),
+            grid_after: 0,
+            shade_after: 0,
+        };
+        let text = graph_core::TextAtlas::empty();
+        let px = graph_render::render_offscreen(&gpu, size, size, &scene, &text, &[], &jobs);
+        let gpu_steps = px
+            .chunks(4)
+            .map(|p| (p[0] == p[1]).then_some((p[0] as f64 * steps as f64 / 255.0).round() as u32))
+            .collect();
+        let mut eval = deep::BigEval::new(bits)?;
+        let cpu_steps = (0..size * size)
+            .map(|i| {
+                let p = anchor.shifted(
+                    [
+                        origin[0] + ((i % size) as f64 + 0.5) * upp,
+                        origin[1] - ((i / size) as f64 + 0.5) * upp,
+                    ],
+                    bits,
+                );
+                let orbit = eval.orbit(&r, &p, steps, bailout * bailout, converge);
+                (orbit.len() <= steps as usize).then(|| orbit.len() as u32 - 1)
+            })
+            .collect();
+        Some((gpu_steps, cpu_steps))
+    }
+
+    /// Where the orbit of 0 under z^2 + c + 0.1 sin z (0.1 as f64 has it)
+    /// lands on a 2-cycle after two steps: c with f^4(0) = f^2(0), found by
+    /// Newton's method at 600 bits.
+    const MISIUREWICZ_TRIG: [&str; 2] = [
+        "-0.0655591061984127697359582075369202160614520720201908429598039104546917849782803484233495243014680767658160350487849976700338964497034816069383330759642",
+        "0.986263902102300462586416933289406851350268435909877422440070691288902926121340266540542798473341637837592112945928058912359233131662684314317942625956",
+    ];
+
+    #[test]
+    fn extreme_zoom_matches_many_digit_orbits() {
+        let cases: [(&[&str], [&str; 2], f64, u32); 5] = [
+            // mandelbrot() at the tip of a spiral (c = i), far past f64,
+            // then past f32's exponents.
+            (
+                &["\\operatorname{mandelbrot}\\left(\\right)"],
+                ["0", "1"],
+                1e-45,
+                250,
+            ),
+            (&["z_{n+1}=z_n^2+c"], ["0", "1"], 1e-120, 400),
+            // Trig and exp go through the same many-digit orbits (checked
+            // here where their edges have detail at STEPS iterations).
+            (
+                &["z_{n+1}=\\sin\\left(z_n\\right)c", "z_0=c"],
+                ["2.2350000000000003", "-1.2149999999999999"],
+                1e-9,
+                STEPS,
+            ),
+            (
+                &["z_{n+1}=e^{z_n}+c"],
+                ["0.8890058260899935", "1.455"],
+                1e-9,
+                STEPS,
+            ),
+            // A trig formula far past f64 and f32: at a point whose orbit
+            // lands on a cycle, where its edge has detail at every depth.
+            (
+                &["z_{n+1}=z_n^2+c+0.1\\sin\\left(z_n\\right)"],
+                [MISIUREWICZ_TRIG[0], MISIUREWICZ_TRIG[1]],
+                1e-40,
+                250,
+            ),
+        ];
+        for (latex, center, width, steps) in cases {
+            let rows = stepped_with(latex, false, steps);
+            let Some(both) = extreme_both_ways(rows, center, width, 20, steps) else {
+                return;
+            };
+            let (share, kinds) = agreement_within(both, steps / 200 + 1);
+            eprintln!("{latex:?} at {width}: agrees on {share}, {kinds} different steps");
+            assert!(kinds >= 2, "{latex:?}: the view has detail ({kinds} steps)");
             assert!(share > 0.9, "{latex:?}: agrees on {share}");
         }
     }

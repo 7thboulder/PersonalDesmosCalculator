@@ -209,6 +209,9 @@ pub fn settings_json(s: &GridSettings) -> Value {
     if s.all_complex {
         v["allComplex"] = json!(true);
     }
+    if s.extreme_zoom {
+        v["extremeZoom"] = json!(true);
+    }
     if s.round_script_data {
         v["roundScriptData"] = json!(true);
     }
@@ -273,6 +276,7 @@ pub fn settings_from(v: &Value) -> GridSettings {
         complex_letters: v["complexLetters"].as_str().map(str::to_owned),
         all_complex: flag("allComplex", false),
         round_script_data: flag("roundScriptData", false),
+        extreme_zoom: flag("extremeZoom", false),
     }
 }
 

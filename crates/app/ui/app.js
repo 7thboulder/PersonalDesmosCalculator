@@ -4093,7 +4093,7 @@
     xAxisScale: 'linear', yAxisScale: 'linear',
     showZAxis: true, zAxisNumbers: true, showBox: true, translucentSurfaces: false,
     xStep: '', yStep: '', xCenter: '', normal: Object.assign({}, NORMAL_DEFAULTS),
-    complexLetters: null, allComplex: false, roundScriptData: false
+    complexLetters: null, allComplex: false, roundScriptData: false, extremeZoom: false
   };
   var settingsMenu = document.getElementById('settings-menu');
   var normalBox = settingsMenu.querySelector('.normal');
@@ -4187,6 +4187,7 @@
     graphSettings.complexLetters = typeof s.complexLetters === 'string' ? s.complexLetters : null;
     // Written only when on, so a graph without it has it off.
     graphSettings.roundScriptData = !!s.roundScriptData;
+    graphSettings.extremeZoom = !!s.extremeZoom;
     var g = graphSettings;
     // A graph that never chose its complex letters shows the last choice.
     var cx = complexChoice();

@@ -961,7 +961,10 @@ impl Running {
         match button {
             Button::ZoomIn => self.viewport.zoom_at(cx, cy, BUTTON_ZOOM),
             Button::ZoomOut => self.viewport.zoom_at(cx, cy, 1.0 / BUTTON_ZOOM),
-            Button::Home => self.viewport = self.home_2d(),
+            Button::Home => {
+                self.engine.anchor = None;
+                self.viewport = self.home_2d();
+            }
         }
         self.window.request_redraw();
     }
@@ -1187,13 +1190,24 @@ impl Running {
             return;
         }
         self.interact.scale = scale as f64;
+        self.settle_anchor();
+        // Extreme zoom's deep views show only fractals: the grid, axes and
+        // other rows can't be placed that finely.
+        let anchored = self.engine.anchor.is_some();
         let marks = self.interact.marks(&self.engine, &self.viewport);
         let (viewport, text, lines) = (&self.viewport, &mut self.text, &mut self.lines);
-        let mut scene = self
-            .engine
-            .with_plot_marks(viewport, scale, &marks, |plot| {
-                build_scene_cached(viewport, scale, plot, text, lines)
-            });
+        let mut scene = if anchored {
+            graph_core::Scene {
+                vertices: Vec::new(),
+                grid_after: 0,
+                shade_after: 0,
+            }
+        } else {
+            self.engine
+                .with_plot_marks(viewport, scale, &marks, |plot| {
+                    build_scene_cached(viewport, scale, plot, text, lines)
+                })
+        };
         controls::draw_controls(
             self.viewport.width_px as f32,
             scale,
@@ -1209,12 +1223,15 @@ impl Running {
         // The shader works in target pixels, so the graph area's offset is
         // folded into the world position of the target's own first pixel.
         let origin = self.viewport.to_world(-(area.x as f64), 0.0);
-        let shadings = self.engine.shadings(
+        let mut shadings = self.engine.shadings(
             self.viewport.screen_to_paper(-(area.x as f64), 0.0),
             [self.viewport.units_per_px, self.viewport.y_units_per_px()],
             self.viewport.log,
             scale,
         );
+        if anchored {
+            shadings.clear();
+        }
         let fractals = self
             .engine
             .fractals(origin, self.viewport.units_per_px, size);
@@ -1375,6 +1392,7 @@ impl Running {
                 if settings != self.engine.grid {
                     // Turning an axis log (or back) keeps about the same
                     // stretch of the world in view.
+                    self.unanchor();
                     self.viewport.set_log(settings.log_axes());
                     self.show_settings(settings);
                     if self.block_edit.is_some() {
@@ -1393,7 +1411,8 @@ impl Running {
                 }
             }
             Some("exportDesmos") => {
-                let (state, warnings) = files::to_desmos(&self.rows, &self.viewport, &self.space());
+                let (state, warnings) =
+                    files::to_desmos(&self.rows, &self.saved_viewport(), &self.space());
                 let reply = serde_json::json!({
                     "state": state.to_string(),
                     "threeD": self.three_d(),
@@ -1672,6 +1691,56 @@ impl Running {
     }
 
     /// Zooms to the whole bell of the normal helper's μ and σ.
+    /// Extreme zoom's anchor follows the view: once a pixel is smaller than
+    /// f64 can place near the view, the view's centre moves into the anchor
+    /// (kept with as many digits as needed) and the viewport keeps only the
+    /// offset from it; zooming back out puts it back.
+    fn settle_anchor(&mut self) {
+        let extreme = self.engine.grid.extreme_zoom && !self.viewport.any_log();
+        self.viewport.extreme = extreme;
+        let upp = self.viewport.units_per_px;
+        if !extreme {
+            self.unanchor();
+            self.viewport.units_per_px = upp.max(graph_core::viewport::MIN_UNITS_PER_PX);
+            return;
+        }
+        let center = self.viewport.center;
+        match &self.engine.anchor {
+            Some(_) if upp >= 2.0 * crate::deep::ANCHOR_BELOW => self.unanchor(),
+            Some(a) => {
+                if center != [0.0, 0.0] {
+                    let moved = a.shifted(center, crate::deep::bits_for(upp));
+                    self.engine.anchor = Some(moved);
+                    self.viewport.center = [0.0, 0.0];
+                }
+            }
+            None if upp < crate::deep::ANCHOR_BELOW => {
+                self.engine.anchor = Some(crate::deep::Anchor::new(center));
+                self.viewport.center = [0.0, 0.0];
+            }
+            None => {}
+        }
+    }
+
+    /// Puts an extreme zoom's anchor back into the view's centre.
+    fn unanchor(&mut self) {
+        if let Some(a) = self.engine.anchor.take() {
+            let at = a.to_f64();
+            self.viewport.center[0] += at[0];
+            self.viewport.center[1] += at[1];
+        }
+    }
+
+    /// The view with its centre in world units, as files keep it.
+    fn saved_viewport(&self) -> Viewport {
+        let mut vp = self.viewport;
+        if let Some(a) = &self.engine.anchor {
+            let at = a.to_f64();
+            vp.center = [vp.center[0] + at[0], vp.center[1] + at[1]];
+        }
+        vp
+    }
+
     fn fit_normal(&mut self) {
         let Some(normal) = self.engine.axes.normal else {
             return;
@@ -1683,6 +1752,7 @@ impl Running {
         let y_scale = self.engine.axes.steps.y_scale();
         let (center, units) =
             crate::axes::fit(normal, y_scale, area.width as f64, area.height as f64);
+        self.engine.anchor = None;
         self.viewport.center = center;
         self.viewport.units_per_px = units;
         self.viewport.y_scale = y_scale;
@@ -1704,7 +1774,7 @@ impl Running {
             self.block_edit = Some(BlockEdit {
                 doc: std::mem::take(&mut self.doc),
                 rows: self.rows.clone(),
-                viewport: self.viewport,
+                viewport: self.saved_viewport(),
                 space: self.space(),
             });
         }
@@ -1724,6 +1794,7 @@ impl Running {
                 }
             }
         }
+        self.engine.anchor = None;
         self.viewport = vp;
         self.show_settings(files::settings_from(&value["settings"]));
         let rows = headless::block_rows(&value["rows"]);
@@ -1745,9 +1816,10 @@ impl Running {
             return;
         };
         let area = self.graph_area();
+        let vp = self.saved_viewport();
         let mut view = serde_json::json!({
-            "x": self.viewport.center[0],
-            "y": self.viewport.center[1],
+            "x": vp.center[0],
+            "y": vp.center[1],
             "w": self.viewport.units_per_px * area.width as f64,
         });
         if self.viewport.any_log() {
@@ -1759,6 +1831,7 @@ impl Running {
             serde_json::json!({ "rows": self.rows, "view": view, "settings": settings, "done": true }),
         );
         self.doc = saved.doc;
+        self.engine.anchor = None;
         self.viewport = saved.viewport;
         self.apply_space(saved.space);
         let rows = saved.rows.clone();
@@ -1816,6 +1889,7 @@ impl Running {
     fn blank_graph(&mut self) {
         self.doc.loading(None);
         let area = self.graph_area();
+        self.engine.anchor = None;
         self.viewport = Viewport::new(area.width as f64, area.height as f64);
         // A new graph keeps the mode, with the box as it starts.
         self.apply_space(Space {
@@ -1939,7 +2013,7 @@ impl Running {
     }
 
     fn save_to(&mut self, path: PathBuf) {
-        let text = files::to_file(&self.rows, &self.viewport, &self.space());
+        let text = files::to_file(&self.rows, &self.saved_viewport(), &self.space());
         match std::fs::write(&path, text) {
             Ok(()) => {
                 self.remember_graph(&path);
@@ -1962,6 +2036,7 @@ impl Running {
                 }
                 self.doc.loading((!imported).then_some(path));
                 if let Some(view) = view {
+                    self.engine.anchor = None;
                     view.apply(&mut self.viewport);
                 }
                 self.apply_space(space);
@@ -2016,6 +2091,7 @@ impl Running {
                 // Like an opened Desmos file, it saves to a new graph file.
                 self.doc.loading(None);
                 if let Some(view) = view {
+                    self.engine.anchor = None;
                     view.apply(&mut self.viewport);
                 }
                 let mut space = files::space_of(text);
@@ -2041,6 +2117,7 @@ impl Running {
         };
         restored.resume(&mut self.doc);
         if let Some(view) = restored.view {
+            self.engine.anchor = None;
             view.apply(&mut self.viewport);
         }
         self.apply_space(restored.space);
@@ -2074,7 +2151,10 @@ impl Running {
         let path = files::autosave_path()?;
         let contents = match &self.block_edit {
             Some(b) => files::autosave_contents(&b.doc, &b.rows, &b.viewport, &b.space),
-            None => files::autosave_contents(&self.doc, &self.rows, &self.viewport, &self.space()),
+            None => {
+                let vp = self.saved_viewport();
+                files::autosave_contents(&self.doc, &self.rows, &vp, &self.space())
+            }
         };
         self.autosave_seq += 1;
         Some((path, contents, self.autosave_seq))
