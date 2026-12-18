@@ -1,5 +1,5 @@
 // The reference panel: trig identities, derivatives and integrals, Laplace
-// transforms, and the definitions of the special functions the app knows. It opens beside the
+// Fourier and other transforms, and the definitions of the special functions the app knows. It opens beside the
 // expression list (or on the right of a document) with the book button or
 // Ctrl+Alt+R. Clicking one side of a formula types that side at the cursor
 // of the last math field; the + button types the whole formula.
@@ -535,7 +535,7 @@
       { m: [Lp(ft), '=', Fs, '=', DI('0', inf, E('-st') + ft)], n: 'Exists for s > a when f is piecewise continuous and |f(t)| ≤ Meᵃᵗ (exponential order a)' },
       { m: [Lp(ft), '=', '\\lim_{A\\to\\infty}' + DI('0', 'A', E('-st') + ft)], n: 'The improper integral written as a limit' },
       { m: ['\\lim_{s\\to\\infty}' + Fs, '=', '0'], n: 'True of every transform of a function, so s, 1 or eˢ are not transforms of one (δ is the exception)' },
-      { text: 'Solve on an expression in t offers “Laplace transform”; Solve on an expression in s offers the inverse.' }] },
+      { text: 'Solve on an expression offers “Laplace transform” (in t, or the row’s own variable); Solve on an expression in s offers the inverse. Type ;lt or ;ilt for 𝓛{ } and 𝓛⁻¹{ }, and Solve works out the inside.' }] },
     { h: 'Inverse transform', k: 'inverse laplace bromwich mellin complex inversion residue', items: [
       { m: [ft, '=', iLp(Fs)] },
       { m: [ft, '=', F('1', '2\\pi i') + '\\int_{\\gamma-i\\infty}^{\\gamma+i\\infty}' + E('st') + Fs + '\\ ds'], n: 'The Bromwich integral: a vertical line Re(s) = γ to the right of every singularity of F, for t > 0' },
@@ -601,6 +601,182 @@
     { h: 'Limit theorems', k: 'initial value theorem final value theorem', items: [
       { m: ['\\lim_{t\\to0^+}' + ft, '=', '\\lim_{s\\to\\infty}s' + Fs], n: 'Initial value theorem' },
       { m: ['\\lim_{t\\to\\infty}' + ft, '=', '\\lim_{s\\to0}s' + Fs], n: 'Final value theorem: only when every pole of sF(s) has Re(s) < 0 (no sin or cos left, nothing growing)' }] }
+  ];
+
+  // Fourier transforms: 𝓕{f(x)} = F(ω) = ∫ f(x)e^{−iωx} dx, the convention
+  // Solve uses. Click F(ω) to type the transform.
+  var om = '\\omega ';
+  function Fo(x) { return '\\mathcal{F}\\left\\{' + x + '\\right\\}'; }
+  function iFo(x) { return '\\mathcal{F}^{-1}\\left\\{' + x + '\\right\\}'; }
+  function Fc(x) { return '\\mathcal{F}_c\\left\\{' + x + '\\right\\}'; }
+  function Fsn(x) { return '\\mathcal{F}_s\\left\\{' + x + '\\right\\}'; }
+  function Fw(x) { return 'F' + P(x || om); }
+  function Gw(x) { return 'G' + P(x || om); }
+  var fx = 'f' + P('x'), gx = 'g' + P('x');
+  function WI(body, d) { return '\\int_{-\\infty}^{\\infty}' + body + '\\ d' + (d || 'x'); }
+  function sgn(x) { return op('sgn') + P(x); }
+  function bar(x) { return '\\overline{' + x + '}'; }
+  var FOURIER = [
+    { h: 'Definition', k: 'fourier transform definition frequency spectrum absolutely integrable', n: 'f is defined on the whole line; ω is the angular frequency', items: [
+      { m: [Fo(fx), '=', Fw(), '=', WI(fx + E('-i' + om + 'x'))], n: 'Exists when ∫|f(x)| dx is finite; δ, 1, sin and cos have transforms with δ in them' },
+      { m: [Fw(), '=', WI(fx + cos(om + 'x')) + '-i' + WI(fx + sin(om + 'x'))], n: 'The same integral split into real and imaginary parts' },
+      { m: ['\\lim_{\\left|' + om + '\\right|\\to\\infty}' + Fw(), '=', '0'], n: 'Riemann–Lebesgue lemma, for absolutely integrable f' },
+      { text: 'Solve on an expression in x (or t) offers “Fourier transform”, “Fourier cosine transform” and “Fourier sine transform”; Solve on an expression in ω offers the inverse. Type ;ft, ;ift, ;fct or ;fst for 𝓕{ }, 𝓕⁻¹{ }, 𝓕_c{ } and 𝓕_s{ }, and Solve works out the inside.' }] },
+    { h: 'Inverse transform', k: 'inverse fourier integral theorem', items: [
+      { m: [fx, '=', iFo(Fw())] },
+      { m: [fx, '=', F('1', '2\\pi') + WI(Fw() + E('i' + om + 'x'), om)], n: 'At a jump of f the integral gives the average of the two one-sided limits' },
+      { m: [iFo('a' + Fw() + '+b' + Gw()), '=', 'a' + fx + '+b' + gx], n: 'The inverse is linear too' },
+      { text: 'In practice: split F(ω) into partial fractions in iω (Solve → Partial fractions), then read each piece off the table with the shift rules. Poles in the lower half plane give terms for x > 0.' }] },
+    { h: 'Other conventions', k: 'unitary ordinary frequency hertz xi convention 2 pi', n: 'Books differ in where the 2π goes; this panel and Solve use the first row', items: [
+      { table: { cols: ['#Transform', '#Inverse'], rows: [
+        [WI(fx + E('-i' + om + 'x')), F('1', '2\\pi') + WI(Fw() + E('i' + om + 'x'), om)],
+        [F('1', R('2\\pi')) + WI(fx + E('-i' + om + 'x')), F('1', R('2\\pi')) + WI(Fw() + E('i' + om + 'x'), om)],
+        [WI(fx + E('-2\\pi i\\xi x')), WI('\\hat{f}' + P('\\xi') + E('2\\pi i\\xi x'), '\\xi')]] } },
+      { m: ['\\hat{f}' + P('\\xi'), '=', Fw('2\\pi\\xi')], n: 'Ordinary frequency ξ (in hertz when x is time) from angular frequency ω = 2πξ' }] },
+    { h: 'Table of transforms', k: 'fourier table pairs gaussian exponential decay box rect triangle sinc lorentzian sech', n: 'a > 0 and b are constants, n = 0, 1, 2, …; u is the unit step, u(x) = 1 for x ≥ 0 and 0 before (type {x≥0:1,0})', items: [
+      { m: [Fo(E('-a\\left|x\\right|')), '=', F('2a', 'a^2+' + om + '^2')] },
+      { m: [Fo(E('-ax') + u('x')), '=', F('1', 'a+i' + om)], n: 'Decay for x > 0, zero before' },
+      { m: [Fo(E('ax') + u('-x')), '=', F('1', 'a-i' + om)] },
+      { m: [Fo('x^n' + E('-ax') + u('x')), '=', F('n!', P('a+i' + om) + '^{n+1}')] },
+      { m: [Fo(E('-ax') + cos('bx') + u('x')), '=', F('a+i' + om, P('a+i' + om) + '^2+b^2')] },
+      { m: [Fo(E('-ax') + sin('bx') + u('x')), '=', F('b', P('a+i' + om) + '^2+b^2')] },
+      { m: [Fo(E('-ax^2')), '=', R(F('\\pi', 'a')) + E('-' + F(om + '^2', '4a'))], n: 'A Gaussian transforms to a Gaussian' },
+      { m: [Fo(E('-' + F('x^2', '2'))), '=', R('2\\pi') + E('-' + F(om + '^2', '2'))] },
+      { m: [Fo(u('x+a') + '-' + u('x-a')), '=', F('2' + sin('a' + om), om)], n: 'A box of width 2a: 1 for |x| < a (type {−a<x<a:1,0})' },
+      { m: [Fo(op('max') + P('1-' + F(A('x'), 'a') + ',0')), '=', F('4' + pw('sin', '2', P(F('a' + om, '2'))), 'a' + om + '^2')], n: 'A triangle of height 1 and half-width a' },
+      { m: [Fo(F(sin('ax'), 'x')), '=', '\\pi' + B(u(om + '+a') + '-' + u(om + '-a'))], n: 'The sinc function transforms to a box' },
+      { m: [Fo(F('1', 'x^2+a^2')), '=', F('\\pi', 'a') + E('-a\\left|' + om + '\\right|')], n: 'Lorentzian (Cauchy) profile' },
+      { m: [Fo(F('x', 'x^2+a^2')), '=', '-i\\pi' + sgn(om) + E('-a\\left|' + om + '\\right|')] },
+      { m: [Fo(fn('sech', 'ax')), '=', F('\\pi', 'a') + fn('sech', F('\\pi' + om, '2a'))] },
+      { m: [Fo(F('1', R(A('x')))), '=', R(F('2\\pi', A(om)))] }] },
+    { h: 'Delta, step and waves', k: 'dirac delta heaviside sign signum constant sine cosine comb distribution generalized', n: 'These are generalized functions: the integral is read in the sense of distributions; δ is the Dirac delta and a is real', items: [
+      { m: [Fo(dl('x')), '=', '1'] },
+      { m: [Fo(dl('x-a')), '=', E('-ia' + om)] },
+      { m: [Fo('1'), '=', '2\\pi' + dl(om)] },
+      { m: [Fo(E('iax')), '=', '2\\pi' + dl(om + '-a')] },
+      { m: [Fo(cos('ax')), '=', '\\pi' + B(dl(om + '-a') + '+' + dl(om + '+a'))] },
+      { m: [Fo(sin('ax')), '=', '-i\\pi' + B(dl(om + '-a') + '-' + dl(om + '+a'))] },
+      { m: [Fo(sgn('x')), '=', F('2', 'i' + om)] },
+      { m: [Fo(u('x')), '=', '\\pi' + dl(om) + '+' + F('1', 'i' + om)] },
+      { m: [Fo(F('1', 'x')), '=', '-i\\pi' + sgn(om)], n: 'As a principal value; this is the Hilbert transform kernel' },
+      { m: [Fo('x^n'), '=', '2\\pi i^n' + '\\delta^{\\left(n\\right)}' + P(om)] },
+      { m: [Fo('\\sum_{n=-\\infty}^{\\infty}' + dl('x-nT')), '=', F('2\\pi', 'T') + '\\sum_{k=-\\infty}^{\\infty}' + dl(om + '-' + F('2\\pi k', 'T'))], n: 'Dirac comb with spacing T' }] },
+    { h: 'Properties', k: 'linearity shift shifting modulation scaling reflection conjugate duality symmetry even odd real', items: [
+      { m: [Fo('a' + fx + '+b' + gx), '=', 'a' + Fw() + '+b' + Gw()], n: 'Linearity' },
+      { m: [Fo('f' + P('x-a')), '=', E('-ia' + om) + Fw()], n: 'Shift in x' },
+      { m: [Fo(E('iax') + fx), '=', Fw(om + '-a')], n: 'Shift in ω' },
+      { m: [Fo(fx + cos('ax')), '=', half + B(Fw(om + '-a') + '+' + Fw(om + '+a'))], n: 'Modulation' },
+      { m: [Fo(fx + sin('ax')), '=', F('1', '2i') + B(Fw(om + '-a') + '-' + Fw(om + '+a'))] },
+      { m: [Fo('f' + P('ax')), '=', F('1', A('a')) + Fw(F(om, 'a'))], n: 'Scaling, a ≠ 0: squeezing f spreads F' },
+      { m: [Fo('f' + P('-x')), '=', Fw('-' + om)], n: 'Reflection' },
+      { m: [Fo(bar(fx)), '=', bar(Fw('-' + om))], n: 'Conjugation' },
+      { m: [Fo('F' + P('x')), '=', '2\\pi f' + P('-' + om)], n: 'Duality: every pair gives another' },
+      { m: [Fw('-' + om), '=', bar(Fw())], n: 'f real. Real and even f: F is real and even. Real and odd f: F is imaginary and odd' }] },
+    { h: 'Derivatives and integrals', k: 'derivative integral differentiation multiplication by x ode', items: [
+      { m: [Fo("f'" + P('x')), '=', 'i' + om + Fw()], n: 'f → 0 as x → ±∞' },
+      { m: [Fo("f''" + P('x')), '=', '-' + om + '^2' + Fw()] },
+      { m: [Fo('f^{\\left(n\\right)}' + P('x')), '=', P('i' + om) + '^n' + Fw()], n: 'Differentiating multiplies by iω' },
+      { m: [Fo('x' + fx), '=', "iF'" + P(om)] },
+      { m: [Fo('x^n' + fx), '=', 'i^n' + 'F^{\\left(n\\right)}' + P(om)], n: 'Multiplying by x differentiates in ω' },
+      { m: [Fo('\\int_{-\\infty}^{x}f' + P('\\tau') + '\\ d\\tau'), '=', F(Fw(), 'i' + om) + '+\\pi F' + P('0') + dl(om)] },
+      { text: 'To solve a linear ODE on the whole line: transform both sides, solve for Y(ω), then invert. The answer is the solution that decays at ±∞.' }] },
+    { h: 'Convolution', k: 'convolution product star', items: [
+      { m: [P('f*g') + P('x'), '=', WI('f' + P('\\tau') + 'g' + P('x-\\tau'), '\\tau')], n: 'The convolution over the whole line; f * g = g * f' },
+      { m: [Fo(P('f*g') + P('x')), '=', Fw() + Gw()] },
+      { m: [Fo(fx + gx), '=', F('1', '2\\pi') + P('F*G') + P(om)] },
+      { m: [iFo(Fw() + Gw()), '=', WI('f' + P('\\tau') + 'g' + P('x-\\tau'), '\\tau')], n: 'Inverts a product' }] },
+    { h: 'Parseval and Plancherel', k: 'parseval plancherel energy power uncertainty', items: [
+      { m: [WI(A(fx) + '^2'), '=', F('1', '2\\pi') + WI(A(Fw()) + '^2', om)], n: 'Energy is the same on both sides (Plancherel)' },
+      { m: [WI(fx + bar(gx)), '=', F('1', '2\\pi') + WI(Fw() + bar(Gw()), om)], n: 'Parseval' },
+      { m: ['\\Delta x\\ \\Delta' + om, '\\ge', half], n: 'Uncertainty principle, with Δ the standard deviations of |f|² and |F|²; equality for Gaussians' }] },
+    { h: 'Cosine and sine transforms', k: 'fourier cosine sine transform half line semi infinite', n: 'For f on x ≥ 0 only. For an ODE or PDE on x ≥ 0, use the sine transform when f(0) is given and the cosine transform when f′(0) is given', items: [
+      { m: [Fc(fx), '=', DI('0', inf, fx + cos(om + 'x'), 'x')], n: 'Inverse: f(x) = (2/π)∫₀^∞ F_c(ω)cos ωx dω' },
+      { m: [Fsn(fx), '=', DI('0', inf, fx + sin(om + 'x'), 'x')], n: 'Inverse: f(x) = (2/π)∫₀^∞ F_s(ω)sin ωx dω' },
+      { m: [Fc(E('-ax')), '=', F('a', 'a^2+' + om + '^2')], n: 'a > 0' },
+      { m: [Fsn(E('-ax')), '=', F(om, 'a^2+' + om + '^2')], n: 'a > 0' },
+      { m: [Fc("f'" + P('x')), '=', om + '\\mathcal{F}_s\\left\\{f\\right\\}-f' + P('0')] },
+      { m: [Fsn("f'" + P('x')), '=', '-' + om + '\\mathcal{F}_c\\left\\{f\\right\\}'] },
+      { m: [Fc("f''" + P('x')), '=', '-' + om + '^2\\mathcal{F}_c\\left\\{f\\right\\}-' + "f'" + P('0')], n: 'Use when f′(0) is given' },
+      { m: [Fsn("f''" + P('x')), '=', '-' + om + '^2\\mathcal{F}_s\\left\\{f\\right\\}+' + om + 'f' + P('0')], n: 'Use when f(0) is given' },
+      { m: [Fo(fx), '=', '2\\mathcal{F}_c\\left\\{f\\right\\}'], n: 'f even' }] },
+    { h: 'Uses and links', k: 'heat equation kernel pde laplace relation fourier series dft fft discrete', items: [
+      { m: [F('\\partial u', '\\partial t') + '=k' + F('\\partial^2u', '\\partial x^2'), '\\Rightarrow', '\\hat{u}' + P(om + ',t') + '=' + Fw() + E('-k' + om + '^2t')], n: 'Heat equation on the whole line, u(x, 0) = f(x): transform in x, solve the ODE in t' },
+      { m: ['u' + P('x,t'), '=', F('1', R('4\\pi kt')) + WI('f' + P('y') + E('-' + F(P('x-y') + '^2', '4kt')), 'y')], n: 'Inverting gives a convolution with the heat kernel' },
+      { m: [Fw(), '=', 'F_{\\mathcal{L}}' + P('i' + om)], n: 'F_𝓛(s) = 𝓛{f}(s) put at s = iω: true when f = 0 for x < 0 and the Laplace integral converges on Re s = 0' },
+      { m: ['X_k', '=', S('0', 'N-1', 'x_n' + E('-' + F('2\\pi ikn', 'N')))], n: 'Discrete Fourier transform of N samples; inverse x_n = (1/N)Σ X_k e^{2πikn/N}. In a Python script: numpy.fft.fft' },
+      { text: 'A Fourier series is the transform of a periodic function: its transform is a comb of deltas at the harmonics, 2π Σ cₙ δ(ω − nπ/L).' }] }
+  ];
+
+  // Other transforms: Z, Mellin, Hilbert and Hankel. Typed with ;zt, ;mt,
+  // ;hil and ;hank; Solve reads them.
+  function Zt(x) { return '\\mathcal{Z}\\left\\{' + x + '\\right\\}'; }
+  function iZt(x) { return '\\mathcal{Z}^{-1}\\left\\{' + x + '\\right\\}'; }
+  function Mt(x) { return '\\mathcal{M}\\left\\{' + x + '\\right\\}'; }
+  function Ht(x) { return '\\mathcal{H}\\left\\{' + x + '\\right\\}'; }
+  function Hk(nu, x) { return '\\mathcal{H}_{' + nu + '}\\left\\{' + x + '\\right\\}'; }
+  var Xz = 'X' + P('z');
+  function J(nu, x) { return 'J_{' + nu + '}' + P(x); }
+  var OTHER = [
+    { h: 'Z-transform: definition', k: 'z transform discrete sequence difference equation', n: 'For a sequence xₙ, n = 0, 1, 2, … (type it in n). Type ;zt and ;izt', items: [
+      { m: [Zt('x_n'), '=', Xz, '=', S('0', inf, 'x_nz^{-n}')], n: 'Converges for |z| outside a circle through the largest pole' },
+      { m: ['x_n', '=', iZt(Xz), '=', F('1', '2\\pi i') + '\\oint_C ' + Xz + 'z^{n-1}\\ dz'], n: 'C circles every pole; in practice split X(z)/z into partial fractions and read off the table' },
+      { text: 'Solve on an expression in n offers “Z-transform”; on an expression in z, the inverse.' }] },
+    { h: 'Z-transform: table', k: 'z transform table unit step impulse geometric ramp', n: 'a and b are constants', items: [
+      { m: [Zt('\\delta_n'), '=', '1'], n: 'The unit impulse: 1 at n = 0, 0 after' },
+      { m: [Zt('1'), '=', F('z', 'z-1')], n: '|z| > 1; the unit step' },
+      { m: [Zt('a^n'), '=', F('z', 'z-a')], n: '|z| > |a|' },
+      { m: [Zt('n'), '=', F('z', P('z-1') + '^2')] },
+      { m: [Zt('n^2'), '=', F('z' + P('z+1'), P('z-1') + '^3')] },
+      { m: [Zt('na^n'), '=', F('az', P('z-a') + '^2')] },
+      { m: [Zt(sin('bn')), '=', F('z' + sin('b'), 'z^2-2z' + cos('b') + '+1')] },
+      { m: [Zt(cos('bn')), '=', F('z' + P('z-' + cos('b')), 'z^2-2z' + cos('b') + '+1')] },
+      { m: [Zt('a^n' + sin('bn')), '=', F('az' + sin('b'), 'z^2-2az' + cos('b') + '+a^2')] }] },
+    { h: 'Z-transform: properties', k: 'z transform shift delay advance convolution initial final value', items: [
+      { m: [Zt('x_{n-k}'), '=', 'z^{-k}' + Xz], n: 'Delay by k (xₙ = 0 for n < 0)' },
+      { m: [Zt('x_{n+1}'), '=', 'z' + Xz + '-zx_0'] },
+      { m: [Zt('x_{n+2}'), '=', 'z^2' + Xz + '-z^2x_0-zx_1'], n: 'Use these to solve recurrences, as the Laplace transform solves ODEs' },
+      { m: [Zt('a^nx_n'), '=', 'X' + P(F('z', 'a'))] },
+      { m: [Zt('nx_n'), '=', "-zX'" + P('z')] },
+      { m: [Zt(S('0', 'n', 'x_ky_{n-k}', 'k')), '=', Xz + 'Y' + P('z')], n: 'Convolution' },
+      { m: ['x_0', '=', '\\lim_{z\\to\\infty}' + Xz], n: 'Initial value theorem' },
+      { m: ['\\lim_{n\\to\\infty}x_n', '=', '\\lim_{z\\to1}' + P('z-1') + Xz], n: 'Final value theorem, when the limit exists' }] },
+    { h: 'Mellin transform', k: 'mellin transform gamma power scaling', n: 'Type ;mt. Solve works out the integral', items: [
+      { m: [Mt(fx), '=', 'F' + P('s'), '=', DI('0', inf, 'x^{s-1}' + fx, 'x')], n: 'Converges in a strip a < Re s < b' },
+      { m: [fx, '=', F('1', '2\\pi i') + '\\int_{c-i\\infty}^{c+i\\infty}x^{-s}F' + P('s') + '\\ ds'], n: 'The inverse, with c in the strip' },
+      { m: [Mt(E('-x')), '=', Gam('s')], n: 'Re s > 0' },
+      { m: [Mt(E('-ax')), '=', 'a^{-s}' + Gam('s')], n: 'a > 0, Re s > 0' },
+      { m: [Mt(E('-x^2')), '=', half + Gam(F('s', '2'))], n: 'Re s > 0' },
+      { m: [Mt(F('1', '1+x')), '=', F('\\pi', sin('\\pi s'))], n: '0 < Re s < 1' },
+      { m: [Mt(sin('x')), '=', Gam('s') + sin(F('\\pi s', '2'))], n: '−1 < Re s < 1' },
+      { m: [Mt(cos('x')), '=', Gam('s') + cos(F('\\pi s', '2'))], n: '0 < Re s < 1' },
+      { m: [Mt(ln('1+x')), '=', F('\\pi', 's' + sin('\\pi s'))], n: '−1 < Re s < 0' },
+      { m: [Mt('x^a' + fx), '=', 'F' + P('s+a')] },
+      { m: [Mt('f' + P('ax')), '=', 'a^{-s}F' + P('s')], n: 'a > 0' },
+      { m: [Mt('f' + P('x^a')), '=', F('1', 'a') + 'F' + P(F('s', 'a'))], n: 'a > 0' },
+      { m: [Mt("xf'" + P('x')), '=', '-sF' + P('s')] },
+      { m: [Mt(ln('x') + fx), '=', "F'" + P('s')] }] },
+    { h: 'Hilbert transform', k: 'hilbert transform analytic signal principal value quadrature', n: 'Type ;hil. Solve does ratios of polynomials, sines and cosines', items: [
+      { m: [Ht(fx), '=', F('1', '\\pi') + '\\operatorname{p.v.}\\int_{-\\infty}^{\\infty}' + F('f' + P('\\tau'), 'x-\\tau') + '\\ d\\tau'], n: 'The principal value: the same distance left and right of τ = x is cut out' },
+      { m: [Ht(cos('ax')), '=', sin('ax')], n: 'a > 0' },
+      { m: [Ht(sin('ax')), '=', '-' + cos('ax')], n: 'a > 0' },
+      { m: [Ht(F('1', '1+x^2')), '=', F('x', '1+x^2')] },
+      { m: [Ht(F('x', '1+x^2')), '=', '-' + F('1', '1+x^2')] },
+      { m: [Ht(F(sin('x'), 'x')), '=', F('1-' + cos('x'), 'x')] },
+      { m: [Ht(dl('x')), '=', F('1', '\\pi x')] },
+      { m: [Ht(u('x+a') + '-' + u('x-a')), '=', F('1', '\\pi') + ln(A(F('x+a', 'x-a')))], n: 'A box of half-width a' },
+      { m: [Ht(Ht(fx)), '=', '-' + fx], n: 'So the inverse is −ℋ' },
+      { m: [Fo(Ht(fx)), '=', '-i' + sgn(om) + Fw()], n: 'In frequency: positive frequencies turned by −90°, negative by +90°' },
+      { m: [fx + '+i' + Ht(fx)], n: 'The analytic signal: no negative frequencies; its modulus is the envelope' }] },
+    { h: 'Hankel transform', k: 'hankel transform bessel radial circular symmetry', n: 'Type ;hank (order ν, then the function of r). Solve tries the integral', items: [
+      { m: [Hk('\\nu', 'f' + P('r')), '=', 'F_{\\nu}' + P('k'), '=', DI('0', inf, 'f' + P('r') + J('\\nu', 'kr') + 'r', 'r')] },
+      { m: ['f' + P('r'), '=', DI('0', inf, 'F_{\\nu}' + P('k') + J('\\nu', 'kr') + 'k', 'k')], n: 'It is its own inverse' },
+      { m: [Hk('0', E('-ar^2')), '=', F(E('-' + F('k^2', '4a')), '2a')], n: 'a > 0' },
+      { m: [Hk('0', E('-ar')), '=', F('a', P('a^2+k^2') + '^{3/2}')], n: 'a > 0' },
+      { m: [Hk('0', F(E('-ar'), 'r')), '=', F('1', R('a^2+k^2'))], n: 'a > 0' },
+      { m: [Hk('0', F('1', 'r')), '=', F('1', 'k')] },
+      { m: [Hk('\\nu', 'f' + P('ar')), '=', F('1', 'a^2') + 'F_{\\nu}' + P(F('k', 'a'))], n: 'a > 0' },
+      { m: [Hk('0', "f''" + P('r') + '+' + F('1', 'r') + "f'" + P('r')), '=', '-k^2F_0' + P('k')], n: 'The radial Laplacian becomes multiplying by −k²' },
+      { m: [Fo('f' + P(R('x^2+y^2'))), '=', '2\\pi F_0' + P(R('\\omega_x^2+\\omega_y^2'))], n: 'A 2D Fourier transform of a circularly symmetric function is a Hankel transform of order 0' }] }
   ];
 
   var SPECIAL = [
@@ -1114,6 +1290,8 @@
     { title: 'Series', groups: SERIES },
     { title: 'Convergence tests', groups: CONVERGENCE },
     { title: 'Laplace transforms', groups: LAPLACE },
+    { title: 'Fourier transforms', groups: FOURIER },
+    { title: 'Other transforms', groups: OTHER },
     { title: 'Special functions', groups: SPECIAL },
     { title: 'Complex analysis', groups: COMPLEX },
     { title: 'Vectors & multivariable', groups: VECTORS },

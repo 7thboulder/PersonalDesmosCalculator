@@ -816,7 +816,7 @@ fn rational_steps(e: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Sym>
 }
 
 /// The product of a factored polynomial's whole-number factors.
-fn product_of_factors(fb: &poly::Factored) -> poly::P {
+pub(crate) fn product_of_factors(fb: &poly::Factored) -> poly::P {
     let mut out = vec![Q::ONE];
     for (f, m) in &fb.factors {
         let fq: poly::P = f.iter().map(|&c| Q::int(c)).collect();
@@ -856,7 +856,7 @@ impl Sym {
     }
 }
 
-fn mul_poly(a: &[Q], b: &[Q]) -> poly::P {
+pub(crate) fn mul_poly(a: &[Q], b: &[Q]) -> poly::P {
     let mut out = vec![Q::ZERO; a.len() + b.len() - 1];
     for (i, x) in a.iter().enumerate() {
         for (j, y) in b.iter().enumerate() {
@@ -869,7 +869,7 @@ fn mul_poly(a: &[Q], b: &[Q]) -> poly::P {
 }
 
 /// Gaussian elimination on an augmented matrix of fractions.
-fn solve_linear(rows: &mut [Vec<Q>]) -> Option<Vec<Q>> {
+pub(crate) fn solve_linear(rows: &mut [Vec<Q>]) -> Option<Vec<Q>> {
     let size = rows.len();
     for col in 0..size {
         let pivot = (col..size).find(|&r| !rows[r][col].is_zero())?;

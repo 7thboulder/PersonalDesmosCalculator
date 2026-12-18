@@ -18,6 +18,11 @@ pub struct Defs {
 }
 
 impl Defs {
+    /// Whether a row defines `name` as a function.
+    pub fn has_function(&self, name: &str) -> bool {
+        self.funcs.contains_key(name)
+    }
+
     pub fn from_rows(rows: &[String]) -> Defs {
         let mut defs = Defs::default();
         let mut values = Vec::new();
