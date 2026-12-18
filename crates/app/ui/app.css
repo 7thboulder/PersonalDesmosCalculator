@@ -1088,16 +1088,16 @@ button.icon:disabled { color: #bbb; cursor: default; }
 #style-menu.has-riemann .riemann-options, #style-menu.has-revolve .revolve-options { display: block; }
 #style-menu .riemann-options .styles button, #style-menu .revolve-options .styles button { width: auto; flex: 1; font: inherit; font-size: 12px; }
 #style-menu .revolve-options .revolve-at { width: 60px; }
-#calc-tools {
+#calc-tools, #fractal-tools {
   display: none; position: fixed; z-index: 21; top: 40px; left: 200px; padding: 4px 0;
   border: 1px solid #ccc; border-radius: 6px; background: #fff; box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18);
 }
-#calc-tools.open { display: block; }
-#calc-tools button {
+#calc-tools.open, #fractal-tools.open { display: block; }
+#calc-tools button, #fractal-tools button {
   display: block; width: 210px; padding: 7px 12px; border: 0; background: transparent;
   text-align: left; font-size: 14px; color: #333; cursor: pointer;
 }
-#calc-tools button:hover { background: #eef3fc; }
+#calc-tools button:hover, #fractal-tools button:hover { background: #eef3fc; }
 #style-menu .field-options { display: none; }
 #style-menu.has-field .field-options { display: block; }
 #style-menu .field-options .styles button { width: auto; flex: 1; font: inherit; font-size: 12px; }
@@ -1828,3 +1828,41 @@ button.update-toggle.has-update::after {
 /* Formulas in the reference panel: an operator with no limits shows no
    empty boxes for them. */
 #reference .mq-empty { background: transparent !important; }
+
+/* A fractal's colors: a gradient along escape speed, and how it is spread. */
+#style-menu .fractal-options { display: none; }
+#style-menu.has-fractal { width: 240px; }
+#style-menu.has-fractal .fractal-options { display: block; margin-bottom: 8px; }
+#style-menu.has-fractal .line-options { display: none; }
+#style-menu .fr-title { font-weight: 600; color: #444; margin-bottom: 6px; }
+#style-menu .fr-bar { position: relative; height: 34px; cursor: copy; margin: 0 6px; }
+#style-menu .fr-strip { position: absolute; left: 0; right: 0; top: 0; height: 20px; border-radius: 4px; border: 1px solid #ccc; }
+#style-menu .fr-stops { position: absolute; left: 0; right: 0; top: 18px; height: 14px; }
+#style-menu .fr-handle {
+  position: absolute; top: 0; width: 10px; height: 12px; margin-left: -6px;
+  border: 1px solid #666; border-radius: 2px 2px 5px 5px; cursor: ew-resize;
+  box-shadow: 0 0 0 1px #fff;
+}
+#style-menu .fr-handle.chosen { border-color: #2f72dc; box-shadow: 0 0 0 2px #2f72dc; }
+#style-menu .fr-handle.away { opacity: 0.3; }
+#style-menu .fr-stop-edit { display: flex; align-items: center; gap: 4px; margin: 2px 0 6px; }
+#style-menu .fr-stop-edit label { margin: 0; flex: 1; justify-content: flex-start; }
+#style-menu input[type=color] { width: 34px; height: 22px; padding: 0 1px; border: 1px solid #ccc; border-radius: 3px; background: #fff; cursor: pointer; }
+#style-menu .fr-stop-edit button { font: inherit; font-size: 11px; padding: 2px 6px; border: 1px solid #ddd; border-radius: 4px; background: #fff; cursor: pointer; }
+#style-menu .fr-stop-edit button:disabled { opacity: 0.4; cursor: default; }
+#style-menu .fr-presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 8px; }
+#style-menu .fr-preset { height: 16px; border: 1px solid #ccc; border-radius: 3px; cursor: pointer; padding: 0; }
+#style-menu .fr-preset.chosen { box-shadow: 0 0 0 2px #2f72dc; }
+#style-menu .fr-legacy { background: #fff; position: relative; }
+#style-menu .fr-legacy::after { content: 'Row color'; font-size: 10px; color: #555; }
+#style-menu .fr-legacy-note { font-size: 11px; color: #777; margin-bottom: 6px; }
+#style-menu .fractal-options .styles button { width: auto; flex: 1; font: inherit; font-size: 12px; }
+#style-menu .fractal-options input[type=number] { width: 70px; }
+#style-menu .fractal-options .fr-offset { width: 110px; }
+#style-menu .fractal-options .fr-formula-only { display: none; }
+#style-menu .fractal-options.fr-formula .fr-formula-only { display: flex; }
+#style-menu .fractal-options .fr-grad-only { display: none; }
+#style-menu .fractal-options.fr-gradient .fr-grad-only { display: flex; }
+#style-menu .fractal-options .fr-root-row { display: none !important; }
+#style-menu .fractal-options.fr-formula.fr-converge .fr-root-row { display: flex !important; margin: 0 0 6px; }
+#style-menu .fractal-options.fr-converge .fr-bail-row { display: none; }

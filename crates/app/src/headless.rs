@@ -225,6 +225,15 @@ pub fn render_png(path: &str, width: u32, height: u32, latex: &[String]) -> Resu
         None => (rows(latex), latex.to_vec()),
     };
     let latex = &latex[..];
+    // --fractal=JSON gives every row those fractal colour settings.
+    let mut rows = rows;
+    if let Some(json) = flag("--fractal=") {
+        let value: serde_json::Value =
+            serde_json::from_str(&json).map_err(|e| format!("--fractal: {e}"))?;
+        for r in rows.as_array_mut().into_iter().flatten() {
+            r["fractal"] = value.clone();
+        }
+    }
     let results = engine.update(&rows);
     // The axis steps set y's scale; --fit zooms to the normal helper's bell.
     vp.y_scale = engine.axes.steps.y_scale();

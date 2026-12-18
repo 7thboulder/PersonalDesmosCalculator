@@ -55,12 +55,48 @@ pub fn complex_body(re: &Program, im: &Program) -> Option<Shader> {
     })
 }
 
+/// A fractal's recurrence as WGSL: the bodies of
+/// `fn step(x: f32, y: f32, z: f32, e0: f32, e1: f32, e2: f32, e3: f32) -> vec2<f32>`
+/// and `fn start(…)` with the same arguments, named as the programs read
+/// them (z_n is x + iy, the point z + i e0, z_{n-1} e1 + i e2 and n e3; see
+/// [`crate::Recurrence`]). Their numbers are shared, read from `u.k`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecurrenceShader {
+    pub step: String,
+    pub start: String,
+    pub constants: Vec<f32>,
+}
+
+pub fn recurrence_body(r: &crate::Recurrence) -> Option<RecurrenceShader> {
+    let mut emitter = Emitter {
+        extra: true,
+        ..Default::default()
+    };
+    let pair = |emitter: &mut Emitter, p: &[Program; 2]| -> Option<String> {
+        let re = emitter.emit(&p[0])?;
+        let im = emitter.emit(&p[1])?;
+        emitter
+            .lines
+            .push_str(&format!("    return vec2<f32>({re}, {im});\n"));
+        Some(std::mem::take(&mut emitter.lines))
+    };
+    let step = pair(&mut emitter, &r.step)?;
+    let start = pair(&mut emitter, &r.start)?;
+    Some(RecurrenceShader {
+        step,
+        start,
+        constants: emitter.constants,
+    })
+}
+
 /// Writes programs as WGSL statements, sharing one list of numbers.
 #[derive(Default)]
 struct Emitter {
     constants: Vec<f32>,
     lines: String,
     next: usize,
+    /// z and the extra values are arguments named `z`, `e0`, `e1`, ….
+    extra: bool,
 }
 
 impl Emitter {
@@ -85,6 +121,8 @@ impl Emitter {
                 }),
                 Op::Arg(Arg::X) => stack.push("x".into()),
                 Op::Arg(Arg::Y) => stack.push("y".into()),
+                Op::Arg(Arg::Z) if self.extra => stack.push("z".into()),
+                Op::Arg(Arg::Extra(i)) if self.extra => stack.push(format!("e{i}")),
                 // Integrals are evaluated on the CPU.
                 Op::Arg(Arg::Local(_) | Arg::Z | Arg::Extra(_))
                 | Op::Integral { .. }

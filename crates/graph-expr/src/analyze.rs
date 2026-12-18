@@ -23,7 +23,7 @@ mod curvefit;
 mod fractal;
 mod statistics;
 mod tools;
-pub use fractal::Fractal;
+pub use fractal::{reads as recurrence_reads, Fractal, Power, Recurrence};
 pub use statistics::{set_random_seed, StatKind, StatOptions, StatsOut};
 pub use tools::{ToolOptions, RIEMANN_METHODS};
 
@@ -1806,6 +1806,21 @@ pub fn analyze_angles(
             }
         }
     }
+    // Fractals typed as recurrences, `z_{n+1} = …`, by letter; a row
+    // `z_0 = …` says where they start.
+    let recurrences: HashSet<String> = if mode == Mode::Flat {
+        parsed
+            .iter()
+            .filter_map(|p| match p {
+                Some(Ok(Statement::Relation(lhs, Relation::Eq, _))) => {
+                    fractal::recurrence_lhs(lhs).map(|(letter, _)| letter)
+                }
+                _ => None,
+            })
+            .collect()
+    } else {
+        HashSet::new()
+    };
     let results = rows
         .iter()
         .zip(parsed)
@@ -1829,6 +1844,29 @@ pub fn analyze_angles(
                     Ok(prop) => env.statement_row(row.id, &prop),
                     Err(e) => RowAnalysis::error(row.id, e),
                 };
+            }
+            if let Some(Ok(Statement::Relation(lhs, Relation::Eq, rhs))) = &parsed {
+                if let Some((letter, index)) = fractal::recurrence_lhs(lhs) {
+                    if recurrences.contains(&letter) {
+                        let start = env.vars.get(&format!("{letter}_0")).cloned();
+                        return env.recurrence_row(row.id, &letter, &index, rhs, start.as_ref());
+                    }
+                }
+            }
+            if let Some(Ok(Def::Var(name, _))) = &def {
+                if let Some(letter) = name.strip_suffix("_0") {
+                    if recurrences.contains(letter) {
+                        return RowAnalysis {
+                            kind: RowKind::NotYet,
+                            ..RowAnalysis::error(
+                                row.id,
+                                format!(
+                                    "Where {letter} starts in the fractal {letter}_{{n+1}} = …"
+                                ),
+                            )
+                        };
+                    }
+                }
             }
             let mut out = match (parsed, def) {
                 _ if table.is_some() => env.table_row(row.id, &table.expect("checked")),

@@ -358,7 +358,127 @@ pub struct GraphFractal {
     pub fractal: Fractal,
     /// A bifurcation diagram's function as WGSL.
     pub shader: Option<wgsl::Shader>,
+    /// A recurrence's step and start as WGSL.
+    pub formula: Option<wgsl::RecurrenceShader>,
     pub color: [f32; 4],
+    pub style: FractalStyle,
+}
+
+/// How a fractal row's colours are chosen in its style menu.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FractalStyle {
+    /// None keeps the row's own colour, as `mandelbrot()` draws it.
+    pub palette: Option<graph_render::Palette>,
+    /// Set in the menu; otherwise more as the view zooms in.
+    pub iterations: Option<u32>,
+    pub bailout: f64,
+    /// Colour by how fast points settle rather than escape.
+    pub converge: bool,
+}
+
+/// The gradient a fractal gets until its row picks another.
+pub const DEFAULT_GRADIENT: [(&str, f32); 5] = [
+    ("#000764", 0.0),
+    ("#206bcb", 0.16),
+    ("#edffff", 0.42),
+    ("#ffaa00", 0.6425),
+    ("#000200", 0.8575),
+];
+/// Iterations for one pass through the gradient, until the row says.
+pub const DEFAULT_CYCLE: f64 = 20.0;
+pub const DEFAULT_BAILOUT: f64 = 256.0;
+
+impl FractalStyle {
+    /// The row's `fractal` settings. `formula` rows always get a gradient
+    /// (the default one until chosen); `settles` is the guess at whether
+    /// a formula's points settle rather than escape, for when the row
+    /// hasn't chosen.
+    pub fn read(row: &Value, formula: bool, settles: bool) -> FractalStyle {
+        let s = &row["fractal"];
+        let rgb = |hex: &str| {
+            let c = parse_color(hex, 1.0);
+            [c[0], c[1], c[2]]
+        };
+        let mut stops: Vec<([f32; 3], f32)> = s["stops"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|stop| {
+                        let at = stop["at"].as_f64()?.clamp(0.0, 1.0) as f32;
+                        Some((rgb(stop["color"].as_str()?), at))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        stops.sort_by(|a, b| a.1.total_cmp(&b.1));
+        stops.truncate(graph_render::MAX_STOPS);
+        if stops.is_empty() && formula {
+            stops = DEFAULT_GRADIENT
+                .iter()
+                .map(|(c, at)| (rgb(c), *at))
+                .collect();
+        }
+        let converge = match s["mode"].as_str() {
+            Some("converge") => true,
+            Some("escape") => false,
+            _ => settles,
+        };
+        let palette = (!stops.is_empty()).then(|| graph_render::Palette {
+            stops,
+            interior: parse_color(s["interior"].as_str().unwrap_or("#000000"), 1.0),
+            cycle: s["cycle"].as_f64().unwrap_or(DEFAULT_CYCLE).max(0.0) as f32,
+            offset: s["offset"].as_f64().unwrap_or(0.0) as f32,
+            scale: match s["scale"].as_str() {
+                Some("log") => graph_render::Scale::Log,
+                Some("sqrt") => graph_render::Scale::Sqrt,
+                _ => graph_render::Scale::Linear,
+            },
+            smooth: s["smooth"].as_bool().unwrap_or(true),
+            // Settling points are told apart by which root they reach.
+            by_root: converge && s["byRoot"].as_bool().unwrap_or(true),
+        });
+        FractalStyle {
+            palette,
+            iterations: s["iterations"]
+                .as_f64()
+                .filter(|n| *n >= 1.0)
+                .map(|n| n.min(100_000.0) as u32),
+            bailout: s["bailout"]
+                .as_f64()
+                .filter(|b| *b > 0.0)
+                .unwrap_or(DEFAULT_BAILOUT),
+            converge,
+        }
+    }
+}
+
+/// Whether most points settle under a recurrence rather than escape, from
+/// a coarse look over the plane around 0: Newton's method settles, the
+/// Mandelbrot set escapes.
+pub fn mostly_settles(r: &graph_expr::Recurrence) -> bool {
+    let (mut settled, mut escaped) = (0, 0);
+    for i in 0..9 {
+        for j in 0..9 {
+            let p = [-2.0 + 0.5 * i as f64 + 0.01, -2.0 + 0.5 * j as f64 + 0.013];
+            let mut z = r.first(p);
+            let mut prev = [0.0, 0.0];
+            for n in 0..60 {
+                let next = r.next(z, p, prev, n as f64);
+                let moved = (next[0] - z[0]).powi(2) + (next[1] - z[1]).powi(2);
+                prev = z;
+                z = next;
+                if !(z[0].is_finite() && z[1].is_finite()) || z[0].hypot(z[1]) > DEFAULT_BAILOUT {
+                    escaped += 1;
+                    break;
+                }
+                if moved < 1e-10 {
+                    settled += 1;
+                    break;
+                }
+            }
+        }
+    }
+    settled > escaped
 }
 
 /// A region's field, in the form graph-core traces.
@@ -818,10 +938,20 @@ impl Engine {
                     Fractal::Bifurcation { program, .. } => wgsl::body(program),
                     _ => None,
                 };
+                let (formula, style) = match fractal {
+                    Fractal::Recurrence(r) => {
+                        let formula = wgsl::recurrence_body(r);
+                        let settles = row["fractal"]["mode"].is_null() && mostly_settles(r);
+                        (formula, FractalStyle::read(row, true, settles))
+                    }
+                    _ => (None, FractalStyle::read(row, false, false)),
+                };
                 self.fractals.push(GraphFractal {
                     fractal: fractal.clone(),
                     shader,
+                    formula,
                     color,
+                    style,
                 });
             }
             // A cobweb is a path: lines through its points, without dots.
@@ -1516,30 +1646,71 @@ impl Engine {
                 .max(0.0);
             (250.0 + 150.0 * depth) as u32
         };
+        let escape = |f: &GraphFractal, power: u32, julia: Option<[f64; 2]>, iterations: u32| {
+            let (orbits, start_len) = match julia {
+                Some(c) => {
+                    let mut orbits = orbit(reference, c, iterations, power);
+                    let start_len = orbits.len() as u32;
+                    orbits.extend(orbit([0.0, 0.0], c, iterations, power));
+                    (orbits, start_len)
+                }
+                None => (orbit([0.0, 0.0], reference, iterations, power), 0),
+            };
+            graph_render::Fractal::Escape(graph_render::Escape {
+                orbits,
+                start_len,
+                julia: julia.is_some(),
+                reference_px: reference_px.map(|v| v as f32),
+                units_per_px: units_per_px as f32,
+                iterations,
+                color: f.color,
+                power,
+                palette: f.style.palette.clone(),
+            })
+        };
         self.fractals
             .iter()
             .filter_map(|f| {
                 Some(match &f.fractal {
-                    Fractal::Mandelbrot { iterations } | Fractal::Julia { iterations, .. } => {
-                        let iterations = iterations.unwrap_or_else(auto_iterations);
-                        let (orbits, start_len, julia) = match &f.fractal {
-                            Fractal::Julia { c, .. } => {
-                                let mut orbits = orbit(reference, *c, iterations);
-                                let start_len = orbits.len() as u32;
-                                orbits.extend(orbit([0.0, 0.0], *c, iterations));
-                                (orbits, start_len, true)
+                    Fractal::Mandelbrot { iterations } => {
+                        let n = f
+                            .style
+                            .iterations
+                            .or(*iterations)
+                            .unwrap_or_else(auto_iterations);
+                        escape(f, 2, None, n)
+                    }
+                    Fractal::Julia { c, iterations } => {
+                        let n = f
+                            .style
+                            .iterations
+                            .or(*iterations)
+                            .unwrap_or_else(auto_iterations);
+                        escape(f, 2, Some(*c), n)
+                    }
+                    Fractal::Recurrence(r) => {
+                        let n = f.style.iterations.unwrap_or_else(auto_iterations);
+                        // z^d + c zooms as deep as f64 allows, unless it is
+                        // to be coloured by settling.
+                        match r.power {
+                            Some(p) if !f.style.converge => escape(f, p.d, p.julia, n),
+                            _ => {
+                                let shader = f.formula.as_ref()?;
+                                graph_render::Fractal::Formula(graph_render::Formula {
+                                    step: shader.step.clone(),
+                                    start: shader.start.clone(),
+                                    constants: shader.constants.clone(),
+                                    center: reference,
+                                    reference_px: reference_px.map(|v| v as f32),
+                                    units_per_px: units_per_px as f32,
+                                    iterations: n,
+                                    bailout: f.style.bailout as f32,
+                                    converge: f.style.converge,
+                                    palette: f.style.palette.clone()?,
+                                    opacity: f.color[3],
+                                })
                             }
-                            _ => (orbit([0.0, 0.0], reference, iterations), 0, false),
-                        };
-                        graph_render::Fractal::Escape(graph_render::Escape {
-                            orbits,
-                            start_len,
-                            julia,
-                            reference_px: reference_px.map(|v| v as f32),
-                            units_per_px: units_per_px as f32,
-                            iterations,
-                            color: f.color,
-                        })
+                        }
                     }
                     Fractal::Bifurcation { start, .. } => {
                         let shader = f.shader.as_ref()?;
@@ -1654,11 +1825,15 @@ impl Engine {
 
 /// The orbit of z → z² + c from `z`, in f64, until it escapes or has
 /// taken `iterations` steps.
-fn orbit(mut z: [f64; 2], c: [f64; 2], iterations: u32) -> Vec<[f32; 2]> {
+fn orbit(mut z: [f64; 2], c: [f64; 2], iterations: u32, power: u32) -> Vec<[f32; 2]> {
     let mut out = Vec::with_capacity(iterations as usize + 1);
     out.push(z.map(|v| v as f32));
     for _ in 0..iterations {
-        z = [z[0] * z[0] - z[1] * z[1] + c[0], 2.0 * z[0] * z[1] + c[1]];
+        let mut w = [1.0, 0.0];
+        for _ in 0..power {
+            w = [w[0] * z[0] - w[1] * z[1], w[0] * z[1] + w[1] * z[0]];
+        }
+        z = [w[0] + c[0], w[1] + c[1]];
         out.push(z.map(|v| v as f32));
         if z[0] * z[0] + z[1] * z[1] > 4096.0 {
             break;
@@ -2044,6 +2219,14 @@ fn row_json(r: &RowAnalysis, defined: &HashMap<&str, u64>, degrees: bool) -> Val
             .collect::<Vec<_>>(),
         // A complex plot's style menu offers Colors or Grid.
         "complex": !r.complex.is_empty(),
+        // An escape-time fractal's style menu offers a gradient; one typed
+        // as a recurrence also settling, and says which it guessed.
+        "fractal": r.fractals.iter().find_map(|f| match f {
+            Fractal::Recurrence(_) => Some("formula"),
+            Fractal::Mandelbrot { .. } | Fractal::Julia { .. } => Some("escape"),
+            Fractal::Bifurcation { .. } => None,
+        }),
+        "settles": r.fractals.iter().any(|f| matches!(f, Fractal::Recurrence(rec) if mostly_settles(rec))),
         "lines": !(r.curves.is_empty()
             && r.paths.is_empty()
             && r.geo.is_empty()
@@ -2255,6 +2438,69 @@ mod tests {
             unreachable!()
         };
         assert!(d.iterations > 4 * m.iterations);
+    }
+
+    #[test]
+    fn typed_fractals_draw_with_their_gradient() {
+        let mut engine = Engine::default();
+        let reply = engine.update(&json!([
+            {"id": 1, "latex": "z_{n+1}=z_n^3+c"},
+            {"id": 2, "latex": "z_{n+1}=z_n^2+\\sin\\left(c\\right)", "fractal": {
+                "stops": [{"at": 1, "color": "#0000ff"}, {"at": 0, "color": "#ff0000"}],
+                "interior": "#00ff00", "cycle": 0, "scale": "log", "iterations": 77, "bailout": 10
+            }},
+            {"id": 3, "latex": "w_{n+1}=w_n-\\frac{w_n^3-1}{3w_n^2}"},
+            {"id": 4, "latex": "\\operatorname{mandelbrot}\\left(\\right)", "fractal": {
+                "stops": [{"at": 0, "color": "#ffffff"}, {"at": 0.5, "color": "#000000"}]
+            }},
+        ]));
+        assert_eq!(reply[0]["fractal"], "formula");
+        assert_eq!(reply[0]["settles"], false);
+        assert_eq!(reply[2]["settles"], true);
+        assert_eq!(reply[3]["fractal"], "escape");
+        let jobs = engine.fractals([-2.0, 1.0], 0.01, (400, 200));
+        assert_eq!(jobs.len(), 4);
+        // z^3 + c zooms by perturbation, coloured by the default gradient.
+        let graph_render::Fractal::Escape(cubic) = &jobs[0] else {
+            panic!("z^3 + c is drawn as a multibrot")
+        };
+        assert_eq!(cubic.power, 3);
+        assert_eq!(
+            cubic.palette.as_ref().map(|p| p.stops.len()),
+            Some(DEFAULT_GRADIENT.len())
+        );
+        // Another formula runs as written, with the row's settings.
+        let graph_render::Fractal::Formula(f) = &jobs[1] else {
+            panic!("a formula fractal")
+        };
+        assert_eq!((f.iterations, f.bailout, f.converge), (77, 10.0, false));
+        assert_eq!(
+            f.palette.stops,
+            vec![([1.0, 0.0, 0.0], 0.0), ([0.0, 0.0, 1.0], 1.0)]
+        );
+        assert_eq!(f.palette.interior, [0.0, 1.0, 0.0, 1.0]);
+        assert_eq!(
+            (f.palette.cycle, f.palette.scale),
+            (0.0, graph_render::Scale::Log)
+        );
+        assert_eq!(f.center, [0.0, 0.0]);
+        // Newton's method settles, so it is coloured by where it settles.
+        let graph_render::Fractal::Formula(newton) = &jobs[2] else {
+            panic!("a formula fractal")
+        };
+        assert!(newton.converge && newton.palette.by_root);
+        // mandelbrot() takes a gradient when its row picks one.
+        let graph_render::Fractal::Escape(m) = &jobs[3] else {
+            panic!("the Mandelbrot set")
+        };
+        assert_eq!(m.power, 2);
+        assert_eq!(m.palette.as_ref().map(|p| p.stops.len()), Some(2));
+        engine.update(&json!([{"id": 4, "latex": "\\operatorname{mandelbrot}\\left(\\right)"}]));
+        let graph_render::Fractal::Escape(m) = &engine.fractals([-2.0, 1.0], 0.01, (400, 200))[0]
+        else {
+            unreachable!()
+        };
+        assert!(m.palette.is_none(), "without one it keeps the row's colour");
     }
 
     #[test]
