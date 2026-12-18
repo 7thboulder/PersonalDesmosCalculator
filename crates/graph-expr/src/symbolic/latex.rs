@@ -167,8 +167,10 @@ fn write(s: &Sym) -> (String, Level) {
         Sym::Add(xs) => {
             // A number reads better starting with a positive term: 1 − π/4,
             // not −π/4 + 1.
+            // So does a sum of two terms: 3 − x, not −x + 3. Longer sums
+            // keep their order, highest power first.
             let mut xs = xs.clone();
-            if xs.iter().all(Sym::is_constant) && xs[0].is_negative() {
+            if xs[0].is_negative() && (xs.len() == 2 || xs.iter().all(Sym::is_constant)) {
                 if let Some(k) = xs.iter().position(|t| !t.is_negative()) {
                     let t = xs.remove(k);
                     xs.insert(0, t);
@@ -189,7 +191,80 @@ fn write(s: &Sym) -> (String, Level) {
             (out, Level::Sum)
         }
         Sym::Mul(_) | Sym::Pow(..) if s.is_negative() => {
-            let inner = write(&neg(s.clone()));
+            // −(1 − x) and −sin x (1 − 2cos x) read better with the minus
+            // taken into the sum: x − 1, sin x (2cos x − 1).
+            let positive = neg(s.clone());
+            let mostly_negative = |t: &Sym| match t {
+                Sym::Add(ts) => 2 * ts.iter().filter(|t| t.is_negative()).count() >= ts.len(),
+                _ => false,
+            };
+            let flip = |t: &Sym| match t {
+                Sym::Add(ts) => Sym::Add(ts.iter().map(|t| neg(t.clone())).collect()),
+                t => t.clone(),
+            };
+            // −tan(−C − x) is tan(C + x): sin, tan and the like are odd.
+            if let Sym::Fn(f, a) = &positive {
+                let odd = matches!(
+                    f,
+                    Func::Sin
+                        | Func::Tan
+                        | Func::Csc
+                        | Func::Cot
+                        | Func::Asin
+                        | Func::Atan
+                        | Func::Sinh
+                        | Func::Tanh
+                        | Func::Asinh
+                        | Func::Atanh
+                        | Func::Erf
+                        | Func::Erfi
+                );
+                if odd && mostly_negative(a) {
+                    return write(&Sym::Fn(*f, Box::new(flip(a))));
+                }
+            }
+            match &positive {
+                Sym::Add(_) if mostly_negative(&positive) => {
+                    return write(&flip(&positive));
+                }
+                Sym::Mul(fs) => {
+                    if let Some(k) = fs.iter().position(mostly_negative) {
+                        let mut fs = fs.clone();
+                        fs[k] = flip(&fs[k]);
+                        return write(&Sym::Mul(fs));
+                    }
+                    // −ln 3/ln(2/3) is ln 3/ln(3/2): ln(1/q) = −ln q.
+                    let small_log = |t: &Sym| -> Option<Sym> {
+                        let (inner, power) = match t {
+                            Sym::Pow(b, e) => ((**b).clone(), Some((**e).clone())),
+                            t => (t.clone(), None),
+                        };
+                        let Sym::Fn(Func::Ln, a) = &inner else {
+                            return None;
+                        };
+                        let q = a.as_q().filter(|q| q.n > 0 && q.n < q.d)?;
+                        let flipped = Sym::Fn(Func::Ln, Box::new(Sym::Num(Q::new(q.d, q.n)?)));
+                        match power {
+                            Some(e) if e.as_q().is_some_and(|q| q.is_int() && q.n % 2 != 0) => {
+                                Some(Sym::Pow(Box::new(flipped), Box::new(e)))
+                            }
+                            None => Some(flipped),
+                            _ => None,
+                        }
+                    };
+                    if let Some((k, f)) = fs
+                        .iter()
+                        .enumerate()
+                        .find_map(|(k, t)| Some((k, small_log(t)?)))
+                    {
+                        let mut fs = fs.clone();
+                        fs[k] = f;
+                        return write(&Sym::Mul(fs));
+                    }
+                }
+                _ => {}
+            }
+            let inner = write(&positive);
             (format!("-{}", wrap(inner, Level::Product)), Level::Sum)
         }
         Sym::Mul(xs) => {

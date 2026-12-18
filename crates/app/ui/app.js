@@ -163,7 +163,7 @@
     autoOperatorNames: 'sin cos tan sec csc cot arcsin arccos arctan arcsec arccsc arccot ' +
       'sinh cosh tanh sech csch coth arcsinh arccosh arctanh ' +
       'ln log exp min max round sign sgn mod mean median total length ' +
-      'gcd lcm nCr nPr for and or polygon join sort unique distance midpoint real imag conj arg Re Im Arg Log Res ' +
+      'gcd lcm nCr nPr for with of and or rgb hsv cdf pdf signum polygon join sort unique distance midpoint real imag conj arg Re Im Arg Log Res ' +
       'det inv transpose rref trace rank eigenvalues eigenvectors identity ' +
       'mandelbrot julia cobweb bifurcation lim ' +
       // Geometry, as desmos.com/geometry names its functions.
@@ -256,6 +256,26 @@
     if (field) field.keystroke('Right');
   }, true);
 
+  // In a graph row a space is never kept as a gap in the math, as in
+  // Desmos: at the end of an exponent or subscript it steps out (x^2 +1 types
+  // as x²+1), and anywhere else it is dropped. Text in quotes keeps it.
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== ' ' || e.ctrlKey || e.metaKey || e.altKey) return;
+    var root = e.target.closest && e.target.closest('#list .row .math .mq-editable-field');
+    var cursor = root && root.querySelector('.mq-cursor');
+    if (!cursor) return;
+    var block = cursor.parentElement;
+    if (block.closest('.mq-text-mode')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    var inSupSub = block.classList.contains('mq-sub') || block.classList.contains('mq-sup') ||
+        block.classList.contains('mq-sup-inner');
+    if (inSupSub && !cursor.nextElementSibling && !limSub(block)) {
+      var field = MQ(root);
+      if (field) field.keystroke('Right');
+    }
+  }, true);
+
   // A hat goes over one letter, so once it has one, the next key steps out
   // of it first: hat k+1 types as k̂+1 and hat k_1 as k̂₁. A letter that
   // could still spell a Greek name, as in hat theta, stays under the hat.
@@ -274,6 +294,28 @@
     }
     var field = MQ(root);
     if (field) field.keystroke('Right');
+  }, true);
+
+  // Typing cbrt makes a cube root ∛ with the cursor under it, as in Desmos.
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 't' || e.ctrlKey || e.metaKey || e.altKey) return;
+    var root = e.target.closest && e.target.closest('.mq-editable-field');
+    var cursor = root && root.querySelector('.mq-cursor');
+    if (!cursor || cursor.parentElement.closest('.mq-text-mode')) return;
+    var typed = '';
+    for (var n = cursor.previousElementSibling; n && typed.length < 3; n = n.previousElementSibling) {
+      if (n.tagName !== 'VAR' || n.classList.contains('mq-operator-name')) break;
+      typed = n.textContent + typed;
+    }
+    if (typed !== 'cbr') return;
+    var field = MQ(root);
+    if (!field) return;
+    e.preventDefault();
+    e.stopPropagation();
+    for (var i = 0; i < 3; i++) field.keystroke('Backspace');
+    field.cmd('\\nthroot');
+    field.typedText('3');
+    field.keystroke('Right');
   }, true);
 
   // MathQuill turns the psi inside epsilon and upsilon into ψ before the
@@ -331,16 +373,49 @@
       color: t.color, hidden: t.hidden, style: t.style, width: t.width,
       opacity: t.opacity, pointStyle: t.pointStyle, pointSize: t.pointSize,
       dots: t.dots, connect: t.connect, fillOpacity: t.fillOpacity, complex: t.complex,
-      fractal: t.fractalStyle || undefined, field: t.vfield || undefined, slice: t.sliceAt || undefined, tool: t.toolOptions || undefined
+      fractal: t.fractalStyle || undefined,
+      field: t.vfield || undefined, slice: t.sliceAt || undefined, tool: t.toolOptions || undefined,
+      label: t.label || undefined, showLabel: t.showLabel || undefined, dragMode: t.dragMode || undefined,
+      colorLatex: t.colorLatex || undefined
     };
   }
 
   // Set while a saved graph is being loaded, so rows are sent once at the end.
   var loading = false;
 
+  // As in Desmos, the list always ends in an empty expression row, ready to
+  // type into.
+  function keepEmptyLastRow() {
+    var last = rows[rows.length - 1];
+    if (last && !last.kind && last.field.latex() === '' && !last.inFolder) return;
+    var row = addRow('', rows.length);
+    row.inFolder = false;
+    renumber();
+  }
+
   function sendRows() {
     if (loading) return;
+    keepEmptyLastRow();
+    var folder = null;
     var sent = rows.map(function (r) {
+        var out = sentRow(r);
+        if (r.kind === 'folder') folder = r;
+        else if (!r.inFolder) folder = null;
+        if (r.inFolder && folder) {
+          out.inFolder = true;
+          // A hidden folder hides everything in it, without changing the
+          // rows' own settings.
+          if (folder.hidden) out.folderHidden = true;
+        }
+        return out;
+      });
+    finishSend(sent);
+  }
+
+  function sentRow(r) {
+        if (r.kind === 'folder') {
+          return { id: r.id, latex: '', folder: { title: r.title.value, collapsed: !!r.collapsed }, hidden: !!r.hidden || undefined };
+        }
         if (r.kind === 'note') return { id: r.id, latex: '', note: r.text.value };
         if (r.kind === 'script') return window.scriptRows.saved(r);
         if (r.kind === 'matrix') {
@@ -371,7 +446,9 @@
           // Made by the Python script above; the next run replaces it.
           generated: r.generated || undefined
         });
-      });
+  }
+
+  function finishSend(sent) {
     // The ticker goes first, as a hidden row the engine analyzes like any
     // other; `ticker` marks it for saving and loading.
     if (ticker) {
@@ -429,14 +506,36 @@
   function undoTo(at) {
     if (at < 0 || at >= history.length || at === historyAt) return;
     var focused = activeIndex();
+    var before = historyAt >= 0 ? JSON.parse(history[historyAt]) : [];
     historyAt = at;
     restoring = true;
-    loadRows(JSON.parse(history[at]));
+    var after = JSON.parse(history[at]);
+    // Only some rows' text changed (the usual undo): change just those,
+    // rather than building every row again, which is slow for big rows.
+    if (!quickRestore(before, after)) loadRows(after);
     restoring = false;
     // The next change starts a new step.
     lastChange = 0;
     if (focused >= 0) focusRow(Math.min(focused, rows.length - 1));
     showUndoState();
+  }
+
+  function quickRestore(before, after) {
+    if (before.length !== after.length || before.length !== rows.length) return false;
+    var changes = [];
+    for (var i = 0; i < after.length; i++) {
+      var a = before[i], b = after[i];
+      if (JSON.stringify(a) === JSON.stringify(b)) continue;
+      var r = rows[i];
+      if (a.ticker || b.ticker || !r || r.kind || !r.field) return false;
+      var a2 = Object.assign({}, a, { latex: '' }), b2 = Object.assign({}, b, { latex: '' });
+      if (JSON.stringify(a2) !== JSON.stringify(b2)) return false;
+      if (r.field.latex() !== (a.latex || '')) return false;
+      changes.push([r, b.latex || '']);
+    }
+    changes.forEach(function (c) { c[0].field.latex(c[1]); });
+    sendRows();
+    return true;
   }
 
   function undo() { undoTo(historyAt - 1); }
@@ -465,6 +564,106 @@
 
   function renumber() {
     rows.forEach(function (r, i) { r.indexEl.textContent = String(i + 1); });
+    layoutFolders();
+  }
+
+  // ---- Folders -------------------------------------------------------------
+
+  // A folder holds the rows marked inFolder right below it, as Desmos's
+  // folders hold the rows that follow them. A new row (inFolder not yet
+  // set) joins the folder of the row above it.
+  function layoutFolders() {
+    var folder = null;
+    rows.forEach(function (r, i) {
+      if (r.kind === 'folder') {
+        folder = r;
+        r.el.classList.toggle('collapsed', !!r.collapsed);
+        r.el.classList.toggle('folder-hidden', !!r.hidden);
+        return;
+      }
+      if (r.inFolder === undefined) {
+        var above = rows[i - 1];
+        r.inFolder = !!(folder && above && ((above === folder && !folder.collapsed) || above.inFolder));
+      }
+      if (!folder) r.inFolder = false;
+      if (!r.inFolder) folder = null;
+      r.el.classList.toggle('in-folder', !!r.inFolder);
+      r.el.classList.toggle('folded-away', !!(r.inFolder && folder && folder.collapsed));
+    });
+  }
+
+  // The rows in a folder, in order.
+  function folderMembers(folder) {
+    var out = [];
+    for (var i = indexOf(folder) + 1; i < rows.length && rows[i].inFolder; i++) out.push(rows[i]);
+    return out;
+  }
+
+  function addFolder(at, title, saved) {
+    var el = document.createElement('div');
+    el.className = 'row folder-row';
+    el.innerHTML =
+      '<div class="tab"><span class="index"></span>' +
+      '<button class="folder-eye" title="Show or hide everything in the folder"></button></div>' +
+      '<div class="body"><button class="folder-toggle" title="Open or close the folder"></button>' +
+      '<span class="folder-icon">&#x1F4C1;</span>' +
+      '<input class="folder-title" placeholder="Folder" spellcheck="false"></div>' +
+      '<button class="remove" title="Delete the folder (what was in it stays)">&#x2715;</button>';
+    var folder = {
+      kind: 'folder',
+      id: nextId++,
+      el: el,
+      indexEl: el.querySelector('.index'),
+      title: el.querySelector('.folder-title'),
+      collapsed: !!(saved && saved.collapsed),
+      hidden: !!(saved && saved.hidden),
+      inFolder: false
+    };
+    folder.title.value = title || '';
+    var target = rows[at];
+    if (target) list.insertBefore(el, target.el); else list.appendChild(el);
+    rows.splice(at, 0, folder);
+    folder.title.addEventListener('input', function () { sendRows(); });
+    folder.title.addEventListener('keydown', function (e) {
+      var i = indexOf(folder);
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        // Enter starts the folder's first row.
+        if (folder.collapsed) { folder.collapsed = false; }
+        var r = addRow('', i + 1);
+        r.inFolder = true;
+        renumber();
+        r.field.focus();
+        sendRows();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        focusRow(i - 1, true, true);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        var below = folder.collapsed ? i + folderMembers(folder).length + 1 : i + 1;
+        if (below >= rows.length) addRow('', rows.length).field.focus(); else focusRow(below, false);
+      } else if (e.key === 'Backspace' && folder.title.value === '' && folderMembers(folder).length === 0) {
+        e.preventDefault();
+        removeRow(folder);
+      }
+    });
+    el.querySelector('.folder-toggle').addEventListener('click', function () {
+      folder.collapsed = !folder.collapsed;
+      renumber();
+      sendRows();
+    });
+    el.querySelector('.folder-eye').addEventListener('click', function () {
+      folder.hidden = !folder.hidden;
+      renumber();
+      sendRows();
+    });
+    el.addEventListener('focusin', function () { setActive(folder); });
+    el.querySelector('.remove').addEventListener('click', function () {
+      folderMembers(folder).forEach(function (r) { r.inFolder = false; });
+      removeRow(folder);
+    });
+    renumber();
+    return folder;
   }
 
   // The active row is the selected one: the graph shows its points of
@@ -482,8 +681,11 @@
   // `fromBelow` says focus is arriving from the row underneath, so a table
   // takes it in its last row instead of its header.
   function focusRow(i, atEnd, fromBelow) {
-    var row = rows[Math.max(0, Math.min(rows.length - 1, i))];
+    var at = Math.max(0, Math.min(rows.length - 1, i));
+    var row = rows[at];
     if (!row) return;
+    // A row inside a closed folder: the folder's title instead.
+    while (row.el.classList.contains('folded-away') && at > 0) row = rows[--at];
     if (row.kind === 'table') {
       tableFocus(row, 0, fromBelow ? row.nrows - 1 : -1);
       return;
@@ -496,6 +698,10 @@
     }
     if (row.kind === 'script') {
       row.text.focus();
+      return;
+    }
+    if (row.kind === 'folder') {
+      row.title.focus();
       return;
     }
     if (row.kind === 'note') {
@@ -511,6 +717,8 @@
   function removeRow(row) {
     var i = indexOf(row);
     if (i < 0) return;
+    // Deleting a folder keeps what was in it.
+    if (row.kind === 'folder') folderMembers(row).forEach(function (r) { r.inFolder = false; });
     row.el.parentNode.removeChild(row.el);
     rows.splice(i, 1);
     if (rows.length === 0) addRow('', 0);
@@ -626,10 +834,27 @@
       r.el.style.transform = '';
     });
     if (d.to === d.from) return;
-    rows.splice(d.from, 1);
-    rows.splice(d.to, 0, d.row);
-    var after = rows[d.to + 1];
-    if (after) list.insertBefore(d.row.el, after.el); else list.appendChild(d.row.el);
+    if (d.row.kind === 'folder') {
+      var count = 1 + folderMembers(d.row).length;
+      // Dropped among its own rows: nothing moves.
+      if (d.to > d.from && d.to < d.from + count) { renumber(); return; }
+      var block = rows.splice(d.from, count);
+      var to = d.to > d.from ? d.to - count + 1 : d.to;
+      // Not into the middle of another folder: after its last row instead.
+      while (rows[to] && rows[to].inFolder) to++;
+      Array.prototype.splice.apply(rows, [to, 0].concat(block));
+      var next = rows[to + count];
+      block.forEach(function (r) {
+        if (next) list.insertBefore(r.el, next.el); else list.appendChild(r.el);
+      });
+    } else {
+      rows.splice(d.from, 1);
+      rows.splice(d.to, 0, d.row);
+      var after = rows[d.to + 1];
+      if (after) list.insertBefore(d.row.el, after.el); else list.appendChild(d.row.el);
+      // It joins the folder it was dropped into, or leaves one.
+      d.row.inFolder = undefined;
+    }
     renumber();
     // A move is its own undo step, even right after typing.
     lastChange = 0;
@@ -899,6 +1124,39 @@
         sendRows();
       });
     });
+    menu.querySelector('.show-label').addEventListener('change', function (e) {
+      if (!menuRow) return;
+      menuRow.showLabel = e.target.checked;
+      sendRows();
+    });
+    var labelText = menu.querySelector('.label-text');
+    labelText.addEventListener('input', function (e) {
+      if (!menuRow) return;
+      menuRow.label = e.target.value;
+      // Typing a label shows it.
+      if (e.target.value) menuRow.showLabel = true;
+      menu.querySelector('.show-label').checked = !!menuRow.showLabel;
+      sendRows();
+    });
+    labelText.addEventListener('keydown', function (e) {
+      e.stopPropagation();
+      if (e.key === 'Enter' || e.key === 'Escape') e.target.blur();
+    });
+    var colorLatex = menu.querySelector('.color-latex');
+    colorLatex.addEventListener('input', function (e) {
+      if (!menuRow) return;
+      menuRow.colorLatex = e.target.value.trim() || undefined;
+      sendRows();
+    });
+    colorLatex.addEventListener('keydown', function (e) {
+      e.stopPropagation();
+      if (e.key === 'Enter' || e.key === 'Escape') e.target.blur();
+    });
+    menu.querySelector('.drag-mode').addEventListener('change', function (e) {
+      if (!menuRow) return;
+      menuRow.dragMode = e.target.value || undefined;
+      sendRows();
+    });
     ['dots', 'connect'].forEach(function (key) {
       menu.querySelector('.' + key).addEventListener('change', function (e) {
         if (!menuRow) return;
@@ -916,6 +1174,8 @@
       });
     document.addEventListener('mousedown', closeMenu);
   }
+
+  function labelTextField() { return menu.querySelector('.label-text'); }
 
   function refreshMenu() {
     if (!menuRow) return;
@@ -969,6 +1229,13 @@
     menu.querySelector('.dots').checked = menuRow.dots;
     menu.querySelector('.connect').checked = menuRow.connect;
     menu.querySelector('.point-size').value = String(menuRow.pointSize);
+    // Labels and drag modes belong to point rows, not table columns.
+    menu.classList.toggle('has-label', points && !menuRow.isColumn);
+    menu.querySelector('.show-label').checked = !!menuRow.showLabel;
+    if (document.activeElement !== labelTextField()) labelTextField().value = menuRow.label || '';
+    menu.querySelector('.drag-mode').value = menuRow.dragMode || '';
+    var colorField = menu.querySelector('.color-latex');
+    if (document.activeElement !== colorField) colorField.value = menuRow.colorLatex || '';
     menu.querySelector('.width').value = String(menuRow.width);
     menu.querySelector('.opacity').value = String(menuRow.opacity);
     menu.classList.toggle('has-fill', !!r.polygons);
@@ -1159,9 +1426,32 @@
     };
   }
 
+  // rgb(…) and hsv(…) rows show their colors as swatches.
+  function showColors(row, colors) {
+    var box = row.el.querySelector('.color-swatches');
+    if (!colors.length) {
+      if (box) box.parentNode.removeChild(box);
+      return;
+    }
+    if (!box) {
+      box = document.createElement('div');
+      box.className = 'color-swatches';
+      row.el.querySelector('.body').appendChild(box);
+    }
+    box.textContent = '';
+    colors.slice(0, 50).forEach(function (c) {
+      var s = document.createElement('span');
+      s.style.background = c;
+      s.title = c;
+      box.appendChild(s);
+    });
+  }
+
   function paintRow(row) {
-    row.swatch.style.borderColor = row.color;
-    row.swatch.style.background = window.fractalMenu.swatch(row) || (row.hidden ? '#fff' : row.color);
+    // A color taken from a name (c = rgb(…)) shows as the engine found it.
+    var shown = (row.colorLatex && row.result && row.result.colorOf) || row.color;
+    row.swatch.style.borderColor = shown;
+    row.swatch.style.background = window.fractalMenu.swatch(row) || (row.hidden ? '#fff' : shown);
     row.swatch.style.opacity = String(0.35 + 0.65 * row.opacity);
     row.swatch.title = row.hidden ? 'Show (hold for style)' : 'Hide (hold for style)';
     row.play.style.color = row.color;
@@ -1201,6 +1491,8 @@
     var showValue = (r.value != null || r.fit != null) && !hasSlider && !warn;
     el.classList.toggle('has-value', showValue);
     if (showValue) row.valueMath.latex(r.fit != null ? r.fit : '=' + r.value);
+    showColors(row, warn ? [] : (r.colors || []));
+    if (row.colorLatex) paintRow(row);
     showMatrixValue(row, warn ? null : r.matrix);
     showTransform(row, r);
     showStats(row, r);
@@ -1508,6 +1800,7 @@
           var latex = row.field.latex(), before = row.typed;
           row.typed = latex;
           if (!loading && latex === 'table') { replaceWithTable(row); return; }
+          if (!loading && latex === 'folder') { replaceWithFolder(row); return; }
           if (!loading && /^matrix?$/.test(before) && latex === EMPTY_MATRIX) { replaceWithMatrix(row); return; }
           if (!row.settingSlider) row.playPos = null;
           markStepsStale(row);
@@ -3578,6 +3871,15 @@
     sendRows();
   }
 
+  function replaceWithFolder(row) {
+    var i = indexOf(row);
+    row.el.parentNode.removeChild(row.el);
+    rows.splice(i, 1);
+    var f = addFolder(i, '');
+    f.title.focus();
+    sendRows();
+  }
+
   function replaceWithTable(row) {
     var i = indexOf(row);
     row.el.parentNode.removeChild(row.el);
@@ -3660,6 +3962,9 @@
       sendRows();
     } else if (b.dataset.add === 'note') {
       addNote(at, '').text.focus();
+      sendRows();
+    } else if (b.dataset.add === 'folder') {
+      addFolder(at, '').title.focus();
       sendRows();
     } else if (b.dataset.add === 'script' && window.scriptRows) {
       window.scriptRows.add(at, null).text.focus();
@@ -3969,7 +4274,7 @@
 
   function applyStyle(target, saved) {
     ['color', 'hidden', 'style', 'width', 'opacity', 'fillOpacity', 'pointStyle', 'pointSize',
-      'dots', 'connect', 'complex']
+      'dots', 'connect', 'complex', 'label', 'showLabel', 'dragMode', 'colorLatex']
       .forEach(function (k) { if (saved[k] !== undefined && saved[k] !== null) target[k] = saved[k]; });
     // A vector field's settings and a slice plane's place.
     if (saved.field && typeof saved.field === 'object') target.vfield = saved.field;
@@ -4000,16 +4305,22 @@
       addTicker(s.latex || '', s.ticker.step || '0');
     });
     (saved || []).filter(function (s) { return !s.ticker; }).forEach(function (s, i) {
+      if (s.folder && typeof s.folder === 'object') {
+        addFolder(i, s.folder.title || '', { collapsed: s.folder.collapsed, hidden: s.hidden });
+        return;
+      }
       if (typeof s.note === 'string') {
-        addNote(i, s.note);
+        addNote(i, s.note).inFolder = !!s.inFolder;
         return;
       }
       if (s.script && typeof s.script === 'object' && window.scriptRows) {
-        window.scriptRows.add(i, s.script);
+        var sr = window.scriptRows.add(i, s.script);
+        if (sr) sr.inFolder = !!s.inFolder;
         return;
       }
       if (s.matrix) {
         var m = addMatrix(i, s.latex || '', s.matrix);
+        m.inFolder = !!s.inFolder;
         applyStyle(m, s);
         paintMatrix(m);
         loadTransform(m, s);
@@ -4017,6 +4328,7 @@
       }
       if (s.table) {
         var t = addTable(i, s.table.map(function (c) { return { header: c.header, cells: c.cells }; }));
+        t.inFolder = !!s.inFolder;
         t.columns.forEach(function (c, ci) {
           applyStyle(c, s.table[ci] || {});
           paintColumn(c);
@@ -4024,6 +4336,7 @@
         return;
       }
       var row = addRow(s.latex || '', i);
+      row.inFolder = !!s.inFolder;
       applyStyle(row, s);
       if (s.slider && typeof s.slider.min === 'number') row.slider = s.slider;
       if (s.domain && s.domain.length === 2) row.domain = s.domain;
@@ -4417,7 +4730,7 @@
       if (ticker) showTickerResult(byId[ticker.id]);
       rows.forEach(function (row) {
         var r = byId[row.id];
-        if (!r || row.kind === 'note' || row.kind === 'script') return;
+        if (!r || row.kind === 'note' || row.kind === 'script' || row.kind === 'folder') return;
         if (row.kind === 'table') showTableResult(row, r);
         else if (row.kind === 'matrix') showMatrixResult(row, r);
         else showResult(row, r);
@@ -4554,7 +4867,8 @@
   });
 
   addRow('y=\\sin\\left(x\\right)', 0);
-  addRow('', 1);
+  // The empty row after it comes from keepEmptyLastRow.
+  keepEmptyLastRow();
   focusRow(0);
   // Rows first, so a graph the engine loads on 'ready' replaces them. History
   // starts from here, not from the rows being built.

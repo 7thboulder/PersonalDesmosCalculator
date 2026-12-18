@@ -444,6 +444,18 @@ pub fn swap_back(exe: &Path) -> Result<(), String> {
     std::fs::rename(&spare, &old).map_err(|e| e.to_string())
 }
 
+/// An error when a download is shorter (or longer) than the server said.
+pub fn check_size(got: usize, expected: Option<usize>) -> Result<(), String> {
+    match expected {
+        Some(n) if n != got => Err(format!(
+            "The download was cut short ({:.1} of {:.1} MB). Try again",
+            got as f64 / 1e6,
+            n as f64 / 1e6
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// Whether `bytes` looks like a Windows program.
 pub fn is_exe(bytes: &[u8]) -> bool {
     bytes.len() > 1_000_000 && bytes.starts_with(b"MZ")
@@ -549,14 +561,20 @@ fn download_and_swap(url: &str, keep_old: bool) -> Result<(), String> {
     }
     let exe = install_path().ok_or("Couldn't tell where the app is")?;
     let mut bytes = Vec::new();
-    agent(300)?
+    let response = agent(300)?
         .get(url)
         .call()
-        .map_err(|e| format!("The download failed: {e}"))?
+        .map_err(|e| format!("The download failed: {e}"))?;
+    let expected: Option<usize> = response
+        .header("Content-Length")
+        .and_then(|n| n.trim().parse().ok());
+    response
         .into_reader()
         .take(500_000_000)
         .read_to_end(&mut bytes)
         .map_err(|e| format!("The download failed: {e}"))?;
+    // A dropped connection can end a download early without an error.
+    check_size(bytes.len(), expected)?;
     let new = sibling(&exe, "new");
     if Platform::current() == Platform::Mac {
         unpack_app(&exe, &bytes, &new)?;
@@ -663,6 +681,13 @@ mod tests {
             release("build-400", "<!-- build 400 -->\n", false),
             json!({"tag_name": "notes-only", "body": "", "assets": []}),
         ]), Platform::Windows)
+    }
+
+    #[test]
+    fn short_downloads_are_refused() {
+        assert!(check_size(10, Some(10)).is_ok());
+        assert!(check_size(10, None).is_ok());
+        assert!(check_size(9, Some(10)).is_err());
     }
 
     #[test]

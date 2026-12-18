@@ -140,7 +140,7 @@ fn first_order_equations() {
     assert_eq!(ode("y'=1+y^2", None, &[]), "y=\\tan\\left(C+x\\right)");
     assert_eq!(
         ode("y'=y\\left(1-y\\right)", None, &[]),
-        "y=\\frac{Ce^{x}}{Ce^{x}+1}"
+        "y=\\frac{e^{x}}{C+e^{x}}"
     );
     // Exact.
     assert_eq!(
@@ -212,7 +212,7 @@ fn systems() {
 fn harder_integrals() {
     assert_eq!(
         result("\\int\\sqrt{1-x^2}dx", None),
-        "\\frac{x\\sqrt{-x^{2}+1}+\\arcsin\\left(x\\right)}{2}+C"
+        "\\frac{x\\sqrt{1-x^{2}}+\\arcsin\\left(x\\right)}{2}+C"
     );
     assert_eq!(
         result("\\int\\frac{1}{x^2\\sqrt{x^2+4}}dx", None),
@@ -396,7 +396,7 @@ fn partial_differential_equations() {
     pde(
         heat,
         &[ends[0], ends[1], "u\\left(x,0\\right)=x\\left(1-x\\right)"],
-        "u(x,t)=\\sum_{n=1}^{\\infty}\\frac{-4\\left(-1\\right)^{n}+4}{n^{3}\\pi ^{3}}e^{-\\alpha n^{2}\\pi ^{2}t}\\sin\\left(n\\pi x\\right)",
+        "u(x,t)=\\sum_{n=1}^{\\infty}\\frac{4-4\\left(-1\\right)^{n}}{n^{3}\\pi ^{3}}e^{-\\alpha n^{2}\\pi ^{2}t}\\sin\\left(n\\pi x\\right)",
     );
     // Ends held at other values: the steady line comes off first.
     pde(

@@ -305,6 +305,7 @@
 <div id="add-menu">
   <button data-add="expression"><span class="glyph">/x</span> expression</button>
   <button data-add="note"><span class="glyph">&#x201C;</span> note</button>
+  <button data-add="folder"><span class="glyph">&#x1F4C1;&#xFE0E;</span> folder</button>
   <button data-add="table"><span class="glyph">&#x229E;</span> table</button>
   <button data-add="matrix"><span class="glyph">[&#x2237;]</span> matrix</button>
   <button data-add="ticker"><span class="glyph">&#x23F1;</span> ticker</button>
@@ -333,6 +334,7 @@
 </div>
 <div id="style-menu">
   <div class="colors"></div>
+  <label class="color-name" title="Take the color from a row such as c = rgb(255, 0, 0)">Color from <input class="color-latex" placeholder="name, like c"></label>
   <div class="complex-options styles">
     <button data-complex="colors" title="Color the plane by the value of f(z)">Colors</button>
     <button data-complex="grid" title="Draw where the grid lines go under f(z)">Grid</button>
@@ -392,6 +394,13 @@
     <button data-point="cross" title="Cross"><svg viewBox="0 0 40 10"><path d="M16.5 1.5l7 7M23.5 1.5l-7 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
   </div>
   <label>Point size <input class="point-size" type="range" min="2" max="20" step="1"></label>
+  <div class="label-options">
+    <label class="toggle" title="Show a label beside the point"><input type="checkbox" class="show-label"> Label</label>
+    <input class="label-text" placeholder="its coordinates" title="Write ${a} to show a value, as in Desmos">
+  </div>
+  <label class="drag-options">Drag <select class="drag-mode" title="How the point may be dragged">
+    <option value="">Auto</option><option value="XY">Both ways</option><option value="X">Across only</option>
+    <option value="Y">Up and down only</option><option value="NONE">Not at all</option></select></label>
   </div>
   <div class="toggles">
     <label class="toggle"><input type="checkbox" class="dots"> Points</label>

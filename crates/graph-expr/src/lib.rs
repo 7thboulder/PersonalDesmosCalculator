@@ -7,6 +7,7 @@ pub mod builtins;
 pub mod calculus;
 pub mod cas;
 pub mod check;
+pub mod colors;
 pub mod compile;
 pub mod dots;
 mod fastsum;
