@@ -179,7 +179,8 @@ pub fn final_form_in(value: &Sym, shape: Shape, st: &mut Steps) -> Sym {
 
 /// [`final_form`], each step showing `wrap` of the piece being simplified.
 fn final_form_within(value: &Sym, st: &mut Steps, wrap: &dyn Fn(&Sym) -> Sym) -> Sym {
-    let rules: [(Rewrite, Keep); 19] = [
+    let rules: [(Rewrite, Keep); 20] = [
+        (pythagorean_root, |old, new| len(new) <= len(old)),
         (reduce_numbers, |old, new| len(new) <= len(old)),
         (perfect_square, |old, new| len(new) <= len(old)),
         (hyperbolic_of_log, |old, new| len(new) <= len(old) + 4),
@@ -1334,4 +1335,43 @@ fn shared_bracket(s: &Sym) -> Option<(Sym, String)> {
         div(mul2(c, common), bottom),
         "Take out the bracket the terms share".into(),
     ))
+}
+
+/// √(1 − sin²u) = |cos u|, √(1 − cos²u) = |sin u|, √(1 + tan²u) = |sec u|
+/// (and a common factor out front: √(4 − 4sin²u) = 2|cos u|).
+fn pythagorean_root(s: &Sym) -> Option<(Sym, String)> {
+    let rewrite = |t: &Sym| -> Option<Sym> {
+        let Sym::Pow(b, e) = t else { return None };
+        if e.as_q() != Q::new(1, 2) {
+            return None;
+        }
+        let Sym::Add(ts) = &**b else { return None };
+        let [p, q] = ts.as_slice() else { return None };
+        let (c, rest) = if p.is_num() { (p, q) } else { (q, p) };
+        let c = c.as_q()?;
+        let (k, sq) = split_coef(rest);
+        let k = k.as_q()?;
+        let Sym::Pow(f, two) = &sq else { return None };
+        if !two.is_int(2) || c.is_zero() || c.to_f64() < 0.0 {
+            return None;
+        }
+        let Sym::Fn(g, u) = &**f else { return None };
+        let u = (**u).clone();
+        let other = match (g, k == c.neg(), k == c) {
+            (Func::Sin, true, _) => func(Func::Cos, u),
+            (Func::Cos, true, _) => func(Func::Sin, u),
+            (Func::Tan, _, true) => func(Func::Sec, u),
+            (Func::Sinh, _, true) => return Some(mul2(sqrt(Sym::Num(c)), func(Func::Cosh, u))),
+            _ => return None,
+        };
+        Some(mul2(sqrt(Sym::Num(c)), func(Func::Abs, other)))
+    };
+    let mut found = false;
+    super::trigint::walk(s, &mut |t| found |= rewrite(t).is_some());
+    found.then(|| {
+        (
+            nice(&map(s, &rewrite)),
+            "Pythagorean identity under the root: $1-\\sin^{2}u=\\cos^{2}u$, and $\\sqrt{\\cos^{2}u}=\\left|\\cos u\\right|$".into(),
+        )
+    })
 }

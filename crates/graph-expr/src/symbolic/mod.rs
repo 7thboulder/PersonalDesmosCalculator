@@ -1305,7 +1305,11 @@ pub(crate) fn simplify_first(s: &Sym, what: &str, st: &mut Steps) -> Sym {
     }
     let mut quiet = Steps::new();
     let out = tidy::final_form(s, &mut quiet);
-    if out == *s || latex(&out).len() >= latex(s).len() {
+    let (new_len, old_len) = (latex(&out).len(), latex(s).len());
+    // As long, but with a root gone (√(1 − sin²x) = |cos x|), is simpler.
+    let roots = |t: &str| t.matches("\\sqrt").count();
+    let fewer_roots = roots(&latex(&out)) < roots(&latex(s));
+    if out == *s || new_len > old_len || (new_len == old_len && !fewer_roots) {
         return s.clone();
     }
     st.push(format!("Simplify the {what} first"), latex(s));
@@ -1351,7 +1355,8 @@ pub fn polish(report: &mut Report, others: &[String]) {
             .as_bytes()
             .windows(2)
             .any(|w| w[0] == b'.' && w[1].is_ascii_digit());
-        if has_decimal || rhs.is_empty() {
+        // Catalan's G would read back as the gravitational constant.
+        if has_decimal || rhs.is_empty() || rhs.contains("\\mathrm{G}") {
             out.push(part.to_owned());
             continue;
         }
@@ -2117,6 +2122,11 @@ fn integral_op(s: &Sym, v: &str, bounds: Option<(Bound, Bound)>, st: &mut Steps)
             }
         }
     }
+    if let Some((Bound::At(lo), Bound::At(hi))) = &bounds {
+        if let Some(done) = split_absolute(s, v, lo, hi, st) {
+            return done;
+        }
+    }
     if let Some((lo, hi)) = &bounds {
         let mut quiet = Steps::quiet();
         if integrate::antiderivative(s, v, &mut quiet).is_none() {
@@ -2136,6 +2146,122 @@ fn integral_op(s: &Sym, v: &str, bounds: Option<(Bound, Bound)>, st: &mut Steps)
 /// in t = ln v, which turns slow power-and-log tails into fast exponential
 /// ones); an oscillating tail that never settles gives NaN rather than a
 /// confident wrong number.
+/// ∫ₐᵇ of something with |u| in it: split where u = 0, so on each piece
+/// |u| is u or −u, and integrate each piece.
+fn split_absolute(s: &Sym, v: &str, lo: &Sym, hi: &Sym, st: &mut Steps) -> Option<Done> {
+    if !lo.is_constant() || !hi.is_constant() {
+        return None;
+    }
+    let (a, b) = (lo.value(), hi.value());
+    if !(a < b) || !a.is_finite() || !b.is_finite() {
+        return None;
+    }
+    let mut inside: Vec<Sym> = Vec::new();
+    trigint::walk(s, &mut |t| {
+        if let Sym::Fn(Func::Abs, u) = t {
+            if u.has(v) && !inside.contains(u) {
+                inside.push((**u).clone());
+            }
+        }
+    });
+    if inside.is_empty() || inside.len() > 2 || s.names().iter().any(|n| n != v && !is_constant_name(n)) {
+        return None;
+    }
+    // Where each inside is zero, strictly between the bounds.
+    let mut cuts: Vec<Sym> = Vec::new();
+    for u in &inside {
+        let roots = match solve::solve(u.clone(), n(0), v, &mut Steps::quiet(), 0) {
+            solve::Outcome::Roots(r) => r,
+            _ => return None,
+        };
+        let k = solve::integer_name(v);
+        for r in roots {
+            let family: Vec<Sym> = if r.has(k) {
+                (-200..=200).map(|j| nice(&r.subs_var(k, &n(j)))).collect()
+            } else {
+                vec![r]
+            };
+            for c in family {
+                let x = c.value();
+                if x > a + 1e-12 && x < b - 1e-12 && !cuts.iter().any(|d| (d.value() - x).abs() < 1e-9) {
+                    cuts.push(c);
+                }
+            }
+            if cuts.len() > 40 {
+                return None;
+            }
+        }
+    }
+    cuts.sort_by(|p, q| p.value().total_cmp(&q.value()));
+    let mut points = vec![lo.clone()];
+    points.extend(cuts.iter().cloned());
+    points.push(hi.clone());
+    let mark = st.mark();
+    let x = name(v);
+    if cuts.is_empty() {
+        st.push(
+            "Inside the absolute value the sign doesn't change between the bounds",
+            "",
+        );
+    } else {
+        st.push(
+            format!(
+                "The absolute value changes form where its inside is zero: split the integral at ${}$",
+                cuts.iter().map(|c| format!("{x}={}", latex(c))).collect::<Vec<_>>().join(",\\ ")
+            ),
+            "",
+        );
+    }
+    let mut total = Vec::new();
+    for w in points.windows(2) {
+        let (p, q) = (&w[0], &w[1]);
+        let mid = (p.value() + q.value()) / 2.0;
+        let piece = nice(&tidy::map(s, &|t| match t {
+            Sym::Fn(Func::Abs, u) if u.has(v) => Some(if u.at(v, mid) >= 0.0 {
+                (**u).clone()
+            } else {
+                neg((**u).clone())
+            }),
+            _ => None,
+        }));
+        st.push(
+            format!(
+                "From ${}$ to ${}$ the absolute value is the inside{}",
+                latex(p),
+                latex(q),
+                if inside.iter().all(|u| u.at(v, mid) >= 0.0) { "" } else { " with its sign changed" }
+            ),
+            format!("\\int_{{{}}}^{{{}}}{}\\ d{x}", latex(p), latex(q), latex(&piece)),
+        );
+        let Some(f) = integrate::antiderivative(&piece, v, st) else {
+            st.undo(mark);
+            return None;
+        };
+        let value = nice(&sub(f.subs_var(v, q), f.subs_var(v, p)));
+        if !value.value().is_finite() {
+            st.undo(mark);
+            return None;
+        }
+        st.push(
+            "Put in the bounds",
+            format!("\\int_{{{}}}^{{{}}}{}\\ d{x}={}", latex(p), latex(q), latex(&piece), latex(&value)),
+        );
+        total.push(value);
+    }
+    let sum = nice(&add(total));
+    if points.len() > 2 {
+        st.push("Add the pieces", latex(&sum));
+    }
+    let sum = tidy::final_form(&sum, st);
+    let check = settled_integral(s, v, a, b);
+    if check.is_finite() && (check - sum.value()).abs() > 1e-6 * (1.0 + check.abs()) {
+        st.undo(mark);
+        return None;
+    }
+    st.push("Checked numerically", "");
+    Some(Ok((with_approx(&sum), Some(latex(&sum)))))
+}
+
 pub(crate) fn settled_integral(s: &Sym, v: &str, a: f64, b: f64) -> f64 {
     let integrate = crate::calculus::integrate;
     if a.is_finite() && b.is_finite() {
@@ -2608,14 +2734,25 @@ pub(crate) fn finish_numeric(num: f64, st: &mut Steps) -> Done {
     }
     if let Some(exact) = identify(num) {
         let result = with_approx(&exact);
+        let catalan = if exact.has(CATALAN) {
+            " ($\\mathrm{G}=1-\\frac{1}{3^{2}}+\\frac{1}{5^{2}}-\\dots\\approx 0.9160$ is Catalan's constant)"
+        } else {
+            ""
+        };
         st.push(
             format!(
-                "The value matches ${}$ to 10 significant figures, so that is almost certainly its exact value (recognized from the number, not derived)",
+                "The value matches ${}$ to 10 significant figures, so that is almost certainly its exact value (recognized from the number, not derived){catalan}",
                 latex(&exact)
             ),
             result.clone(),
         );
-        return Ok((result, Some(latex(&exact))));
+        // G alone would read as the gravitational constant on the graph.
+        let answer = if exact.has(CATALAN) {
+            crate::format::value_latex(num)
+        } else {
+            latex(&exact)
+        };
+        return Ok((result, Some(answer)));
     }
     let shown = crate::format::value_latex(num);
     st.push("So", format!("\\approx {shown}"));
@@ -2654,6 +2791,12 @@ pub(crate) fn identify(v: f64) -> Option<Sym> {
         var(EULER),
         powi(func(Func::Gamma, frac(1, 4)), 2),
         powi(func(Func::Gamma, frac(1, 3)), 3),
+        var(CATALAN),
+        func(Func::Ln, add2(n(1), var("e"))),
+        mul2(pi(), func(Func::Ln, div(add2(n(1), sqrt(n(5))), n(2)))),
+        mul2(pi(), func(Func::Ln, add2(n(1), sqrt(n(2))))),
+        powi(func(Func::Ln, n(2)), 3),
+        mul2(powi(pi(), 2), func(Func::Ln, n(2))),
     ];
     let tol = 2e-10 * v.abs().max(1.0);
     let mut best: Option<(i128, Sym)> = None;

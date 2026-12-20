@@ -240,6 +240,10 @@ impl Order {
 /// The Euler–Mascheroni constant γ, as a name.
 pub const EULER: &str = "euler_gamma";
 pub const EULER_VALUE: f64 = 0.577_215_664_901_532_9;
+/// Catalan's constant G = 1 − 1/3² + 1/5² − …, which the constant
+/// recognizer can name.
+pub const CATALAN: &str = "catalan_G";
+pub const CATALAN_VALUE: f64 = 0.915_965_594_177_219;
 
 /// ψ⁽ⁿ⁾(x) = (−1)ⁿ⁺¹ n! Σ 1/(x + k)ⁿ⁺¹, by recurrence up to x ≥ 20 and
 /// the asymptotic series from there.
@@ -451,7 +455,7 @@ pub fn num_f64(v: f64) -> Sym {
 
 /// Whether a name is a constant rather than an unknown.
 pub fn is_constant_name(name: &str) -> bool {
-    matches!(name, "pi" | "e" | "i" | EULER)
+    matches!(name, "pi" | "e" | "i" | EULER | CATALAN)
 }
 
 impl Sym {
@@ -563,6 +567,7 @@ impl Sym {
                 "pi" => PI,
                 "e" => std::f64::consts::E,
                 EULER => EULER_VALUE,
+                CATALAN => CATALAN_VALUE,
                 name => env(name).unwrap_or(f64::NAN),
             },
             Sym::Add(xs) => xs.iter().map(|x| x.eval(env)).sum(),
