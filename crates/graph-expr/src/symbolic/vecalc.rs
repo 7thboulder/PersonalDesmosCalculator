@@ -713,6 +713,10 @@ pub fn run(source: &str, others: &[String], defs: &Defs, op: Option<&str>) -> Op
             };
             Some(report(done, op, choices, st))
         }
+        V::S(s) if op == Some("critical") && !ctx.vector && s.names().iter().filter(|n| !is_constant_name(n)).count() == 1 => {
+            // One letter: the rest of Solve finds its maximum and minimum.
+            None
+        }
         V::S(s) => {
             let vars = params.unwrap_or_else(|| {
                 let names = s.names();
@@ -1417,6 +1421,9 @@ fn hessian(f: &Sym, vars: &[String]) -> Vec<Vec<Sym>> {
 
 /// Points where ∇f = 0, each classified by the second derivative test.
 fn critical(f: &Sym, vars: &[String], st: &mut Steps) -> Done {
+    if let [v] = vars {
+        return super::extrema::extrema(f, v, "f", super::extrema::Want::Both, st);
+    }
     let grad: Vec<Sym> = vars
         .iter()
         .map(|v| tidy_sym(&diff::derivative(f, v)))

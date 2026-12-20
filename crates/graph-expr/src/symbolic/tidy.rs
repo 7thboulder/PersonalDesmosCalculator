@@ -1153,7 +1153,9 @@ fn shifted_angles(s: &Sym) -> Option<(Sym, String)> {
         }
         let k = quarter?;
         let u = add(rest);
-        if u.is_constant() {
+        // A plain number left over is no simpler shifted; arctan(4/3) is,
+        // as its sine and cosine are exact.
+        if u.as_q().is_some() || (u.is_constant() && !has_inverse_trig(&u)) {
             return None;
         }
         let (sin, cos) = (func(Func::Sin, u.clone()), func(Func::Cos, u.clone()));
@@ -1181,4 +1183,12 @@ fn shifted_angles(s: &Sym) -> Option<(Sym, String)> {
             "Shift the angle: adding a multiple of $\\frac{\\pi}{2}$ swaps sine and cosine ($\\sin(u+\\frac{\\pi}{2})=\\cos u$, $\\cos(u+\\frac{\\pi}{2})=-\\sin u$)".into(),
         )
     })
+}
+
+fn has_inverse_trig(s: &Sym) -> bool {
+    let mut found = false;
+    super::trigint::walk(s, &mut |t| {
+        found |= matches!(t, Sym::Fn(Func::Atan | Func::Asin | Func::Acos, _))
+    });
+    found
 }

@@ -103,10 +103,20 @@ pub fn letters_of(latex: &str, others: &[String]) -> Option<Letters> {
     let [p] = primed.as_slice() else {
         return None;
     };
-    if p == "y" || !plain_letter(p) || names.iter().any(|n| n == "y" || n.starts_with("y'")) {
+    let uses = |v: &str| names.iter().any(|n| n == v);
+    // y' = 0.2e^{−0.2t} − 0.05y: no x anywhere, so t is the variable (t
+    // must not be read as a constant), unless a row gives t a value.
+    if p == "y" {
+        let set = |v: &str| defs.is_var(v);
+        return (uses("t") && !uses("x") && !set("t")).then(|| Letters {
+            unknown: "y".into(),
+            var: "t".into(),
+            calls: false,
+        });
+    }
+    if !plain_letter(p) || names.iter().any(|n| n == "y" || n.starts_with("y'")) {
         return None;
     }
-    let uses = |v: &str| names.iter().any(|n| n == v);
     let var = if uses("t") || p == "x" || !uses("x") {
         "t"
     } else {
@@ -1115,4 +1125,92 @@ pub fn conditions_for(latex: &str, others: &[String]) -> Option<(Initial, Vec<St
             .unwrap_or_else(|| ("y".to_owned(), "x".to_owned())),
     };
     conditions_in_rows(&unknown, &var, others)
+}
+
+/// `M dx + N dy = 0` (terms ending in dx or dy on either side, in any
+/// order) as `\frac{dy}{dx} = -\frac{M}{N}`, which the rest of Solve reads
+/// as a differential equation. None when the row isn't of that form.
+pub fn differential_form(latex: &str) -> Option<String> {
+    let (left, right) = split_eq(latex)?;
+    let mut m: Vec<String> = Vec::new();
+    let mut nn: Vec<String> = Vec::new();
+    for (side, flip) in [(left, false), (right, true)] {
+        for (sign, term) in top_terms(side) {
+            let t = term.trim().trim_end_matches("\\ ").trim_end_matches("\\,").trim();
+            if t.is_empty() || t == "0" {
+                continue;
+            }
+            let negative = sign ^ flip;
+            let (coef, which) = if let Some(c) = t.strip_suffix("dx") {
+                (c, &mut m)
+            } else if let Some(c) = t.strip_suffix("dy") {
+                (c, &mut nn)
+            } else {
+                return None;
+            };
+            let c = coef.trim().trim_end_matches("\\ ").trim_end_matches("\\,").trim();
+            let c = if c.is_empty() { "1" } else { c };
+            let c = format!("\\left({c}\\right)");
+            which.push(if negative { format!("-{c}") } else { format!("+{c}") });
+        }
+    }
+    if m.is_empty() || nn.is_empty() {
+        return None;
+    }
+    let join = |v: &[String]| {
+        let s = v.concat();
+        s.strip_prefix('+').map(str::to_owned).unwrap_or(s)
+    };
+    Some(format!(
+        "\\frac{{dy}}{{dx}}=-\\frac{{{}}}{{{}}}",
+        join(&m),
+        join(&nn)
+    ))
+}
+
+/// The two sides of the one `=` outside every bracket.
+fn split_eq(latex: &str) -> Option<(&str, &str)> {
+    let k = super::top_level_eq(latex)?;
+    Some((&latex[..k], &latex[k + 1..]))
+}
+
+/// The terms of a sum outside every bracket, each with whether a minus
+/// sign comes before it.
+fn top_terms(s: &str) -> Vec<(bool, String)> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut cur = String::new();
+    let mut negative = false;
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let rest: String = chars[i..].iter().take(7).collect();
+        if rest.starts_with("\\left") {
+            depth += 1;
+        } else if rest.starts_with("\\right") {
+            depth -= 1;
+        }
+        match c {
+            '{' | '(' | '[' => depth += 1,
+            '}' | ')' | ']' => depth -= 1,
+            '+' | '-' if depth == 0 => {
+                if !cur.trim().is_empty() {
+                    out.push((negative, std::mem::take(&mut cur)));
+                } else {
+                    cur.clear();
+                }
+                negative = c == '-';
+                i += 1;
+                continue;
+            }
+            _ => {}
+        }
+        cur.push(c);
+        i += 1;
+    }
+    if !cur.trim().is_empty() {
+        out.push((negative, cur));
+    }
+    out
 }

@@ -14,6 +14,8 @@ pub fn reply(rows: &Value, id: u64, latex: &str, op: Option<&str>) -> Value {
 /// As `reply`, with angles in degrees when `degrees` is set, as the graph's
 /// degree mode has them.
 pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: bool) -> Value {
+    // M dx + N dy = 0 rows are differential equations, dy/dx = −M/N.
+    let as_ode = |l: String| symbolic::feed::differential_form(&l).unwrap_or(l);
     let mut others: Vec<String> = rows
         .as_array()
         .into_iter()
@@ -21,7 +23,10 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
         .filter(|r| r["id"].as_u64() != Some(id))
         .filter_map(row_latex)
         .filter(|l| !l.is_empty())
+        .map(as_ode)
         .collect();
+    let own_form = symbolic::feed::differential_form(latex);
+    let latex = own_form.as_deref().unwrap_or(latex);
     // A differential equation's initial point and derivatives.
     let row = rows
         .as_array()
@@ -148,7 +153,7 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
         if r["id"].as_u64() == Some(id) {
             continue;
         }
-        let Some(l) = row_latex(r) else { continue };
+        let Some(l) = row_latex(r).map(as_ode) else { continue };
         if condition_rows.contains(&l) {
             continue;
         }

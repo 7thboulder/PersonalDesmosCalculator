@@ -12,7 +12,10 @@ pub(crate) mod infinite;
 pub mod integrate;
 pub mod latex;
 pub mod limits;
+mod extrema;
+mod inverse;
 mod mellin;
+mod parametric;
 mod nfold;
 mod nth;
 pub mod ode;
@@ -618,6 +621,9 @@ fn choices(form: &Form) -> Vec<Choice> {
                 out.extend(vecalc::scalar_choices(&names));
             } else {
                 out.push(choice(&format!("diff:{v}"), &format!("d/d{x}")));
+                if names.len() == 1 {
+                    out.push(choice("critical", "Maximum and minimum"));
+                }
             }
             out.push(choice(&format!("int:{v}"), &format!("∫ d{x}")));
             if names.len() <= 3 {
@@ -818,6 +824,19 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
         };
     }
     sets::set_domains(domains);
+    // f(a), f'(a), f''(a) of f = g⁻¹ (a row f(x) = g^{-1}(x)).
+    if let Some(r) = inverse::run(source, others, &defs) {
+        return r;
+    }
+    // dy/dx and d²y/dx² of a curve given by rows x(t) and y(t).
+    if let Some(r) = parametric::run(source, &defs) {
+        return r;
+    }
+    // max(f(x)) or min(f(x)) of one expression: its largest or smallest
+    // value, from the critical points.
+    if let Some(r) = largest_or_smallest(source, &defs) {
+        return r;
+    }
     // Vectors, fields, line and flux integrals, Lagrange multipliers.
     if let Some(r) = vecalc::run(source, others, &defs, op) {
         return r;
@@ -1029,6 +1048,10 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
                 "grad" => gradient_op(body, &ordered_names(body), &mut st),
                 "differential" => differential_op(body, &ordered_names(body), &mut st),
                 "int" => integral_op(body, &v, None, &mut st),
+                "critical" => {
+                    let fname = function_name(source);
+                    extrema::extrema(body, &v, &fname, extrema::Want::Both, &mut st)
+                }
                 _ => Err("Unknown operation".into()),
             }
         }
@@ -1094,6 +1117,95 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
 }
 
 // ---- Operations ------------------------------------------------------------------
+
+/// The name a row gives its function: f in `f(x) = …`, y in `y = …`, and f
+/// for a bare expression.
+fn function_name(source: &str) -> String {
+    let Some(k) = top_level_eq(source) else {
+        return "f".into();
+    };
+    let left = source[..k].trim();
+    let left = left.split("\\left(").next().unwrap_or(left);
+    let left = left.split('(').next().unwrap_or(left).trim();
+    if !left.is_empty() && left.chars().count() <= 12 && !left.contains(['{', '^', '_', ' ']) {
+        left.to_owned()
+    } else {
+        "f".into()
+    }
+}
+
+/// `\max(…)` or `\min(…)` around a single expression in one letter.
+fn largest_or_smallest(source: &str, defs: &Defs) -> Option<Report> {
+    let t = source.trim();
+    let (want, rest) = if let Some(r) = t
+        .strip_prefix("\\max")
+        .or_else(|| t.strip_prefix("\\operatorname{max}"))
+    {
+        (extrema::Want::Max, r)
+    } else if let Some(r) = t
+        .strip_prefix("\\min")
+        .or_else(|| t.strip_prefix("\\operatorname{min}"))
+    {
+        (extrema::Want::Min, r)
+    } else {
+        return None;
+    };
+    let inner = rest.trim().strip_prefix("\\left(")?.strip_suffix("\\right)")?;
+    // One argument, with the brackets around the whole of it.
+    if split_top(inner).len() != 1 || !balanced(inner) {
+        return None;
+    }
+    let Ok(Form::Expr(body)) = read(inner, defs) else {
+        return None;
+    };
+    let names = ordered_names(&body);
+    let [v] = names.as_slice() else {
+        return None;
+    };
+    let (op, label) = match want {
+        extrema::Want::Max => ("max", "Largest value"),
+        _ => ("min", "Smallest value"),
+    };
+    let mut st = Steps::new();
+    st.push(label, source.to_owned());
+    let done = extrema::extrema(&body, v, "f", want, &mut st);
+    let mut report = Report {
+        op: op.into(),
+        choices: vec![choice(op, label)],
+        steps: st.list,
+        ..Default::default()
+    };
+    match done {
+        Ok((result, answer)) => {
+            report.result = Some(result);
+            report.answer = answer;
+        }
+        Err(e) => report.error = Some(e),
+    }
+    Some(report)
+}
+
+/// Whether `\left(` and `\right)` pair up all the way through `s`, so a
+/// bracket opened at the start isn't closed before the end.
+fn balanced(s: &str) -> bool {
+    let mut depth = 0i32;
+    let mut i = 0;
+    while i < s.len() {
+        if s[i..].starts_with("\\left") {
+            depth += 1;
+            i += 5;
+        } else if s[i..].starts_with("\\right") {
+            depth -= 1;
+            if depth < 0 {
+                return false;
+            }
+            i += 6;
+        } else {
+            i += s[i..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    depth == 0
+}
 
 pub(crate) type Done = Result<(String, Option<String>), String>;
 
