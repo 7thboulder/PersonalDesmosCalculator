@@ -713,7 +713,11 @@ pub fn run(source: &str, others: &[String], defs: &Defs, op: Option<&str>) -> Op
             };
             Some(report(done, op, choices, st))
         }
-        V::S(s) if op == Some("critical") && !ctx.vector && s.names().iter().filter(|n| !is_constant_name(n)).count() == 1 => {
+        V::S(s)
+            if op == Some("critical")
+                && !ctx.vector
+                && s.names().iter().filter(|n| !is_constant_name(n)).count() == 1 =>
+        {
             // One letter: the rest of Solve finds its maximum and minimum.
             None
         }

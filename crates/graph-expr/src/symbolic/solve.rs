@@ -254,7 +254,12 @@ fn pythagorean(f: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Outcome
             Sym::Mul(xs) => mul(xs.iter().map(|x| swap(x, v, from, to)).collect()),
             Sym::Pow(a, b) => {
                 if let (Sym::Fn(g, u), Some(k)) = (&**a, b.as_q()) {
-                    if *g == from && u.has(v) && k.is_int() && k.to_f64() >= 2.0 && k.to_f64() as i64 % 2 == 0 {
+                    if *g == from
+                        && u.has(v)
+                        && k.is_int()
+                        && k.to_f64() >= 2.0
+                        && k.to_f64() as i64 % 2 == 0
+                    {
                         let half = (k.to_f64() as i64 / 2) as i128;
                         let other = sub(n(1), powi(func(to, (**u).clone()), 2));
                         return pow(other, n(half));
@@ -278,7 +283,9 @@ fn pythagorean(f: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Outcome
                 *odd |= !even_power;
             }
             Sym::Pow(a, b) => {
-                let even = b.as_q().is_some_and(|k| k.is_int() && (k.to_f64() as i64) % 2 == 0);
+                let even = b
+                    .as_q()
+                    .is_some_and(|k| k.is_int() && (k.to_f64() as i64) % 2 == 0);
                 scan(a, v, trig, odd, even);
                 scan(b, v, trig, odd, false);
             }
@@ -293,8 +300,16 @@ fn pythagorean(f: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Outcome
     }
     // Whichever function only appears to even powers can go.
     for (from, to, text) in [
-        (Func::Sin, Func::Cos, "Use $\\sin^2 u=1-\\cos^2 u$ so only cosines are left"),
-        (Func::Cos, Func::Sin, "Use $\\cos^2 u=1-\\sin^2 u$ so only sines are left"),
+        (
+            Func::Sin,
+            Func::Cos,
+            "Use $\\sin^2 u=1-\\cos^2 u$ so only cosines are left",
+        ),
+        (
+            Func::Cos,
+            Func::Sin,
+            "Use $\\cos^2 u=1-\\sin^2 u$ so only sines are left",
+        ),
     ] {
         let g = expand(&swap(f, v, from, to));
         let mut left = (false, false);

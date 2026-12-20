@@ -179,12 +179,15 @@ pub fn final_form_in(value: &Sym, shape: Shape, st: &mut Steps) -> Sym {
 
 /// [`final_form`], each step showing `wrap` of the piece being simplified.
 fn final_form_within(value: &Sym, st: &mut Steps, wrap: &dyn Fn(&Sym) -> Sym) -> Sym {
-    let rules: [(Rewrite, Keep); 20] = [
+    let rules: [(Rewrite, Keep); 21] = [
+        (exp_of_log, shorter),
         (pythagorean_root, |old, new| len(new) <= len(old)),
         (reduce_numbers, |old, new| len(new) <= len(old)),
         (perfect_square, |old, new| len(new) <= len(old)),
         (hyperbolic_of_log, |old, new| len(new) <= len(old) + 4),
-        (inverse_hyperbolic_values, |old, new| len(new) <= len(old) + 10),
+        (inverse_hyperbolic_values, |old, new| {
+            len(new) <= len(old) + 10
+        }),
         (shifted_angles, |old, new| len(new) <= len(old)),
         (cancel_poly, shorter),
         (root_of_fraction, |old, new| len(new) <= len(old)),
@@ -1254,7 +1257,11 @@ fn reduce_numbers(s: &Sym) -> Option<(Sym, String)> {
     let reduced_top = add(ts.iter().map(|t| div(t.clone(), n(g))).collect());
     let together = div(reduced_top, n(d.n / g));
     let apart = nice(&expand(&together));
-    let best = if len(&apart) < len(&together) { apart } else { together };
+    let best = if len(&apart) < len(&together) {
+        apart
+    } else {
+        together
+    };
     Some((
         best,
         format!("Cancel the common factor ${g}$ of the top and the bottom"),
@@ -1287,7 +1294,9 @@ fn perfect_square(s: &Sym) -> Option<(Sym, String)> {
         let u = "u__sq";
         let p = t.subs(&b, &var(u));
         let c = super::poly::coeffs(&nice(&expand(&p)), u)?;
-        let [c0, c1, c2] = c.as_slice() else { return None };
+        let [c0, c1, c2] = c.as_slice() else {
+            return None;
+        };
         let (c0, c1, c2) = (c0.as_q()?, c1.as_q()?, c2.as_q()?);
         // a²u² + 2abu + b²: a = √c2, b = c1/(2a).
         let a = Q::from_f64(c2.to_f64().sqrt())?;
@@ -1323,9 +1332,16 @@ fn shared_bracket(s: &Sym) -> Option<(Sym, String)> {
     let Sym::Mul(fs) = &common else { return None };
     // Only a bracket (a sum, or a power of one) counts: numbers and
     // single letters come out anyway.
+    let in_every_term = |b: &Sym| {
+        ts.iter().all(|t| {
+            t.factors()
+                .iter()
+                .any(|f| f == b || matches!(f, Sym::Pow(c, _) if **c == *b))
+        })
+    };
     let bracket = fs.iter().any(|f| match f {
-        Sym::Add(_) => true,
-        Sym::Pow(b, _) => matches!(&**b, Sym::Add(_)),
+        Sym::Add(_) => in_every_term(f),
+        Sym::Pow(b, _) => matches!(&**b, Sym::Add(_)) && in_every_term(b),
         _ => false,
     });
     if !bracket {
@@ -1374,4 +1390,29 @@ fn pythagorean_root(s: &Sym) -> Option<(Sym, String)> {
             "Pythagorean identity under the root: $1-\\sin^{2}u=\\cos^{2}u$, and $\\sqrt{\\cos^{2}u}=\\left|\\cos u\\right|$".into(),
         )
     })
+}
+
+/// e^{u ln v} = vᵘ: e^{x ln x} is xˣ.
+fn exp_of_log(s: &Sym) -> Option<(Sym, String)> {
+    let rewrite = |t: &Sym| -> Option<Sym> {
+        let Sym::Pow(b, e) = t else { return None };
+        if **b != var("e") {
+            return None;
+        }
+        let fs = e.factors();
+        let k = fs.iter().position(|f| matches!(f, Sym::Fn(Func::Ln, _)))?;
+        let Sym::Fn(_, base) = &fs[k] else {
+            return None;
+        };
+        let rest: Vec<Sym> = fs
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != k)
+            .map(|(_, f)| f.clone())
+            .collect();
+        Some(pow((**base).clone(), mul(rest)))
+    };
+    let mut found = false;
+    super::trigint::walk(s, &mut |t| found |= rewrite(t).is_some());
+    found.then(|| (map(s, &rewrite), "Write $e^{u\\ln v}$ as $v^{u}$".into()))
 }

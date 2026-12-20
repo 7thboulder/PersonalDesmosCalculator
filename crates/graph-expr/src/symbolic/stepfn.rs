@@ -176,10 +176,7 @@ pub(crate) fn integral(source: &str, defs: &Defs, st: &mut Steps) -> Option<Done
                 if ends.iter().all(|e| e.is_finite()) {
                     let actual = ends[1] - ends[0];
                     if (actual - general).abs() > 1e-9 * (1.0 + actual.abs()) {
-                        let exact = nice(&sub(
-                            gj.subs_var(&v, &n(j + 1)),
-                            gj.subs_var(&v, &n(j)),
-                        ));
+                        let exact = nice(&sub(gj.subs_var(&v, &n(j + 1)), gj.subs_var(&v, &n(j))));
                         special.push((j, exact));
                     }
                     continue;

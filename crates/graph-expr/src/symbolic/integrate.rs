@@ -1128,7 +1128,9 @@ fn derivative_of_part(e: &Sym, v: &str, st: &mut Steps) -> Option<Sym> {
         {
             continue;
         }
-        let Some(q) = Q::from_f64(samples[0]) else { continue };
+        let Some(q) = Q::from_f64(samples[0]) else {
+            continue;
+        };
         let c = Sym::Num(q);
         if c.is_zero() {
             continue;
@@ -1140,7 +1142,11 @@ fn derivative_of_part(e: &Sym, v: &str, st: &mut Steps) -> Option<Sym> {
         st.push(
             format!(
                 "The integrand is {}the derivative of ${}$: $\\frac{{d}}{{d{}}}{}={}$",
-                if c.is_one() { String::new() } else { format!("${}$ times ", latex(&c)) },
+                if c.is_one() {
+                    String::new()
+                } else {
+                    format!("${}$ times ", latex(&c))
+                },
                 latex(&h),
                 name(v),
                 paren(&h),

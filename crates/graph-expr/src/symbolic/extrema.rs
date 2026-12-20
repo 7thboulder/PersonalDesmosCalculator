@@ -198,15 +198,27 @@ pub(crate) fn extrema(f: &Sym, v: &str, fname: &str, want: Want, st: &mut Steps)
                     "${fl}''$ is positive there ($\\approx {}$), so a local minimum",
                     short(d2)
                 ),
-                Kind::Max => format!("${fl}''$ is zero there, but ${fl}$ is smaller on both sides: a local maximum"),
-                Kind::Min => format!("${fl}''$ is zero there, but ${fl}$ is larger on both sides: a local minimum"),
-                Kind::Neither => "neither a maximum nor a minimum (the function keeps going the same way)".to_owned(),
+                Kind::Max => format!(
+                    "${fl}''$ is zero there, but ${fl}$ is smaller on both sides: a local maximum"
+                ),
+                Kind::Min => format!(
+                    "${fl}''$ is zero there, but ${fl}$ is larger on both sides: a local minimum"
+                ),
+                Kind::Neither => {
+                    "neither a maximum nor a minimum (the function keeps going the same way)"
+                        .to_owned()
+                }
             };
             if points.len() == 8 {
                 st.push("The other critical points work the same way", "");
             }
             if points.len() >= 8 {
-                points.push(Point { at, kind, value, number });
+                points.push(Point {
+                    at,
+                    kind,
+                    value,
+                    number,
+                });
                 continue;
             }
             st.push(
@@ -226,17 +238,14 @@ pub(crate) fn extrema(f: &Sym, v: &str, fname: &str, want: Want, st: &mut Steps)
     }
     let (lo, hi) = sampled_range(&f, v);
     let best = |kind: Kind| -> Option<&Point> {
-        points
-            .iter()
-            .filter(|p| p.kind == kind)
-            .max_by(|a, b| {
-                let (a, b) = if kind == Kind::Max {
-                    (a.number, b.number)
-                } else {
-                    (-a.number, -b.number)
-                };
-                a.total_cmp(&b)
-            })
+        points.iter().filter(|p| p.kind == kind).max_by(|a, b| {
+            let (a, b) = if kind == Kind::Max {
+                (a.number, b.number)
+            } else {
+                (-a.number, -b.number)
+            };
+            a.total_cmp(&b)
+        })
     };
     let tol = |y: f64| 1e-7 * (1.0 + y.abs());
     let max = best(Kind::Max).filter(|p| hi <= p.number + tol(p.number));
@@ -257,7 +266,10 @@ pub(crate) fn extrema(f: &Sym, v: &str, fname: &str, want: Want, st: &mut Steps)
         match max {
             Some(p) => {
                 st.push(
-                    format!("No other point gives more than ${}$, so it is the maximum value", latex(&p.value)),
+                    format!(
+                        "No other point gives more than ${}$, so it is the maximum value",
+                        latex(&p.value)
+                    ),
                     format!("\\max {fl}={}", latex(&p.value)),
                 );
                 parts.push(format!(
@@ -281,7 +293,10 @@ pub(crate) fn extrema(f: &Sym, v: &str, fname: &str, want: Want, st: &mut Steps)
         match min {
             Some(p) => {
                 st.push(
-                    format!("No other point gives less than ${}$, so it is the minimum value", latex(&p.value)),
+                    format!(
+                        "No other point gives less than ${}$, so it is the minimum value",
+                        latex(&p.value)
+                    ),
                     format!("\\min {fl}={}", latex(&p.value)),
                 );
                 parts.push(format!(

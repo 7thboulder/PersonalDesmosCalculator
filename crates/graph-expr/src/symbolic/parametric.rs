@@ -116,7 +116,11 @@ fn work(
     let dy = tidy::final_form(&nice_sym(&dy), st);
     let mut cur = div(dy.clone(), dx.clone());
     st.push(
-        format!("Divide: $\\frac{{d{yl}}}{{d{xl}}}=\\frac{{{}}}{{{}}}$", latex(&dy), latex(&dx)),
+        format!(
+            "Divide: $\\frac{{d{yl}}}{{d{xl}}}=\\frac{{{}}}{{{}}}$",
+            latex(&dy),
+            latex(&dx)
+        ),
         format!("\\frac{{d{yl}}}{{d{xl}}}={}", latex(&cur)),
     );
     cur = tidy::final_form(&nice_sym(&cur), st);
@@ -124,7 +128,11 @@ fn work(
         let lhs_prev = if order == 2 {
             format!("\\frac{{d{yl}}}{{d{xl}}}")
         } else {
-            format!("\\frac{{d^{{{}}}{yl}}}{{d{xl}^{{{}}}}}", order - 1, order - 1)
+            format!(
+                "\\frac{{d^{{{}}}{yl}}}{{d{xl}^{{{}}}}}",
+                order - 1,
+                order - 1
+            )
         };
         let lhs = format!("\\frac{{d^{{{order}}}{yl}}}{{d{xl}^{{{order}}}}}");
         st.push(
@@ -157,7 +165,8 @@ fn work(
         for t0 in [0.31, 0.77, 1.13] {
             let want = numeric_derivative(x, y, t, k, t0, h);
             let got = s.at(t, t0);
-            if want.is_finite() && got.is_finite() && (want - got).abs() > 1e-4 * (1.0 + got.abs()) {
+            if want.is_finite() && got.is_finite() && (want - got).abs() > 1e-4 * (1.0 + got.abs())
+            {
                 return false;
             }
         }

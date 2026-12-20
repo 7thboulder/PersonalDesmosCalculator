@@ -6,19 +6,19 @@ pub mod complex;
 pub(crate) mod convert;
 pub mod cplx;
 pub mod diff;
+mod extrema;
 pub mod feed;
 pub mod fourier;
 pub(crate) mod infinite;
 pub mod integrate;
+mod inverse;
 pub mod latex;
 pub mod limits;
-mod extrema;
-mod inverse;
 mod mellin;
-mod parametric;
 mod nfold;
 mod nth;
 pub mod ode;
+mod parametric;
 pub mod pde;
 pub mod poly;
 pub mod sets;
@@ -1142,15 +1142,16 @@ fn largest_or_smallest(source: &str, defs: &Defs) -> Option<Report> {
         .or_else(|| t.strip_prefix("\\operatorname{max}"))
     {
         (extrema::Want::Max, r)
-    } else if let Some(r) = t
-        .strip_prefix("\\min")
-        .or_else(|| t.strip_prefix("\\operatorname{min}"))
-    {
-        (extrema::Want::Min, r)
     } else {
-        return None;
+        let r = t
+            .strip_prefix("\\min")
+            .or_else(|| t.strip_prefix("\\operatorname{min}"))?;
+        (extrema::Want::Min, r)
     };
-    let inner = rest.trim().strip_prefix("\\left(")?.strip_suffix("\\right)")?;
+    let inner = rest
+        .trim()
+        .strip_prefix("\\left(")?
+        .strip_suffix("\\right)")?;
     // One argument, with the brackets around the whole of it.
     if split_top(inner).len() != 1 || !balanced(inner) {
         return None;
@@ -1332,6 +1333,7 @@ pub fn polish(report: &mut Report, others: &[String]) {
         || cplx::is_complex_op(&report.op)
         || vecalc::is_vector_op(&report.op)
         || fourier::is_fourier_op(&report.op)
+        || matches!(report.op.as_str(), "max" | "min" | "critical")
     {
         return;
     }
@@ -2153,7 +2155,7 @@ fn split_absolute(s: &Sym, v: &str, lo: &Sym, hi: &Sym, st: &mut Steps) -> Optio
         return None;
     }
     let (a, b) = (lo.value(), hi.value());
-    if !(a < b) || !a.is_finite() || !b.is_finite() {
+    if a >= b || !a.is_finite() || !b.is_finite() {
         return None;
     }
     let mut inside: Vec<Sym> = Vec::new();
@@ -2164,7 +2166,10 @@ fn split_absolute(s: &Sym, v: &str, lo: &Sym, hi: &Sym, st: &mut Steps) -> Optio
             }
         }
     });
-    if inside.is_empty() || inside.len() > 2 || s.names().iter().any(|n| n != v && !is_constant_name(n)) {
+    if inside.is_empty()
+        || inside.len() > 2
+        || s.names().iter().any(|n| n != v && !is_constant_name(n))
+    {
         return None;
     }
     // Where each inside is zero, strictly between the bounds.
@@ -2183,7 +2188,10 @@ fn split_absolute(s: &Sym, v: &str, lo: &Sym, hi: &Sym, st: &mut Steps) -> Optio
             };
             for c in family {
                 let x = c.value();
-                if x > a + 1e-12 && x < b - 1e-12 && !cuts.iter().any(|d| (d.value() - x).abs() < 1e-9) {
+                if x > a + 1e-12
+                    && x < b - 1e-12
+                    && !cuts.iter().any(|d| (d.value() - x).abs() < 1e-9)
+                {
                     cuts.push(c);
                 }
             }
@@ -2229,9 +2237,18 @@ fn split_absolute(s: &Sym, v: &str, lo: &Sym, hi: &Sym, st: &mut Steps) -> Optio
                 "From ${}$ to ${}$ the absolute value is the inside{}",
                 latex(p),
                 latex(q),
-                if inside.iter().all(|u| u.at(v, mid) >= 0.0) { "" } else { " with its sign changed" }
+                if inside.iter().all(|u| u.at(v, mid) >= 0.0) {
+                    ""
+                } else {
+                    " with its sign changed"
+                }
             ),
-            format!("\\int_{{{}}}^{{{}}}{}\\ d{x}", latex(p), latex(q), latex(&piece)),
+            format!(
+                "\\int_{{{}}}^{{{}}}{}\\ d{x}",
+                latex(p),
+                latex(q),
+                latex(&piece)
+            ),
         );
         let Some(f) = integrate::antiderivative(&piece, v, st) else {
             st.undo(mark);
@@ -2244,7 +2261,13 @@ fn split_absolute(s: &Sym, v: &str, lo: &Sym, hi: &Sym, st: &mut Steps) -> Optio
         }
         st.push(
             "Put in the bounds",
-            format!("\\int_{{{}}}^{{{}}}{}\\ d{x}={}", latex(p), latex(q), latex(&piece), latex(&value)),
+            format!(
+                "\\int_{{{}}}^{{{}}}{}\\ d{x}={}",
+                latex(p),
+                latex(q),
+                latex(&piece),
+                latex(&value)
+            ),
         );
         total.push(value);
     }

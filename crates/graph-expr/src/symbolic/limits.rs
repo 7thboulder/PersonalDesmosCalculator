@@ -530,9 +530,11 @@ fn by_parts(body: &Sym, v: &str, a: &Sym, side: i8, st: &mut Steps) -> Option<An
                 ),
                 "",
             );
-            match power_beats_log(&g, v, a, side, st).or_else(|| match at_point(&g, v, a, side, st) {
-                Some(Answer::Value(s)) => Some(s),
-                _ => None,
+            match power_beats_log(&g, v, a, side, st).or_else(|| {
+                match at_point(&g, v, a, side, st) {
+                    Some(Answer::Value(s)) => Some(s),
+                    _ => None,
+                }
             }) {
                 Some(l) => {
                     let r = nice(&exp(l));
@@ -561,7 +563,9 @@ fn power_beats_log(g: &Sym, v: &str, a: &Sym, side: i8, st: &mut Steps) -> Optio
         match &f {
             _ if !f.has(v) => {}
             Sym::Var(w) if w == v => p += 1.0,
-            Sym::Pow(b, e) if matches!(&**b, Sym::Var(w) if w == v) && e.is_constant() => p += e.value(),
+            Sym::Pow(b, e) if matches!(&**b, Sym::Var(w) if w == v) && e.is_constant() => {
+                p += e.value()
+            }
             Sym::Fn(Func::Ln, u) if matches!(&**u, Sym::Var(w) if w == v) => logs = true,
             Sym::Pow(b, e)
                 if matches!(&**b, Sym::Fn(Func::Ln, u) if matches!(&**u, Sym::Var(w) if w == v))

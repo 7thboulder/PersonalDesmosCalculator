@@ -153,7 +153,9 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
         if r["id"].as_u64() == Some(id) {
             continue;
         }
-        let Some(l) = row_latex(r).map(as_ode) else { continue };
+        let Some(l) = row_latex(r).map(as_ode) else {
+            continue;
+        };
         if condition_rows.contains(&l) {
             continue;
         }
@@ -2185,5 +2187,285 @@ mod tests {
             ("y\\left(x\\right)=\\frac{2}{3}", None, &[]),
         ]);
         expect(&r, "x=2", &[]);
+    }
+
+    // ---- Week of 2026-12-14 .. 12-20 -----------------------------------------
+
+    #[test]
+    fn maximum_and_minimum_of_one_variable() {
+        // Daily 12-15: y = sin x cos x has largest value 1/2.
+        let r = solve_rows(
+            &["\\max\\left(\\sin\\left(x\\right)\\cos\\left(x\\right)\\right)"],
+            &[],
+        );
+        assert_eq!(r["answer"], "\\frac{1}{2}", "{r:#}");
+        let n = notes(&r);
+        assert!(
+            n.iter().any(|s| s.contains("Use $\\sin^2 u=1-\\cos^2 u$")),
+            "{n:#?}"
+        );
+        assert!(
+            n.iter().any(|s| s.contains("so it is the maximum value")),
+            "{n:#?}"
+        );
+        // The critical-points choice on f(x) no longer crashes.
+        let r = reply(
+            &json!([{"id": 1, "latex": "f\\left(x\\right)=\\frac{2\\ln(x)}{x^{2}}"}]),
+            1,
+            "f\\left(x\\right)=\\frac{2\\ln(x)}{x^{2}}",
+            Some("critical"),
+        );
+        assert_eq!(
+            result_of(&r),
+            "\\maxf=\\frac{1}{e}\\text{at}x=\\sqrt{e}",
+            "{r:#}"
+        );
+        // Daily 12-19: a cos t + b sin t peaks at √(a² + b²) = 540.
+        let row = "g(t)=324\\cos(t)-432\\sin(t)";
+        let r = reply(&json!([{"id": 1, "latex": row}]), 1, row, Some("critical"));
+        let got = result_of(&r);
+        assert!(
+            got.starts_with("\\maxg=540") && got.contains("\\ming=-540"),
+            "{r:#}"
+        );
+        assert!(notes(&r).iter().any(|s| s.contains("Take arctan")), "{r:#}");
+        // Daily 12-20: the drug model peaks at 2^{-2/3} = ∛2/2.
+        let row = "y(t)=\\frac{4}{3}\\left(e^{-0.05t}-e^{-0.2t}\\right)";
+        let r = reply(&json!([{"id": 1, "latex": row}]), 1, row, Some("critical"));
+        assert!(
+            result_of(&r).starts_with("\\maxy=\\frac{\\sqrt[3]{2}}{2}"),
+            "{r:#}"
+        );
+        // Similar: x³ − 3x has a local max 2 and local min −2, no overall ones.
+        let row = "f(x)=x^{3}-3x";
+        let r = reply(&json!([{"id": 1, "latex": row}]), 1, row, Some("critical"));
+        let got = result_of(&r);
+        assert!(
+            got.contains("localminimum}-2") && got.contains("localmaximum}2"),
+            "{r:#}"
+        );
+        let r = solve_rows(&["\\min\\left(x^{2}-4x+7\\right)"], &[]);
+        assert_eq!(r["answer"], "3", "{r:#}");
+    }
+
+    #[test]
+    fn parametric_second_derivative() {
+        // Daily 12-14: x = tan t, y = sin t, d²y/dx² = −3cos⁴t sin t.
+        let r = solve_rows(
+            &[
+                "x\\left(t\\right)=\\tan\\left(t\\right)",
+                "y\\left(t\\right)=\\sin\\left(t\\right)",
+                "\\frac{d^{2}y}{dx^{2}}",
+            ],
+            &[],
+        );
+        assert_eq!(
+            result_of(&r),
+            "\\frac{d^{2}y}{dx^{2}}=-3\\cos^{4}\\left(t\\right)\\sin\\left(t\\right)",
+            "{r:#}"
+        );
+        let r = solve_rows(
+            &[
+                "x\\left(t\\right)=\\tan\\left(t\\right)",
+                "y\\left(t\\right)=\\sin\\left(t\\right)",
+                "\\frac{d^{2}y}{dx^{2}}|_{t=\\frac{\\pi}{6}}",
+            ],
+            &[],
+        );
+        expect(&r, "-\\frac{27}{32}", &["chain rule", "divided by"]);
+        // Similar: the cycloid x = t − sin t, y = 1 − cos t.
+        let r = solve_rows(
+            &[
+                "x(t)=t-\\sin(t)",
+                "y(t)=1-\\cos(t)",
+                "\\frac{dy}{dx}|_{t=\\frac{\\pi}{2}}",
+            ],
+            &[],
+        );
+        expect(&r, "1", &[]);
+    }
+
+    #[test]
+    fn inverse_functions_are_not_division() {
+        // Daily 12-15: g(t) = t + t³, f = g⁻¹, f″(2) = −3/32.
+        let r = solve_rows(
+            &[
+                "g\\left(t\\right)=t+t^{3}",
+                "f\\left(x\\right)=g^{-1}\\left(x\\right)",
+                "f''\\left(2\\right)",
+            ],
+            &[],
+        );
+        expect(&r, "-\\frac{3}{32}", &["inverse of", "Checked numerically"]);
+        // The same as f(g(t)) = t.
+        let r = solve_rows(
+            &[
+                "g\\left(t\\right)=t+t^{3}",
+                "f\\left(g\\left(t\\right)\\right)=t",
+                "f'\\left(2\\right)",
+            ],
+            &[],
+        );
+        expect(&r, "\\frac{1}{4}", &[]);
+        // Daily 12-16: only f(3) = 2 and f′(3) = 4 are known.
+        let r = solve_rows(
+            &[
+                "f\\left(3\\right)=2",
+                "f'\\left(3\\right)=4",
+                "g\\left(x\\right)=f^{-1}\\left(x\\right)",
+                "g'\\left(2\\right)",
+            ],
+            &[],
+        );
+        expect(&r, "\\frac{1}{4}", &["The row"]);
+        // Similar: the inverse of eˣ + x at 1 (x = 0), derivative 1/2.
+        let r = solve_rows(&["h(x)=e^{x}+x", "k(x)=h^{-1}(x)", "k'(1)"], &[]);
+        expect(&r, "\\frac{1}{2}", &[]);
+    }
+
+    #[test]
+    fn differential_forms_and_other_letters() {
+        // Daily 12-18: M dx + N dy = 0 is a differential equation, so
+        // y(16) is its value there, never 16·y.
+        let r = solve_rows(
+            &[
+                "30y\\sqrt{5x}dx+\\left(x+4\\right)\\left(\\left(5x\\right)^{\\frac{3}{2}}-10y\\left(x+4\\right)^{\\frac{3}{2}}\\right)dy=0",
+                "y\\left(1\\right)=1",
+                "16+y\\left(16\\right)",
+            ],
+            &[],
+        );
+        assert!(result_of(&r).starts_with("18"), "{r:#}");
+        // Similar, exact: y dx − x dy = 0 through (1, 2) is y = 2x.
+        let r = solve_rows(&["y\\ dx-x\\ dy=0", "y(1)=2", "y(3)"], &[]);
+        expect(&r, "6", &[]);
+        // Daily 12-20: y′ with t and no x is an equation in t.
+        let r = solve_rows(&["y(0)=0", "y'=0.2e^{-0.2t}-0.05y"], &[]);
+        let got = result_of(&r);
+        assert!(
+            got.starts_with("y=") && got.contains("{20}") && !got.contains('x'),
+            "{r:#}"
+        );
+        assert!(
+            notes(&r).iter().any(|s| s.contains("linear in $y$")),
+            "{r:#}"
+        );
+    }
+
+    #[test]
+    fn integrals_with_floors_bars_and_roots() {
+        // Daily 12-20: ∫₀⁵ ⌊x⌋⌈x⌉/x² = 4 (the piece from 0 to 1 is 0).
+        let r = solve_rows(
+            &["\\int_{0}^{5}\\frac{\\lfloor x\\rfloor\\lceil x\\rceil}{x^{2}}dx"],
+            &[],
+        );
+        expect(&r, "4", &["worked out on its own"]);
+        let r = solve_rows(
+            &["\\int_{0}^{100}\\lceil x\\rceil\\lfloor x\\rfloor dx"],
+            &[],
+        );
+        expect(&r, "333300", &[]);
+        // Daily 12-20: √(1 − sin²x) = |cos x|, split where cos x = 0.
+        let r = solve_rows(&["\\int_{0}^{2\\pi}\\sqrt{1-\\sin^{2}(x)}dx"], &[]);
+        expect(&r, "4", &["Pythagorean identity", "split the integral"]);
+        // Daily 12-18: x sin(πx − π/2) − |x| on [−1, 1].
+        let r = solve_rows(
+            &["\\int_{-1}^{1}\\left(x\\sin\\left(\\pi x-\\frac{\\pi}{2}\\right)-\\left|x\\right|\\right)dx"],
+            &[],
+        );
+        expect(&r, "-1", &["split the integral"]);
+        // Similar: ∫₋₂³ |x − 1| dx = 9/2 + 2 = 13/2.
+        let r = solve_rows(&["\\int_{-2}^{3}\\left|x-1\\right|dx"], &[]);
+        expect(&r, "\\frac{13}{2}", &[]);
+        // Daily 12-20: ∫ xˣ(1 + ln x) dx is xˣ, natively.
+        let r = solve_rows(&["\\int x^{x}(1+\\ln(x))dx"], &[]);
+        expect(&r, "x^{x}+C", &[]);
+    }
+
+    #[test]
+    fn limit_conditions_on_differential_equations() {
+        // Daily 12-20: y′ = xˣ(1 + ln x), y → 1 as x → 0⁺, y(e)/y′(e) = 1/2.
+        let r = solve_rows(
+            &[
+                "y'=x^{x}(1+\\ln(x))",
+                "\\lim_{x\\to0^{+}}y(x)=1",
+                "\\frac{y(e)}{y'(e)}",
+            ],
+            &[],
+        );
+        expect(&r, "\\frac{1}{2}", &["Use the condition"]);
+        // Similar: y′ = 1/(1 + x²) with y → 0 as x → 0⁺ is arctan x.
+        let r = solve_rows(
+            &["y'=\\frac{1}{1+x^{2}}", "\\lim_{x\\to0^{+}}y(x)=0", "y(1)"],
+            &[],
+        );
+        expect(&r, "\\frac{\\pi}{4}", &[]);
+    }
+
+    #[test]
+    fn final_answers_simplified_with_named_steps() {
+        // Daily 12-14: arccosh 1 − arcsinh 1 + √2.
+        let r = solve_rows(
+            &["\\int_{1}^{\\infty}\\left(\\sinh^{-1}\\left(x\\right)-\\cosh^{-1}\\left(x\\right)\\right)dx"],
+            &[],
+        );
+        expect(
+            &r,
+            "\\sqrt{2}-\\ln\\left(\\sqrt{2}+1\\right)",
+            &["Inverse hyperbolic values as logarithms"],
+        );
+        // Daily 12-17: (−70π − 92)/4 shares a 2.
+        let r = solve_rows(
+            &[
+                "f\\left(x\\right)=\\frac{3\\csc\\left(x\\right)\\sec\\left(x\\right)+14x}{10\\tan\\left(x\\right)-8}",
+                "f'\\left(\\frac{\\pi}{4}\\right)",
+            ],
+            &[],
+        );
+        expect(
+            &r,
+            "\\frac{-35\\pi-46}{2}",
+            &["Cancel the common factor $2$"],
+        );
+        // Daily 12-15: π² + 42π + 441 is (π + 21)², and (π + 21) comes out.
+        let r = solve_rows(
+            &[
+                "f\\left(x\\right)=\\cosh\\left(i\\cdot\\frac{1+3x}{7-\\pi x}\\right)",
+                "f''\\left(\\pi\\right)",
+            ],
+            &[],
+        );
+        let n = notes(&r);
+        assert!(n.iter().any(|s| s.contains("perfect square")), "{n:#?}");
+        assert!(!result_of(&r).contains("441"), "{r:#}");
+        // Similar: (6√2 + 9)/12 and arcsinh(3/4) = ln 2.
+        let r = solve_rows(&["\\frac{6\\sqrt{2}+9}{12}"], &[]);
+        expect(&r, "\\frac{2\\sqrt{2}+3}{4}", &[]);
+        let r = solve_rows(&["\\operatorname{arcsinh}\\left(\\frac{3}{4}\\right)"], &[]);
+        expect(&r, "\\ln\\left(2\\right)", &[]);
+    }
+
+    #[test]
+    fn recognized_constants() {
+        // Daily 12-17: ∫₀^{π/2} arctan(sin x cos x)/(sin x cos x) = π ln φ.
+        let r = solve_rows(
+            &["\\int_{0}^{\\frac{\\pi}{2}}\\frac{\\tan^{-1}\\left(\\sin\\left(x\\right)\\cos\\left(x\\right)\\right)}{\\sin\\left(x\\right)\\cos\\left(x\\right)}dx"],
+            &[],
+        );
+        expect(
+            &r,
+            "\\pi\\ln\\left(\\frac{\\sqrt{5}+1}{2}\\right)",
+            &["recognized from the number"],
+        );
+        // Daily 12-14: ∫₀¹ arctan x / x = Catalan's G; the answer row stays a number.
+        let r = solve_rows(&["\\int_{0}^{1}\\frac{\\arctan\\left(x\\right)}{x}dx"], &[]);
+        expect(&r, "\\mathrm{G}", &["Catalan's constant"]);
+        assert!(
+            r["answer"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("0.9159"),
+            "{r:#}"
+        );
     }
 }

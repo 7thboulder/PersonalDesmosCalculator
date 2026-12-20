@@ -1136,22 +1136,29 @@ pub fn differential_form(latex: &str) -> Option<String> {
     let mut nn: Vec<String> = Vec::new();
     for (side, flip) in [(left, false), (right, true)] {
         for (sign, term) in top_terms(side) {
-            let t = term.trim().trim_end_matches("\\ ").trim_end_matches("\\,").trim();
+            let t = trim_spacing(&term);
             if t.is_empty() || t == "0" {
                 continue;
             }
             let negative = sign ^ flip;
-            let (coef, which) = if let Some(c) = t.strip_suffix("dx") {
-                (c, &mut m)
-            } else if let Some(c) = t.strip_suffix("dy") {
-                (c, &mut nn)
-            } else {
-                return None;
+            let (coef, which) = match t.strip_suffix("dx") {
+                Some(c) => (c, &mut m),
+                None => (t.strip_suffix("dy")?, &mut nn),
             };
-            let c = coef.trim().trim_end_matches("\\ ").trim_end_matches("\\,").trim();
+            let c = trim_spacing(coef);
             let c = if c.is_empty() { "1" } else { c };
+            // Square brackets group here; the engine would read them as a list.
+            let c = c
+                .replace("\\left[", "\\left(")
+                .replace("\\right]", "\\right)")
+                .replace('[', "(")
+                .replace(']', ")");
             let c = format!("\\left({c}\\right)");
-            which.push(if negative { format!("-{c}") } else { format!("+{c}") });
+            which.push(if negative {
+                format!("-{c}")
+            } else {
+                format!("+{c}")
+            });
         }
     }
     if m.is_empty() || nn.is_empty() {
@@ -1166,6 +1173,21 @@ pub fn differential_form(latex: &str) -> Option<String> {
         join(&m),
         join(&nn)
     ))
+}
+
+/// `s` without spaces, `\ `, `\,` or `\cdot` at its ends.
+fn trim_spacing(s: &str) -> &str {
+    let mut t = s.trim();
+    loop {
+        let before = t;
+        for mark in ["\\ ", "\\,", "\\cdot", "\\;"] {
+            t = t.strip_suffix(mark).unwrap_or(t).trim();
+        }
+        t = t.trim_end_matches('\\').trim();
+        if t == before {
+            return t;
+        }
+    }
 }
 
 /// The two sides of the one `=` outside every bracket.
@@ -1275,7 +1297,10 @@ pub fn limit_condition(ode: &str, others: &[String]) -> Option<(String, Vec<supe
             "\\lim_{{x\\to {}{side_text}}}\\left({}\\right)={}={}",
             shown(&a),
             shown(&g),
-            shown(&super::nice(&add2(l0_shown.clone(), mul2(slope_shown.clone(), var(&c))))),
+            shown(&super::nice(&add2(
+                l0_shown.clone(),
+                mul2(slope_shown.clone(), var(&c))
+            ))),
             shown(&b)
         ),
     );
@@ -1283,17 +1308,18 @@ pub fn limit_condition(ode: &str, others: &[String]) -> Option<(String, Vec<supe
         format!("Take the limit and solve for ${}$", super::latex::name(&c)),
         format!("{}={}", super::latex::name(&c), shown(&cv)),
     );
-    st.push(
-        "So the solution is",
-        format!("y={}", shown(&fitted)),
-    );
+    st.push("So the solution is", format!("y={}", shown(&fitted)));
     // The solution must really tend to b.
     let near = a.value() + if side == Some(false) { -1e-7 } else { 1e-7 };
     let got = fitted.at("x", near);
     if !got.is_finite() || (got - b.value()).abs() > 1e-3 * (1.0 + b.value().abs()) {
         return None;
     }
-    Some((format!("y\\left(x\\right)={}", shown(&fitted)), st.list, row))
+    Some((
+        format!("y\\left(x\\right)={}", shown(&fitted)),
+        st.list,
+        row,
+    ))
 }
 
 /// `\lim_{x\to a^{±}} y(x) = b` (or `\lim … y = b`): a, the side (true for

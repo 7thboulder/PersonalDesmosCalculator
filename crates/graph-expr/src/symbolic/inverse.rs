@@ -118,7 +118,9 @@ fn work(
     st: &mut Steps,
 ) -> Result<(String, String), String> {
     if k > 3 {
-        return Err("Solve works out values and up to three derivatives of an inverse function".into());
+        return Err(
+            "Solve works out values and up to three derivatives of an inverse function".into(),
+        );
     }
     let (fl, gl) = (name(f), name(g));
     let al = latex(a);
@@ -160,16 +162,18 @@ fn work(
             let mut derivs = Vec::new();
             let mut cur = gx;
             for j in 1..=k {
-                st.push(
-                    format!("Differentiate ${gl}$ (derivative {j})"),
-                    "",
-                );
+                st.push(format!("Differentiate ${gl}$ (derivative {j})"), "");
                 cur = partial_derivative(&cur, std::slice::from_ref(&v), st)?;
                 cur = nice(&expand(&cur));
                 let at = nice(&cur.subs_var(&v, &t0));
                 st.push(
                     format!("At ${}={}$", name(&v), latex(&t0)),
-                    format!("{gl}{}\\left({}\\right)={}", primes(j), latex(&t0), latex(&at)),
+                    format!(
+                        "{gl}{}\\left({}\\right)={}",
+                        primes(j),
+                        latex(&t0),
+                        latex(&at)
+                    ),
                 );
                 derivs.push(at);
             }
@@ -247,7 +251,9 @@ fn work(
     };
     let value = nice(&expand(&value));
     if !value.value().is_finite() {
-        return Err(format!("${gl}'$ is zero there, so ${fl}$ has no derivative at ${al}$"));
+        return Err(format!(
+            "${gl}'$ is zero there, so ${fl}$ has no derivative at ${al}$"
+        ));
     }
     st.push("So", format!("{lhs}={}", latex(&value)));
     let value = tidy::final_form(&value, st);
@@ -256,7 +262,10 @@ fn work(
         if let (Some(v), Ok(gx)) = (params.first(), to_sym(body, defs)) {
             if let Some(ok) = check(&gx, v, a.value(), t0.value(), k, value.value()) {
                 if !ok {
-                    return Err("Solve's working for the inverse function didn't check out numerically".into());
+                    return Err(
+                        "Solve's working for the inverse function didn't check out numerically"
+                            .into(),
+                    );
                 }
                 st.push("Checked numerically", "");
             }
@@ -285,7 +294,10 @@ fn check(g: &Sym, v: &str, a: f64, t0: f64, k: u32, value: f64) -> Option<bool> 
         0 => inv(a),
         1 => (inv(a + h) - inv(a - h)) / (2.0 * h),
         2 => (inv(a + h) - 2.0 * inv(a) + inv(a - h)) / (h * h),
-        _ => (inv(a + 2.0 * h) - 2.0 * inv(a + h) + 2.0 * inv(a - h) - inv(a - 2.0 * h)) / (2.0 * h * h * h),
+        _ => {
+            (inv(a + 2.0 * h) - 2.0 * inv(a + h) + 2.0 * inv(a - h) - inv(a - 2.0 * h))
+                / (2.0 * h * h * h)
+        }
     };
     if !num.is_finite() {
         return None;
