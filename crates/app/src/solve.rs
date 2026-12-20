@@ -170,6 +170,20 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
             }
             None => l.clone(),
         };
+        // lim y(x) = b at an end, as the condition that fixes the constant.
+        if !initial_of(Some(r)).given() {
+            if let Some((def, steps, used)) = symbolic::feed::limit_condition(&ode, &rest) {
+                solved_first.push(symbolic::Step {
+                    note: format!("Solve the differential equation ${l}$ on its row first"),
+                    latex: typed(&def, letters.as_ref()),
+                });
+                solved_first.append(&mut typed_steps(steps, letters.as_ref()));
+                others.retain(|o| *o != l && *o != used);
+                condition_rows.push(used);
+                others.push(def);
+                continue;
+            }
+        }
         // Its conditions may be rows of their own, as in a document.
         let mut its_initial = initial_of(Some(r));
         if !its_initial.given() {

@@ -140,6 +140,9 @@ pub(crate) fn finite_limit(body: &Sym, v: &str, a: &Sym, st: &mut Steps) -> Opti
 }
 
 fn at_point(body: &Sym, v: &str, a: &Sym, side: i8, st: &mut Steps) -> Option<Answer> {
+    if let Some(found) = by_parts(body, v, a, side, st) {
+        return Some(found);
+    }
     let x = name(v);
     let mut f = body.clone();
     for round in 0..5 {
@@ -482,4 +485,103 @@ pub(crate) fn end_value(f: &Sym, v: &str, at: Option<&Sym>, sign: i8, side: i8) 
         },
         _ => End::None,
     }
+}
+
+/// Limits the 0/0 working can't reach: a sum taken term by term, and
+/// b^e with e in x as e^{lim e ln b}, where xᵖ lnᵏx → 0 as x → 0⁺.
+fn by_parts(body: &Sym, v: &str, a: &Sym, side: i8, st: &mut Steps) -> Option<Answer> {
+    // Only where putting the point in doesn't already work.
+    let continuous = |t: &Sym| {
+        value_at(t, v, a).is_some_and(|val| {
+            [-1e-7, 1e-7].iter().all(|h| {
+                (t.at(v, a.value() + h) - val.value()).abs() < 1e-4 * (1.0 + val.value().abs())
+            })
+        })
+    };
+    if continuous(body) {
+        return None;
+    }
+    match body {
+        Sym::Add(ts) if ts.iter().any(|t| !continuous(t)) => {
+            let mark = st.mark();
+            st.push("Take the limit term by term", "");
+            let mut out = Vec::new();
+            for t in ts {
+                match at_point(t, v, a, side, st) {
+                    Some(Answer::Value(s)) => out.push(s),
+                    _ => {
+                        st.undo(mark);
+                        return None;
+                    }
+                }
+            }
+            let total = nice(&add(out));
+            st.push("Add them", latex(&total));
+            Some(Answer::Value(total))
+        }
+        Sym::Pow(b, e) if e.has(v) && b.has(v) => {
+            let g = nice(&expand(&mul2((**e).clone(), func(Func::Ln, (**b).clone()))));
+            let mark = st.mark();
+            st.push(
+                format!(
+                    "Write ${}$ as $e^{{{}}}$ and take the limit of the power",
+                    latex(body),
+                    latex(&g)
+                ),
+                "",
+            );
+            match power_beats_log(&g, v, a, side, st).or_else(|| match at_point(&g, v, a, side, st) {
+                Some(Answer::Value(s)) => Some(s),
+                _ => None,
+            }) {
+                Some(l) => {
+                    let r = nice(&exp(l));
+                    st.push("So the limit is", latex(&r));
+                    Some(Answer::Value(r))
+                }
+                None => {
+                    st.undo(mark);
+                    None
+                }
+            }
+        }
+        _ => None,
+    }
+}
+
+/// c·xᵖ·lnᵏx with p > 0 tends to 0 as x → 0⁺: a power of x beats any
+/// power of its logarithm.
+fn power_beats_log(g: &Sym, v: &str, a: &Sym, side: i8, st: &mut Steps) -> Option<Sym> {
+    if !a.is_zero() || side < 0 {
+        return None;
+    }
+    let mut p = 0.0;
+    let mut logs = false;
+    for f in g.factors() {
+        match &f {
+            _ if !f.has(v) => {}
+            Sym::Var(w) if w == v => p += 1.0,
+            Sym::Pow(b, e) if matches!(&**b, Sym::Var(w) if w == v) && e.is_constant() => p += e.value(),
+            Sym::Fn(Func::Ln, u) if matches!(&**u, Sym::Var(w) if w == v) => logs = true,
+            Sym::Pow(b, e)
+                if matches!(&**b, Sym::Fn(Func::Ln, u) if matches!(&**u, Sym::Var(w) if w == v))
+                    && e.is_constant() =>
+            {
+                logs = true
+            }
+            _ => return None,
+        }
+    }
+    if !(logs && p > 0.0) {
+        return None;
+    }
+    st.push(
+        format!(
+            "As ${0}\\to 0^{{+}}$, ${1}\\to 0$: a positive power of ${0}$ shrinks faster than any power of $\\ln {0}$ grows",
+            name(v),
+            latex(g)
+        ),
+        "",
+    );
+    Some(n(0))
 }

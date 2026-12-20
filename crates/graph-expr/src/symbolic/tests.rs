@@ -1112,3 +1112,4 @@ fn conditions_typed_as_rows() {
     // Not a differential equation.
     assert!(conditions_for("y=x^2", &rows(&["y(0)=1"])).is_none());
 }
+

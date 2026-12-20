@@ -1214,3 +1214,129 @@ fn top_terms(s: &str) -> Vec<(bool, String)> {
     }
     out
 }
+
+/// `\lim_{x\to a^{+}} y(x) = b` as the condition on a first-order
+/// differential equation: its general solution y = G(x, C), with C chosen
+/// so that G tends to b at a. The solution as a row `y(x) = …`, the steps,
+/// and the condition row it used.
+pub fn limit_condition(ode: &str, others: &[String]) -> Option<(String, Vec<super::Step>, String)> {
+    if !is_ode(ode) {
+        return None;
+    }
+    let (row, a, side, b) = others.iter().find_map(|o| {
+        let (a, side, b) = read_limit_row(o)?;
+        Some((o.clone(), a, side, b))
+    })?;
+    let rest: Vec<String> = others.iter().filter(|o| **o != row).cloned().collect();
+    let general = super::run(ode, &rest, Some("ode:general"));
+    if general.error.is_some() {
+        return None;
+    }
+    let answer = general.answer.clone()?;
+    let body = answer.strip_prefix("y=")?;
+    let defs = Defs::from_rows(&rest);
+    let g = match crate::parse(body).ok()? {
+        Statement::Expr(e) => super::convert::to_sym(&e, &defs).ok()?,
+        _ => return None,
+    };
+    let c = ["C", "C_{1}", "c_{1}"]
+        .into_iter()
+        .find(|c| g.has(c))?
+        .to_owned();
+    let mut st = super::Steps::new();
+    st.list.extend(general.steps);
+    let at = |cv: i128, st: &mut super::Steps| -> Option<Sym> {
+        let gc = super::nice(&g.subs_var(&c, &n(cv)));
+        super::limits::finite_limit(&gc, "x", &a, st)
+    };
+    let mut quiet = super::Steps::quiet();
+    let (l0, l1) = (at(0, &mut quiet)?, at(1, &mut quiet)?);
+    // The limit is l0 + (l1 − l0)C, so C = (b − l0)/(l1 − l0).
+    let slope = super::nice(&sub(l1, l0.clone()));
+    if slope.is_zero() {
+        return None;
+    }
+    let (l0_shown, slope_shown) = (l0.clone(), slope.clone());
+    let cv = super::nice(&div(sub(b.clone(), l0), slope));
+    let fitted = super::nice(&g.subs_var(&c, &cv));
+    let side_text = match side {
+        Some(true) => "^{+}",
+        Some(false) => "^{-}",
+        None => "",
+    };
+    let shown = |s: &Sym| super::latex::latex(s);
+    st.push(
+        format!(
+            "Use the condition: as $x\\to {}{side_text}$, $y$ tends to ${}$",
+            shown(&a),
+            shown(&b)
+        ),
+        format!(
+            "\\lim_{{x\\to {}{side_text}}}\\left({}\\right)={}={}",
+            shown(&a),
+            shown(&g),
+            shown(&super::nice(&add2(l0_shown.clone(), mul2(slope_shown.clone(), var(&c))))),
+            shown(&b)
+        ),
+    );
+    st.push(
+        format!("Take the limit and solve for ${}$", super::latex::name(&c)),
+        format!("{}={}", super::latex::name(&c), shown(&cv)),
+    );
+    st.push(
+        "So the solution is",
+        format!("y={}", shown(&fitted)),
+    );
+    // The solution must really tend to b.
+    let near = a.value() + if side == Some(false) { -1e-7 } else { 1e-7 };
+    let got = fitted.at("x", near);
+    if !got.is_finite() || (got - b.value()).abs() > 1e-3 * (1.0 + b.value().abs()) {
+        return None;
+    }
+    Some((format!("y\\left(x\\right)={}", shown(&fitted)), st.list, row))
+}
+
+/// `\lim_{x\to a^{±}} y(x) = b` (or `\lim … y = b`): a, the side (true for
+/// from above), and b.
+fn read_limit_row(latex: &str) -> Option<(Sym, Option<bool>, Sym)> {
+    let s: String = latex.chars().filter(|c| !c.is_whitespace()).collect();
+    let rest = s.strip_prefix("\\lim_{x\\to")?;
+    let end = {
+        let mut depth = 0;
+        let mut found = None;
+        for (i, c) in rest.char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' if depth == 0 => {
+                    found = Some(i);
+                    break;
+                }
+                '}' => depth -= 1,
+                _ => {}
+            }
+        }
+        found?
+    };
+    let mut point = &rest[..end];
+    let mut side = None;
+    for (mark, above) in [("^{+}", true), ("^{-}", false), ("^+", true), ("^-", false)] {
+        if let Some(p) = point.strip_suffix(mark) {
+            point = p;
+            side = Some(above);
+            break;
+        }
+    }
+    let after = &rest[end + 1..];
+    let value = ["y\\left(x\\right)=", "y(x)=", "y="]
+        .iter()
+        .find_map(|p| after.strip_prefix(p))?;
+    let defs = Defs::default();
+    let read = |t: &str| -> Option<Sym> {
+        match crate::parse(t).ok()? {
+            Statement::Expr(e) => super::convert::to_sym(&e, &defs).ok(),
+            _ => None,
+        }
+    };
+    let (a, b) = (read(point)?, read(value)?);
+    (a.is_constant() && b.is_constant() && a.value().is_finite()).then_some((a, side, b))
+}

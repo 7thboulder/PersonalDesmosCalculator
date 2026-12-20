@@ -52,6 +52,13 @@ pub(super) fn integ(e: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Sy
         st.push(note, format!("{}={}", ii(e, v), latex(&r)));
         return Some(r);
     }
+    // A sum like xˣ + xˣ ln x whose terms have no antiderivatives of
+    // their own, but that is the derivative of xˣ.
+    if depth <= 2 && matches!(e, Sym::Add(_)) {
+        if let Some(r) = derivative_of_part(e, v, st) {
+            return Some(r);
+        }
+    }
     match e {
         Sym::Add(ts) => {
             let mark = st.mark();
@@ -131,6 +138,9 @@ pub(super) fn integ(e: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Sy
         return Some(r);
     }
     if let Some(r) = substitution(e, v, st, depth) {
+        return Some(r);
+    }
+    if let Some(r) = derivative_of_part(e, v, st) {
         return Some(r);
     }
     if let Some(r) = rational(e, v, st, depth) {
@@ -1079,4 +1089,66 @@ mod tests {
         check(div(powi(x.clone(), 3), sub(powi(x.clone(), 2), n(4))));
         check(div(n(1), mul2(x.clone(), powi(add2(x.clone(), n(1)), 2))));
     }
+}
+
+/// x^x(1 + ln x) is the derivative of x^x: when the integrand is a
+/// constant times the derivative of one of its own parts, that part (times
+/// the constant) is the antiderivative.
+fn derivative_of_part(e: &Sym, v: &str, st: &mut Steps) -> Option<Sym> {
+    let mut parts: Vec<Sym> = Vec::new();
+    trigint::walk(e, &mut |t| {
+        if parts.len() < 40
+            && t.has(v)
+            && *t != var(v)
+            && t != e
+            && t.size() <= 30
+            && matches!(t, Sym::Pow(..) | Sym::Fn(..))
+            && !parts.contains(t)
+        {
+            parts.push(t.clone());
+        }
+    });
+    for h in parts {
+        let d = super::nice(&expand(&derivative(&h, v)));
+        if d.is_zero() {
+            continue;
+        }
+        // The ratio integrand / derivative, when it is the same number at
+        // every point.
+        let ratio = |x: f64| e.at(v, x) / d.at(v, x);
+        let samples: Vec<f64> = [0.37, 0.91, 1.63, 2.47]
+            .iter()
+            .map(|&x| ratio(x))
+            .filter(|r| r.is_finite())
+            .collect();
+        if samples.len() < 3
+            || samples
+                .iter()
+                .any(|r| (r - samples[0]).abs() > 1e-9 * (1.0 + samples[0].abs()))
+        {
+            continue;
+        }
+        let Some(q) = Q::from_f64(samples[0]) else { continue };
+        let c = Sym::Num(q);
+        if c.is_zero() {
+            continue;
+        }
+        let r = mul2(c.clone(), h.clone());
+        if !trigint::same_derivative(&r, e, v) {
+            continue;
+        }
+        st.push(
+            format!(
+                "The integrand is {}the derivative of ${}$: $\\frac{{d}}{{d{}}}{}={}$",
+                if c.is_one() { String::new() } else { format!("${}$ times ", latex(&c)) },
+                latex(&h),
+                name(v),
+                paren(&h),
+                latex(&d)
+            ),
+            format!("{}={}", ii(e, v), latex(&r)),
+        );
+        return Some(r);
+    }
+    None
 }

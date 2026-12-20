@@ -1351,7 +1351,7 @@ pub fn polish(report: &mut Report, others: &[String]) {
             .as_bytes()
             .windows(2)
             .any(|w| w[0] == b'.' && w[1].is_ascii_digit());
-        if has_decimal || (lhs.is_none() && part.contains("\\approx")) || rhs.is_empty() {
+        if has_decimal || rhs.is_empty() {
             out.push(part.to_owned());
             continue;
         }
@@ -1365,6 +1365,11 @@ pub fn polish(report: &mut Report, others: &[String]) {
             out.push(part.to_owned());
             continue;
         };
+        // x ≈ 0.57 names a letter, not an exact value: it stays.
+        if lhs.is_none() && part.contains("\\approx") && !value.is_constant() {
+            out.push(part.to_owned());
+            continue;
+        }
         let mut quiet = Steps::new();
         let best = match shape {
             Some(shape) => tidy::final_form_in(&value, shape, &mut quiet),
