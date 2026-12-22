@@ -3139,7 +3139,29 @@ pub fn solution_definition(
         }
         let r = run_row(latex, others, Some("ode"), initial);
         let answer = r.answer.filter(|_| r.error.is_none())?;
-        let body = answer.strip_prefix("y=")?;
+        let root;
+        let body = match answer.strip_prefix("y=") {
+            Some(b) => b,
+            None => {
+                // y² = B: y = √B or −√B, whichever goes through the start.
+                let b = answer.strip_prefix("y^{2}=")?;
+                let (x0, y0) = start_point(initial, others)?;
+                let defs = Defs::from_rows(others);
+                let Ok(Statement::Expr(e)) = crate::parse(b) else {
+                    return None;
+                };
+                let bv = to_sym(&e, &defs).ok()?.at("x", x0);
+                if !(bv > 0.0) || (bv.sqrt() - y0.abs()).abs() > 1e-9 * (1.0 + y0.abs()) {
+                    return None;
+                }
+                root = if y0 > 0.0 {
+                    format!("\\sqrt{{{b}}}")
+                } else {
+                    format!("-\\sqrt{{{b}}}")
+                };
+                &root
+            }
+        };
         if body.contains("c_{") || body.contains('C') {
             return None;
         }
@@ -3157,6 +3179,26 @@ pub fn solution_definition(
     answer
         .contains("(x,t)=")
         .then(|| (answer.replace("(x,t)", "\\left(x,t\\right)"), r.steps))
+}
+
+/// The starting point (x₀, y(x₀)) of a differential equation's row.
+fn start_point(initial: &Initial, others: &[String]) -> Option<(f64, f64)> {
+    let defs = Defs::from_rows(others);
+    let value = |t: &str| -> Option<f64> {
+        let Ok(Statement::Expr(e)) = crate::parse(t) else {
+            return None;
+        };
+        Some(to_sym(&e, &defs).ok()?.value()).filter(|v| v.is_finite())
+    };
+    if let Some(seeds) = &initial.seeds {
+        if let Ok(Statement::Expr(Expr::Point(a, b))) = crate::parse(seeds) {
+            let (a, b) = (to_sym(&a, &defs).ok()?.value(), to_sym(&b, &defs).ok()?.value());
+            return (a.is_finite() && b.is_finite()).then_some((a, b));
+        }
+    }
+    let (k, x, y) = initial.at.first()?;
+    (*k == 0).then_some(())?;
+    Some((value(x)?, value(y)?))
 }
 
 pub fn in_typed_letters(report: &mut Report, source: &str) {
