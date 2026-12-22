@@ -218,6 +218,9 @@ fn at_point(body: &Sym, v: &str, a: &Sym, side: i8, st: &mut Steps) -> Option<An
             f = c;
             continue;
         }
+        if let Some(found) = repeated_lhopital(&top, &bottom, v, a, st) {
+            return Some(Answer::Value(found));
+        }
         let (dt, db) = (nice(&derivative(&top, v)), nice(&derivative(&bottom, v)));
         st.push(
             format!(
@@ -588,4 +591,90 @@ fn power_beats_log(g: &Sym, v: &str, a: &Sym, side: i8, st: &mut Steps) -> Optio
         "",
     );
     Some(n(0))
+}
+
+/// The terms c·vᵏ of a polynomial with any (whole, non-negative) powers,
+/// however high: y²⁰²⁸ − y² is two terms.
+fn sparse_terms(s: &Sym, v: &str) -> Option<Vec<(Sym, i128)>> {
+    let mut out = Vec::new();
+    for t in expand(s).terms() {
+        let mut k = 0i128;
+        let mut rest = Vec::new();
+        for f in t.factors() {
+            match &f {
+                Sym::Var(name) if name == v => k += 1,
+                Sym::Pow(b, e) if matches!(&**b, Sym::Var(name) if name == v) => {
+                    let q = e.as_q()?;
+                    if !q.is_int() || q.n < 0 || q.n > 1_000_000 {
+                        return None;
+                    }
+                    k += q.n;
+                }
+                other if other.has(v) => return None,
+                other => rest.push(other.clone()),
+            }
+        }
+        out.push((mul(rest), k));
+    }
+    Some(out)
+}
+
+/// The j-th derivative of Σ c·vᵏ at v = a, exactly.
+fn derivative_value(terms: &[(Sym, i128)], j: i128, a: &Sym) -> Sym {
+    let mut parts = Vec::new();
+    for (c, k) in terms {
+        if *k < j {
+            continue;
+        }
+        let mut falling = Sym::Num(Q::int(1));
+        for i in 0..j {
+            falling = mul2(falling, n(k - i));
+        }
+        parts.push(mul(vec![c.clone(), falling, pow(a.clone(), n(k - j))]));
+    }
+    nice(&add(parts))
+}
+
+/// 0/0 for polynomials of high degree (where factoring is too big): L'Hôpital
+/// as many times as it takes, each derivative worked out at the point
+/// straight from the powers.
+fn repeated_lhopital(top: &Sym, bottom: &Sym, v: &str, a: &Sym, st: &mut Steps) -> Option<Sym> {
+    let a = a.clone();
+    a.as_q()?;
+    let (pt, pb) = (sparse_terms(top, v)?, sparse_terms(bottom, v)?);
+    let degree = |p: &[(Sym, i128)]| p.iter().map(|t| t.1).max().unwrap_or(0);
+    if degree(&pt).max(degree(&pb)) <= 12 {
+        return None;
+    }
+    for m in 1..=6i128 {
+        let tm = derivative_value(&pt, m, &a);
+        let bm = derivative_value(&pb, m, &a);
+        if bm.is_zero() {
+            if !tm.is_zero() {
+                return None;
+            }
+            continue;
+        }
+        let x = name(v);
+        let value = nice(&div(tm.clone(), bm.clone()));
+        let times = match m {
+            1 => "once".to_owned(),
+            2 => "twice".to_owned(),
+            m => format!("{m} times"),
+        };
+        st.push(
+            format!(
+                "Putting ${x}={}${}, so use L'Hôpital's rule {times}: differentiate the top and the bottom {times}, term by term with $\\frac{{d^{{m}}}}{{d{x}^{{m}}}}{x}^{{k}}=k(k-1)\\cdots(k-m+1){x}^{{k-m}}$, then put the point in",
+                latex(&a),
+                match m {
+                    1 => " in gives $\\frac{0}{0}$".to_owned(),
+                    2 => " in gives $\\frac{0}{0}$, and so do the first derivatives of the top and bottom".to_owned(),
+                    m => format!(" in gives $\\frac{{0}}{{0}}$, and so do the first {} derivatives of the top and bottom", m - 1),
+                }
+            ),
+            format!("\\frac{{{}}}{{{}}}={}", latex(&tm), latex(&bm), latex(&value)),
+        );
+        return Some(value);
+    }
+    None
 }

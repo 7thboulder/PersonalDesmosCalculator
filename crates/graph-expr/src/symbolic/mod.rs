@@ -1357,8 +1357,12 @@ pub fn polish(report: &mut Report, others: &[String]) {
             .as_bytes()
             .windows(2)
             .any(|w| w[0] == b'.' && w[1].is_ascii_digit());
+        // Whole numbers past 15 digits would read back rounded (as f64).
+        let long_number = rhs
+            .split(|c: char| !c.is_ascii_digit())
+            .any(|d| d.len() > 15);
         // Catalan's G would read back as the gravitational constant.
-        if has_decimal || rhs.is_empty() || rhs.contains("\\mathrm{G}") {
+        if has_decimal || long_number || rhs.is_empty() || rhs.contains("\\mathrm{G}") {
             out.push(part.to_owned());
             continue;
         }
@@ -2875,7 +2879,7 @@ pub(crate) fn identify(v: f64) -> Option<Sym> {
     best.map(|(_, s)| s)
 }
 
-fn has_decimal(s: &Sym) -> bool {
+pub(crate) fn has_decimal(s: &Sym) -> bool {
     let mut found = false;
     trigint::walk(s, &mut |t| found |= matches!(t, Sym::Real(_)));
     found

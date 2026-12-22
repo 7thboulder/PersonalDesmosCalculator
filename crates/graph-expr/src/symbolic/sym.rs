@@ -43,11 +43,12 @@ impl Q {
     }
 
     pub fn add(self, o: Q) -> Option<Q> {
+        // Over the least common denominator, so 1/2¹⁰⁰ + 1/2⁹⁹ fits.
+        let g = gcd(self.d, o.d).max(1);
+        let (a, b) = (self.d / g, o.d / g);
         Q::new(
-            self.n
-                .checked_mul(o.d)?
-                .checked_add(o.n.checked_mul(self.d)?)?,
-            self.d.checked_mul(o.d)?,
+            self.n.checked_mul(b)?.checked_add(o.n.checked_mul(a)?)?,
+            a.checked_mul(o.d)?,
         )
     }
 
@@ -56,7 +57,13 @@ impl Q {
     }
 
     pub fn mul(self, o: Q) -> Option<Q> {
-        Q::new(self.n.checked_mul(o.n)?, self.d.checked_mul(o.d)?)
+        // Cancelled crosswise first, so the products stay small.
+        let g1 = gcd(self.n, o.d).max(1);
+        let g2 = gcd(o.n, self.d).max(1);
+        Q::new(
+            (self.n / g1).checked_mul(o.n / g2)?,
+            (self.d / g2).checked_mul(o.d / g1)?,
+        )
     }
 
     pub fn div(self, o: Q) -> Option<Q> {
@@ -1185,6 +1192,11 @@ fn pow_q(x: Q, e: Q) -> Sym {
                     big
                 }
             }
+            // (1/2)^600 = 2^-600: top and bottom as their own powers.
+            None if !x.is_int() && e.n.abs() < 1 << 20 => mul2(
+                pow_q(Q::int(x.n), e),
+                pow_q(Q::int(x.d), Q::int(-e.n)),
+            ),
             None => real(),
         };
     }
