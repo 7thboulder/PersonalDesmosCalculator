@@ -459,6 +459,14 @@ pub fn solve_ode(
         1 => first_order(eq, dep, x, &mut ctx, st),
         _ => higher_order(eq, order, dep, x, &mut ctx, st),
     };
+    let sol = sol.or_else(|| {
+        let mark = st.mark();
+        let found = polynomial_solutions(eq, order, dep, x, st).map(Sol::Explicit);
+        if found.is_none() {
+            st.undo(mark);
+        }
+        found
+    });
     let Some(sol) = sol else {
         if out_of_time() {
             return Err("This took too long, so Solve stopped".into());
@@ -3615,4 +3623,141 @@ fn hypergeometric(a: &[Sym], g: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mu
         eq_latex(&var(dep), &f),
     );
     Some(Sol::Explicit(vec![f]))
+}
+
+/// Polynomial solutions y = aₙxⁿ + … + a₀ of an equation that is a
+/// polynomial in x, y and its derivatives: put the polynomial in and match
+/// the coefficients of each power of x, from the top down (each new
+/// equation brings in one new coefficient).
+pub(crate) fn polynomial_solutions(eq: &Sym, order: usize, dep: &str, x: &str, st: &mut Steps) -> Option<Vec<Sym>> {
+    // Only x and y, y', … (other functions make the coefficient match fail).
+    if eq
+        .names()
+        .iter()
+        .any(|nm| nm != x && !is_dep(dep, nm))
+    {
+        return None;
+    }
+    let names: Vec<String> = (0..=6).map(|i| format!("\u{5}a{i}")).collect();
+    for d in 0..=6usize {
+        let p: Sym = add((0..=d)
+            .map(|i| mul2(var(&names[i]), powi(var(x), i as i128)))
+            .collect());
+        let mut e = eq.clone();
+        let mut dk = p.clone();
+        for k in 0..=order {
+            e = e.subs_var(&dname(dep, k), &dk);
+            dk = derivative(&dk, x);
+        }
+        let Some(eqs) = poly::coeffs(&expand(&e), x) else {
+            continue;
+        };
+        let mut found: Vec<Vec<(usize, Sym)>> = Vec::new();
+        let mut known: Vec<(usize, Sym)> = Vec::new();
+        settle(&eqs, &names[..=d], &mut known, &mut found, 0);
+        let sols: Vec<Sym> = found
+            .iter()
+            .filter(|vals| vals.iter().any(|(i, v)| *i == d && !v.is_zero()) || d == 0)
+            .map(|vals| {
+                let mut q = p.clone();
+                for (i, v) in vals {
+                    q = q.subs_var(&names[*i], v);
+                }
+                nice(&expand(&q))
+            })
+            .filter(|q| !q.names().iter().any(|nm| names.contains(nm)))
+            .filter(|q| verify(eq, dep, x, order, q))
+            .collect();
+        if sols.is_empty() {
+            continue;
+        }
+        let shown_p: Sym = add((0..=d)
+            .map(|i| mul2(var(&format!("a_{i}")), powi(var(x), i as i128)))
+            .collect());
+        st.push(
+            format!(
+                "Look for a polynomial solution, trying degrees 0, 1, 2, … in turn: degree {d} works, so try",
+            ),
+            format!("{}={}", name(dep), latex(&shown_p)),
+        );
+        st.push(
+            "Put it in and match the coefficient of each power of x, from the highest down: each equation gives the next coefficient",
+            eqs.iter()
+                .rev()
+                .filter(|q| !q.is_zero())
+                .take(4)
+                .map(|q| format!("{}=0", latex(&rename_coeffs(q, &names))))
+                .collect::<Vec<_>>()
+                .join(",\\quad "),
+        );
+        st.push(
+            "So the polynomial solutions are (non-polynomial solutions, if any, are not found this way)",
+            sols.iter()
+                .map(|f| eq_latex(&var(dep), f))
+                .collect::<Vec<_>>()
+                .join("\\quad\\text{or}\\quad "),
+        );
+        return Some(sols);
+    }
+    None
+}
+
+fn rename_coeffs(s: &Sym, names: &[String]) -> Sym {
+    let mut out = s.clone();
+    for (i, nm) in names.iter().enumerate() {
+        out = out.subs_var(nm, &var(&format!("a_{i}")));
+    }
+    out
+}
+
+/// Works through the coefficient equations: one with a single unknown left
+/// is solved (each root a branch); one with none left must hold.
+fn settle(
+    eqs: &[Sym],
+    names: &[String],
+    known: &mut Vec<(usize, Sym)>,
+    found: &mut Vec<Vec<(usize, Sym)>>,
+    depth: usize,
+) {
+    if depth > 12 || found.len() > 6 {
+        return;
+    }
+    let put = |q: &Sym, known: &[(usize, Sym)]| {
+        let mut q = q.clone();
+        for (i, v) in known {
+            q = q.subs_var(&names[*i], v);
+        }
+        nice(&expand(&q))
+    };
+    let mut open_eq = None;
+    for q in eqs.iter().rev() {
+        let q = put(q, known);
+        let left: Vec<usize> = (0..names.len()).filter(|i| q.has(&names[*i])).collect();
+        match left.len() {
+            0 => {
+                if q.value().abs() > 1e-9 {
+                    return;
+                }
+            }
+            1 if open_eq.is_none() => open_eq = Some((q, left[0])),
+            _ => {}
+        }
+    }
+    let Some((q, i)) = open_eq else {
+        if known.len() == names.len() {
+            found.push(known.clone());
+        }
+        return;
+    };
+    let Outcome::Roots(roots) = solve::solve(q, n(0), &names[i], &mut Steps::quiet(), 0) else {
+        return;
+    };
+    for r in roots.into_iter().take(4) {
+        if r.has("i") || r.has("k") || r.has("n") || !r.is_constant() {
+            continue;
+        }
+        known.push((i, nice(&r)));
+        settle(eqs, names, known, found, depth + 1);
+        known.pop();
+    }
 }

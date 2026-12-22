@@ -3134,7 +3134,9 @@ pub fn solution_definition(
         compact.contains(&format!("{letter}(")) || compact.contains(&format!("{letter}\\left("))
     };
     if ode {
-        if !calls("y") || !initial.given() {
+        // With no starting point only a solution with no constant left
+        // (such as the polynomial solution) can be used.
+        if !calls("y") {
             return None;
         }
         let r = run_row(latex, others, Some("ode"), initial);
