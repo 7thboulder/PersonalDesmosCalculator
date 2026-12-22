@@ -1254,6 +1254,15 @@ fn first_order(eq: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -> O
             let (m, nn) = mn.clone().unwrap_or((neg(f.clone()), n(1)));
             exact(&m, &nn, dep, x, ctx, st)
         }),
+        Box::new(|st, ctx| {
+            // y' = −P/Q as P dx + Q dy = 0, for an integrating factor of
+            // the original pair.
+            let (top, bottom) = num_den(&neg(f.clone()));
+            if bottom.is_one() {
+                return None;
+            }
+            exact(&top, &bottom, dep, x, ctx, st)
+        }),
         Box::new(|st, ctx| homogeneous(&f, dep, x, ctx, st)),
         Box::new(|st, ctx| linear_combination(&f, dep, x, ctx, st)),
     ];
@@ -1655,6 +1664,14 @@ fn exact(m: &Sym, nn: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -
         let g = gap(&m, &nn);
         let px = nice(&div(g.clone(), nn.clone()));
         let py = nice(&div(neg(g), m.clone()));
+        // The simplifier may not cancel y out of (M_y − N_x)/N; when its
+        // values don't change with y, it is a function of x alone.
+        let px = if !free_of_dep(&px, dep) && depends_only_on(&px, x, dep) {
+            let one = nice(&px.subs_var(dep, &n(1)));
+            simple_rate(&one, x).unwrap_or(one)
+        } else {
+            px
+        };
         let mu = if !px.is_zero() && free_of_dep(&px, dep) {
             let i = antiderivative(&px, x, &mut Steps::quiet())?;
             (nice(&tidy_exp(&exp(log_abs_dropped(&i)), true)), x)
@@ -3760,4 +3777,67 @@ fn settle(
         settle(eqs, names, known, found, depth + 1);
         known.pop();
     }
+}
+
+/// Whether `s` (a function of x and y) takes the same values for different
+/// y at a few x: then it depends on x only.
+fn depends_only_on(s: &Sym, x: &str, dep: &str) -> bool {
+    let mut seen = 0;
+    for x0 in [0.37, 1.21, 2.9] {
+        let at = |y0: f64| {
+            s.eval(&|nm| {
+                if nm == x {
+                    Some(x0)
+                } else if nm == dep {
+                    Some(y0)
+                } else {
+                    None
+                }
+            })
+        };
+        let (a, b, c) = (at(0.43), at(1.7), at(-0.9));
+        if !a.is_finite() || !b.is_finite() {
+            continue;
+        }
+        if (a - b).abs() > 1e-9 * (1.0 + a.abs()) || (c.is_finite() && (a - c).abs() > 1e-9 * (1.0 + a.abs())) {
+            return false;
+        }
+        seen += 1;
+    }
+    seen >= 2 && s.names().iter().all(|nm| nm == x || nm == dep)
+}
+
+/// μ′/μ in a plain form when it is one, found from its values: a constant
+/// k (μ = e^{kx}) or k/(x − a) (μ = (x − a)^k) for a point a where a factor
+/// of it is zero.
+fn simple_rate(p: &Sym, x: &str) -> Option<Sym> {
+    let mut points = vec![Q::ZERO];
+    super::trigint::walk(p, &mut |t| {
+        if let Some(c) = poly::coeffs(t, x).and_then(|c| poly::rational(&c)) {
+            if c.len() == 2 && !c[1].is_zero() {
+                if let Some(a) = c[0].neg().div(c[1]) {
+                    if !points.contains(&a) {
+                        points.push(a);
+                    }
+                }
+            }
+        }
+    });
+    let shapes: Vec<Sym> = std::iter::once(n(1))
+        .chain(points.iter().map(|a| div(n(1), sub(var(x), Sym::Num(*a)))))
+        .collect();
+    for h in shapes {
+        let at = |v: f64| p.at(x, v) / h.at(x, v);
+        let k = at(1.37);
+        if !k.is_finite() {
+            continue;
+        }
+        if [2.61, 0.53, 5.2].iter().all(|v| (at(*v) - k).abs() < 1e-9 * (1.0 + k.abs())) {
+            let kq = super::recognize(k)?;
+            if kq.as_q().is_some() {
+                return Some(nice(&mul2(kq, h)));
+            }
+        }
+    }
+    None
 }
