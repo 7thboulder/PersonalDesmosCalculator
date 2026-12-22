@@ -12,6 +12,7 @@ pub mod fourier;
 pub(crate) mod infinite;
 pub mod integrate;
 mod inverse;
+mod multiple;
 pub mod latex;
 pub mod limits;
 mod mellin;
@@ -830,6 +831,10 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
     }
     // dy/dx and d²y/dx² of a curve given by rows x(t) and y(t).
     if let Some(r) = parametric::run(source, &defs) {
+        return r;
+    }
+    // Double and triple integrals: inside out, swapping the order if needed.
+    if let Some(r) = multiple::run(source, &defs) {
         return r;
     }
     // max(f(x)) or min(f(x)) of one expression: its largest or smallest
