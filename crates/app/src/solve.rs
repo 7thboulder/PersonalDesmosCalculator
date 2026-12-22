@@ -27,6 +27,18 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
         .collect();
     let own_form = symbolic::feed::differential_form(latex);
     let latex = own_form.as_deref().unwrap_or(latex);
+    // A row relating two unknown functions (2f(x) = 2g(x) + 1): f in terms
+    // of g everywhere.
+    let related = symbolic::feed::relate_functions(latex, &others);
+    let mut relation_step = None;
+    let latex = match &related {
+        Some((source, rest, step)) => {
+            others = rest.clone();
+            relation_step = Some(step.clone());
+            source.as_str()
+        }
+        None => latex,
+    };
     // A differential equation's initial point and derivatives.
     let row = rows
         .as_array()
@@ -330,6 +342,9 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
     }
     // What the transform symbol means, even when the integral beats Solve.
     if let Some(step) = intro {
+        report.steps.insert(0, step);
+    }
+    if let Some(step) = relation_step {
         report.steps.insert(0, step);
     }
     if let Some(l) = &own_letters {
