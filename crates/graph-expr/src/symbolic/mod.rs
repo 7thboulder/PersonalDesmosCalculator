@@ -839,7 +839,7 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
     }
     // max(f(x)) or min(f(x)) of one expression: its largest or smallest
     // value, from the critical points.
-    if let Some(r) = largest_or_smallest(source, &defs) {
+    if let Some(r) = largest_or_smallest(source, others, &defs) {
         return r;
     }
     // Vectors, fields, line and flux integrals, Lagrange multipliers.
@@ -1140,7 +1140,7 @@ fn function_name(source: &str) -> String {
 }
 
 /// `\max(…)` or `\min(…)` around a single expression in one letter.
-fn largest_or_smallest(source: &str, defs: &Defs) -> Option<Report> {
+fn largest_or_smallest(source: &str, others: &[String], defs: &Defs) -> Option<Report> {
     let t = source.trim();
     let (want, rest) = if let Some(r) = t
         .strip_prefix("\\max")
@@ -1153,20 +1153,23 @@ fn largest_or_smallest(source: &str, defs: &Defs) -> Option<Report> {
             .or_else(|| t.strip_prefix("\\operatorname{min}"))?;
         (extrema::Want::Min, r)
     };
-    let inner = rest
-        .trim()
-        .strip_prefix("\\left(")?
-        .strip_suffix("\\right)")?;
-    // One argument, with the brackets around the whole of it.
-    if split_top(inner).len() != 1 || !balanced(inner) {
-        return None;
+    // An optional subscript: an interval a ≤ t ≤ b, or a condition |z| = r.
+    let mut rest = rest.trim_start();
+    let mut under: Option<String> = None;
+    if let Some(r) = rest.strip_prefix("_{") {
+        let close = parametric_close(r)?;
+        under = Some(r[..close].to_owned());
+        rest = r[close + 1..].trim_start();
     }
-    let Ok(Form::Expr(body)) = read(inner, defs) else {
-        return None;
-    };
-    let names = ordered_names(&body);
-    let [v] = names.as_slice() else {
-        return None;
+    let inner = match rest
+        .strip_prefix("\\left(")
+        .and_then(|r| r.strip_suffix("\\right)"))
+    {
+        Some(i) if split_top(i).len() == 1 && balanced(i) => i.to_owned(),
+        _ if !rest.is_empty() && !rest.starts_with('(') && split_top(rest).len() == 1 => {
+            rest.to_owned()
+        }
+        _ => return None,
     };
     let (op, label) = match want {
         extrema::Want::Max => ("max", "Largest value"),
@@ -1174,7 +1177,51 @@ fn largest_or_smallest(source: &str, defs: &Defs) -> Option<Report> {
     };
     let mut st = Steps::new();
     st.push(label, source.to_owned());
-    let done = extrema::extrema(&body, v, "f", want, &mut st);
+    // |z| = r on another row (or under the max): z goes round that circle.
+    let circle = under
+        .iter()
+        .chain(others.iter())
+        .find_map(|row| modulus_row(row, defs));
+    let mut inner = inner;
+    let mut circle_letter = None;
+    if let Some((z, r)) = &circle {
+        if mentions_letter(&inner, z) {
+            let theta = "\\theta";
+            let on = format!(
+                "\\left({}\\left(\\cos\\left({theta}\\right)+i\\sin\\left({theta}\\right)\\right)\\right)",
+                latex(r)
+            );
+            inner = replace_letter(&inner, z, &on);
+            st.push(
+                format!(
+                    "On $\\left|{z}\\right|={}$ write ${z}={}\\left(\\cos\\theta+i\\sin\\theta\\right)$, so $\\theta$ goes all the way round the circle",
+                    latex(r),
+                    latex(r)
+                ),
+                inner.clone(),
+            );
+            circle_letter = Some(z.clone());
+        }
+    }
+    let Ok(Form::Expr(body)) = read(&inner, defs) else {
+        return None;
+    };
+    if circle_letter.is_some() {
+        let tidy_body = tidy::final_form(&nice(&expand(&body)), &mut Steps::quiet());
+        st.push("Work out the real part", latex(&tidy_body));
+    }
+    let names = ordered_names(&body);
+    let [v] = names.as_slice() else {
+        return None;
+    };
+    let interval = under
+        .as_deref()
+        .filter(|_| circle_letter.is_none())
+        .and_then(|u| read_interval(u, v, defs));
+    let done = match interval {
+        Some((a, b)) => extrema::on_interval(&body, v, &a, &b, want, &mut st),
+        None => extrema::extrema(&body, v, "f", want, &mut st),
+    };
     let mut report = Report {
         op: op.into(),
         choices: vec![choice(op, label)],
@@ -1189,6 +1236,93 @@ fn largest_or_smallest(source: &str, defs: &Defs) -> Option<Report> {
         Err(e) => report.error = Some(e),
     }
     Some(report)
+}
+
+/// The index of the `}` that closes a group whose `{` came just before `s`.
+fn parametric_close(s: &str) -> Option<usize> {
+    let mut depth = 0i32;
+    for (i, c) in s.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth == 0 => return Some(i),
+            '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A row `|z| = r` with r a positive number: the letter and r.
+fn modulus_row(row: &str, defs: &Defs) -> Option<(String, Sym)> {
+    let compact: String = row.chars().filter(|c| !c.is_whitespace()).collect();
+    let body = compact
+        .strip_prefix("\\left|")
+        .and_then(|r| r.split_once("\\right|="))
+        .or_else(|| compact.strip_prefix('|').and_then(|r| r.split_once("|=")))?;
+    let (z, r) = body;
+    if z.chars().count() != 1 || !z.chars().all(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let Ok(Statement::Expr(e)) = crate::parse(r) else {
+        return None;
+    };
+    let r = to_sym(&e, defs).ok()?;
+    (r.is_constant() && r.value() > 0.0).then(|| (z.to_owned(), r))
+}
+
+/// Whether the single letter `z` appears in `latex` on its own (not inside
+/// a command name such as \zeta).
+fn mentions_letter(latex: &str, z: &str) -> bool {
+    replace_letter(latex, z, "\u{1}") != latex
+}
+
+fn replace_letter(latex: &str, z: &str, with: &str) -> String {
+    let mut out = String::new();
+    let chars: Vec<char> = latex.chars().collect();
+    let zc = z.chars().next().unwrap_or(' ');
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\\' {
+            // Copy the whole command name.
+            out.push(c);
+            i += 1;
+            while i < chars.len() && chars[i].is_ascii_alphabetic() {
+                out.push(chars[i]);
+                i += 1;
+            }
+            continue;
+        }
+        if c == zc {
+            out.push_str(with);
+        } else {
+            out.push(c);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// `a \le t \le b` (or < ) under a max or min, for the letter `v`.
+fn read_interval(u: &str, v: &str, defs: &Defs) -> Option<(Sym, Sym)> {
+    let parts: Vec<&str> = u
+        .split("\\le")
+        .flat_map(|p| p.split('<'))
+        .map(|p| p.trim().trim_start_matches("q").trim())
+        .collect();
+    let [a, mid, b] = parts.as_slice() else {
+        return None;
+    };
+    if mid.trim() != v {
+        return None;
+    }
+    let num = |s: &str| -> Option<Sym> {
+        let Ok(Statement::Expr(e)) = crate::parse(s) else {
+            return None;
+        };
+        to_sym(&e, defs).ok().filter(Sym::is_constant)
+    };
+    Some((num(a)?, num(b)?))
 }
 
 /// Whether `\left(` and `\right)` pair up all the way through `s`, so a

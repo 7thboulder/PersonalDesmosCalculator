@@ -344,3 +344,62 @@ fn short(v: f64) -> String {
     let r = (v * 1e4).round() / 1e4;
     crate::format::value_latex(r)
 }
+
+/// The largest or smallest value of f on [a, b]: compare f at the critical
+/// points inside the interval with f at its two ends.
+pub(crate) fn on_interval(f: &Sym, v: &str, a: &Sym, b: &Sym, want: Want, st: &mut Steps) -> Done {
+    let f = &simplify_first(f, "function", st);
+    let x = name(v);
+    let d = nice(&partial_derivative(f, &[v.to_owned()], &mut Steps::quiet())?);
+    st.push(
+        format!(
+            "On a closed interval the extreme values are at critical points inside it or at its ends. Critical points: ${x}$ where the derivative is zero"
+        ),
+        format!("{}=0", latex(&d)),
+    );
+    let (lo, hi) = (a.value(), b.value());
+    let mut candidates: Vec<Sym> = vec![a.clone(), b.clone()];
+    if let Outcome::Roots(roots) = solve::solve(d.clone(), n(0), v, &mut Steps::quiet(), 0) {
+        let k = integer_name(v);
+        for r in roots {
+            if r.has(k) {
+                for i in -50..=50 {
+                    let at = tidy_value(&with_k(&r, k, i));
+                    let p = at.value();
+                    if p > lo && p < hi {
+                        candidates.push(at);
+                    }
+                }
+            } else {
+                let p = r.value();
+                if p > lo && p < hi {
+                    candidates.push(tidy_value(&r));
+                }
+            }
+        }
+    }
+    let mut rows = Vec::new();
+    let mut best: Option<(Sym, Sym, f64)> = None;
+    for c in candidates.iter().take(12) {
+        let val = tidy_value(&f.subs_var(v, c));
+        let num = val.value();
+        if !num.is_finite() {
+            continue;
+        }
+        rows.push(format!("f\\left({}\\right)={}", latex(c), latex(&val)));
+        let better = match (&best, want) {
+            (None, _) => true,
+            (Some((_, _, b)), Want::Min) => num < *b - 1e-12,
+            (Some((_, _, b)), _) => num > *b + 1e-12,
+        };
+        if better {
+            best = Some((c.clone(), val, num));
+        }
+    }
+    st.push("Compare the values", rows.join(",\\quad "));
+    let (at, val, _) = best.ok_or("Solve couldn't evaluate the function on this interval")?;
+    let word = if want == Want::Min { "\\min" } else { "\\max" };
+    let result = format!("{word} f={}\\text{{ at }}{x}={}", latex(&val), latex(&at));
+    st.push("So", result.clone());
+    Ok((result, Some(latex(&val))))
+}
