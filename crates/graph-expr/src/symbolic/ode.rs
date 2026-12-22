@@ -341,7 +341,7 @@ fn verify(eq: &Sym, dep: &str, x: &str, order: usize, f: &Sym) -> bool {
     });
     let branchy = other_branch != *eq;
     let mut passed = 0;
-    for (trial, x0) in [0.31, 0.87, 1.43, 2.11, -0.6, 3.3, -1.7]
+    for (trial, x0) in [0.31, 0.87, 1.43, 2.11, -0.6, 3.3, -1.7, 0.013, 0.037, 0.052]
         .into_iter()
         .enumerate()
     {
@@ -1990,11 +1990,15 @@ fn higher_order(
     }));
     if let Some((a, g)) = linear.clone() {
         let (a2, g2) = (a.clone(), g.clone());
+        let (a3, g3) = (a.clone(), g.clone());
         tries.push(Box::new(move |st, ctx| {
             constant_coefficients(&a, &g, dep, x, ctx, st)
         }));
         tries.push(Box::new(move |st, ctx| {
             cauchy_euler(&a2, &g2, dep, x, ctx, st)
+        }));
+        tries.push(Box::new(move |st, ctx| {
+            hypergeometric(&a3, &g3, dep, x, ctx, st)
         }));
     }
     tries.push(Box::new(|st, ctx| missing_dep(eq, order, dep, x, ctx, st)));
@@ -3451,4 +3455,164 @@ fn clairaut_tidy(s: &Sym) -> Sym {
     } else {
         s.clone()
     }
+}
+
+/// ₂F₁(a, b; c; z) in closed form for the parameters where it is a known
+/// function (a polynomial when a or b is 0, −1, −2, …), with the identity
+/// used.
+fn hyp2f1_closed(a: Q, b: Q, c: Q, z: &Sym) -> Option<(Sym, String)> {
+    let half = Q::new(1, 2)?;
+    let (a, b) = if a <= b { (a, b) } else { (b, a) };
+    let q = |x: Q| Sym::Num(x);
+    // A terminating series: a polynomial.
+    for (m, other) in [(a, b), (b, a)] {
+        if m.is_int() && m.n <= 0 && m.n >= -12 {
+            let mut terms = Vec::new();
+            let mut coef = Q::ONE;
+            for k in 0..=(-m.n) {
+                terms.push(mul2(Sym::Num(coef), powi(z.clone(), k)));
+                // (m+k)(other+k)/((c+k)(k+1))
+                let top = m.add(Q::int(k))?.mul(other.add(Q::int(k))?)?;
+                let bottom = c.add(Q::int(k))?.mul(Q::int(k + 1))?;
+                if bottom.is_zero() {
+                    break;
+                }
+                coef = coef.mul(top.div(bottom)?)?;
+            }
+            return Some((
+                nice(&add(terms)),
+                "The series stops: a parameter is a whole number ≤ 0, so it is a polynomial".into(),
+            ));
+        }
+    }
+    if c == b {
+        return Some((pow(sub(n(1), z.clone()), q(a.neg())), "$_2F_1(a,b;b;z)=(1-z)^{-a}$".into()));
+    }
+    if c == a {
+        return Some((pow(sub(n(1), z.clone()), q(b.neg())), "$_2F_1(a,b;a;z)=(1-z)^{-b}$".into()));
+    }
+    let two_over_pi = div(n(2), pi());
+    if a == half && b == half && c == Q::ONE {
+        return Some((
+            mul2(two_over_pi, func(Func::EllipticK, sqrt(z.clone()))),
+            "$_2F_1\\left(\\frac{1}{2},\\frac{1}{2};1;k^{2}\\right)=\\frac{2}{\\pi}K(k)$, the complete elliptic integral of the first kind".into(),
+        ));
+    }
+    if a == half.neg() && b == half && c == Q::ONE {
+        return Some((
+            mul2(two_over_pi, func(Func::EllipticE, sqrt(z.clone()))),
+            "$_2F_1\\left(-\\frac{1}{2},\\frac{1}{2};1;k^{2}\\right)=\\frac{2}{\\pi}E(k)$, the complete elliptic integral of the second kind".into(),
+        ));
+    }
+    if a == Q::ONE && b == Q::ONE && c == Q::int(2) {
+        return Some((
+            div(neg(func(Func::Ln, sub(n(1), z.clone()))), z.clone()),
+            "$_2F_1(1,1;2;z)=-\\frac{\\ln(1-z)}{z}$".into(),
+        ));
+    }
+    let three_halves = Q::new(3, 2)?;
+    if a == half && b == half && c == three_halves {
+        return Some((
+            div(func(Func::Asin, sqrt(z.clone())), sqrt(z.clone())),
+            "$_2F_1\\left(\\frac{1}{2},\\frac{1}{2};\\frac{3}{2};z\\right)=\\frac{\\arcsin\\sqrt{z}}{\\sqrt{z}}$".into(),
+        ));
+    }
+    if a == half && b == Q::ONE && c == three_halves {
+        return Some((
+            div(func(Func::Atanh, sqrt(z.clone())), sqrt(z.clone())),
+            "$_2F_1\\left(\\frac{1}{2},1;\\frac{3}{2};z\\right)=\\frac{\\operatorname{artanh}\\sqrt{z}}{\\sqrt{z}}$".into(),
+        ));
+    }
+    None
+}
+
+/// Gauss's hypergeometric equation z(1 − z)y″ + [c − (a + b + 1)z]y′ − ab·y = 0,
+/// with z = kx: the solution that is a power series at 0 is ₂F₁(a, b; c; z).
+/// When the other solutions blow up at 0 (c ≥ 1: a ln x or x^{1−c} term)
+/// that is every solution finite at x = 0.
+fn hypergeometric(a: &[Sym], g: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -> Option<Sol> {
+    if a.len() != 3 || !g.is_zero() {
+        return None;
+    }
+    let p2 = poly::rational(&poly::coeffs(&a[2], x)?)?;
+    let p1 = poly::rational(&poly::coeffs(&a[1], x)?)?;
+    let p0 = poly::rational(&poly::coeffs(&a[0], x)?)?;
+    // a₂ = s·(x − kx²), a₁ = s·(c + d x), a₀ = s·e.
+    if p2.len() != 3 || !p2[0].is_zero() || p1.len() > 2 || p0.len() > 1 {
+        return None;
+    }
+    let s = p2[1];
+    if s.is_zero() {
+        return None;
+    }
+    let k = p2[2].neg().div(s)?;
+    if k.is_zero() {
+        return None;
+    }
+    let c = p1.first().copied().unwrap_or(Q::ZERO).div(s)?;
+    let d = p1.get(1).copied().unwrap_or(Q::ZERO).div(s)?;
+    let e = p0.first().copied().unwrap_or(Q::ZERO).div(s)?;
+    // a + b = −d/k − 1, ab = −e/k.
+    let sum = d.neg().div(k)?.sub(Q::ONE)?;
+    let prod = e.neg().div(k)?;
+    let disc = sum.mul(sum)?.sub(prod.mul(Q::int(4))?)?;
+    let root = poly::rational_sqrt(disc)?;
+    let half = Q::new(1, 2)?;
+    let pa = sum.sub(root)?.mul(half)?;
+    let pb = sum.add(root)?.mul(half)?;
+    // The other solutions must blow up at 0 for this one to be all of them
+    // that stay finite there.
+    if c < Q::ONE {
+        return None;
+    }
+    let z = nice(&mul2(Sym::Num(k), var(x)));
+    let (closed, why) = hyp2f1_closed(pa, pb, c, &z)?;
+    let ql = |q: Q| latex(&Sym::Num(q));
+    let xl = name(x);
+    st.push(
+        format!(
+            "This is Gauss's hypergeometric equation $z(1-z){y}''+[c-(a+b+1)z]{y}'-ab\\,{y}=0$ in $z={}$, with $c={}$, $a+b+1={}$ and $ab={}$, so $a={}$ and $b={}$",
+            latex(&z),
+            ql(c),
+            ql(sum.add(Q::ONE)?),
+            ql(prod),
+            ql(pa),
+            ql(pb),
+            y = name(dep)
+        ),
+        format!(
+            "z\\left(1-z\\right)\\frac{{d^{{2}}{y}}}{{dz^{{2}}}}+\\left({}{}\\right)\\frac{{d{y}}}{{dz}}{}=0",
+            ql(c),
+            signed(&mul2(Sym::Num(sum.add(Q::ONE)?.neg()), var("z"))),
+            signed(&mul2(Sym::Num(prod.neg()), var(dep))),
+            y = name(dep)
+        ),
+    );
+    st.push(
+        format!(
+            "Its solution that is a power series at ${xl}=0$ is the hypergeometric series $_2F_1(a,b;c;z)=\\sum_{{n\\ge 0}}\\frac{{(a)_n(b)_n}}{{(c)_n\\,n!}}z^{{n}}$. The other solutions have {} at ${xl}=0$, so they are not finite there",
+            if c == Q::ONE {
+                "a $\\ln x$ term".to_owned()
+            } else {
+                format!("an ${xl}^{{{}}}$ factor", ql(Q::ONE.sub(c)?))
+            }
+        ),
+        format!(
+            "{}={}\\,{{}}_2F_1\\left({},{};{};{}\\right)",
+            name(dep),
+            "C",
+            ql(pa),
+            ql(pb),
+            ql(c),
+            latex(&z)
+        ),
+    );
+    st.push(why, latex(&closed));
+    let cn = ctx.constant();
+    let f = nice(&mul2(var(&cn), closed));
+    st.push(
+        format!("So the solutions finite at ${xl}=0$ are"),
+        eq_latex(&var(dep), &f),
+    );
+    Some(Sol::Explicit(vec![f]))
 }
