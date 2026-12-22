@@ -352,6 +352,10 @@ impl ApplicationHandler<UserEvent> for App {
                     "d" if alt => state.run_script("window.doc && window.doc.show(true)"),
                     _ if alt => {}
                     "s" if shift => state.file_command("saveAs"),
+                    // Clip to box on or off, as in the panel.
+                    "b" if shift => {
+                        state.run_script("window.toggleClipToBox && window.toggleClipToBox()")
+                    }
                     "s" => state.file_command("save"),
                     "o" => state.file_command("open"),
                     _ => {}
@@ -718,6 +722,13 @@ impl Running {
             || settings.random_seed != self.engine.grid.random_seed;
         self.doc.settings_changed(&settings);
         let json = files::settings_json(&settings);
+        // Clip to box decides how far the 3D view reaches, for clicks and
+        // drags as much as for drawing.
+        self.view3.set_clip(settings.clip_box);
+        if let Some(g) = &mut self.glide {
+            g.from.set_clip(settings.clip_box);
+            g.to.set_clip(settings.clip_box);
+        }
         self.engine.grid = settings;
         self.sync_axes();
         self.run_script(&format!("window.engine.settings({json})"));
@@ -1014,6 +1025,7 @@ impl Running {
     /// Moves the 3D camera smoothly to `to`.
     fn glide_to(&mut self, mut to: View3) {
         to.resize(self.view3.width_px, self.view3.height_px);
+        to.reach = self.view3.reach;
         self.glide = Some(Glide {
             from: self.view3,
             to,

@@ -1890,6 +1890,10 @@ impl Engine {
         extra: &[Vertex],
         draw: impl FnOnce(&Frame3, &[Vertex], &TextAtlas) -> R,
     ) -> R {
+        // The wrench menu's "Clip to box" decides how far graphs reach.
+        let mut view = *view;
+        view.set_clip(self.grid.clip_box);
+        let view = &view;
         // The wrench menu's "Translucent surfaces" shows what is behind
         // every surface that isn't see-through already.
         let translucent = self.grid.translucent;
@@ -1904,6 +1908,7 @@ impl Engine {
             .center
             .iter()
             .chain(&view.half)
+            .chain(std::iter::once(&view.reach))
             .fold(0, |k, v| mix(k, v.to_bits()));
         let keys: Vec<u64> = self
             .surfaces
@@ -2031,6 +2036,8 @@ impl Engine {
             matrix: view.matrix(),
             toward: view.toward().map(|v| v as f32),
             grid,
+            reach: view.reach as f32,
+            depth: view.depth_terms().map(|v| v as f32),
             surfaces: &meshes,
             surfaces_key: keys.iter().fold(keys.len() as u64, |k, &v| mix(k, v)),
             lines: &lines,

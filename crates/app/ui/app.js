@@ -3936,6 +3936,8 @@
       showKeypad(!keypad.classList.contains('open'));
     } else if (ctrl && e.shiftKey && !e.altKey && k === 'd') {
       if (row) removeRow(row);
+    } else if (ctrl && e.shiftKey && !e.altKey && k === 'b' && window.toggleClipToBox()) {
+      // Handled: a 3D graph's Clip to box turned on or off.
     } else if (e.key === 'Escape' && !ctrl && !e.altKey && document.activeElement &&
         document.activeElement.closest && document.activeElement.closest('#list')) {
       document.activeElement.blur();
@@ -4438,7 +4440,7 @@
     polarMode: false, showGrid: true, minorGridlines: true, showXAxis: true,
     showYAxis: true, xAxisNumbers: true, yAxisNumbers: true, degreeMode: false,
     xAxisScale: 'linear', yAxisScale: 'linear',
-    showZAxis: true, zAxisNumbers: true, showBox: true, translucentSurfaces: false,
+    showZAxis: true, zAxisNumbers: true, showBox: true, clipToBox: true, translucentSurfaces: false,
     xStep: '', yStep: '', xCenter: '', normal: Object.assign({}, NORMAL_DEFAULTS),
     complexLetters: null, allComplex: false, roundScriptData: false, extremeZoom: false,
     fractalQuality: 2
@@ -4570,7 +4572,7 @@
     });
     // A sub-option only matters while its parent is on.
     [['minorGridlines', 'showGrid'], ['xAxisNumbers', 'showXAxis'], ['yAxisNumbers', 'showYAxis'],
-      ['zAxisNumbers', 'showZAxis']]
+      ['zAxisNumbers', 'showZAxis'], ['showBox', 'clipToBox']]
       .forEach(function (p) {
         var box = settingsMenu.querySelector('input[data-set="' + p[0] + '"]');
         box.disabled = !g[p[1]];
@@ -4627,6 +4629,14 @@
     changeSettings({ complexLetters: choice.letters, allComplex: choice.all });
     e.stopPropagation();
   });
+  // Ctrl+Shift+B: a 3D graph's graphs cut off at the box, or running out
+  // into the open world. Also called by the graph when it has the keyboard.
+  // Whether there was a 3D graph to change.
+  window.toggleClipToBox = function () {
+    if (!settingsMenu.classList.contains('three')) return false;
+    changeSettings({ clipToBox: !graphSettings.clipToBox });
+    return true;
+  };
   function changeSettings(change) {
     var next = Object.assign({}, graphSettings, change);
     showSettings(next);

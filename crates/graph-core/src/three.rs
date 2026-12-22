@@ -23,6 +23,24 @@ const DEFAULT_YAW: f64 = 0.62;
 const DEFAULT_PITCH: f64 = 0.42;
 /// Turn per pixel dragged, in radians.
 const TURN_PER_PX: f64 = 0.008;
+/// The open world's near plane, in box units from the camera: things
+/// closer than this (or behind the camera) are cut off.
+const NEAR_WORLD: f64 = 0.05;
+/// How far the open world (Clip to box off) reaches from the box's centre,
+/// in box units: graphs, the grid floor and the axes are drawn out to
+/// here, fading into the background over the outer part.
+pub const WORLD_REACH: f64 = 8.0;
+/// Where the open world starts to fade, as a share of its reach.
+pub const WORLD_FADE: f64 = 0.45;
+/// How much more finely the open world samples along each axis than the
+/// box: the samples are spread over a much larger space, closest
+/// together near the centre.
+const WORLD_SAMPLES: f64 = 2.0;
+const WORLD_IMPLICIT_SAMPLES: f64 = 1.6;
+/// How sharply the open world's samples spread out away from the centre:
+/// sample spacing grows as cosh(k s). Tuned with `WORLD_SAMPLES` so the
+/// middle is sampled about as finely as the box is.
+const WORLD_SPREAD: f64 = 2.94;
 
 const EDGE: [f32; 4] = rgb(0xb4, 0xb4, 0xb4);
 const GRID: [f32; 4] = rgb(0xdd, 0xdd, 0xdd);
@@ -49,6 +67,11 @@ pub struct View3 {
     pub pitch: f64,
     pub width_px: f64,
     pub height_px: f64,
+    /// How far graphs are drawn from the centre, in box units: 1 inside
+    /// the box, `WORLD_REACH` in the open world (the wrench menu's "Clip
+    /// to box" off), where there is no box, only a fading grid floor and
+    /// axes.
+    pub reach: f64,
 }
 
 impl View3 {
@@ -61,7 +84,61 @@ impl View3 {
             pitch: DEFAULT_PITCH,
             width_px,
             height_px,
+            reach: 1.0,
         }
+    }
+
+    /// Draws graphs only inside the box (`true`, as Desmos 3D does), or
+    /// out into an open world around it.
+    pub fn set_clip(&mut self, clip: bool) {
+        self.reach = if clip { 1.0 } else { WORLD_REACH };
+    }
+
+    /// Whether this is the open world rather than the box.
+    pub fn is_world(&self) -> bool {
+        self.reach > 1.0
+    }
+
+    /// Whether a box point is in what is drawn: the box, or the open
+    /// world's ball.
+    pub fn shows(&self, b: [f64; 3]) -> bool {
+        if self.is_world() {
+            dot(b, b) <= self.reach * self.reach
+        } else {
+            b.iter().all(|v| v.abs() <= 1.0)
+        }
+    }
+
+    /// How many samples a mesh takes along each axis, given what the box
+    /// takes.
+    fn samples(&self, n: usize, implicit: bool) -> usize {
+        if !self.is_world() {
+            return n;
+        }
+        let more = if implicit {
+            WORLD_IMPLICIT_SAMPLES
+        } else {
+            WORLD_SAMPLES
+        };
+        (n as f64 * more).round() as usize
+    }
+
+    /// The box coordinate of sample `i` of `n` steps along an axis: evenly
+    /// across the box, or over the open world with the samples closest
+    /// together near the centre, where the most detail is seen.
+    pub fn sample_at(&self, i: usize, n: usize) -> f64 {
+        let s = -1.0 + 2.0 * i as f64 / n.max(1) as f64;
+        if self.is_world() {
+            self.reach * (WORLD_SPREAD * s).sinh() / WORLD_SPREAD.sinh()
+        } else {
+            s
+        }
+    }
+
+    /// How far past what is shown a surface's height is kept before it is
+    /// cut off; the GPU trims the rest.
+    fn height_limit(&self) -> f64 {
+        HEIGHT_LIMIT * self.reach
     }
 
     pub fn resize(&mut self, width_px: f64, height_px: f64) {
@@ -102,9 +179,7 @@ impl View3 {
         let focal = self.pixels_per_unit() * EYE_DISTANCE;
         let sx = focal / (self.width_px.max(1.0) / 2.0);
         let sy = focal / (self.height_px.max(1.0) / 2.0);
-        let (near, far) = (EYE_DISTANCE - 2.0, EYE_DISTANCE + 2.0);
-        let a = far / (far - near);
-        let b = -far * near / (far - near);
+        let [a, b] = self.depth_terms();
         let row = |v: [f64; 3], k: f64, w: f64| {
             [
                 (v[0] * k) as f32,
@@ -121,11 +196,43 @@ impl View3 {
         ]
     }
 
+    /// The nearest and farthest depths drawn, from the camera: just
+    /// around the box, or from right by the camera out past the open
+    /// world's edge (which reaches behind the camera).
+    fn depth_range(&self) -> (f64, f64) {
+        if self.is_world() {
+            (NEAR_WORLD, EYE_DISTANCE + self.reach * 1.01)
+        } else {
+            (EYE_DISTANCE - 2.0, EYE_DISTANCE + 2.0)
+        }
+    }
+
+    /// Clip-space depth is `a * d + b` for a point `d` in front of the
+    /// camera, running from 0 at the near plane to 1 at the far one.
+    pub fn depth_terms(&self) -> [f64; 2] {
+        let (near, far) = self.depth_range();
+        [far / (far - near), -far * near / (far - near)]
+    }
+
+    /// How far in front of the camera a box point is, in box units; at or
+    /// below zero it is behind the camera.
+    pub fn depth_of(&self, b: [f64; 3]) -> f64 {
+        EYE_DISTANCE - dot(b, self.toward())
+    }
+
+    /// Whether a box point is far enough in front of the camera to be
+    /// drawn and projected.
+    pub fn in_front(&self, b: [f64; 3]) -> bool {
+        self.depth_of(b) > NEAR_WORLD
+    }
+
     /// Where a box point lands in graph-area pixels.
     pub fn project(&self, b: [f64; 3]) -> [f64; 2] {
         let [right, up, toward] = self.axes();
         let depth = EYE_DISTANCE - dot(b, toward);
-        let k = self.pixels_per_unit() * EYE_DISTANCE / depth;
+        // Behind the camera nothing lands anywhere sensible; keep the
+        // numbers finite.
+        let k = self.pixels_per_unit() * EYE_DISTANCE / depth.max(NEAR_WORLD);
         [
             self.width_px / 2.0 + dot(b, right) * k,
             self.height_px / 2.0 - dot(b, up) * k,
@@ -199,7 +306,8 @@ impl View3 {
     /// coordinates, kept inside the box.
     pub fn under(&self, px: [f64; 2]) -> [f64; 3] {
         let (eye, dir) = self.ray(px);
-        [0, 1, 2].map(|i| (eye[i] + EYE_DISTANCE * dir[i]).clamp(-1.0, 1.0))
+        let r = self.reach;
+        [0, 1, 2].map(|i| (eye[i] + EYE_DISTANCE * dir[i]).clamp(-r, r))
     }
 
     /// Turns the camera by angles, in radians: about the z axis, and up
@@ -234,7 +342,10 @@ impl View3 {
 
     /// Desmos 3D's starting view at this size.
     pub fn home(&self) -> View3 {
-        View3::new(self.width_px, self.height_px)
+        View3 {
+            reach: self.reach,
+            ..View3::new(self.width_px, self.height_px)
+        }
     }
 
     /// Whether this is the starting view, so the Home button has nothing
@@ -346,16 +457,19 @@ pub fn surface_mesh(
     color: [f32; 4],
     n: usize,
 ) -> Mesh {
-    let n = n.max(2);
+    let n = view.samples(n, false).max(2);
     let side = n + 1;
-    let step = 2.0 / n as f64;
+    // Each sample's box coordinate along x (and y).
+    let coords: Vec<f64> = (0..side).map(|i| view.sample_at(i, n)).collect();
+    let coord = |i: usize| coords[i];
+    let limit = view.height_limit();
     // The height in box units over a box point, NaN where undefined.
     let height = |bx: f64, by: f64| {
         let x = view.center[0] + bx * view.half[0];
         let y = view.center[1] + by * view.half[1];
         let z = (f(x, y) - view.center[2]) / view.half[2];
         if z.is_finite() {
-            z.clamp(-HEIGHT_LIMIT, HEIGHT_LIMIT)
+            z.clamp(-limit, limit)
         } else {
             f64::NAN
         }
@@ -369,7 +483,7 @@ pub fn surface_mesh(
             scope.spawn(move || {
                 for (k, h) in rows.iter_mut().enumerate() {
                     let (j, i) = (chunk * rows_each + k / side, k % side);
-                    *h = height(-1.0 + i as f64 * step, -1.0 + j as f64 * step);
+                    *h = height(coord(i), coord(j));
                 }
             });
         }
@@ -379,15 +493,19 @@ pub fn surface_mesh(
     // The slope from neighbours on both sides where they are defined.
     let slope = |i: usize, j: usize, di: usize, dj: usize| -> f64 {
         let here = at(i, j);
-        let before = (i >= di && j >= dj).then(|| at(i - di, j - dj));
-        let after = (i + di < side && j + dj < side).then(|| at(i + di, j + dj));
+        // The sample's coordinate along the direction of the slope.
+        let pos = |i: usize, j: usize| coord(i * di + j * dj);
+        let before = (i >= di && j >= dj).then(|| (at(i - di, j - dj), pos(i - di, j - dj)));
+        let after =
+            (i + di < side && j + dj < side).then(|| (at(i + di, j + dj), pos(i + di, j + dj)));
+        let p = pos(i, j);
         match (
-            before.filter(|v| v.is_finite()),
-            after.filter(|v| v.is_finite()),
+            before.filter(|v| v.0.is_finite()),
+            after.filter(|v| v.0.is_finite()),
         ) {
-            (Some(b), Some(a)) => (a - b) / (2.0 * step),
-            (Some(b), None) => (here - b) / step,
-            (None, Some(a)) => (a - here) / step,
+            (Some(b), Some(a)) => (a.0 - b.0) / (a.1 - b.1),
+            (Some(b), None) => (here - b.0) / (p - b.1),
+            (None, Some(a)) => (a.0 - here) / (a.1 - p),
             (None, None) => 0.0,
         }
     };
@@ -403,11 +521,7 @@ pub fn surface_mesh(
             let len = (dx * dx + dy * dy + 1.0).sqrt();
             index[j * side + i] = mesh.vertices.len() as u32;
             mesh.vertices.push(Vertex3 {
-                pos: [
-                    (-1.0 + i as f64 * step) as f32,
-                    (-1.0 + j as f64 * step) as f32,
-                    z as f32,
-                ],
+                pos: [coord(i) as f32, coord(j) as f32, z as f32],
                 normal: [(-dx / len) as f32, (-dy / len) as f32, (1.0 / len) as f32],
                 color,
             });
@@ -444,8 +558,7 @@ pub fn surface_mesh(
                 } else {
                     (corners[(k + 1) % 4], corners[k])
                 };
-                let point =
-                    |c: (usize, usize)| [-1.0 + c.0 as f64 * step, -1.0 + c.1 as f64 * step];
+                let point = |c: (usize, usize)| [coord(c.0), coord(c.1)];
                 let (mut good, mut bad) = (point(inside), point(outside));
                 let mut z = at(inside.0, inside.1);
                 for _ in 0..10 {
@@ -507,6 +620,11 @@ pub fn solid_mesh(
     n: usize,
 ) -> Mesh {
     let mut mesh = implicit_mesh(view, f, color, n);
+    // The open world has no walls to close a solid off with: it fades
+    // away before its edge.
+    if view.is_world() {
+        return mesh;
+    }
     let n = n.max(2);
     let side = n + 1;
     let coord = |i: usize| -1.0 + 2.0 * i as f64 / n as f64;
@@ -602,10 +720,10 @@ pub fn implicit_mesh(
     color: [f32; 4],
     n: usize,
 ) -> Mesh {
-    let n = n.max(2);
+    let n = view.samples(n, true).max(2);
     let side = n + 1;
-    let step = 2.0 / n as f64;
-    let coord = |i: usize| -1.0 + i as f64 * step;
+    let coords: Vec<f64> = (0..side).map(|i| view.sample_at(i, n)).collect();
+    let coord = |i: usize| coords[i];
     let mut values = vec![f64::NAN; side * side * side];
     sample_grid(&mut values, side, &|i, j, k| {
         let x = view.center[0] + coord(i) * view.half[0];
@@ -626,7 +744,7 @@ pub fn implicit_mesh(
             if hi[axis] + 1 < side {
                 hi[axis] += 1;
             }
-            let span = (hi[axis] - lo[axis]) as f64 * step;
+            let span = coord(hi[axis]) - coord(lo[axis]);
             (at(hi[0], hi[1], hi[2]) - at(lo[0], lo[1], lo[2])) / span
         })
     };
@@ -765,7 +883,7 @@ pub fn parametric_mesh(
                     let vv = v.0 + (v.1 - v.0) * j as f64 / n as f64;
                     let b = view.to_box(f(uu, vv));
                     *p = if b.iter().all(|c| c.is_finite()) {
-                        b.map(|c| c.clamp(-HEIGHT_LIMIT, HEIGHT_LIMIT))
+                        b.map(|c| c.clamp(-view.height_limit(), view.height_limit()))
                     } else {
                         [f64::NAN; 3]
                     };
@@ -921,7 +1039,7 @@ pub fn polygon_mesh(view: &View3, corners: &[[f64; 3]], color: [f32; 4]) -> Mesh
     mesh.vertices = b
         .iter()
         .map(|p| Vertex3 {
-            pos: p.map(|c| c.clamp(-HEIGHT_LIMIT, HEIGHT_LIMIT) as f32),
+            pos: p.map(|c| c.clamp(-view.height_limit(), view.height_limit()) as f32),
             normal,
             color,
         })
@@ -938,7 +1056,8 @@ pub fn box_mesh(view: &View3, bounds: [[f64; 2]; 3], color: [f32; 4]) -> Mesh {
     let mut mesh = Mesh::default();
     let mut b = [[0.0; 2]; 3];
     for axis in 0..3 {
-        let to_box = |v: f64| ((v - view.center[axis]) / view.half[axis]).clamp(-1.0, 1.0);
+        let r = view.reach;
+        let to_box = |v: f64| ((v - view.center[axis]) / view.half[axis]).clamp(-r, r);
         b[axis] = [to_box(bounds[axis][0]), to_box(bounds[axis][1])];
         if b[axis][0].partial_cmp(&b[axis][1]) != Some(std::cmp::Ordering::Less) {
             return mesh;
@@ -996,7 +1115,7 @@ pub fn points_3d(
 ) {
     for p in points {
         let b = view.to_box(*p);
-        if b.iter().all(|v| v.abs() <= 1.0) {
+        if view.shows(b) {
             disc(b, size, color, out);
         }
     }
@@ -1023,7 +1142,8 @@ pub fn curve_3d(
     if !(lo.is_finite() && hi.is_finite()) {
         return;
     }
-    let near = |b: &[f64; 3]| b.iter().all(|v| v.abs() <= HEIGHT_LIMIT);
+    let limit = view.height_limit();
+    let near = |b: &[f64; 3]| b.iter().all(|v| v.abs() <= limit);
     let mut last: Option<[f64; 3]> = None;
     for k in 0..=CURVE_SAMPLES {
         let t = lo + (hi - lo) * k as f64 / CURVE_SAMPLES as f64;
@@ -1103,8 +1223,11 @@ const SPOKES: usize = 12;
 pub fn box_lines(view: &View3, scale: f32, style: &BoxStyle) -> Vec<LineVertex> {
     let mut out = Vec::new();
     let s = |v: f64| if v < 0.5 { -1.0 } else { 1.0 };
+    // The open world has no box: only its grid floor and axes, running
+    // out to where it fades away.
+    let r = view.reach;
     for k in 0..12 {
-        if !style.edges {
+        if !style.edges || view.is_world() {
             break;
         }
         // Edges along axis k / 4, at the other two coordinates' corners.
@@ -1120,21 +1243,21 @@ pub fn box_lines(view: &View3, scale: f32, style: &BoxStyle) -> Vec<LineVertex> 
         segment(a, b, 1.0 * scale, EDGE, &mut out);
     }
     let origin = view.to_box([0.0; 3]);
-    let inside = |v: f64| (-1.0..=1.0).contains(&v);
+    let inside = |v: f64| (-r..=r).contains(&v);
     let step = steps(view);
     if style.grid && inside(origin[2]) {
         if style.polar {
             polar_grid(view, origin[2], scale, &mut out);
         } else {
             for (axis, other) in [(0, 1), (1, 0)] {
-                let lo = view.center[axis] - view.half[axis];
-                let hi = view.center[axis] + view.half[axis];
+                let lo = view.center[axis] - r * view.half[axis];
+                let hi = view.center[axis] + r * view.half[axis];
                 for i in line_indices(lo, hi, step[axis]) {
                     let mut a = [0.0, 0.0, origin[2]];
                     a[axis] = (i as f64 * step[axis] - view.center[axis]) / view.half[axis];
                     let mut b = a;
-                    a[other] = -1.0;
-                    b[other] = 1.0;
+                    a[other] = -r;
+                    b[other] = r;
                     segment(a, b, 1.0 * scale, GRID, &mut out);
                 }
             }
@@ -1145,8 +1268,8 @@ pub fn box_lines(view: &View3, scale: f32, style: &BoxStyle) -> Vec<LineVertex> 
         if style.axes[axis] && inside(origin[p]) && inside(origin[q]) {
             let mut a = origin;
             let mut b = origin;
-            a[axis] = -1.0;
-            b[axis] = 1.0;
+            a[axis] = -r;
+            b[axis] = r;
             segment(a, b, 1.5 * scale, AXIS, &mut out);
         }
     }
@@ -1164,19 +1287,20 @@ fn polar_step(view: &View3) -> f64 {
 /// what falls outside the box.
 fn polar_grid(view: &View3, z: f64, scale: f32, out: &mut Vec<LineVertex>) {
     let step = polar_step(view);
+    let r = view.reach;
     // The farthest corner of the box's floor from the z axis.
     let reach = [0, 1, 2, 3]
         .iter()
         .map(|k| {
-            let x = view.center[0] + if k & 1 == 0 { -1.0 } else { 1.0 } * view.half[0];
-            let y = view.center[1] + if k & 2 == 0 { -1.0 } else { 1.0 } * view.half[1];
+            let x = view.center[0] + if k & 1 == 0 { -r } else { r } * view.half[0];
+            let y = view.center[1] + if k & 2 == 0 { -r } else { r } * view.half[1];
             x.hypot(y)
         })
         .fold(0.0, f64::max);
     // The nearest point of the floor to the z axis.
     let near = |i: usize| {
-        let lo = view.center[i] - view.half[i];
-        let hi = view.center[i] + view.half[i];
+        let lo = view.center[i] - r * view.half[i];
+        let hi = view.center[i] + r * view.half[i];
         if lo > 0.0 {
             lo
         } else if hi < 0.0 {
@@ -1189,7 +1313,7 @@ fn polar_grid(view: &View3, z: f64, scale: f32, out: &mut Vec<LineVertex>) {
     let first = (closest / step).floor().max(1.0) as i64;
     let last = (reach / step).ceil() as i64;
     // Too many circles to tell apart: leave them out.
-    if last - first > 60 {
+    if last - first > if view.is_world() { 400 } else { 60 } {
         return;
     }
     let at = |r: f64, a: f64| {
@@ -1203,7 +1327,7 @@ fn polar_grid(view: &View3, z: f64, scale: f32, out: &mut Vec<LineVertex>) {
             let a0 = std::f64::consts::TAU * k as f64 / CIRCLE_PIECES as f64;
             let a1 = std::f64::consts::TAU * (k + 1) as f64 / CIRCLE_PIECES as f64;
             let (p, q) = (at(r, a0), at(r, a1));
-            let out_of_box = |b: [f64; 3]| b[0].abs() > 1.0 || b[1].abs() > 1.0;
+            let out_of_box = |b: [f64; 3]| b[0].abs() > r || b[1].abs() > r;
             if out_of_box(p) && out_of_box(q) {
                 continue;
             }
@@ -1245,7 +1369,23 @@ pub fn box_labels_hiding(
     }
     let occluder = Occluder::new(view, surfaces);
     let origin = view.to_box([0.0; 3]);
-    let inside = |v: f64| (-1.0..=1.0).contains(&v);
+    let world = view.is_world();
+    let r = view.reach;
+    // In the open world numbers run along the axes themselves, out to
+    // where the world starts to fade, and only where they are on screen
+    // in front of the camera, so they follow the camera about.
+    let label_reach = if world { r * WORLD_FADE * 1.3 } else { 1.0 };
+    let on_screen = |b: [f64; 3]| {
+        if !world {
+            return true;
+        }
+        let at = view.project(b);
+        view.in_front(b)
+            && dot(b, b) <= label_reach * label_reach
+            && (0.0..=view.width_px).contains(&at[0])
+            && (0.0..=view.height_px).contains(&at[1])
+    };
+    let inside = |v: f64| (-r..=r).contains(&v);
     let size = (LABEL_SIZE * scale).round();
     let halo = LABEL_HALO * scale;
     let step = steps(view);
@@ -1259,7 +1399,7 @@ pub fn box_labels_hiding(
     // where the three axes meet, are left out.
     let o = view.project(origin);
     let mut placed: Vec<[f32; 4]> = Vec::new();
-    if inside(origin[0]) && inside(origin[1]) && inside(origin[2]) {
+    if inside(origin[0]) && inside(origin[1]) && inside(origin[2]) && on_screen(origin) {
         let r = size * 0.9;
         placed.push([
             o[0] as f32 - r,
@@ -1280,10 +1420,10 @@ pub fn box_labels_hiding(
         // Along the axis when it is in the box, otherwise along the edge
         // of the box nearest to where it would be.
         let mut base = origin;
-        base[p] = base[p].clamp(-1.0, 1.0);
-        base[q] = base[q].clamp(-1.0, 1.0);
-        let lo = view.center[axis] - view.half[axis];
-        let hi = view.center[axis] + view.half[axis];
+        base[p] = base[p].clamp(-r, r);
+        base[q] = base[q].clamp(-r, r);
+        let lo = view.center[axis] - label_reach * view.half[axis];
+        let hi = view.center[axis] + label_reach * view.half[axis];
         // Leave room at the ends for the axis's name.
         for i in line_indices(lo, hi, step[axis]) {
             if !style.numbers[axis] {
@@ -1294,7 +1434,7 @@ pub fn box_labels_hiding(
             }
             let mut b = base;
             b[axis] = (i as f64 * step[axis] - view.center[axis]) / view.half[axis];
-            if b[axis].abs() > 0.97 {
+            if (!world && b[axis].abs() > 0.97) || !on_screen(b) {
                 continue;
             }
             let (label, exponent) = axis_label(i, step[axis]);
@@ -1338,6 +1478,29 @@ pub fn box_labels_hiding(
         }
         let mut end = base;
         end[axis] = 1.12;
+        if world {
+            // The farthest spot along the positive axis that is on screen,
+            // a little in from the edge.
+            let fits = |t: f64| {
+                let mut e = base;
+                e[axis] = t;
+                let at = view.project(e);
+                let m = 2.0 * size as f64;
+                let r = (NAME_SIZE * scale) as f64 * 0.6;
+                let rect = [at[0] - r, at[1] - r, at[0] + r, at[1] + r].map(|v| v as f32);
+                on_screen(e)
+                    && !placed.iter().any(|p| overlaps(p, &rect))
+                    && (m..=view.width_px - m).contains(&at[0])
+                    && (m..=view.height_px - m).contains(&at[1])
+            };
+            let Some(t) = (1..=40)
+                .map(|k| label_reach * (1.0 - k as f64 / 40.0))
+                .find(|&t| t > base[axis] + 0.2 && fits(t))
+            else {
+                continue;
+            };
+            end[axis] = t;
+        }
         let name = ["x", "y", "z"][axis];
         centre(
             text,
@@ -1417,7 +1580,7 @@ impl<'a> Occluder<'a> {
                 let vs = &mesh.vertices;
                 let pos = |n: usize, c: usize| f64::from(vs[n].pos[c]);
                 let inside =
-                    (0..3).all(|c| (u * pos(i, c) + v * pos(j, c) + w * pos(k, c)).abs() <= 1.0);
+                    view.shows([0, 1, 2].map(|c| u * pos(i, c) + v * pos(j, c) + w * pos(k, c)));
                 if inside {
                     return true;
                 }
@@ -1447,7 +1610,12 @@ fn spoke_labels(
         (0..SPOKES).all(|k| {
             let a = std::f64::consts::TAU * k as f64 / SPOKES as f64;
             let b = view.to_box([r * a.cos(), r * a.sin(), 0.0]);
-            b[0].abs() <= 0.95 && b[1].abs() <= 0.95
+            let edge = if view.is_world() {
+                view.reach * WORLD_FADE
+            } else {
+                0.95
+            };
+            b[0].abs() <= edge && b[1].abs() <= edge
         })
     };
     let mut r = 0.0;
@@ -1468,6 +1636,9 @@ fn spoke_labels(
         } else {
             name.to_string()
         };
+        if !view.in_front([b[0], b[1], z]) {
+            continue;
+        }
         let at = view.project([b[0], b[1], z]);
         let w = text.measure(&label, size);
         let x = at[0] as f32 - w / 2.0;
@@ -1516,6 +1687,80 @@ mod tests {
         }
         // The centre of the box is in the middle of the graph area.
         assert_eq!(v.project([0.0; 3]), [400.0, 300.0]);
+    }
+
+    #[test]
+    fn the_open_world_reaches_past_the_box() {
+        let mut v = ten(800.0, 600.0);
+        v.set_clip(false);
+        assert!(v.is_world());
+        // Samples run edge to edge of the world, evenly about the middle,
+        // closest together there.
+        let n = 100;
+        assert!((v.sample_at(0, n) + WORLD_REACH).abs() < 1e-9);
+        assert!((v.sample_at(n, n) - WORLD_REACH).abs() < 1e-9);
+        assert!(v.sample_at(n / 2, n).abs() < 1e-12);
+        let inner = v.sample_at(n / 2 + 1, n) - v.sample_at(n / 2, n);
+        let outer = v.sample_at(n, n) - v.sample_at(n - 1, n);
+        // With twice the samples, the middle is about as fine as the box.
+        assert!(inner < outer / 4.0 && inner < 3.0 * 2.0 / n as f64);
+        // A plane spreads across the whole world.
+        let mesh = surface_mesh(&v, &|_, _| 0.0, [1.0; 4], 20);
+        let widest = mesh
+            .vertices
+            .iter()
+            .map(|p| p.pos[0].abs())
+            .fold(0.0, f32::max);
+        assert!((widest as f64 - WORLD_REACH).abs() < 1e-4);
+        // Points outside the box still show; ones past the world don't.
+        let mut out = Vec::new();
+        points_3d(
+            &v,
+            &[[25.0, 0.0, 0.0], [500.0, 0.0, 0.0]],
+            4.0,
+            [1.0; 4],
+            &mut out,
+        );
+        assert_eq!(out.len(), 6);
+        // No box edges: only the floor's grid and the axes, out to the
+        // world's edge.
+        let lines = box_lines(&v, 1.0, &BoxStyle::default());
+        assert!(lines.iter().all(|l| l.color != EDGE));
+        let far = lines
+            .iter()
+            .map(|l| l.a[0].abs().max(l.b[0].abs()))
+            .fold(0.0, f32::max);
+        assert!((far as f64 - WORLD_REACH).abs() < 1e-4);
+        // Clipped again, everything is back in the box.
+        v.set_clip(true);
+        assert!(!v.is_world() && v.sample_at(0, n) == -1.0);
+        assert!(box_lines(&v, 1.0, &BoxStyle::default())
+            .iter()
+            .any(|l| l.color == EDGE));
+    }
+
+    #[test]
+    fn the_open_world_depth_covers_the_world_in_front_of_the_camera() {
+        let mut v = ten(800.0, 600.0);
+        v.set_clip(false);
+        let m = v.matrix();
+        let toward = v.toward();
+        // From just in front of the camera to the far side of the world.
+        for t in [6.9, 0.0, -WORLD_REACH] {
+            let b = toward.map(|c| c * t);
+            let c = clip(&m, b);
+            let depth = c[2] / c[3];
+            assert!((0.0..=1.0).contains(&depth), "depth {depth} at {t}");
+            assert!(v.in_front(b));
+        }
+        // Behind the camera is not in front of it.
+        assert!(!v.in_front(toward.map(|c| c * 7.5)));
+        // Home keeps the open world.
+        assert!(v.home().is_world());
+        let [a, b] = v.depth_terms();
+        let d = 3.0;
+        let c = clip(&m, toward.map(|c| c * (7.0 - d)));
+        assert!((c[2] - (a * d + b)).abs() < 1e-4);
     }
 
     #[test]
