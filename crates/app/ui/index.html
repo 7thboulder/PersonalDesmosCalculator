@@ -115,10 +115,16 @@
     <label><input type="checkbox" class="complex-all"> Every letter is complex</label>
     <div class="set-note">A row's {x&isin;&#8477;} keeps x real; w&isin;&#8450; makes w complex.</div>
   </div>
-  <div class="script-data flat-only" title="Fractal rows zoom far past 1e-15, trig and exp included; deeper views take longer to draw">
+  <div class="script-data">
     <div class="set-head">Fractals</div>
-    <label><input type="checkbox" data-set="extremeZoom"> Extreme zoom</label>
-    <div class="set-note">Past about 1e-11 wide only fractal rows show.</div>
+    <div class="set-note">Smoothing (samples per pixel)</div>
+    <div class="angle-kinds quality-kinds" title="More samples per pixel smooth out grain in fine detail, but draw slower. While the view moves, fractals draw with one sample.">
+      <button data-quality="1">Off</button><button data-quality="2">4&times;</button><button data-quality="3">9&times;</button><button data-quality="4">16&times;</button>
+    </div>
+    <div class="flat-only" title="Fractal rows zoom far past 1e-15, trig and exp included; deeper views take longer to draw">
+      <label><input type="checkbox" data-set="extremeZoom"> Extreme zoom</label>
+      <div class="set-note">Past about 1e-11 wide only fractal rows show.</div>
+    </div>
   </div>
   <div class="script-data" title="Python script rows write their numbers with 6 significant figures, so big point lists are shorter and faster">
     <div class="set-head">Python</div>
@@ -321,6 +327,12 @@
   <button data-tool="tricorn">Tricorn</button>
   <button data-tool="newton3">Newton's method (z^3 - 1)</button>
   <button data-tool="phoenix">Phoenix</button>
+  <div class="tool-menu-head">3D</div>
+  <button data-tool="mandelbulb">Mandelbulb (3D)</button>
+  <button data-tool="juliabulb">Julia bulb (3D)</button>
+  <button data-tool="mandelbox">Mandelbox (3D)</button>
+  <button data-tool="quaternion">Quaternion Julia (3D)</button>
+  <button data-tool="shipbulb">Burning ship bulb (3D)</button>
 </div>
 <div id="calc-tools" title="">
   <button data-tool="taylor">Taylor polynomial</button>

@@ -99,6 +99,13 @@ pub enum ShapeFn {
     /// `curvefit(P, n)` the closest polynomial curve. Each is a whole row.
     Spline,
     CurveFit,
+    /// Moves for 3D fractals, on 3D points: `boxfold(p)` reflects each
+    /// coordinate back inside -1 to 1, `spherefold(p)` turns the inside
+    /// of the unit ball out (the Mandelbox's two folds), and `qpow(p, d)`
+    /// raises p to a power as the quaternion x + yi + zj.
+    BoxFold,
+    SphereFold,
+    QPow,
     /// `normaldist(μ, σ)` and the other distributions.
     Dist(crate::stats::DistKind),
     /// `D.pdf(x)`, `D.cdf(a, b)`, `D.random(n)`: the distribution is the
@@ -228,6 +235,9 @@ impl ShapeFn {
             "revolve" => ShapeFn::Revolve,
             "spline" => ShapeFn::Spline,
             "curvefit" => ShapeFn::CurveFit,
+            "boxfold" => ShapeFn::BoxFold,
+            "spherefold" => ShapeFn::SphereFold,
+            "qpow" => ShapeFn::QPow,
             "random" => ShapeFn::Random,
             "shuffle" => ShapeFn::Shuffle,
             "freq" => ShapeFn::Freq,

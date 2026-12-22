@@ -42,6 +42,9 @@ pub struct GridSettings {
     /// Fractals zoom past f64, whatever their formula: the view's centre
     /// is then kept with as many digits as the depth needs.
     pub extreme_zoom: bool,
+    /// Fractals' samples per pixel along each side (1 to 4): more blend
+    /// detail finer than a pixel instead of showing it as grain.
+    pub fractal_quality: u32,
 }
 
 /// The wrench menu's axis steps, as typed: LaTeX that may name slider
@@ -209,6 +212,7 @@ impl Default for GridSettings {
             all_complex: false,
             round_script_data: false,
             extreme_zoom: false,
+            fractal_quality: 2,
         }
     }
 }

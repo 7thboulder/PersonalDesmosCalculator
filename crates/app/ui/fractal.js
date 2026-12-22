@@ -5,7 +5,8 @@
 //
 // A row keeps its choices as `fractalStyle`, saved and sent to the engine
 // as `fractal`: { stops: [{at, color}], interior, cycle, offset, scale,
-// smooth, mode, byRoot, iterations, bailout }. Anything missing takes the
+// smooth, mode, byRoot, iterations, bailout, color3 }. color3 is for 3D
+// fractals: 'trap' (default) or 'escape'. Anything missing takes the
 // engine's default, which these defaults match.
 (function () {
   var DEFAULT_STOPS = [
@@ -67,7 +68,7 @@
     var st = row.fractalStyle || {};
     if (st.stops && st.stops.length) return st.stops;
     var r = row.result || {};
-    return r.fractal === 'formula' ? DEFAULT_STOPS : [];
+    return r.fractal === 'formula' || r.fractal === 'formula3' ? DEFAULT_STOPS : [];
   }
 
   // The row's color circle shows its gradient.
@@ -116,6 +117,9 @@
       '<div class="styles fr-mode fr-formula-only">' +
       '<button data-fr-mode="escape" title="Color by how fast each point runs off to infinity">Escape</button>' +
       '<button data-fr-mode="converge" title="Color by how fast each point settles down, as in Newton\'s method">Settle</button></div>' +
+      '<div class="styles fr-color3 fr-3d-only">' +
+      '<button data-fr-color3="trap" title="Color by how near each point\'s orbit comes to the origin (an orbit trap): shows the shape\'s layers">Orbit trap</button>' +
+      '<button data-fr-color3="escape" title="Color by how fast each point on the surface runs off to infinity">Escape</button></div>' +
       '<label class="toggle fr-root-row fr-formula-only" title="Hue by which value a point settles on, darker the longer it takes">' +
       '<input type="checkbox" class="fr-byroot"> Color by where it settles</label>' +
       '<label class="fr-grad-only"><span class="fr-interior-name">Never escapes</span> <input type="color" class="fr-interior"></label>' +
@@ -157,6 +161,8 @@
       } else if (b.dataset.preset != null) {
         st.stops = PRESETS[Number(b.dataset.preset)].stops.map(function (s) { return { at: s.at, color: s.color }; });
         selected = 0;
+      } else if (b.dataset.frColor3) {
+        st.color3 = b.dataset.frColor3;
       } else if (b.dataset.frMode) {
         st.mode = b.dataset.frMode;
       } else if (b.dataset.frScale) {
@@ -268,9 +274,11 @@
     var st = row.fractalStyle || {};
     var stops = stopsOf(row);
     var gradient = stops.length > 0;
-    var converge = st.mode ? st.mode === 'converge' : !!r.settles;
+    var three = r.fractal === 'formula3';
+    var converge = !three && (st.mode ? st.mode === 'converge' : !!r.settles);
     root.classList.toggle('fr-gradient', gradient);
-    root.classList.toggle('fr-formula', r.fractal === 'formula');
+    root.classList.toggle('fr-formula', r.fractal === 'formula' || three);
+    root.classList.toggle('fr-3d', three);
     root.classList.toggle('fr-converge', converge);
     root.querySelector('.fr-strip').style.background = gradient ? css(stops, true) : row.color;
     var handles = root.querySelector('.fr-stops');
@@ -287,7 +295,13 @@
     if (gradient) root.querySelector('.fr-stop-color').value = stops[selected].color;
     root.querySelector('.fr-remove').disabled = stops.length <= 2;
     root.querySelector('.fr-legacy-note').style.display = gradient ? 'none' : '';
-    root.querySelector('.fr-legacy').style.display = r.fractal === 'formula' ? 'none' : '';
+    root.querySelector('.fr-legacy').style.display = r.fractal === 'formula' || three ? 'none' : '';
+    root.querySelector('.fr-mode').style.display = three ? 'none' : '';
+    root.querySelector('.fr-root-row').style.display = three ? 'none' : '';
+    root.querySelector('.fr-color3').style.display = three ? '' : 'none';
+    root.querySelectorAll('[data-fr-color3]').forEach(function (b) {
+      b.classList.toggle('chosen', b.dataset.frColor3 === (st.color3 || 'trap'));
+    });
     root.querySelectorAll('.fr-preset').forEach(function (b) {
       var p = b.dataset.preset === 'row' ? null : PRESETS[Number(b.dataset.preset)];
       var same = p ? gradient && JSON.stringify(p.stops) === JSON.stringify(stops) : !gradient;
@@ -299,7 +313,7 @@
     root.querySelectorAll('[data-fr-scale]').forEach(function (b) {
       b.classList.toggle('chosen', b.dataset.frScale === (st.scale || 'linear'));
     });
-    root.querySelector('.fr-interior-name').textContent = converge ? 'Never settles' : 'Never escapes';
+    root.querySelector('.fr-interior-name').textContent = converge ? 'Never settles' : three ? 'Inside (cut faces)' : 'Never escapes';
     var set = function (cls, v) {
       var input = root.querySelector(cls);
       if (document.activeElement !== input) input.value = v;

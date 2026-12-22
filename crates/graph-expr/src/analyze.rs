@@ -21,9 +21,11 @@ use std::sync::Arc;
 
 mod curvefit;
 mod fractal;
+mod fractal3;
 mod statistics;
 mod tools;
 pub use fractal::{reads as recurrence_reads, Fractal, Power, Recurrence};
+pub use fractal3::{reads3 as recurrence3_reads, Bulb, Recurrence3};
 pub use statistics::{set_random_seed, StatKind, StatOptions, StatsOut};
 pub use tools::{ToolOptions, RIEMANN_METHODS};
 
@@ -1847,7 +1849,7 @@ fn analyze_rows_in(
     }
     // Fractals typed as recurrences, `z_{n+1} = …`, by letter; a row
     // `z_0 = …` says where they start.
-    let recurrences: HashSet<String> = if mode == Mode::Flat {
+    let recurrences: HashSet<String> = {
         parsed
             .iter()
             .filter_map(|p| match p {
@@ -1857,8 +1859,6 @@ fn analyze_rows_in(
                 _ => None,
             })
             .collect()
-    } else {
-        HashSet::new()
     };
     let results = rows
         .iter()
@@ -1888,7 +1888,14 @@ fn analyze_rows_in(
                 if let Some((letter, index)) = fractal::recurrence_lhs(lhs) {
                     if recurrences.contains(&letter) {
                         let start = env.vars.get(&format!("{letter}_0")).cloned();
-                        return env.recurrence_row(row.id, &letter, &index, rhs, start.as_ref());
+                        return match mode {
+                            Mode::ThreeD => {
+                                env.recurrence3_row(row.id, &letter, &index, rhs, start.as_ref())
+                            }
+                            Mode::Flat => {
+                                env.recurrence_row(row.id, &letter, &index, rhs, start.as_ref())
+                            }
+                        };
                     }
                 }
             }
@@ -1998,6 +2005,14 @@ fn show_units(row: &mut RowAnalysis, shown: Result<Option<units::Shown>, String>
 /// as in Desmos 3D. What only a flat graph can draw (curves of x, shading,
 /// polygons, tables) is dropped and the row says so.
 fn into_3d(row: &mut RowAnalysis) {
+    if !row.fractals.is_empty()
+        && row
+            .fractals
+            .iter()
+            .all(|f| matches!(f, Fractal::Recurrence3(_)))
+    {
+        return;
+    }
     for p in std::mem::take(&mut row.points) {
         row.points3.push([p[0], p[1], 0.0]);
     }
@@ -5288,6 +5303,9 @@ impl Env {
                 }
                 (BinOp::Mul, _, _) => return Err("Points can't be multiplied together".into()),
                 (BinOp::Div, _, _) => return Err("Can't divide by a point".into()),
+                (BinOp::Pow, p @ Point3(..), d) => {
+                    return fractal3::point_power(p, d).expect("a 3D point")
+                }
                 (BinOp::Pow, _, _) => return Err("Points can't be raised to powers".into()),
                 _ => return Err("Points can't be compared".into()),
             })
@@ -6512,6 +6530,9 @@ impl Env {
             ShapeFn::Spline | ShapeFn::CurveFit => {
                 problems.error(format!("'{}' draws on a row of its own", curvefit::name(f)));
                 Val::nan()
+            }
+            ShapeFn::BoxFold | ShapeFn::SphereFold | ShapeFn::QPow => {
+                self.fold_move(f, args, problems)
             }
         }
     }

@@ -184,7 +184,9 @@
       // Calculus tools; epsilondelta types as ε then δ, which the engine joins.
       'taylor riemann secant newton revolve ' +
       // Curves through a list of points.
-      'spline curvefit'
+      'spline curvefit ' +
+      // Moves for 3D fractals: the Mandelbox's folds, quaternion powers.
+      'boxfold spherefold qpow'
   };
 
   // Whether a subscript block is the one under lim, as in lim_{x→0}.
@@ -3807,7 +3809,10 @@
       ['\\operatorname{mandelbrot}\\left(\\right)', 'Mandelbrot set, sharp however far you zoom; mandelbrot(n) sets the iterations'],
       ['\\operatorname{julia}\\left(-0.8+0.156i\\right)', 'Julia set of z^2+c; julia(c, n) sets the iterations'],
       ['\\operatorname{cobweb}\\left(f,0.2,30\\right)', 'Cobweb of x \u2192 f(x) from 0.2, 30 steps; f(x) = \u2026 on its own row'],
-      ['\\operatorname{bifurcation}\\left(f,0.5\\right)', 'Where x \u2192 f(r, x) settles, r along the x axis; f(r, x) = \u2026 on its own row']]]
+      ['\\operatorname{bifurcation}\\left(f,0.5\\right)', 'Where x \u2192 f(r, x) settles, r along the x axis; f(r, x) = \u2026 on its own row'],
+      ['p_{n+1}=p_n^{8}+c', 'In a 3D graph, p is a point: the Mandelbulb, ray traced in the box. + \u2192 fractal has more 3D fractals'],
+      ['\\operatorname{boxfold}\\left(p\\right),\\ \\operatorname{spherefold}\\left(p\\right)', 'The Mandelbox\u2019s folds of a 3D point: s spherefold(boxfold(p_n)) + c'],
+      ['\\operatorname{qpow}\\left(p,2\\right)', 'A 3D point as the quaternion x + yi + zj, to a power: quaternion Julia sets']]]
   ];
 
   var shortcuts = document.getElementById('shortcuts');
@@ -4018,6 +4023,30 @@
     phoenix: {
       rows: ['{p}=-0.5', 'z_{n+1}=z_n^{2}+0.5667+{p}z_{n-1}'],
       sliders: { p: [-1, 1, null] }
+    },
+    // 3D fractals: recurrences on 3D points, drawn by ray marching. Each
+    // switches to a 3D graph and sets the box (±box) around the shape.
+    mandelbulb: {
+      threeD: true, box: 1.25,
+      rows: ['{d}=8', 'p_{n+1}=p_n^{{d}}+c'],
+      sliders: { d: [2, 16, null] }
+    },
+    juliabulb: {
+      threeD: true, box: 1.4,
+      rows: ['c=\\left(0.45,0.5,-0.2\\right)', 'p_{n+1}=p_n^{8}+c']
+    },
+    mandelbox: {
+      threeD: true, box: 2.2,
+      rows: ['{d}=-1.5', 'p_{n+1}={d}\\operatorname{spherefold}\\left(\\operatorname{boxfold}\\left(p_n\\right)\\right)+c'],
+      sliders: { d: [-3, 3, null] }
+    },
+    quaternion: {
+      threeD: true, box: 1.6,
+      rows: ['c=\\left(-0.8,0.156,0\\right)', 'q_{n+1}=\\operatorname{qpow}\\left(q_n,2\\right)+c']
+    },
+    shipbulb: {
+      threeD: true, box: 1.4,
+      rows: ['p_{n+1}=\\left(\\left|p_n.x\\right|,\\left|p_n.y\\right|,p_n.z\\right)^{8}+c']
     }
   };
   var CALC_TOOLS = {
@@ -4134,6 +4163,11 @@
     loading = false;
     renumber();
     sendRows();
+    if (spec.box) {
+      var r = String(spec.box), bounds = {};
+      ['x', 'y', 'z'].forEach(function (a) { bounds[a + 'min'] = '-' + r; bounds[a + 'max'] = r; });
+      send({ type: 'bounds3', bounds: bounds });
+    }
     if (last) last.field.focus();
   }
   list.addEventListener('mousedown', function (e) {
@@ -4406,7 +4440,8 @@
     xAxisScale: 'linear', yAxisScale: 'linear',
     showZAxis: true, zAxisNumbers: true, showBox: true, translucentSurfaces: false,
     xStep: '', yStep: '', xCenter: '', normal: Object.assign({}, NORMAL_DEFAULTS),
-    complexLetters: null, allComplex: false, roundScriptData: false, extremeZoom: false
+    complexLetters: null, allComplex: false, roundScriptData: false, extremeZoom: false,
+    fractalQuality: 2
   };
   var settingsMenu = document.getElementById('settings-menu');
   var normalBox = settingsMenu.querySelector('.normal');
@@ -4501,6 +4536,8 @@
     // Written only when on, so a graph without it has it off.
     graphSettings.roundScriptData = !!s.roundScriptData;
     graphSettings.extremeZoom = !!s.extremeZoom;
+    graphSettings.fractalQuality = s.fractalQuality >= 1 && s.fractalQuality <= 4
+      ? Math.round(s.fractalQuality) : 2;
     var g = graphSettings;
     // A graph that never chose its complex letters shows the last choice.
     var cx = complexChoice();
@@ -4512,6 +4549,9 @@
     });
     settingsMenu.querySelectorAll('[data-degrees]').forEach(function (b) {
       b.classList.toggle('on', (b.dataset.degrees === 'true') === g.degreeMode);
+    });
+    settingsMenu.querySelectorAll('[data-quality]').forEach(function (b) {
+      b.classList.toggle('on', Number(b.dataset.quality) === g.fractalQuality);
     });
     // Linear or logarithmic per axis; the polar grid is always linear.
     settingsMenu.querySelectorAll('[data-axis-scale]').forEach(function (box) {
@@ -4639,6 +4679,7 @@
     if (b.dataset.facing) send({ type: 'facing', facing: b.dataset.facing });
     else if (b.dataset.grid) changeSettings({ polarMode: b.dataset.grid === 'polar', showGrid: true });
     else if (b.dataset.degrees) changeSettings({ degreeMode: b.dataset.degrees === 'true' });
+    else if (b.dataset.quality) changeSettings({ fractalQuality: Number(b.dataset.quality) });
     else if (b.dataset.scale) {
       var box = b.closest('[data-axis-scale]');
       if (graphSettings.polarMode) return;

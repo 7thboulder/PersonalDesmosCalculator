@@ -171,6 +171,18 @@ impl View3 {
         }
     }
 
+    /// What a ray marcher needs to cast the same rays as [`View3::ray`]:
+    /// the camera's axes (screen right, screen up, toward the camera) in
+    /// box coordinates, pixels per box unit at one unit's depth (the focal
+    /// length), and the camera's distance from the box's centre.
+    pub fn camera(&self) -> ([[f64; 3]; 3], f64, f64) {
+        (
+            self.axes(),
+            self.pixels_per_unit() * EYE_DISTANCE,
+            EYE_DISTANCE,
+        )
+    }
+
     /// The camera's position and the direction through the graph-area
     /// pixel `px`, in box coordinates. Points `eye + t * dir` are `t` deep.
     pub fn ray(&self, px: [f64; 2]) -> ([f64; 3], [f64; 3]) {
@@ -1214,6 +1226,19 @@ pub fn box_labels(
     text: &mut TextAtlas,
     surfaces: &[&Mesh],
 ) -> Vec<Vertex> {
+    box_labels_hiding(view, scale, style, text, surfaces, &|_| false)
+}
+
+/// As [`box_labels`], also leaving out numbers at box points `hidden`
+/// says something else (a 3D fractal) hides from the camera.
+pub fn box_labels_hiding(
+    view: &View3,
+    scale: f32,
+    style: &BoxStyle,
+    text: &mut TextAtlas,
+    surfaces: &[&Mesh],
+    hidden: &dyn Fn([f64; 3]) -> bool,
+) -> Vec<Vertex> {
     let mut out = Vec::new();
     if !text.has_font() {
         return out;
@@ -1305,7 +1330,7 @@ pub fn box_labels(
                 spot[1] as f32 + size * 0.5,
             ];
             // A number on the axis where a surface hides it stays hidden.
-            if placed.iter().any(|p| overlaps(p, &rect)) || occluder.hides(view, b) {
+            if placed.iter().any(|p| overlaps(p, &rect)) || occluder.hides(view, b) || hidden(b) {
                 continue;
             }
             placed.push(rect);
