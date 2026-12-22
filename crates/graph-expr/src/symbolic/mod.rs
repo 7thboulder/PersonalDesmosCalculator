@@ -1214,6 +1214,11 @@ fn largest_or_smallest(source: &str, others: &[String], defs: &Defs) -> Option<R
     let [v] = names.as_slice() else {
         return None;
     };
+    // A bare letter (often the solution of a differential equation on
+    // another row) is not a function to maximize here.
+    if matches!(&body, Sym::Var(_)) {
+        return None;
+    }
     let interval = under
         .as_deref()
         .filter(|_| circle_letter.is_none())

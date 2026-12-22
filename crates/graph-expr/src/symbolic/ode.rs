@@ -461,7 +461,20 @@ pub fn solve_ode(
     };
     let sol = sol.or_else(|| {
         let mark = st.mark();
-        let found = polynomial_solutions(eq, order, dep, x, st).map(Sol::Explicit);
+        // Without conditions only a non-constant polynomial is worth
+        // giving (constants are just the equilibria); with conditions the
+        // polynomial must meet them.
+        let found = polynomial_solutions(eq, order, dep, x, st)
+            .map(|fs| {
+                fs.into_iter()
+                    .filter(|f| match conditions {
+                        Some(c) => meets(f, x, c),
+                        None => f.has(x),
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .filter(|fs| !fs.is_empty())
+            .map(Sol::Explicit);
         if found.is_none() {
             st.undo(mark);
         }
@@ -3661,6 +3674,20 @@ fn hypergeometric(
         eq_latex(&var(dep), &f),
     );
     Some(Sol::Explicit(vec![f]))
+}
+
+/// Whether y = f meets every condition (checked numerically).
+fn meets(f: &Sym, x: &str, c: &Conditions) -> bool {
+    (0..c.values.len()).all(|k| {
+        let (order, at) = c.at(k);
+        let mut d = f.clone();
+        for _ in 0..order {
+            d = derivative(&d, x);
+        }
+        let got = nice(&d.subs_var(x, &at)).value();
+        let want = c.values[k].value();
+        got.is_finite() && want.is_finite() && (got - want).abs() <= 1e-9 * (1.0 + want.abs())
+    })
 }
 
 /// Polynomial solutions y = aₙxⁿ + … + a₀ of an equation that is a

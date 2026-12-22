@@ -490,6 +490,16 @@ fn step_integral(
         .filter(|q| q.is_int())?
         .n;
     let big_k = convert(hi, defs, depth).ok()?;
+    // The sum of whole pieces needs a whole-number top: a whole number, or
+    // a letter used for whole numbers (n, k, m, …), not x.
+    let whole = match (&big_k, big_k.as_q()) {
+        (_, Some(q)) => q.is_int(),
+        (Sym::Var(nm), None) => ["n", "k", "m", "j", "N", "K", "M"].contains(&nm.as_str()),
+        _ => false,
+    };
+    if !whole {
+        return None;
+    }
     let k = "\u{3}n";
     PIECE.with(|p| *p.borrow_mut() = Some((v.to_owned(), k.to_owned())));
     let g = convert(body, defs, depth);
