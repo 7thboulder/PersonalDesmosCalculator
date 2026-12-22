@@ -2483,4 +2483,210 @@ mod tests {
             "{r:#}"
         );
     }
+
+    fn answer_of(v: &Value) -> String {
+        v["answer"].as_str().unwrap_or_default().replace(' ', "")
+    }
+
+    #[test]
+    fn sums_with_many_terms() {
+        // Daily 12-20: I(k) = ∫₀ᵏ ⌊x⌋⌈x⌉/x² dx = k − 1, Σ to 2026.
+        let r = solve_rows(
+            &[
+                "I(k)=\\int_{0}^{k}\\frac{\\lfloor x\\rfloor\\lceil x\\rceil}{x^{2}}dx",
+                "\\sum_{k=1}^{2026}I(k)",
+            ],
+            &[],
+        );
+        expect(&r, "2051325", &["unit pieces", "power-sum"]);
+        // The same written out (fewer terms), and a ⌊x⌋·x piece formula.
+        let r = solve_rows(
+            &[
+                "I(k)=\\int_{0}^{k}\\frac{\\lfloor x\\rfloor\\lceil x\\rceil}{x^{2}}dx",
+                "\\sum_{k=1}^{10}I(k)",
+            ],
+            &[],
+        );
+        expect(&r, "45", &[]);
+        let r = solve_rows(
+            &["J(m)=\\int_{1}^{m}\\lfloor x\\rfloor x\\ dx", "J(7)"],
+            &[],
+        );
+        expect(&r, "\\frac{203}{2}", &[]);
+        // Polynomial and geometric terms, kept exact.
+        let r = solve_rows(&["\\sum_{k=1}^{2026}k^{2}"], &[]);
+        expect(&r, "2774077201", &["power-sum"]);
+        let r = solve_rows(&["\\sum_{k=1}^{120}\\left(\\frac{1}{2}\\right)^{k}"], &[]);
+        expect(&r, "1-\\frac{1}{2^{120}}", &["geometric"]);
+        let r = solve_rows(&["\\sum_{k=1}^{100}\\left(\\frac{1}{2}\\right)^{k}"], &[]);
+        assert!(
+            result_of(&r).starts_with("\\frac{1267650600228229401496703205375}"),
+            "{r:#}"
+        );
+        // Daily 12-18: g(y) = Σ y^{2k} to 1013, g'(1) = Σ 2k = 1013·1014.
+        let r = solve_rows(
+            &[
+                "g\\left(y\\right)=\\sum_{k=1}^{1013}y^{2k}",
+                "g'\\left(1\\right)",
+            ],
+            &[],
+        );
+        expect(&r, "1027182", &["L'Hôpital's rule twice"]);
+    }
+
+    #[test]
+    fn double_and_triple_integrals() {
+        let r = solve_rows(&["\\int_{0}^{1}\\int_{0}^{x}xy\\ dy\\ dx"], &[]);
+        expect(&r, "\\frac{1}{8}", &["inside integral first"]);
+        // No antiderivative of e^{x²} inside: swap the order.
+        let r = solve_rows(&["\\int_{0}^{1}\\int_{y}^{1}e^{x^{2}}dxdy"], &[]);
+        expect(&r, "\\frac{e-1}{2}", &["so swap the order"]);
+        let r = solve_rows(
+            &["\\int_{0}^{1}\\int_{x}^{1}\\sin\\left(y^{2}\\right)dydx"],
+            &[],
+        );
+        expect(
+            &r,
+            "\\frac{1-\\cos\\left(1\\right)}{2}",
+            &["so swap the order"],
+        );
+        let r = solve_rows(
+            &["\\int_{0}^{2}\\int_{0}^{1}\\int_{0}^{3}xyz\\ dz\\ dy\\ dx"],
+            &[],
+        );
+        expect(&r, "\\frac{9}{2}", &[]);
+        // Daily 12-15: numerically, recognized as 7ζ(3)/8.
+        let r = solve_rows(
+            &["\\int_{0}^{1}\\int_{0}^{1}\\frac{1}{\\left(1-x\\right)\\left(1-y\\right)}\\ln\\left(\\frac{\\left(2-x\\right)\\left(2-y\\right)}{2-xy}\\right)dxdy"],
+            &[],
+        );
+        expect(
+            &r,
+            "\\frac{7\\zeta\\left(3\\right)}{8}",
+            &["recognized from the number"],
+        );
+    }
+
+    #[test]
+    fn clairaut_and_quadratic_in_the_derivative() {
+        let r = solve_rows(&["y=xy'+(y')^{2}"], &[]);
+        expect(
+            &r,
+            "y=C^{2}+Cx",
+            &["Clairaut's equation", "singular solution"],
+        );
+        let r = solve_rows(&["(y')^{2}-3y'+2=0"], &[]);
+        expect(
+            &r,
+            "y=C+x\\quad\\text{or}\\quad y=C_{2}+2x",
+            &["quadratic in"],
+        );
+        // Daily 12-19: u = x², v = y² makes it Clairaut; the line through
+        // (1, √3) gives y(2)² = 9 (the singular solution gives 8).
+        let ode = "xy^{2}(y')^{2}-y(x^{2}+y^{2})y'+x(y^{2}+1)=0";
+        let r = solve_rows(&[ode, "y(1)=\\sqrt{3}", "y(2)^{2}"], &[]);
+        expect(&r, "9", &["Change letters to $u=x^{2}$"]);
+        let r = solve_rows(&["y(1)=\\sqrt{3}", ode], &[]);
+        expect(
+            &r,
+            "y^{2}=2x^{2}+1\\quad\\text{or}\\quad y^{2}=x^{2}+2\\left|x\\right|",
+            &["second solution through it"],
+        );
+    }
+
+    #[test]
+    fn hypergeometric_and_polynomial_solutions() {
+        // Daily 12-16: ₂F₁(½, ½; 1; 16x) = (2/π)K(4√x), y(1/32) = Γ(¼)²/(2π^{3/2}).
+        let r = solve_rows(
+            &[
+                "x\\left(1-16x\\right)y''+\\left(1-32x\\right)y'-4y=0",
+                "y\\left(0\\right)=1",
+                "y\\left(\\frac{1}{32}\\right)",
+            ],
+            &[],
+        );
+        expect(
+            &r,
+            "\\frac{\\left(\\Gamma\\left(\\frac{1}{4}\\right)\\right)^{2}}{2\\pi^{\\frac{3}{2}}}",
+            &["Gauss's hypergeometric equation"],
+        );
+        let r = solve_rows(&["x\\left(1-x\\right)y''+\\left(2-3x\\right)y'-y=0"], &[]);
+        expect(
+            &r,
+            "y=\\frac{C_{1}\\ln\\left(1-x\\right)}{x}",
+            &["hypergeometric"],
+        );
+        // Daily 12-18: a polynomial y with y(y' − 1) = 8x³ + 34x² + 78x + 60.
+        let r = solve_rows(
+            &[
+                "y\\left(\\frac{dy}{dx}-1\\right)=8x^{3}+34x^{2}+78x+60",
+                "y\\left(2\\right)",
+            ],
+            &[],
+        );
+        expect(&r, "32", &["polynomial solution"]);
+    }
+
+    #[test]
+    fn integrating_factor_for_differential_forms() {
+        // Daily 12-18: μ = (x + 4)^{−5/2} makes it exact; y(16) = 2.
+        let r = solve_rows(
+            &[
+                "30y\\sqrt{5x}dx+(x+4)\\left[(5x)^{\\frac{3}{2}}-10y(x+4)^{\\frac{3}{2}}\\right]dy=0",
+                "y(1)=1",
+                "16+y(16)",
+            ],
+            &[],
+        );
+        expect(
+            &r,
+            "18",
+            &["multiplying by $\\mu", "The solution is $\\psi"],
+        );
+    }
+
+    #[test]
+    fn max_on_a_circle_or_interval() {
+        // Daily 12-19: |z| = 4, max Re((75 + 117i)z + (96 + 144i)/z) = 540.
+        let r = solve_rows(
+            &[
+                "\\left|z\\right|=4",
+                "\\max\\operatorname{Re}\\left(\\left(75+117i\\right)z+\\frac{96+144i}{z}\\right)",
+            ],
+            &[],
+        );
+        assert_eq!(answer_of(&r), "540", "{r:#}");
+        assert!(
+            notes(&r)
+                .iter()
+                .any(|n| n.contains("goes all the way round")),
+            "{r:#}"
+        );
+        let r = solve_rows(
+            &["\\max_{0\\le t\\le 2\\pi}\\left(324\\cos(t)-432\\sin(t)\\right)"],
+            &[],
+        );
+        assert_eq!(answer_of(&r), "540", "{r:#}");
+        let r = solve_rows(&["\\min_{0\\le x\\le 3}\\left(x^{3}-3x\\right)"], &[]);
+        assert_eq!(answer_of(&r), "-2", "{r:#}");
+        assert!(
+            notes(&r).iter().any(|n| n.contains("closed interval")),
+            "{r:#}"
+        );
+    }
+
+    #[test]
+    fn rows_relating_two_functions() {
+        // Daily 12-19: 2f = 2g + 1, f(0) = ½, g' = tan³x + tan x.
+        let r = solve_rows(
+            &[
+                "2f(x)=2g(x)+1",
+                "f(0)=\\frac{1}{2}",
+                "g'(x)=\\tan^{3}(x)+\\tan(x)",
+                "\\frac{f(\\frac{\\pi}{3})}{g(\\frac{\\pi}{3})}",
+            ],
+            &[],
+        );
+        expect(&r, "\\frac{4}{3}", &["so everything is about $g$"]);
+    }
 }

@@ -12,10 +12,10 @@ pub mod fourier;
 pub(crate) mod infinite;
 pub mod integrate;
 mod inverse;
-mod multiple;
 pub mod latex;
 pub mod limits;
 mod mellin;
+mod multiple;
 mod nfold;
 mod nth;
 pub mod ode;
@@ -3287,7 +3287,8 @@ pub fn solution_definition(
                     return None;
                 };
                 let bv = to_sym(&e, &defs).ok()?.at("x", x0);
-                if !(bv > 0.0) || (bv.sqrt() - y0.abs()).abs() > 1e-9 * (1.0 + y0.abs()) {
+                let through = bv > 0.0 && (bv.sqrt() - y0.abs()).abs() <= 1e-9 * (1.0 + y0.abs());
+                if !through {
                     return None;
                 }
                 root = if y0 > 0.0 {
@@ -3328,7 +3329,10 @@ fn start_point(initial: &Initial, others: &[String]) -> Option<(f64, f64)> {
     };
     if let Some(seeds) = &initial.seeds {
         if let Ok(Statement::Expr(Expr::Point(a, b))) = crate::parse(seeds) {
-            let (a, b) = (to_sym(&a, &defs).ok()?.value(), to_sym(&b, &defs).ok()?.value());
+            let (a, b) = (
+                to_sym(&a, &defs).ok()?.value(),
+                to_sym(&b, &defs).ok()?.value(),
+            );
             return (a.is_finite() && b.is_finite()).then_some((a, b));
         }
     }

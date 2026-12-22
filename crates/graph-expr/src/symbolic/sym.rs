@@ -1193,10 +1193,9 @@ fn pow_q(x: Q, e: Q) -> Sym {
                 }
             }
             // (1/2)^600 = 2^-600: top and bottom as their own powers.
-            None if !x.is_int() && e.n.abs() < 1 << 20 => mul2(
-                pow_q(Q::int(x.n), e),
-                pow_q(Q::int(x.d), Q::int(-e.n)),
-            ),
+            None if !x.is_int() && e.n.abs() < 1 << 20 => {
+                mul2(pow_q(Q::int(x.n), e), pow_q(Q::int(x.d), Q::int(-e.n)))
+            }
             None => real(),
         };
     }

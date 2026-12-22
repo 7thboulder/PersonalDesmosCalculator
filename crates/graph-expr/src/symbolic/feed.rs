@@ -1374,12 +1374,13 @@ fn calls_of(latex: &str, f: char) -> Vec<(usize, usize, String)> {
     let mut i = 0;
     while i < b.len() {
         let c = b[i] as char;
-        let standalone = c == f && (i == 0 || {
-            // Not part of a command name or a longer word.
-            let before = &latex[..i];
-            let run = before.trim_end_matches(|ch: char| ch.is_ascii_alphabetic());
-            !run.ends_with('\\') && !before.ends_with(|ch: char| ch.is_ascii_alphabetic())
-        });
+        let standalone = c == f
+            && (i == 0 || {
+                // Not part of a command name or a longer word.
+                let before = &latex[..i];
+                let run = before.trim_end_matches(|ch: char| ch.is_ascii_alphabetic());
+                !run.ends_with('\\') && !before.ends_with(|ch: char| ch.is_ascii_alphabetic())
+            });
         if standalone {
             let rest = &latex[i + 1..];
             let (open, close) = if rest.starts_with("\\left(") {
@@ -1427,14 +1428,18 @@ fn calls_of(latex: &str, f: char) -> Vec<(usize, usize, String)> {
 /// conditions on g. The rewritten row and other rows, and the step.
 pub fn relate_functions(source: &str, others: &[String]) -> Option<(String, Vec<String>, Step)> {
     for (k, rel) in others.iter().enumerate() {
-        let Some((l, r)) = split_eq(rel) else { continue };
+        let Some((l, r)) = split_eq(rel) else {
+            continue;
+        };
         if rel.contains('\'') {
             continue;
         }
         let letters: Vec<char> = ('a'..='z')
             .filter(|c| !calls_of(rel, *c).is_empty())
             .collect();
-        let [f1, f2] = letters.as_slice() else { continue };
+        let [f1, f2] = letters.as_slice() else {
+            continue;
+        };
         // The one with a derivative row is g (the unknown); the other is f.
         let primed = |c: char| {
             others
@@ -1450,9 +1455,7 @@ pub fn relate_functions(source: &str, others: &[String]) -> Option<(String, Vec<
         let fc = calls_of(rel, f);
         let gc = calls_of(rel, g);
         let arg = fc.first()?.2.trim().to_owned();
-        if arg.chars().count() != 1
-            || fc.iter().chain(&gc).any(|(_, _, a)| a.trim() != arg)
-        {
+        if arg.chars().count() != 1 || fc.iter().chain(&gc).any(|(_, _, a)| a.trim() != arg) {
             continue;
         }
         // Solve the relation for f(x), with f(x), g(x) as letters.
@@ -1475,8 +1478,16 @@ pub fn relate_functions(source: &str, others: &[String]) -> Option<(String, Vec<
             convert::to_sym(&e, &defs).ok()
         };
         let (ls, rs) = (read(&swap(l))?, read(&swap(r))?);
-        let fname = ls.names().into_iter().chain(rs.names()).find(|n| n.contains("psilon"))?;
-        let gname = ls.names().into_iter().chain(rs.names()).find(|n| n.contains("Xi"))?;
+        let fname = ls
+            .names()
+            .into_iter()
+            .chain(rs.names())
+            .find(|n| n.contains("psilon"))?;
+        let gname = ls
+            .names()
+            .into_iter()
+            .chain(rs.names())
+            .find(|n| n.contains("Xi"))?;
         let super::solve::Outcome::Roots(roots) =
             super::solve::solve(ls, rs, &fname, &mut Steps::quiet(), 0)
         else {
@@ -1507,11 +1518,15 @@ pub fn relate_functions(source: &str, others: &[String]) -> Option<(String, Vec<
                 return new;
             }
             let calls = calls_of(&new, g);
-            let Some((_, _, a)) = calls.first() else { return new };
+            let Some((_, _, a)) = calls.first() else {
+                return new;
+            };
             if calls.iter().any(|(_, _, b)| b != a) || calls_of(s, f).len() != 1 {
                 return new;
             }
-            let Some((l2, r2)) = split_eq(&new) else { return new };
+            let Some((l2, r2)) = split_eq(&new) else {
+                return new;
+            };
             let swapped = |t: &str| {
                 let mut t = t.to_owned();
                 for (x0, x1, _) in calls_of(&t, g).into_iter().rev() {

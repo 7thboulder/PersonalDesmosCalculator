@@ -564,7 +564,10 @@ pub fn solve_ode(
                         "The singular solution passes through the same point, so it is a second solution through it",
                         also.join("\\quad\\text{or}\\quad "),
                     );
-                    let both = format!("{shown}\\quad\\text{{or}}\\quad {}", also.join("\\quad\\text{or}\\quad "));
+                    let both = format!(
+                        "{shown}\\quad\\text{{or}}\\quad {}",
+                        also.join("\\quad\\text{or}\\quad ")
+                    );
                     return Ok((both, answer_of(&p)));
                 }
                 return Ok((shown, answer_of(&p)));
@@ -1254,6 +1257,8 @@ fn first_order(eq: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -> O
             let (m, nn) = mn.clone().unwrap_or((neg(f.clone()), n(1)));
             exact(&m, &nn, dep, x, ctx, st)
         }),
+        Box::new(|st, ctx| homogeneous(&f, dep, x, ctx, st)),
+        Box::new(|st, ctx| linear_combination(&f, dep, x, ctx, st)),
         Box::new(|st, ctx| {
             // y' = −P/Q as P dx + Q dy = 0, for an integrating factor of
             // the original pair.
@@ -1263,8 +1268,6 @@ fn first_order(eq: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -> O
             }
             exact(&top, &bottom, dep, x, ctx, st)
         }),
-        Box::new(|st, ctx| homogeneous(&f, dep, x, ctx, st)),
-        Box::new(|st, ctx| linear_combination(&f, dep, x, ctx, st)),
     ];
     for t in tries.iter_mut() {
         if out_of_time() {
@@ -3337,10 +3340,7 @@ fn clairaut(eq: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -> Opti
             mul2(var(pp), mul2(n(a), pow(xs.clone(), n(a - 1)))),
             mul2(n(b), pow(ys.clone(), n(b - 1))),
         );
-        let t = eq
-            .subs_var(&yp, &slope)
-            .subs_var(x, &xs)
-            .subs_var(dep, &ys);
+        let t = eq.subs_var(&yp, &slope).subs_var(x, &xs).subs_var(dep, &ys);
         let t = nice(&expand(&t));
         let Outcome::Roots(rs) = solve::solve(t.clone(), n(0), v, &mut Steps::quiet(), 0) else {
             continue;
@@ -3389,8 +3389,8 @@ fn clairaut(eq: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -> Opti
                 } else {
                     continue;
                 };
-                let p0 = cv * (a as f64) * x0.powi(a as i32 - 1)
-                    / ((b as f64) * y0.powi(b as i32 - 1));
+                let p0 =
+                    cv * (a as f64) * x0.powi(a as i32 - 1) / ((b as f64) * y0.powi(b as i32 - 1));
                 let val = eq.eval(&|nm| {
                     if nm == x {
                         Some(x0)
@@ -3416,7 +3416,11 @@ fn clairaut(eq: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -> Opti
         let vn = if b == 1 { var(dep) } else { powi(var(dep), b) };
         let (ul, vl) = (latex(&un), latex(&vn));
         let vn_early = vn.clone();
-        let plain = |s: &Sym| s.subs_var(pp, &var("p")).subs_var(u, &var("u")).subs_var(v, &var("v"));
+        let plain = |s: &Sym| {
+            s.subs_var(pp, &var("p"))
+                .subs_var(u, &var("u"))
+                .subs_var(v, &var("v"))
+        };
         if (a, b) != (1, 1) {
             st.push(
                 format!(
@@ -3463,7 +3467,11 @@ fn clairaut(eq: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -> Opti
         let c = ctx.constant();
         let rhs = nice(&add2(mul2(var(&c), un.clone()), g.subs_var(pp, &var(&c))));
         st.push(
-            format!("Back in ${}$ and ${}$, the family of solutions", name(x), name(dep)),
+            format!(
+                "Back in ${}$ and ${}$, the family of solutions",
+                name(x),
+                name(dep)
+            ),
             eq_latex(&vn, &rhs),
         );
         if b == 1 {
@@ -3511,10 +3519,16 @@ fn hyp2f1_closed(a: Q, b: Q, c: Q, z: &Sym) -> Option<(Sym, String)> {
         }
     }
     if c == b {
-        return Some((pow(sub(n(1), z.clone()), q(a.neg())), "$_2F_1(a,b;b;z)=(1-z)^{-a}$".into()));
+        return Some((
+            pow(sub(n(1), z.clone()), q(a.neg())),
+            "$_2F_1(a,b;b;z)=(1-z)^{-a}$".into(),
+        ));
     }
     if c == a {
-        return Some((pow(sub(n(1), z.clone()), q(b.neg())), "$_2F_1(a,b;a;z)=(1-z)^{-b}$".into()));
+        return Some((
+            pow(sub(n(1), z.clone()), q(b.neg())),
+            "$_2F_1(a,b;a;z)=(1-z)^{-b}$".into(),
+        ));
     }
     let two_over_pi = div(n(2), pi());
     if a == half && b == half && c == Q::ONE {
@@ -3555,7 +3569,14 @@ fn hyp2f1_closed(a: Q, b: Q, c: Q, z: &Sym) -> Option<(Sym, String)> {
 /// with z = kx: the solution that is a power series at 0 is ₂F₁(a, b; c; z).
 /// When the other solutions blow up at 0 (c ≥ 1: a ln x or x^{1−c} term)
 /// that is every solution finite at x = 0.
-fn hypergeometric(a: &[Sym], g: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -> Option<Sol> {
+fn hypergeometric(
+    a: &[Sym],
+    g: &Sym,
+    dep: &str,
+    x: &str,
+    ctx: &mut Ctx,
+    st: &mut Steps,
+) -> Option<Sol> {
     if a.len() != 3 || !g.is_zero() {
         return None;
     }
@@ -3646,13 +3667,15 @@ fn hypergeometric(a: &[Sym], g: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mu
 /// polynomial in x, y and its derivatives: put the polynomial in and match
 /// the coefficients of each power of x, from the top down (each new
 /// equation brings in one new coefficient).
-pub(crate) fn polynomial_solutions(eq: &Sym, order: usize, dep: &str, x: &str, st: &mut Steps) -> Option<Vec<Sym>> {
+pub(crate) fn polynomial_solutions(
+    eq: &Sym,
+    order: usize,
+    dep: &str,
+    x: &str,
+    st: &mut Steps,
+) -> Option<Vec<Sym>> {
     // Only x and y, y', … (other functions make the coefficient match fail).
-    if eq
-        .names()
-        .iter()
-        .any(|nm| nm != x && !is_dep(dep, nm))
-    {
+    if eq.names().iter().any(|nm| nm != x && !is_dep(dep, nm)) {
         return None;
     }
     let names: Vec<String> = (0..=6).map(|i| format!("\u{5}a{i}")).collect();
@@ -3799,7 +3822,9 @@ fn depends_only_on(s: &Sym, x: &str, dep: &str) -> bool {
         if !a.is_finite() || !b.is_finite() {
             continue;
         }
-        if (a - b).abs() > 1e-9 * (1.0 + a.abs()) || (c.is_finite() && (a - c).abs() > 1e-9 * (1.0 + a.abs())) {
+        if (a - b).abs() > 1e-9 * (1.0 + a.abs())
+            || (c.is_finite() && (a - c).abs() > 1e-9 * (1.0 + a.abs()))
+        {
             return false;
         }
         seen += 1;
@@ -3832,7 +3857,10 @@ fn simple_rate(p: &Sym, x: &str) -> Option<Sym> {
         if !k.is_finite() {
             continue;
         }
-        if [2.61, 0.53, 5.2].iter().all(|v| (at(*v) - k).abs() < 1e-9 * (1.0 + k.abs())) {
+        if [2.61, 0.53, 5.2]
+            .iter()
+            .all(|v| (at(*v) - k).abs() < 1e-9 * (1.0 + k.abs()))
+        {
             let kq = super::recognize(k)?;
             if kq.as_q().is_some() {
                 return Some(nice(&mul2(kq, h)));

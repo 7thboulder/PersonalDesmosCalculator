@@ -484,7 +484,11 @@ fn step_integral(
     if !steps || other {
         return None;
     }
-    let a = convert(lo, defs, depth).ok()?.as_q().filter(|q| q.is_int())?.n;
+    let a = convert(lo, defs, depth)
+        .ok()?
+        .as_q()
+        .filter(|q| q.is_int())?
+        .n;
     let big_k = convert(hi, defs, depth).ok()?;
     let k = "\u{3}n";
     PIECE.with(|p| *p.borrow_mut() = Some((v.to_owned(), k.to_owned())));
@@ -495,10 +499,7 @@ fn step_integral(
     let kv = var(k);
     let piece = |j: &Sym| {
         let gj = big_g.subs_var(k, j);
-        sub(
-            gj.subs_var(v, &add2(j.clone(), n(1))),
-            gj.subs_var(v, j),
-        )
+        sub(gj.subs_var(v, &add2(j.clone(), n(1))), gj.subs_var(v, j))
     };
     let h = super::nice(&expand(&piece(&kv)));
     // The pieces near the start can differ from the general formula (k
@@ -522,7 +523,8 @@ fn step_integral(
         let gj = big_g.subs_var(k, &n(j));
         let actual = gj.at(v, (j + 1) as f64) - gj.at(v, j as f64);
         let general = h.subs_var(k, &n(j)).value();
-        if !((actual - general).abs() <= 1e-9 * (1.0 + actual.abs())) {
+        let close = (actual - general).abs() <= 1e-9 * (1.0 + actual.abs());
+        if !close {
             return None;
         }
     }
@@ -552,7 +554,10 @@ fn step_integral(
             super::latex::latex(value)
         ));
     }
-    working.push_str(&format!("\\quad\\Rightarrow\\quad {}", super::latex::latex(&total)));
+    working.push_str(&format!(
+        "\\quad\\Rightarrow\\quad {}",
+        super::latex::latex(&total)
+    ));
     note(
         format!(
             "Between whole numbers $\\lfloor {x}\\rfloor$ and $\\lceil {x}\\rceil$ are constant, so the integral is a sum of unit pieces; the pieces follow one formula (except {}), added with the power-sum formulas{}",
@@ -636,7 +641,9 @@ fn convert(e: &Expr, defs: &Defs, depth: usize) -> Result<Sym, String> {
                         .is_some_and(|(v, _)| matches!(&args[0], Expr::Var(w) if w == v))
                 }) =>
         {
-            let k = PIECE.with(|p| p.borrow().as_ref().map(|(_, k)| k.clone())).unwrap();
+            let k = PIECE
+                .with(|p| p.borrow().as_ref().map(|(_, k)| k.clone()))
+                .unwrap();
             if *f == Builtin::Floor {
                 var(&k)
             } else {

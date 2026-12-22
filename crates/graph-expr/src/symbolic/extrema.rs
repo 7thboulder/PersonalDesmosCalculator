@@ -350,7 +350,11 @@ fn short(v: f64) -> String {
 pub(crate) fn on_interval(f: &Sym, v: &str, a: &Sym, b: &Sym, want: Want, st: &mut Steps) -> Done {
     let f = &simplify_first(f, "function", st);
     let x = name(v);
-    let d = nice(&partial_derivative(f, &[v.to_owned()], &mut Steps::quiet())?);
+    let d = nice(&partial_derivative(
+        f,
+        &[v.to_owned()],
+        &mut Steps::quiet(),
+    )?);
     st.push(
         format!(
             "On a closed interval the extreme values are at critical points inside it or at its ends. Critical points: ${x}$ where the derivative is zero"

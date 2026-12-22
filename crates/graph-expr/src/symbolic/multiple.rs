@@ -171,8 +171,16 @@ fn swap(outer: &Level, inner: &Level) -> Option<(Level, Level, String)> {
     let (x, y) = (name(u), name(w));
     if g1.is_constant() && g2.is_constant() {
         return Some((
-            Level { v: w.clone(), lo: g1.clone(), hi: g2.clone() },
-            Level { v: u.clone(), lo: outer.lo.clone(), hi: outer.hi.clone() },
+            Level {
+                v: w.clone(),
+                lo: g1.clone(),
+                hi: g2.clone(),
+            },
+            Level {
+                v: u.clone(),
+                lo: outer.lo.clone(),
+                hi: outer.hi.clone(),
+            },
             "The region is a rectangle, so the order can be swapped as it is".into(),
         ));
     }
@@ -192,14 +200,26 @@ fn swap(outer: &Level, inner: &Level) -> Option<(Level, Level, String)> {
     // Which end of [a, b] the curve meets c at, and where the w-range starts.
     let (new_lo_u, new_hi_u, far) = match (curve_is_lower, rising) {
         // c above an increasing curve: u from a to h(w), w from g(a) to c.
-        (true, true) if close(gb, cv) => (outer.lo.clone(), h.clone(), curve.subs_var(u, &outer.lo)),
-        (true, false) if close(ga, cv) => (h.clone(), outer.hi.clone(), curve.subs_var(u, &outer.hi)),
-        (false, true) if close(ga, cv) => (h.clone(), outer.hi.clone(), curve.subs_var(u, &outer.hi)),
-        (false, false) if close(gb, cv) => (outer.lo.clone(), h.clone(), curve.subs_var(u, &outer.lo)),
+        (true, true) if close(gb, cv) => {
+            (outer.lo.clone(), h.clone(), curve.subs_var(u, &outer.lo))
+        }
+        (true, false) if close(ga, cv) => {
+            (h.clone(), outer.hi.clone(), curve.subs_var(u, &outer.hi))
+        }
+        (false, true) if close(ga, cv) => {
+            (h.clone(), outer.hi.clone(), curve.subs_var(u, &outer.hi))
+        }
+        (false, false) if close(gb, cv) => {
+            (outer.lo.clone(), h.clone(), curve.subs_var(u, &outer.lo))
+        }
         _ => return None,
     };
     let far = nice(&far);
-    let (w_lo, w_hi) = if curve_is_lower { (far, c.clone()) } else { (c.clone(), far) };
+    let (w_lo, w_hi) = if curve_is_lower {
+        (far, c.clone())
+    } else {
+        (c.clone(), far)
+    };
     let why = format!(
         "The region is ${}\\le {x}\\le {}$, ${}\\le {y}\\le {}$. Seen the other way it is ${}\\le {y}\\le {}$ and ${}\\le {x}\\le {}$ (solving ${y}={}$ for ${x}$ gives ${x}={}$), so swap the order",
         latex(&outer.lo),
@@ -214,14 +234,25 @@ fn swap(outer: &Level, inner: &Level) -> Option<(Level, Level, String)> {
         latex(&h)
     );
     Some((
-        Level { v: w.clone(), lo: w_lo, hi: w_hi },
-        Level { v: u.clone(), lo: nice(&new_lo_u), hi: nice(&new_hi_u) },
+        Level {
+            v: w.clone(),
+            lo: w_lo,
+            hi: w_hi,
+        },
+        Level {
+            v: u.clone(),
+            lo: nice(&new_lo_u),
+            hi: nice(&new_hi_u),
+        },
         why,
     ))
 }
 
 fn work(front: &Sym, mut levels: Vec<Level>, f: &Sym, st: &mut Steps) -> Done {
-    st.push("Start with", shown(&levels, &mul2(front.clone(), f.clone())));
+    st.push(
+        "Start with",
+        shown(&levels, &mul2(front.clone(), f.clone())),
+    );
     let mut f = f.clone();
     let original = (levels.clone(), f.clone());
     while levels.len() > 1 {
@@ -241,7 +272,14 @@ fn work(front: &Sym, mut levels: Vec<Level>, f: &Sym, st: &mut Steps) -> Done {
         };
         let trial = vec![new_outer.clone(), new_inner.clone()];
         let mut quiet = Steps::quiet();
-        if inner(&f, &new_inner, &[new_outer.v.clone()], &mut quiet).is_none() {
+        if inner(
+            &f,
+            &new_inner,
+            std::slice::from_ref(&new_outer.v),
+            &mut quiet,
+        )
+        .is_none()
+        {
             break;
         }
         st.push(why, shown(&trial, &f));
