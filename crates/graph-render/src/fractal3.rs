@@ -330,6 +330,8 @@ fn start3(x: f32, y: f32, z: f32, e0: f32, e1: f32, e2: f32, e3: f32) -> vec3<f3
 }
 
 const MARCH: &str = r#"
+// The longest step a ray takes in the open world, in box units.
+const WORLD_STEP: f32 = 0.5;
 @vertex
 fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
     let p = array<vec2<f32>, 3>(
@@ -552,6 +554,26 @@ fn shade(pos: vec4<f32>) -> Out {
     var hit = false;
     var steps = 0u;
     var o: Orbit;
+    // In the open world, zoomed in close, the camera itself can sit inside
+    // the set: go on through the solid part, in growing steps, to where
+    // space opens up, so what shows is the surface around the camera
+    // rather than nothing.
+    if (reach > 1.0) {
+        var inside = 0u;
+        loop {
+            let d0 = orbit(eye + dir * t, t * spread * 0.6 * u.half.w).distance / u.half.w;
+            if (d0 >= t * spread * 0.6 || inside >= 96u || t > t_out) {
+                break;
+            }
+            t += max(t * 0.04, 0.005);
+            inside += 1u;
+        }
+        // Solid all the way: show where the view starts cutting it, as the
+        // box shows its cut faces.
+        if (inside >= 96u) {
+            t = t_in;
+        }
+    }
     loop {
         if (steps >= max_steps || t > t_out) {
             break;
@@ -564,7 +586,11 @@ fn shade(pos: vec4<f32>) -> Out {
             hit = true;
             break;
         }
-        t += d * u.params.w;
+        // The distance estimate runs high far from the set, which the box
+        // never sees (its rays start beside it); in the open world rays
+        // start at the camera, so steps are kept short enough not to jump
+        // past it.
+        t += min(d * u.params.w, select(1e9, WORLD_STEP, reach > 1.0));
         steps += 1u;
     }
     if (!hit) {

@@ -272,7 +272,7 @@ impl View3 {
             }
             let half = (self.half[i] / f).clamp(1e-12, 1e12);
             let k = half / self.half[i];
-            let p = self.center[i] + at[i].clamp(-1.0, 1.0) * self.half[i];
+            let p = self.center[i] + at[i].clamp(-self.reach, self.reach) * self.half[i];
             self.center[i] = p - (p - self.center[i]) * k;
             self.half[i] = half;
         }
