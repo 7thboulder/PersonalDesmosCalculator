@@ -163,6 +163,7 @@ fn write(s: &Sym) -> (String, Level) {
         Sym::Num(q) => number(*q),
         Sym::Real(r) => real(*r),
         Sym::Var(v) if v == super::sym::EULER => ("\\gamma".to_owned(), Level::Atom),
+        Sym::Var(v) if v == super::sym::CATALAN => ("\\mathrm{G}".to_owned(), Level::Atom),
         Sym::Var(v) => (name(v), Level::Atom),
         Sym::Add(xs) => {
             // A number reads better starting with a positive term: 1 − π/4,

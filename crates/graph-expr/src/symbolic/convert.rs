@@ -247,6 +247,12 @@ pub fn infinity(e: &Expr) -> Option<f64> {
 }
 
 thread_local! {
+    /// While reading one unit piece of a step-function integral: ⌊v⌋ is
+    /// the letter k and ⌈v⌉ is k + 1.
+    static PIECE: std::cell::RefCell<Option<(String, String)>> = const { std::cell::RefCell::new(None) };
+}
+
+thread_local! {
     /// Working done while reading a row (such as summing a series inside
     /// an integral), for Solve to show before its own steps.
     static NOTES: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -373,6 +379,220 @@ fn geometric_series(v: &str, lo: &Sym, body: &Sym) -> Result<Sym, String> {
     Ok(total)
 }
 
+/// Σ_{v=a}^{b} of `body` in closed form when it has too many terms to
+/// write out: a polynomial in the index (power sums) or a sum of geometric
+/// terms. Products of a geometric factor become a power of it.
+pub(crate) fn long_sum(kind: Repeat, v: &str, a: i128, b: i128, body: &Sym) -> Option<Sym> {
+    let count = b - a + 1;
+    let k = super::latex::name(v);
+    if kind == Repeat::Product {
+        // ∏ c·rᵛ: cⁿ·r^{Σv}.
+        let next = body.subs_var(v, &add2(var(v), n(1)));
+        let r = super::nice(&div(next, body.clone()));
+        if r.has(v) {
+            return None;
+        }
+        let first = body.subs_var(v, &n(a));
+        let total = mul2(
+            pow(first.clone(), n(count)),
+            pow(r.clone(), n(count * (count - 1) / 2)),
+        );
+        note(
+            "Each factor is the one before times the same ratio, so the product is the first factor to the number of factors, times the ratio to 0 + 1 + … + (n − 1)".into(),
+            format!(
+                "\\prod_{{{k}={a}}}^{{{b}}}{}=\\left({}\\right)^{{{count}}}\\left({}\\right)^{{{}}}",
+                super::latex::latex(body),
+                super::latex::latex(&first),
+                super::latex::latex(&r),
+                count * (count - 1) / 2
+            ),
+        );
+        return Some(super::nice(&total));
+    }
+    let j = "\u{2}j";
+    let shifted = body.subs_var(v, &add2(var(j), n(a - 1)));
+    if let Some(total) = super::nfold::power_sum(&shifted, j, &n(count)) {
+        note(
+            "A polynomial in the index: add it term by term with the power-sum formulas Σk = N(N+1)/2, Σk² = N(N+1)(2N+1)/6, Σk³ = (N(N+1)/2)²".into(),
+            format!(
+                "\\sum_{{{k}={a}}}^{{{b}}}{}={}",
+                super::diff::paren(body),
+                super::latex::latex(&total)
+            ),
+        );
+        return Some(total);
+    }
+    // Geometric terms, each c·rᵛ with r free of the index.
+    let mut parts = Vec::new();
+    let mut working = Vec::new();
+    for t in expand(body).terms() {
+        if !t.has(v) {
+            parts.push(mul2(n(count), t.clone()));
+            continue;
+        }
+        let next = t.subs_var(v, &add2(var(v), n(1)));
+        let r = super::nice(&div(next, t.clone()));
+        if r.has(v) || r.is_int(1) {
+            return None;
+        }
+        let first = t.subs_var(v, &n(a));
+        let total = div(
+            mul2(first.clone(), sub(pow(r.clone(), n(count)), n(1))),
+            sub(r.clone(), n(1)),
+        );
+        working.push(format!(
+            "\\sum_{{{k}={a}}}^{{{b}}}{}=\\frac{{{}\\left(\\left({}\\right)^{{{count}}}-1\\right)}}{{{}-1}}",
+            super::latex::latex(&t),
+            super::latex::latex(&first),
+            super::latex::latex(&r),
+            super::latex::latex(&r)
+        ));
+        parts.push(total);
+    }
+    if working.is_empty() {
+        return None;
+    }
+    note(
+        "Each term is geometric in the index: a finite geometric sum is the first term times (ratioⁿ − 1)/(ratio − 1)".into(),
+        working.join(",\\quad "),
+    );
+    Some(add(parts))
+}
+
+/// ∫ₐᴷ g(x, ⌊x⌋, ⌈x⌉) dx from a whole number a to a whole number K (a
+/// letter or a number): Σₙ₌ₐᴷ⁻¹ of the integral over one unit piece, added
+/// with the power-sum formulas, the pieces where the general formula fails
+/// worked out on their own.
+fn step_integral(
+    v: &str,
+    lo: &Expr,
+    hi: &Expr,
+    body: &Expr,
+    defs: &Defs,
+    depth: usize,
+) -> Option<Result<Sym, String>> {
+    let mut steps = false;
+    let mut other = false;
+    body.walk(&mut |t| {
+        if let Expr::Call(Builtin::Floor | Builtin::Ceil, args) = t {
+            match args.as_slice() {
+                [Expr::Var(w)] if w == v => steps = true,
+                _ => other = true,
+            }
+        }
+    });
+    if !steps || other {
+        return None;
+    }
+    let a = convert(lo, defs, depth)
+        .ok()?
+        .as_q()
+        .filter(|q| q.is_int())?
+        .n;
+    let big_k = convert(hi, defs, depth).ok()?;
+    // The sum of whole pieces needs a whole-number top: a whole number, or
+    // a letter used for whole numbers (n, k, m, …), not x.
+    let whole = match (&big_k, big_k.as_q()) {
+        (_, Some(q)) => q.is_int(),
+        (Sym::Var(nm), None) => ["n", "k", "m", "j", "N", "K", "M"].contains(&nm.as_str()),
+        _ => false,
+    };
+    if !whole {
+        return None;
+    }
+    let k = "\u{3}n";
+    PIECE.with(|p| *p.borrow_mut() = Some((v.to_owned(), k.to_owned())));
+    let g = convert(body, defs, depth);
+    PIECE.with(|p| *p.borrow_mut() = None);
+    let g = g.ok()?;
+    let big_g = super::integrate::antiderivative(&g, v, &mut super::Steps::quiet())?;
+    let kv = var(k);
+    let piece = |j: &Sym| {
+        let gj = big_g.subs_var(k, j);
+        sub(gj.subs_var(v, &add2(j.clone(), n(1))), gj.subs_var(v, j))
+    };
+    let h = super::nice(&expand(&piece(&kv)));
+    // The pieces near the start can differ from the general formula (k
+    // cancelled at k = 0); far out it must hold.
+    let mut fix = Vec::new();
+    for j in a..a + 12 {
+        let general = h.subs_var(k, &n(j)).value();
+        let gj = big_g.subs_var(k, &n(j));
+        let actual = gj.at(v, (j + 1) as f64) - gj.at(v, j as f64);
+        if !actual.is_finite() {
+            let zero = super::nice(&expand(&g.subs_var(k, &n(j))));
+            if !zero.is_zero() {
+                return None;
+            }
+            fix.push((j, n(0)));
+        } else if (actual - general).abs() > 1e-9 * (1.0 + actual.abs()) {
+            fix.push((j, super::nice(&piece(&n(j)))));
+        }
+    }
+    for j in [a + 40, a + 97] {
+        let gj = big_g.subs_var(k, &n(j));
+        let actual = gj.at(v, (j + 1) as f64) - gj.at(v, j as f64);
+        let general = h.subs_var(k, &n(j)).value();
+        let close = (actual - general).abs() <= 1e-9 * (1.0 + actual.abs());
+        if !close {
+            return None;
+        }
+    }
+    let j = "\u{2}j";
+    let shifted = h.subs_var(k, &add2(var(j), n(a - 1)));
+    let count = super::nice(&sub(big_k.clone(), n(a)));
+    let mut total = super::nfold::power_sum(&shifted, j, &count)?;
+    for (j, value) in &fix {
+        total = add2(total, sub(value.clone(), h.subs_var(k, &n(*j))));
+    }
+    let total = super::nice(&expand(&total));
+    let x = super::latex::name(v);
+    let taken = big_k.names();
+    let kk = ["k", "n", "j", "m", "i"]
+        .into_iter()
+        .find(|c| *c != v && !taken.iter().any(|t| t == c))?;
+    let shown_h = super::latex::latex(&h.subs_var(k, &var(kk)));
+    let shown_g = super::latex::latex(&g.subs_var(k, &var(kk)));
+    let mut working = format!(
+        "\\int_{{{a}}}^{{{}}}\\ldots\\ d{x}=\\sum_{{{kk}={a}}}^{{{}-1}}\\int_{{{kk}}}^{{{kk}+1}}{shown_g}\\ d{x},\\quad \\int_{{{kk}}}^{{{kk}+1}}{shown_g}\\ d{x}={shown_h}",
+        super::latex::latex(&big_k),
+        super::latex::latex(&big_k),
+    );
+    for (j, value) in &fix {
+        working.push_str(&format!(
+            ",\\quad {kk}={j}:\\ {}",
+            super::latex::latex(value)
+        ));
+    }
+    working.push_str(&format!(
+        "\\quad\\Rightarrow\\quad {}",
+        super::latex::latex(&total)
+    ));
+    note(
+        format!(
+            "Between whole numbers $\\lfloor {x}\\rfloor$ and $\\lceil {x}\\rceil$ are constant, so the integral is a sum of unit pieces; the pieces follow one formula (except {}), added with the power-sum formulas{}",
+            if fix.is_empty() {
+                "none".to_owned()
+            } else {
+                fix.iter()
+                    .map(|(j, _)| format!("${kk}={j}$, worked out on its own"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            },
+            if big_k.is_constant() {
+                String::new()
+            } else {
+                format!(
+                    " (for whole numbers ${}$ past the first pieces)",
+                    super::latex::latex(&big_k)
+                )
+            }
+        ),
+        working,
+    );
+    Some(Ok(total))
+}
+
 pub fn to_sym(e: &Expr, defs: &Defs) -> Result<Sym, String> {
     convert(e, defs, 0)
 }
@@ -422,6 +642,23 @@ fn convert(e: &Expr, defs: &Defs, depth: usize) -> Result<Sym, String> {
                 ),
             );
             out
+        }
+        Expr::Call(f @ (Builtin::Floor | Builtin::Ceil), args)
+            if args.len() == 1
+                && PIECE.with(|p| {
+                    p.borrow()
+                        .as_ref()
+                        .is_some_and(|(v, _)| matches!(&args[0], Expr::Var(w) if w == v))
+                }) =>
+        {
+            let k = PIECE
+                .with(|p| p.borrow().as_ref().map(|(_, k)| k.clone()))
+                .unwrap();
+            if *f == Builtin::Floor {
+                var(&k)
+            } else {
+                add2(var(&k), n(1))
+            }
         }
         Expr::Call(f, args) => {
             let args: Vec<Sym> = args.iter().map(c).collect::<Result<_, _>>()?;
@@ -552,6 +789,9 @@ fn convert(e: &Expr, defs: &Defs, depth: usize) -> Result<Sym, String> {
             if infinity(lo).is_some() || infinity(hi).is_some() {
                 return Err("Solve can't use an integral to ∞ inside another expression".into());
             }
+            if let Some(found) = step_integral(v, lo, hi, body, defs, depth) {
+                return found;
+            }
             let (lo, hi, body) = (c(lo)?, c(hi)?, c(body)?);
             let mut quiet = super::Steps::quiet();
             // Multiplied out first when that is what makes it integrable
@@ -595,15 +835,29 @@ fn convert(e: &Expr, defs: &Defs, depth: usize) -> Result<Sym, String> {
                 }
                 return Err("Solve needs whole-number bounds on a sum".into());
             };
-            if !a.is_int() || !b.is_int() || b.n - a.n > 500 {
-                return Err("Solve only writes out sums of up to 500 terms".into());
+            if !a.is_int() || !b.is_int() {
+                return Err("Solve needs whole-number bounds on a sum".into());
+            }
+            if b.n - a.n > 500 {
+                let body = c(body)?;
+                return long_sum(*kind, v, a.n, b.n, &body)
+                    .ok_or_else(|| "Solve only writes out sums of up to 500 terms; this one has no closed form it knows (a polynomial or geometric pattern in the index)".into());
             }
             let body = c(body)?;
             let items: Vec<Sym> = (a.n..=b.n).map(|k| body.subs_var(v, &n(k))).collect();
-            match kind {
+            let total = match kind {
                 Repeat::Sum => add(items),
                 Repeat::Product => mul(items),
+            };
+            // Exact numbers too big to add up (Σ (1/2)ᵏ to 100) would turn
+            // into decimals: the closed form keeps them exact.
+            let unwieldy = super::has_decimal(&total) || total.terms().len() > 12;
+            if unwieldy && !super::has_decimal(&body) {
+                if let Some(closed) = long_sum(*kind, v, a.n, b.n, &body) {
+                    return Ok(closed);
+                }
             }
+            total
         }
         _ => return Err(UNSUPPORTED.into()),
     })

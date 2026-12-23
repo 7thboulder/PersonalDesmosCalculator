@@ -179,8 +179,15 @@ pub fn final_form_in(value: &Sym, shape: Shape, st: &mut Steps) -> Sym {
 
 /// [`final_form`], each step showing `wrap` of the piece being simplified.
 fn final_form_within(value: &Sym, st: &mut Steps, wrap: &dyn Fn(&Sym) -> Sym) -> Sym {
-    let rules: [(Rewrite, Keep); 15] = [
+    let rules: [(Rewrite, Keep); 21] = [
+        (exp_of_log, shorter),
+        (pythagorean_root, |old, new| len(new) <= len(old)),
+        (reduce_numbers, |old, new| len(new) <= len(old)),
+        (perfect_square, |old, new| len(new) <= len(old)),
         (hyperbolic_of_log, |old, new| len(new) <= len(old) + 4),
+        (inverse_hyperbolic_values, |old, new| {
+            len(new) <= len(old) + 10
+        }),
         (shifted_angles, |old, new| len(new) <= len(old)),
         (cancel_poly, shorter),
         (root_of_fraction, |old, new| len(new) <= len(old)),
@@ -196,6 +203,7 @@ fn final_form_within(value: &Sym, st: &mut Steps, wrap: &dyn Fn(&Sym) -> Sym) ->
             len(new) < len(old) && (root_below(old) || !root_below(new))
         }),
         (factor_rule, shorter),
+        (shared_bracket, |old, new| len(new) <= len(old) + 16),
         (combine_logs, |old, new| {
             count_logs(new) < count_logs(old) && len(new) <= len(old) + 6
         }),
@@ -1153,7 +1161,9 @@ fn shifted_angles(s: &Sym) -> Option<(Sym, String)> {
         }
         let k = quarter?;
         let u = add(rest);
-        if u.is_constant() {
+        // A plain number left over is no simpler shifted; arctan(4/3) is,
+        // as its sine and cosine are exact.
+        if u.as_q().is_some() || (u.is_constant() && !has_inverse_trig(&u)) {
             return None;
         }
         let (sin, cos) = (func(Func::Sin, u.clone()), func(Func::Cos, u.clone()));
@@ -1181,4 +1191,228 @@ fn shifted_angles(s: &Sym) -> Option<(Sym, String)> {
             "Shift the angle: adding a multiple of $\\frac{\\pi}{2}$ swaps sine and cosine ($\\sin(u+\\frac{\\pi}{2})=\\cos u$, $\\cos(u+\\frac{\\pi}{2})=-\\sin u$)".into(),
         )
     })
+}
+
+fn has_inverse_trig(s: &Sym) -> bool {
+    let mut found = false;
+    super::trigint::walk(s, &mut |t| {
+        found |= matches!(t, Sym::Fn(Func::Atan | Func::Asin | Func::Acos, _))
+    });
+    found
+}
+
+/// Inverse hyperbolic functions of numbers as logarithms:
+/// arcsinh a = ln(a + √(a²+1)), arccosh a = ln(a + √(a²−1)) for a ≥ 1,
+/// arctanh a = ½ ln((1+a)/(1−a)) for |a| < 1. So arccosh 1 = 0.
+fn inverse_hyperbolic_values(s: &Sym) -> Option<(Sym, String)> {
+    let rewrite = |t: &Sym| -> Option<Sym> {
+        let Sym::Fn(f, a) = t else { return None };
+        if !a.is_constant() || a.size() > 12 {
+            return None;
+        }
+        let x = (**a).clone();
+        let v = x.value();
+        let sq = |c: i128| sqrt(nice(&expand(&add2(powi(x.clone(), 2), n(c)))));
+        Some(nice(&match f {
+            Func::Asinh => func(Func::Ln, add2(x.clone(), sq(1))),
+            Func::Acosh if v >= 1.0 => func(Func::Ln, add2(x.clone(), sq(-1))),
+            Func::Atanh if v.abs() < 1.0 => mul2(
+                frac(1, 2),
+                func(Func::Ln, div(add2(n(1), x.clone()), sub(n(1), x.clone()))),
+            ),
+            _ => return None,
+        }))
+    };
+    let mut found = false;
+    super::trigint::walk(s, &mut |t| found |= rewrite(t).is_some());
+    found.then(|| {
+        (
+            nice(&map(s, &rewrite)),
+            "Inverse hyperbolic values as logarithms: $\\operatorname{arcsinh}a=\\ln\\left(a+\\sqrt{a^{2}+1}\\right)$, $\\operatorname{arccosh}a=\\ln\\left(a+\\sqrt{a^{2}-1}\\right)$".into(),
+        )
+    })
+}
+
+/// (−70π − 92)/4: the whole numbers on top and the bottom share 2, so it
+/// is (−35π − 46)/2, or −35π/2 − 23 when that is shorter.
+fn reduce_numbers(s: &Sym) -> Option<(Sym, String)> {
+    let (top, bottom) = num_den(s);
+    let d = bottom.as_q()?;
+    if !d.is_int() || d.n.abs() <= 1 {
+        return None;
+    }
+    let Sym::Add(ts) = &top else { return None };
+    let mut g = d.n.abs();
+    for t in ts {
+        let (c, _) = split_coef(t);
+        let q = c.as_q()?;
+        if !q.is_int() {
+            return None;
+        }
+        g = gcd(g, q.n.abs());
+    }
+    if g <= 1 {
+        return None;
+    }
+    let reduced_top = add(ts.iter().map(|t| div(t.clone(), n(g))).collect());
+    let together = div(reduced_top, n(d.n / g));
+    let apart = nice(&expand(&together));
+    let best = if len(&apart) < len(&together) {
+        apart
+    } else {
+        together
+    };
+    Some((
+        best,
+        format!("Cancel the common factor ${g}$ of the top and the bottom"),
+    ))
+}
+
+/// A quadratic in one constant that is a perfect square, as
+/// π² + 42π + 441 = (π + 21)², written as the square.
+fn perfect_square(s: &Sym) -> Option<(Sym, String)> {
+    let rewrite = |t: &Sym| -> Option<Sym> {
+        let Sym::Add(ts) = t else { return None };
+        if ts.len() != 3 || !t.is_constant() {
+            return None;
+        }
+        // The one symbol it is a polynomial in: π, e or a root.
+        let mut base: Option<Sym> = None;
+        for x in ts {
+            let (_, rest) = split_coef(x);
+            let b = match &rest {
+                Sym::Pow(b, e) if e.is_int(2) => (**b).clone(),
+                r if r.is_one() => continue,
+                r => r.clone(),
+            };
+            if base.as_ref().is_some_and(|c| *c != b) {
+                return None;
+            }
+            base = Some(b);
+        }
+        let b = base?;
+        let u = "u__sq";
+        let p = t.subs(&b, &var(u));
+        let c = super::poly::coeffs(&nice(&expand(&p)), u)?;
+        let [c0, c1, c2] = c.as_slice() else {
+            return None;
+        };
+        let (c0, c1, c2) = (c0.as_q()?, c1.as_q()?, c2.as_q()?);
+        // a²u² + 2abu + b²: a = √c2, b = c1/(2a).
+        let a = Q::from_f64(c2.to_f64().sqrt())?;
+        if a.mul(a)? != c2 || a.is_zero() {
+            return None;
+        }
+        let bb = c1.div(a.mul(Q::int(2))?)?;
+        if bb.mul(bb)? != c0 {
+            return None;
+        }
+        Some(powi(add2(mul2(Sym::Num(a), b.clone()), Sym::Num(bb)), 2))
+    };
+    let mut found = false;
+    super::trigint::walk(s, &mut |t| found |= rewrite(t).is_some());
+    found.then(|| {
+        (
+            map(s, &rewrite),
+            "Spot a perfect square: $a^{2}+2ab+b^{2}=\\left(a+b\\right)^{2}$".into(),
+        )
+    })
+}
+
+/// A bracket every term on top shares, as (π + 21) in
+/// cos c (π + 21)² + 2π sin c (π + 21): taken out in front.
+fn shared_bracket(s: &Sym) -> Option<(Sym, String)> {
+    let (top, bottom) = num_den(s);
+    let (c, top) = split_coef(&top);
+    let Sym::Add(ts) = &top else { return None };
+    if ts.len() < 2 {
+        return None;
+    }
+    let common = super::solve::common_factor(&top);
+    let Sym::Mul(fs) = &common else { return None };
+    // Only a bracket (a sum, or a power of one) counts: numbers and
+    // single letters come out anyway.
+    let in_every_term = |b: &Sym| {
+        ts.iter().all(|t| {
+            t.factors()
+                .iter()
+                .any(|f| f == b || matches!(f, Sym::Pow(c, _) if **c == *b))
+        })
+    };
+    let bracket = fs.iter().any(|f| match f {
+        Sym::Add(_) => in_every_term(f),
+        Sym::Pow(b, _) => matches!(&**b, Sym::Add(_)) && in_every_term(b),
+        _ => false,
+    });
+    if !bracket {
+        return None;
+    }
+    Some((
+        div(mul2(c, common), bottom),
+        "Take out the bracket the terms share".into(),
+    ))
+}
+
+/// √(1 − sin²u) = |cos u|, √(1 − cos²u) = |sin u|, √(1 + tan²u) = |sec u|
+/// (and a common factor out front: √(4 − 4sin²u) = 2|cos u|).
+fn pythagorean_root(s: &Sym) -> Option<(Sym, String)> {
+    let rewrite = |t: &Sym| -> Option<Sym> {
+        let Sym::Pow(b, e) = t else { return None };
+        if e.as_q() != Q::new(1, 2) {
+            return None;
+        }
+        let Sym::Add(ts) = &**b else { return None };
+        let [p, q] = ts.as_slice() else { return None };
+        let (c, rest) = if p.is_num() { (p, q) } else { (q, p) };
+        let c = c.as_q()?;
+        let (k, sq) = split_coef(rest);
+        let k = k.as_q()?;
+        let Sym::Pow(f, two) = &sq else { return None };
+        if !two.is_int(2) || c.is_zero() || c.to_f64() < 0.0 {
+            return None;
+        }
+        let Sym::Fn(g, u) = &**f else { return None };
+        let u = (**u).clone();
+        let other = match (g, k == c.neg(), k == c) {
+            (Func::Sin, true, _) => func(Func::Cos, u),
+            (Func::Cos, true, _) => func(Func::Sin, u),
+            (Func::Tan, _, true) => func(Func::Sec, u),
+            (Func::Sinh, _, true) => return Some(mul2(sqrt(Sym::Num(c)), func(Func::Cosh, u))),
+            _ => return None,
+        };
+        Some(mul2(sqrt(Sym::Num(c)), func(Func::Abs, other)))
+    };
+    let mut found = false;
+    super::trigint::walk(s, &mut |t| found |= rewrite(t).is_some());
+    found.then(|| {
+        (
+            nice(&map(s, &rewrite)),
+            "Pythagorean identity under the root: $1-\\sin^{2}u=\\cos^{2}u$, and $\\sqrt{\\cos^{2}u}=\\left|\\cos u\\right|$".into(),
+        )
+    })
+}
+
+/// e^{u ln v} = vᵘ: e^{x ln x} is xˣ.
+fn exp_of_log(s: &Sym) -> Option<(Sym, String)> {
+    let rewrite = |t: &Sym| -> Option<Sym> {
+        let Sym::Pow(b, e) = t else { return None };
+        if **b != var("e") {
+            return None;
+        }
+        let fs = e.factors();
+        let k = fs.iter().position(|f| matches!(f, Sym::Fn(Func::Ln, _)))?;
+        let Sym::Fn(_, base) = &fs[k] else {
+            return None;
+        };
+        let rest: Vec<Sym> = fs
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != k)
+            .map(|(_, f)| f.clone())
+            .collect();
+        Some(pow((**base).clone(), mul(rest)))
+    };
+    let mut found = false;
+    super::trigint::walk(s, &mut |t| found |= rewrite(t).is_some());
+    found.then(|| (map(s, &rewrite), "Write $e^{u\\ln v}$ as $v^{u}$".into()))
 }

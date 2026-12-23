@@ -170,10 +170,165 @@ fn zero(f: Sym, v: &str, st: &mut Steps, depth: usize) -> Outcome {
     if let Some(out) = radical(&f, v, st, depth) {
         return out;
     }
+    if let Some(out) = linear_trig(&f, v, st) {
+        return out;
+    }
+    if let Some(out) = pythagorean(&f, v, st, depth) {
+        return out;
+    }
     if let Some(out) = double_angles(&f, v, st, depth) {
         return out;
     }
     numeric(&f, v, st)
+}
+
+/// a sin u + b cos u = 0: divide by cos u, so tan u = −b/a.
+fn linear_trig(f: &Sym, v: &str, st: &mut Steps) -> Option<Outcome> {
+    let Sym::Add(ts) = f else { return None };
+    if ts.len() != 2 {
+        return None;
+    }
+    let mut a = None;
+    let mut b = None;
+    let mut arg: Option<Sym> = None;
+    for t in ts {
+        let (c, rest) = split_coef(t);
+        let (coef, trig) = match &rest {
+            Sym::Mul(fs) => {
+                let (tr, cs): (Vec<Sym>, Vec<Sym>) = fs.iter().cloned().partition(|x| x.has(v));
+                let [tr] = tr.as_slice() else { return None };
+                (mul2(c, mul(cs)), tr.clone())
+            }
+            _ => (c, rest.clone()),
+        };
+        let Sym::Fn(g @ (Func::Sin | Func::Cos), u) = &trig else {
+            return None;
+        };
+        if arg.as_ref().is_some_and(|w| w != &**u) {
+            return None;
+        }
+        arg = Some((**u).clone());
+        if *g == Func::Sin {
+            a = Some(coef);
+        } else {
+            b = Some(coef);
+        }
+    }
+    let (a, b, u) = (a?, b?, arg?);
+    let ratio = nice(&div(neg(b.clone()), a.clone()));
+    let tan_u = func(Func::Tan, u.clone());
+    st.push(
+        format!(
+            "Divide both sides by ${}$ (where it is zero, ${}$ isn't, so nothing is lost): $\\frac{{\\sin u}}{{\\cos u}}=\\tan u$",
+            latex(&func(Func::Cos, u.clone())),
+            latex(&func(Func::Sin, u.clone()))
+        ),
+        eq(&tan_u, &ratio),
+    );
+    let k = integer_name(v);
+    let base = func(Func::Atan, ratio);
+    st.push(
+        format!("Take arctan of both sides. Tangent repeats every $\\pi$ (${k}$ is any integer)"),
+        eq(&u, &add(vec![nice(&base), mul2(pi(), var(k))])),
+    );
+    let mut sub_steps = Steps::new();
+    let lhs = u.clone();
+    let rhs = add(vec![base, mul2(pi(), var(k))]);
+    match solve(lhs, rhs, v, &mut sub_steps, 5) {
+        Outcome::Roots(r) => {
+            if u != var(v) {
+                st.list.extend(sub_steps.list);
+            }
+            Some(Outcome::Roots(r.iter().map(nice).collect()))
+        }
+        _ => None,
+    }
+}
+
+/// cos²u − sin²u = 0: sin²u = 1 − cos²u (or the other way round) leaves a
+/// polynomial in one trig function, 2cos²u − 1 = 0.
+fn pythagorean(f: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Outcome> {
+    fn swap(s: &Sym, v: &str, from: Func, to: Func) -> Sym {
+        match s {
+            Sym::Add(xs) => add(xs.iter().map(|x| swap(x, v, from, to)).collect()),
+            Sym::Mul(xs) => mul(xs.iter().map(|x| swap(x, v, from, to)).collect()),
+            Sym::Pow(a, b) => {
+                if let (Sym::Fn(g, u), Some(k)) = (&**a, b.as_q()) {
+                    if *g == from
+                        && u.has(v)
+                        && k.is_int()
+                        && k.to_f64() >= 2.0
+                        && k.to_f64() as i64 % 2 == 0
+                    {
+                        let half = (k.to_f64() as i64 / 2) as i128;
+                        let other = sub(n(1), powi(func(to, (**u).clone()), 2));
+                        return pow(other, n(half));
+                    }
+                }
+                pow(swap(a, v, from, to), swap(b, v, from, to))
+            }
+            other => other.clone(),
+        }
+    }
+    let mut trig = (false, false);
+    let mut odd_power = false;
+    fn scan(s: &Sym, v: &str, trig: &mut (bool, bool), odd: &mut bool, even_power: bool) {
+        match s {
+            Sym::Fn(Func::Sin, a) if a.has(v) => {
+                trig.0 = true;
+                *odd |= !even_power;
+            }
+            Sym::Fn(Func::Cos, a) if a.has(v) => {
+                trig.1 = true;
+                *odd |= !even_power;
+            }
+            Sym::Pow(a, b) => {
+                let even = b
+                    .as_q()
+                    .is_some_and(|k| k.is_int() && (k.to_f64() as i64) % 2 == 0);
+                scan(a, v, trig, odd, even);
+                scan(b, v, trig, odd, false);
+            }
+            Sym::Add(xs) | Sym::Mul(xs) => xs.iter().for_each(|x| scan(x, v, trig, odd, false)),
+            Sym::Fn(_, a) => scan(a, v, trig, odd, false),
+            _ => {}
+        }
+    }
+    scan(f, v, &mut trig, &mut odd_power, false);
+    if trig != (true, true) {
+        return None;
+    }
+    // Whichever function only appears to even powers can go.
+    for (from, to, text) in [
+        (
+            Func::Sin,
+            Func::Cos,
+            "Use $\\sin^2 u=1-\\cos^2 u$ so only cosines are left",
+        ),
+        (
+            Func::Cos,
+            Func::Sin,
+            "Use $\\cos^2 u=1-\\sin^2 u$ so only sines are left",
+        ),
+    ] {
+        let g = expand(&swap(f, v, from, to));
+        let mut left = (false, false);
+        let mut odd = false;
+        scan(&g, v, &mut left, &mut odd, false);
+        let gone = if from == Func::Sin { !left.0 } else { !left.1 };
+        if !gone || g == *f {
+            continue;
+        }
+        let mark = st.mark();
+        st.push(text, eq(&g, &n(0)));
+        if let Some(out) = substitute(&g, v, st, depth + 1) {
+            if matches!(&out, Outcome::Roots(r) if r.iter().all(|x| !matches!(x, Sym::Real(_)))) {
+                return Some(out);
+            }
+        }
+        st.undo(mark);
+    }
+    None
 }
 
 /// sin 2u = 2 sin u cos u and cos 2u = 1 − 2 sin²u (or 2 cos²u − 1), so

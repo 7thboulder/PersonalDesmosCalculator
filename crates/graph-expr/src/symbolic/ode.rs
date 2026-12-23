@@ -46,6 +46,12 @@ pub enum Sol {
     Implicit(Sym, Sym),
 }
 
+thread_local! {
+    /// Singular solutions found on the way (Clairaut envelopes), as
+    /// left = right in x and y, so a starting point can be checked on them.
+    static SINGULAR: std::cell::RefCell<Vec<(Sym, Sym)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// The constants of integration handed out so far.
 struct Ctx {
     numbered: bool,
@@ -335,7 +341,7 @@ fn verify(eq: &Sym, dep: &str, x: &str, order: usize, f: &Sym) -> bool {
     });
     let branchy = other_branch != *eq;
     let mut passed = 0;
-    for (trial, x0) in [0.31, 0.87, 1.43, 2.11, -0.6, 3.3, -1.7]
+    for (trial, x0) in [0.31, 0.87, 1.43, 2.11, -0.6, 3.3, -1.7, 0.013, 0.037, 0.052]
         .into_iter()
         .enumerate()
     {
@@ -448,10 +454,32 @@ pub fn solve_ode(
         made: Vec::new(),
         avoid,
     };
+    SINGULAR.with(|s| s.borrow_mut().clear());
     let sol = match order {
         1 => first_order(eq, dep, x, &mut ctx, st),
         _ => higher_order(eq, order, dep, x, &mut ctx, st),
     };
+    let sol = sol.or_else(|| {
+        let mark = st.mark();
+        // Without conditions only a non-constant polynomial is worth
+        // giving (constants are just the equilibria); with conditions the
+        // polynomial must meet them.
+        let found = polynomial_solutions(eq, order, dep, x, st)
+            .map(|fs| {
+                fs.into_iter()
+                    .filter(|f| match conditions {
+                        Some(c) => meets(f, x, c),
+                        None => f.has(x),
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .filter(|fs| !fs.is_empty())
+            .map(Sol::Explicit);
+        if found.is_none() {
+            st.undo(mark);
+        }
+        found
+    });
     let Some(sol) = sol else {
         if out_of_time() {
             return Err("This took too long, so Solve stopped".into());
@@ -530,6 +558,31 @@ pub fn solve_ode(
                         .join("\\quad\\text{or}\\quad "),
                     Sol::Implicit(l, r) => eq_latex(l, r),
                 };
+                // A singular solution through the same point is a second
+                // solution there.
+                let (x0, y0) = (cond.x0.clone(), cond.values.first().cloned());
+                let through: Vec<(Sym, Sym)> = SINGULAR.with(|s| s.borrow().clone());
+                let mut also = Vec::new();
+                if let (Some(y0), true) = (y0, cond.at_one_point() && order == 1) {
+                    for (l, r) in through {
+                        let lv = l.subs_var(dep, &y0).value();
+                        let rv = r.subs_var(x, &x0).value();
+                        if lv.is_finite() && (lv - rv).abs() < 1e-9 * (1.0 + lv.abs()) {
+                            also.push(eq_latex(&l, &r));
+                        }
+                    }
+                }
+                if !also.is_empty() {
+                    st.push(
+                        "The singular solution passes through the same point, so it is a second solution through it",
+                        also.join("\\quad\\text{or}\\quad "),
+                    );
+                    let both = format!(
+                        "{shown}\\quad\\text{{or}}\\quad {}",
+                        also.join("\\quad\\text{or}\\quad ")
+                    );
+                    return Ok((both, answer_of(&p)));
+                }
                 return Ok((shown, answer_of(&p)));
             }
         }
@@ -1187,7 +1240,15 @@ fn first_order(eq: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -> O
         ),
         _ => match solve::solve(eq.clone(), n(0), &yp, &mut Steps::quiet(), 0) {
             Outcome::Roots(rs) if rs.len() == 1 && !rs[0].has(&yp) => (nice(&rs[0]), None),
-            _ => return None,
+            Outcome::Roots(rs)
+                if rs.len() == 2 && rs.iter().all(|r| !r.has(&yp) && !r.has("i")) =>
+            {
+                if let Some(sol) = attempt(st, |st| clairaut(eq, dep, x, ctx, st)) {
+                    return Some(sol);
+                }
+                return attempt(st, |st| branches(&rs, dep, x, ctx, st));
+            }
+            _ => return attempt(st, |st| clairaut(eq, dep, x, ctx, st)),
         },
     };
     let ypv = var(&yp);
@@ -1211,6 +1272,15 @@ fn first_order(eq: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -> O
         }),
         Box::new(|st, ctx| homogeneous(&f, dep, x, ctx, st)),
         Box::new(|st, ctx| linear_combination(&f, dep, x, ctx, st)),
+        Box::new(|st, ctx| {
+            // y' = −P/Q as P dx + Q dy = 0, for an integrating factor of
+            // the original pair.
+            let (top, bottom) = num_den(&neg(f.clone()));
+            if bottom.is_one() {
+                return None;
+            }
+            exact(&top, &bottom, dep, x, ctx, st)
+        }),
     ];
     for t in tries.iter_mut() {
         if out_of_time() {
@@ -1610,6 +1680,14 @@ fn exact(m: &Sym, nn: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -
         let g = gap(&m, &nn);
         let px = nice(&div(g.clone(), nn.clone()));
         let py = nice(&div(neg(g), m.clone()));
+        // The simplifier may not cancel y out of (M_y − N_x)/N; when its
+        // values don't change with y, it is a function of x alone.
+        let px = if !free_of_dep(&px, dep) && depends_only_on(&px, x, dep) {
+            let one = nice(&px.subs_var(dep, &n(1)));
+            simple_rate(&one, x).unwrap_or(one)
+        } else {
+            px
+        };
         let mu = if !px.is_zero() && free_of_dep(&px, dep) {
             let i = antiderivative(&px, x, &mut Steps::quiet())?;
             (nice(&tidy_exp(&exp(log_abs_dropped(&i)), true)), x)
@@ -1953,11 +2031,15 @@ fn higher_order(
     }));
     if let Some((a, g)) = linear.clone() {
         let (a2, g2) = (a.clone(), g.clone());
+        let (a3, g3) = (a.clone(), g.clone());
         tries.push(Box::new(move |st, ctx| {
             constant_coefficients(&a, &g, dep, x, ctx, st)
         }));
         tries.push(Box::new(move |st, ctx| {
             cauchy_euler(&a2, &g2, dep, x, ctx, st)
+        }));
+        tries.push(Box::new(move |st, ctx| {
+            hypergeometric(&a3, &g3, dep, x, ctx, st)
         }));
     }
     tries.push(Box::new(|st, ctx| missing_dep(eq, order, dep, x, ctx, st)));
@@ -3226,4 +3308,591 @@ pub fn solve_system(
     }
     let shown = pair(&xs, &ys);
     Ok((format!("\\left(x,y\\right)={shown}"), Some(shown)))
+}
+
+/// An equation quadratic in y′ with two roots y′ = f₁ and y′ = f₂: each is
+/// a first-order equation of its own, and the solutions of both together
+/// solve the original.
+fn branches(roots: &[Sym], dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -> Option<Sol> {
+    let yp = dname(dep, 1);
+    let ypv = var(&yp);
+    st.push(
+        format!(
+            "The equation is quadratic in ${}$: solve for it, which gives two first-order equations",
+            name(&yp)
+        ),
+        roots
+            .iter()
+            .map(|r| eq_latex(&ypv, &nice(r)))
+            .collect::<Vec<_>>()
+            .join("\\quad\\text{or}\\quad "),
+    );
+    let mut all = Vec::new();
+    for r in roots {
+        let one = sub(ypv.clone(), nice(r));
+        match first_order(&one, dep, x, ctx, st)? {
+            Sol::Explicit(fs) => all.extend(fs),
+            Sol::Implicit(..) => return None,
+        }
+    }
+    Some(Sol::Explicit(all))
+}
+
+/// Clairaut's equation v = u·P + g(P) with P = dv/du, after a change of
+/// letters u = xᵃ, v = yᵇ (a, b = 1 or 2): the general solution is the
+/// family of lines v = Cu + g(C), and the singular solution is their
+/// envelope, from u + g′(C) = 0.
+fn clairaut(eq: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -> Option<Sol> {
+    let yp = dname(dep, 1);
+    let (u, v, pp) = ("\u{4}u", "\u{4}v", "\u{4}P");
+    for (a, b) in [(1i128, 1i128), (2, 2), (1, 2), (2, 1)] {
+        // x = u^{1/a}, y = v^{1/b}, y' = P·(a x^{a−1})/(b y^{b−1}).
+        let xs = pow(var(u), frac(1, a));
+        let ys = pow(var(v), frac(1, b));
+        let slope = div(
+            mul2(var(pp), mul2(n(a), pow(xs.clone(), n(a - 1)))),
+            mul2(n(b), pow(ys.clone(), n(b - 1))),
+        );
+        let t = eq.subs_var(&yp, &slope).subs_var(x, &xs).subs_var(dep, &ys);
+        let t = nice(&expand(&t));
+        let Outcome::Roots(rs) = solve::solve(t.clone(), n(0), v, &mut Steps::quiet(), 0) else {
+            continue;
+        };
+        let [r] = rs.as_slice() else { continue };
+        if r.has(v) {
+            continue;
+        }
+        // v − uP must not depend on u (checked at sample points; the
+        // simplifier may not cancel every root of u by itself).
+        let rest = sub(r.clone(), mul2(var(u), var(pp)));
+        let free = [(0.7, 1.9), (2.3, 3.1), (1.4, 0.4)].iter().all(|(p0, _)| {
+            let at = |u0: f64| {
+                rest.eval(&|nm| {
+                    if nm == u {
+                        Some(u0)
+                    } else if nm == pp {
+                        Some(*p0)
+                    } else {
+                        None
+                    }
+                })
+            };
+            let (g1, g2) = (at(0.8), at(2.6));
+            g1.is_finite() && (g1 - g2).abs() < 1e-9 * (1.0 + g1.abs())
+        });
+        if !free {
+            continue;
+        }
+        let g = nice(&expand(&rest.subs_var(u, &n(1))));
+        if !g.has(pp) {
+            continue;
+        }
+        // Checked numerically on the original equation: lines of the
+        // family, put back in.
+        let check = |cv: f64| -> bool {
+            let gv = g.at(pp, cv);
+            let mut good = 0;
+            for x0 in [0.7, 1.3, 2.2] {
+                let uv = if a == 1 { x0 } else { x0 * x0 };
+                let vv = cv * uv + gv;
+                let y0 = if b == 1 {
+                    vv
+                } else if vv > 0.0 {
+                    vv.sqrt()
+                } else {
+                    continue;
+                };
+                let p0 =
+                    cv * (a as f64) * x0.powi(a as i32 - 1) / ((b as f64) * y0.powi(b as i32 - 1));
+                let val = eq.eval(&|nm| {
+                    if nm == x {
+                        Some(x0)
+                    } else if nm == dep {
+                        Some(y0)
+                    } else if nm == yp {
+                        Some(p0)
+                    } else {
+                        None
+                    }
+                });
+                if !val.is_finite() || val.abs() > 1e-7 * (1.0 + y0.abs()) {
+                    return false;
+                }
+                good += 1;
+            }
+            good >= 2
+        };
+        if !(check(2.5) && check(3.7)) {
+            continue;
+        }
+        let un = if a == 1 { var(x) } else { powi(var(x), a) };
+        let vn = if b == 1 { var(dep) } else { powi(var(dep), b) };
+        let (ul, vl) = (latex(&un), latex(&vn));
+        let vn_early = vn.clone();
+        let plain = |s: &Sym| {
+            s.subs_var(pp, &var("p"))
+                .subs_var(u, &var("u"))
+                .subs_var(v, &var("v"))
+        };
+        if (a, b) != (1, 1) {
+            st.push(
+                format!(
+                    "Change letters to $u={ul}$ and $v={vl}$, with $p=\\frac{{dv}}{{du}}$, so ${}=\\frac{{{}}}{{{}}}p$",
+                    name(&yp),
+                    latex(&mul2(n(a), pow(var(x), n(a - 1)))),
+                    latex(&mul2(n(b), pow(var(dep), n(b - 1))))
+                ),
+                format!("{}=0", latex(&plain(&t))),
+            );
+        }
+        st.push(
+            "Solve for $v$: this is Clairaut's equation $v=up+g(p)$",
+            format!("v=up{}", signed(&plain(&g))),
+        );
+        st.push(
+            "Differentiating gives $p'(u+g'(p))=0$. Either $p'=0$: $p$ is a constant $C$ and the solutions are the lines",
+            format!("v=Cu{}", signed(&g.subs_var(pp, &var("C")))),
+        );
+        // The envelope: u + g'(C) = 0.
+        let gp = nice(&derivative(&g, pp));
+        if let Outcome::Roots(cs) =
+            solve::solve(add2(var(u), gp.clone()), n(0), pp, &mut Steps::quiet(), 0)
+        {
+            if !cs.is_empty() && cs.len() <= 2 {
+                let lines: Vec<String> = cs
+                    .iter()
+                    .map(|cc| {
+                        let vs = nice(&add2(mul2(cc.clone(), var(u)), g.subs_var(pp, cc)));
+                        let vs = clairaut_tidy(&vs.subs_var(u, &un));
+                        SINGULAR.with(|s| s.borrow_mut().push((vn_early.clone(), vs.clone())));
+                        format!("{vl}={}", latex(&vs))
+                    })
+                    .collect();
+                st.push(
+                    format!(
+                        "Or $u+g'(p)=0$, here $u{}=0$: the singular solution, the curve all those lines touch (a solution too, with no constant)",
+                        signed(&plain(&gp))
+                    ),
+                    lines.join("\\quad\\text{or}\\quad "),
+                );
+            }
+        }
+        let c = ctx.constant();
+        let rhs = nice(&add2(mul2(var(&c), un.clone()), g.subs_var(pp, &var(&c))));
+        st.push(
+            format!(
+                "Back in ${}$ and ${}$, the family of solutions",
+                name(x),
+                name(dep)
+            ),
+            eq_latex(&vn, &rhs),
+        );
+        if b == 1 {
+            return Some(Sol::Explicit(vec![rhs]));
+        }
+        return Some(Sol::Implicit(vn, rhs));
+    }
+    None
+}
+
+fn clairaut_tidy(s: &Sym) -> Sym {
+    if s.size() < 120 {
+        super::tidy::final_form(s, &mut Steps::quiet())
+    } else {
+        s.clone()
+    }
+}
+
+/// ₂F₁(a, b; c; z) in closed form for the parameters where it is a known
+/// function (a polynomial when a or b is 0, −1, −2, …), with the identity
+/// used.
+fn hyp2f1_closed(a: Q, b: Q, c: Q, z: &Sym) -> Option<(Sym, String)> {
+    let half = Q::new(1, 2)?;
+    let (a, b) = if a <= b { (a, b) } else { (b, a) };
+    let q = |x: Q| Sym::Num(x);
+    // A terminating series: a polynomial.
+    for (m, other) in [(a, b), (b, a)] {
+        if m.is_int() && m.n <= 0 && m.n >= -12 {
+            let mut terms = Vec::new();
+            let mut coef = Q::ONE;
+            for k in 0..=(-m.n) {
+                terms.push(mul2(Sym::Num(coef), powi(z.clone(), k)));
+                // (m+k)(other+k)/((c+k)(k+1))
+                let top = m.add(Q::int(k))?.mul(other.add(Q::int(k))?)?;
+                let bottom = c.add(Q::int(k))?.mul(Q::int(k + 1))?;
+                if bottom.is_zero() {
+                    break;
+                }
+                coef = coef.mul(top.div(bottom)?)?;
+            }
+            return Some((
+                nice(&add(terms)),
+                "The series stops: a parameter is a whole number ≤ 0, so it is a polynomial".into(),
+            ));
+        }
+    }
+    if c == b {
+        return Some((
+            pow(sub(n(1), z.clone()), q(a.neg())),
+            "$_2F_1(a,b;b;z)=(1-z)^{-a}$".into(),
+        ));
+    }
+    if c == a {
+        return Some((
+            pow(sub(n(1), z.clone()), q(b.neg())),
+            "$_2F_1(a,b;a;z)=(1-z)^{-b}$".into(),
+        ));
+    }
+    let two_over_pi = div(n(2), pi());
+    if a == half && b == half && c == Q::ONE {
+        return Some((
+            mul2(two_over_pi, func(Func::EllipticK, sqrt(z.clone()))),
+            "$_2F_1\\left(\\frac{1}{2},\\frac{1}{2};1;k^{2}\\right)=\\frac{2}{\\pi}K(k)$, the complete elliptic integral of the first kind".into(),
+        ));
+    }
+    if a == half.neg() && b == half && c == Q::ONE {
+        return Some((
+            mul2(two_over_pi, func(Func::EllipticE, sqrt(z.clone()))),
+            "$_2F_1\\left(-\\frac{1}{2},\\frac{1}{2};1;k^{2}\\right)=\\frac{2}{\\pi}E(k)$, the complete elliptic integral of the second kind".into(),
+        ));
+    }
+    if a == Q::ONE && b == Q::ONE && c == Q::int(2) {
+        return Some((
+            div(neg(func(Func::Ln, sub(n(1), z.clone()))), z.clone()),
+            "$_2F_1(1,1;2;z)=-\\frac{\\ln(1-z)}{z}$".into(),
+        ));
+    }
+    let three_halves = Q::new(3, 2)?;
+    if a == half && b == half && c == three_halves {
+        return Some((
+            div(func(Func::Asin, sqrt(z.clone())), sqrt(z.clone())),
+            "$_2F_1\\left(\\frac{1}{2},\\frac{1}{2};\\frac{3}{2};z\\right)=\\frac{\\arcsin\\sqrt{z}}{\\sqrt{z}}$".into(),
+        ));
+    }
+    if a == half && b == Q::ONE && c == three_halves {
+        return Some((
+            div(func(Func::Atanh, sqrt(z.clone())), sqrt(z.clone())),
+            "$_2F_1\\left(\\frac{1}{2},1;\\frac{3}{2};z\\right)=\\frac{\\operatorname{artanh}\\sqrt{z}}{\\sqrt{z}}$".into(),
+        ));
+    }
+    None
+}
+
+/// Gauss's hypergeometric equation z(1 − z)y″ + [c − (a + b + 1)z]y′ − ab·y = 0,
+/// with z = kx: the solution that is a power series at 0 is ₂F₁(a, b; c; z).
+/// When the other solutions blow up at 0 (c ≥ 1: a ln x or x^{1−c} term)
+/// that is every solution finite at x = 0.
+fn hypergeometric(
+    a: &[Sym],
+    g: &Sym,
+    dep: &str,
+    x: &str,
+    ctx: &mut Ctx,
+    st: &mut Steps,
+) -> Option<Sol> {
+    if a.len() != 3 || !g.is_zero() {
+        return None;
+    }
+    let p2 = poly::rational(&poly::coeffs(&a[2], x)?)?;
+    let p1 = poly::rational(&poly::coeffs(&a[1], x)?)?;
+    let p0 = poly::rational(&poly::coeffs(&a[0], x)?)?;
+    // a₂ = s·(x − kx²), a₁ = s·(c + d x), a₀ = s·e.
+    if p2.len() != 3 || !p2[0].is_zero() || p1.len() > 2 || p0.len() > 1 {
+        return None;
+    }
+    let s = p2[1];
+    if s.is_zero() {
+        return None;
+    }
+    let k = p2[2].neg().div(s)?;
+    if k.is_zero() {
+        return None;
+    }
+    let c = p1.first().copied().unwrap_or(Q::ZERO).div(s)?;
+    let d = p1.get(1).copied().unwrap_or(Q::ZERO).div(s)?;
+    let e = p0.first().copied().unwrap_or(Q::ZERO).div(s)?;
+    // a + b = −d/k − 1, ab = −e/k.
+    let sum = d.neg().div(k)?.sub(Q::ONE)?;
+    let prod = e.neg().div(k)?;
+    let disc = sum.mul(sum)?.sub(prod.mul(Q::int(4))?)?;
+    let root = poly::rational_sqrt(disc)?;
+    let half = Q::new(1, 2)?;
+    let pa = sum.sub(root)?.mul(half)?;
+    let pb = sum.add(root)?.mul(half)?;
+    // The other solutions must blow up at 0 for this one to be all of them
+    // that stay finite there.
+    if c < Q::ONE {
+        return None;
+    }
+    let z = nice(&mul2(Sym::Num(k), var(x)));
+    let (closed, why) = hyp2f1_closed(pa, pb, c, &z)?;
+    let ql = |q: Q| latex(&Sym::Num(q));
+    let xl = name(x);
+    st.push(
+        format!(
+            "This is Gauss's hypergeometric equation $z(1-z){y}''+[c-(a+b+1)z]{y}'-ab\\,{y}=0$ in $z={}$, with $c={}$, $a+b+1={}$ and $ab={}$, so $a={}$ and $b={}$",
+            latex(&z),
+            ql(c),
+            ql(sum.add(Q::ONE)?),
+            ql(prod),
+            ql(pa),
+            ql(pb),
+            y = name(dep)
+        ),
+        format!(
+            "z\\left(1-z\\right)\\frac{{d^{{2}}{y}}}{{dz^{{2}}}}+\\left({}{}\\right)\\frac{{d{y}}}{{dz}}{}=0",
+            ql(c),
+            signed(&mul2(Sym::Num(sum.add(Q::ONE)?.neg()), var("z"))),
+            signed(&mul2(Sym::Num(prod.neg()), var(dep))),
+            y = name(dep)
+        ),
+    );
+    st.push(
+        format!(
+            "Its solution that is a power series at ${xl}=0$ is the hypergeometric series $_2F_1(a,b;c;z)=\\sum_{{n\\ge 0}}\\frac{{(a)_n(b)_n}}{{(c)_n\\,n!}}z^{{n}}$. The other solutions have {} at ${xl}=0$, so they are not finite there",
+            if c == Q::ONE {
+                "a $\\ln x$ term".to_owned()
+            } else {
+                format!("an ${xl}^{{{}}}$ factor", ql(Q::ONE.sub(c)?))
+            }
+        ),
+        format!(
+            "{}={}\\,{{}}_2F_1\\left({},{};{};{}\\right)",
+            name(dep),
+            "C",
+            ql(pa),
+            ql(pb),
+            ql(c),
+            latex(&z)
+        ),
+    );
+    st.push(why, latex(&closed));
+    let cn = ctx.constant();
+    let f = nice(&mul2(var(&cn), closed));
+    st.push(
+        format!("So the solutions finite at ${xl}=0$ are"),
+        eq_latex(&var(dep), &f),
+    );
+    Some(Sol::Explicit(vec![f]))
+}
+
+/// Whether y = f meets every condition (checked numerically).
+fn meets(f: &Sym, x: &str, c: &Conditions) -> bool {
+    (0..c.values.len()).all(|k| {
+        let (order, at) = c.at(k);
+        let mut d = f.clone();
+        for _ in 0..order {
+            d = derivative(&d, x);
+        }
+        let got = nice(&d.subs_var(x, &at)).value();
+        let want = c.values[k].value();
+        got.is_finite() && want.is_finite() && (got - want).abs() <= 1e-9 * (1.0 + want.abs())
+    })
+}
+
+/// Polynomial solutions y = aₙxⁿ + … + a₀ of an equation that is a
+/// polynomial in x, y and its derivatives: put the polynomial in and match
+/// the coefficients of each power of x, from the top down (each new
+/// equation brings in one new coefficient).
+pub(crate) fn polynomial_solutions(
+    eq: &Sym,
+    order: usize,
+    dep: &str,
+    x: &str,
+    st: &mut Steps,
+) -> Option<Vec<Sym>> {
+    // Only x and y, y', … (other functions make the coefficient match fail).
+    if eq.names().iter().any(|nm| nm != x && !is_dep(dep, nm)) {
+        return None;
+    }
+    let names: Vec<String> = (0..=6).map(|i| format!("\u{5}a{i}")).collect();
+    for d in 0..=6usize {
+        let p: Sym = add((0..=d)
+            .map(|i| mul2(var(&names[i]), powi(var(x), i as i128)))
+            .collect());
+        let mut e = eq.clone();
+        let mut dk = p.clone();
+        for k in 0..=order {
+            e = e.subs_var(&dname(dep, k), &dk);
+            dk = derivative(&dk, x);
+        }
+        let Some(eqs) = poly::coeffs(&expand(&e), x) else {
+            continue;
+        };
+        let mut found: Vec<Vec<(usize, Sym)>> = Vec::new();
+        let mut known: Vec<(usize, Sym)> = Vec::new();
+        settle(&eqs, &names[..=d], &mut known, &mut found, 0);
+        let sols: Vec<Sym> = found
+            .iter()
+            .filter(|vals| vals.iter().any(|(i, v)| *i == d && !v.is_zero()) || d == 0)
+            .map(|vals| {
+                let mut q = p.clone();
+                for (i, v) in vals {
+                    q = q.subs_var(&names[*i], v);
+                }
+                nice(&expand(&q))
+            })
+            .filter(|q| !q.names().iter().any(|nm| names.contains(nm)))
+            .filter(|q| verify(eq, dep, x, order, q))
+            .collect();
+        if sols.is_empty() {
+            continue;
+        }
+        let shown_p: Sym = add((0..=d)
+            .map(|i| mul2(var(&format!("a_{i}")), powi(var(x), i as i128)))
+            .collect());
+        st.push(
+            format!(
+                "Look for a polynomial solution, trying degrees 0, 1, 2, … in turn: degree {d} works, so try",
+            ),
+            format!("{}={}", name(dep), latex(&shown_p)),
+        );
+        st.push(
+            "Put it in and match the coefficient of each power of x, from the highest down: each equation gives the next coefficient",
+            eqs.iter()
+                .rev()
+                .filter(|q| !q.is_zero())
+                .take(4)
+                .map(|q| format!("{}=0", latex(&rename_coeffs(q, &names))))
+                .collect::<Vec<_>>()
+                .join(",\\quad "),
+        );
+        st.push(
+            "So the polynomial solutions are (non-polynomial solutions, if any, are not found this way)",
+            sols.iter()
+                .map(|f| eq_latex(&var(dep), f))
+                .collect::<Vec<_>>()
+                .join("\\quad\\text{or}\\quad "),
+        );
+        return Some(sols);
+    }
+    None
+}
+
+fn rename_coeffs(s: &Sym, names: &[String]) -> Sym {
+    let mut out = s.clone();
+    for (i, nm) in names.iter().enumerate() {
+        out = out.subs_var(nm, &var(&format!("a_{i}")));
+    }
+    out
+}
+
+/// Works through the coefficient equations: one with a single unknown left
+/// is solved (each root a branch); one with none left must hold.
+fn settle(
+    eqs: &[Sym],
+    names: &[String],
+    known: &mut Vec<(usize, Sym)>,
+    found: &mut Vec<Vec<(usize, Sym)>>,
+    depth: usize,
+) {
+    if depth > 12 || found.len() > 6 {
+        return;
+    }
+    let put = |q: &Sym, known: &[(usize, Sym)]| {
+        let mut q = q.clone();
+        for (i, v) in known {
+            q = q.subs_var(&names[*i], v);
+        }
+        nice(&expand(&q))
+    };
+    let mut open_eq = None;
+    for q in eqs.iter().rev() {
+        let q = put(q, known);
+        let left: Vec<usize> = (0..names.len()).filter(|i| q.has(&names[*i])).collect();
+        match left.len() {
+            0 => {
+                if q.value().abs() > 1e-9 {
+                    return;
+                }
+            }
+            1 if open_eq.is_none() => open_eq = Some((q, left[0])),
+            _ => {}
+        }
+    }
+    let Some((q, i)) = open_eq else {
+        if known.len() == names.len() {
+            found.push(known.clone());
+        }
+        return;
+    };
+    let Outcome::Roots(roots) = solve::solve(q, n(0), &names[i], &mut Steps::quiet(), 0) else {
+        return;
+    };
+    for r in roots.into_iter().take(4) {
+        if r.has("i") || r.has("k") || r.has("n") || !r.is_constant() {
+            continue;
+        }
+        known.push((i, nice(&r)));
+        settle(eqs, names, known, found, depth + 1);
+        known.pop();
+    }
+}
+
+/// Whether `s` (a function of x and y) takes the same values for different
+/// y at a few x: then it depends on x only.
+fn depends_only_on(s: &Sym, x: &str, dep: &str) -> bool {
+    let mut seen = 0;
+    for x0 in [0.37, 1.21, 2.9] {
+        let at = |y0: f64| {
+            s.eval(&|nm| {
+                if nm == x {
+                    Some(x0)
+                } else if nm == dep {
+                    Some(y0)
+                } else {
+                    None
+                }
+            })
+        };
+        let (a, b, c) = (at(0.43), at(1.7), at(-0.9));
+        if !a.is_finite() || !b.is_finite() {
+            continue;
+        }
+        if (a - b).abs() > 1e-9 * (1.0 + a.abs())
+            || (c.is_finite() && (a - c).abs() > 1e-9 * (1.0 + a.abs()))
+        {
+            return false;
+        }
+        seen += 1;
+    }
+    seen >= 2 && s.names().iter().all(|nm| nm == x || nm == dep)
+}
+
+/// μ′/μ in a plain form when it is one, found from its values: a constant
+/// k (μ = e^{kx}) or k/(x − a) (μ = (x − a)^k) for a point a where a factor
+/// of it is zero.
+fn simple_rate(p: &Sym, x: &str) -> Option<Sym> {
+    let mut points = vec![Q::ZERO];
+    super::trigint::walk(p, &mut |t| {
+        if let Some(c) = poly::coeffs(t, x).and_then(|c| poly::rational(&c)) {
+            if c.len() == 2 && !c[1].is_zero() {
+                if let Some(a) = c[0].neg().div(c[1]) {
+                    if !points.contains(&a) {
+                        points.push(a);
+                    }
+                }
+            }
+        }
+    });
+    let shapes: Vec<Sym> = std::iter::once(n(1))
+        .chain(points.iter().map(|a| div(n(1), sub(var(x), Sym::Num(*a)))))
+        .collect();
+    for h in shapes {
+        let at = |v: f64| p.at(x, v) / h.at(x, v);
+        let k = at(1.37);
+        if !k.is_finite() {
+            continue;
+        }
+        if [2.61, 0.53, 5.2]
+            .iter()
+            .all(|v| (at(*v) - k).abs() < 1e-9 * (1.0 + k.abs()))
+        {
+            let kq = super::recognize(k)?;
+            if kq.as_q().is_some() {
+                return Some(nice(&mul2(kq, h)));
+            }
+        }
+    }
+    None
 }

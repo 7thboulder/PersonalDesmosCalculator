@@ -140,6 +140,9 @@ pub(crate) fn finite_limit(body: &Sym, v: &str, a: &Sym, st: &mut Steps) -> Opti
 }
 
 fn at_point(body: &Sym, v: &str, a: &Sym, side: i8, st: &mut Steps) -> Option<Answer> {
+    if let Some(found) = by_parts(body, v, a, side, st) {
+        return Some(found);
+    }
     let x = name(v);
     let mut f = body.clone();
     for round in 0..5 {
@@ -214,6 +217,9 @@ fn at_point(body: &Sym, v: &str, a: &Sym, side: i8, st: &mut Steps) -> Option<An
             );
             f = c;
             continue;
+        }
+        if let Some(found) = repeated_lhopital(&top, &bottom, v, a, st) {
+            return Some(Answer::Value(found));
         }
         let (dt, db) = (nice(&derivative(&top, v)), nice(&derivative(&bottom, v)));
         st.push(
@@ -482,4 +488,193 @@ pub(crate) fn end_value(f: &Sym, v: &str, at: Option<&Sym>, sign: i8, side: i8) 
         },
         _ => End::None,
     }
+}
+
+/// Limits the 0/0 working can't reach: a sum taken term by term, and
+/// b^e with e in x as e^{lim e ln b}, where xᵖ lnᵏx → 0 as x → 0⁺.
+fn by_parts(body: &Sym, v: &str, a: &Sym, side: i8, st: &mut Steps) -> Option<Answer> {
+    // Only where putting the point in doesn't already work.
+    let continuous = |t: &Sym| {
+        value_at(t, v, a).is_some_and(|val| {
+            [-1e-7, 1e-7].iter().all(|h| {
+                (t.at(v, a.value() + h) - val.value()).abs() < 1e-4 * (1.0 + val.value().abs())
+            })
+        })
+    };
+    if continuous(body) {
+        return None;
+    }
+    match body {
+        Sym::Add(ts) if ts.iter().any(|t| !continuous(t)) => {
+            let mark = st.mark();
+            st.push("Take the limit term by term", "");
+            let mut out = Vec::new();
+            for t in ts {
+                match at_point(t, v, a, side, st) {
+                    Some(Answer::Value(s)) => out.push(s),
+                    _ => {
+                        st.undo(mark);
+                        return None;
+                    }
+                }
+            }
+            let total = nice(&add(out));
+            st.push("Add them", latex(&total));
+            Some(Answer::Value(total))
+        }
+        Sym::Pow(b, e) if e.has(v) && b.has(v) => {
+            let g = nice(&expand(&mul2((**e).clone(), func(Func::Ln, (**b).clone()))));
+            let mark = st.mark();
+            st.push(
+                format!(
+                    "Write ${}$ as $e^{{{}}}$ and take the limit of the power",
+                    latex(body),
+                    latex(&g)
+                ),
+                "",
+            );
+            match power_beats_log(&g, v, a, side, st).or_else(|| {
+                match at_point(&g, v, a, side, st) {
+                    Some(Answer::Value(s)) => Some(s),
+                    _ => None,
+                }
+            }) {
+                Some(l) => {
+                    let r = nice(&exp(l));
+                    st.push("So the limit is", latex(&r));
+                    Some(Answer::Value(r))
+                }
+                None => {
+                    st.undo(mark);
+                    None
+                }
+            }
+        }
+        _ => None,
+    }
+}
+
+/// c·xᵖ·lnᵏx with p > 0 tends to 0 as x → 0⁺: a power of x beats any
+/// power of its logarithm.
+fn power_beats_log(g: &Sym, v: &str, a: &Sym, side: i8, st: &mut Steps) -> Option<Sym> {
+    if !a.is_zero() || side < 0 {
+        return None;
+    }
+    let mut p = 0.0;
+    let mut logs = false;
+    for f in g.factors() {
+        match &f {
+            _ if !f.has(v) => {}
+            Sym::Var(w) if w == v => p += 1.0,
+            Sym::Pow(b, e) if matches!(&**b, Sym::Var(w) if w == v) && e.is_constant() => {
+                p += e.value()
+            }
+            Sym::Fn(Func::Ln, u) if matches!(&**u, Sym::Var(w) if w == v) => logs = true,
+            Sym::Pow(b, e)
+                if matches!(&**b, Sym::Fn(Func::Ln, u) if matches!(&**u, Sym::Var(w) if w == v))
+                    && e.is_constant() =>
+            {
+                logs = true
+            }
+            _ => return None,
+        }
+    }
+    if !(logs && p > 0.0) {
+        return None;
+    }
+    st.push(
+        format!(
+            "As ${0}\\to 0^{{+}}$, ${1}\\to 0$: a positive power of ${0}$ shrinks faster than any power of $\\ln {0}$ grows",
+            name(v),
+            latex(g)
+        ),
+        "",
+    );
+    Some(n(0))
+}
+
+/// The terms c·vᵏ of a polynomial with any (whole, non-negative) powers,
+/// however high: y²⁰²⁸ − y² is two terms.
+fn sparse_terms(s: &Sym, v: &str) -> Option<Vec<(Sym, i128)>> {
+    let mut out = Vec::new();
+    for t in expand(s).terms() {
+        let mut k = 0i128;
+        let mut rest = Vec::new();
+        for f in t.factors() {
+            match &f {
+                Sym::Var(name) if name == v => k += 1,
+                Sym::Pow(b, e) if matches!(&**b, Sym::Var(name) if name == v) => {
+                    let q = e.as_q()?;
+                    if !q.is_int() || q.n < 0 || q.n > 1_000_000 {
+                        return None;
+                    }
+                    k += q.n;
+                }
+                other if other.has(v) => return None,
+                other => rest.push(other.clone()),
+            }
+        }
+        out.push((mul(rest), k));
+    }
+    Some(out)
+}
+
+/// The j-th derivative of Σ c·vᵏ at v = a, exactly.
+fn derivative_value(terms: &[(Sym, i128)], j: i128, a: &Sym) -> Sym {
+    let mut parts = Vec::new();
+    for (c, k) in terms {
+        if *k < j {
+            continue;
+        }
+        let mut falling = Sym::Num(Q::int(1));
+        for i in 0..j {
+            falling = mul2(falling, n(k - i));
+        }
+        parts.push(mul(vec![c.clone(), falling, pow(a.clone(), n(k - j))]));
+    }
+    nice(&add(parts))
+}
+
+/// 0/0 for polynomials of high degree (where factoring is too big): L'Hôpital
+/// as many times as it takes, each derivative worked out at the point
+/// straight from the powers.
+fn repeated_lhopital(top: &Sym, bottom: &Sym, v: &str, a: &Sym, st: &mut Steps) -> Option<Sym> {
+    let a = a.clone();
+    a.as_q()?;
+    let (pt, pb) = (sparse_terms(top, v)?, sparse_terms(bottom, v)?);
+    let degree = |p: &[(Sym, i128)]| p.iter().map(|t| t.1).max().unwrap_or(0);
+    if degree(&pt).max(degree(&pb)) <= 12 {
+        return None;
+    }
+    for m in 1..=6i128 {
+        let tm = derivative_value(&pt, m, &a);
+        let bm = derivative_value(&pb, m, &a);
+        if bm.is_zero() {
+            if !tm.is_zero() {
+                return None;
+            }
+            continue;
+        }
+        let x = name(v);
+        let value = nice(&div(tm.clone(), bm.clone()));
+        let times = match m {
+            1 => "once".to_owned(),
+            2 => "twice".to_owned(),
+            m => format!("{m} times"),
+        };
+        st.push(
+            format!(
+                "Putting ${x}={}${}, so use L'Hôpital's rule {times}: differentiate the top and the bottom {times}, term by term with $\\frac{{d^{{m}}}}{{d{x}^{{m}}}}{x}^{{k}}=k(k-1)\\cdots(k-m+1){x}^{{k-m}}$, then put the point in",
+                latex(&a),
+                match m {
+                    1 => " in gives $\\frac{0}{0}$".to_owned(),
+                    2 => " in gives $\\frac{0}{0}$, and so do the first derivatives of the top and bottom".to_owned(),
+                    m => format!(" in gives $\\frac{{0}}{{0}}$, and so do the first {} derivatives of the top and bottom", m - 1),
+                }
+            ),
+            format!("\\frac{{{}}}{{{}}}={}", latex(&tm), latex(&bm), latex(&value)),
+        );
+        return Some(value);
+    }
+    None
 }

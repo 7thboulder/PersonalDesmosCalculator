@@ -6,16 +6,20 @@ pub mod complex;
 pub(crate) mod convert;
 pub mod cplx;
 pub mod diff;
+mod extrema;
 pub mod feed;
 pub mod fourier;
 pub(crate) mod infinite;
 pub mod integrate;
+mod inverse;
 pub mod latex;
 pub mod limits;
 mod mellin;
+mod multiple;
 mod nfold;
 mod nth;
 pub mod ode;
+mod parametric;
 pub mod pde;
 pub mod poly;
 pub mod sets;
@@ -618,6 +622,9 @@ fn choices(form: &Form) -> Vec<Choice> {
                 out.extend(vecalc::scalar_choices(&names));
             } else {
                 out.push(choice(&format!("diff:{v}"), &format!("d/d{x}")));
+                if names.len() == 1 {
+                    out.push(choice("critical", "Maximum and minimum"));
+                }
             }
             out.push(choice(&format!("int:{v}"), &format!("∫ d{x}")));
             if names.len() <= 3 {
@@ -818,6 +825,23 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
         };
     }
     sets::set_domains(domains);
+    // f(a), f'(a), f''(a) of f = g⁻¹ (a row f(x) = g^{-1}(x)).
+    if let Some(r) = inverse::run(source, others, &defs) {
+        return r;
+    }
+    // dy/dx and d²y/dx² of a curve given by rows x(t) and y(t).
+    if let Some(r) = parametric::run(source, &defs) {
+        return r;
+    }
+    // Double and triple integrals: inside out, swapping the order if needed.
+    if let Some(r) = multiple::run(source, &defs) {
+        return r;
+    }
+    // max(f(x)) or min(f(x)) of one expression: its largest or smallest
+    // value, from the critical points.
+    if let Some(r) = largest_or_smallest(source, others, &defs) {
+        return r;
+    }
     // Vectors, fields, line and flux integrals, Lagrange multipliers.
     if let Some(r) = vecalc::run(source, others, &defs, op) {
         return r;
@@ -1029,6 +1053,10 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
                 "grad" => gradient_op(body, &ordered_names(body), &mut st),
                 "differential" => differential_op(body, &ordered_names(body), &mut st),
                 "int" => integral_op(body, &v, None, &mut st),
+                "critical" => {
+                    let fname = function_name(source);
+                    extrema::extrema(body, &v, &fname, extrema::Want::Both, &mut st)
+                }
                 _ => Err("Unknown operation".into()),
             }
         }
@@ -1094,6 +1122,235 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
 }
 
 // ---- Operations ------------------------------------------------------------------
+
+/// The name a row gives its function: f in `f(x) = …`, y in `y = …`, and f
+/// for a bare expression.
+fn function_name(source: &str) -> String {
+    let Some(k) = top_level_eq(source) else {
+        return "f".into();
+    };
+    let left = source[..k].trim();
+    let left = left.split("\\left(").next().unwrap_or(left);
+    let left = left.split('(').next().unwrap_or(left).trim();
+    if !left.is_empty() && left.chars().count() <= 12 && !left.contains(['{', '^', '_', ' ']) {
+        left.to_owned()
+    } else {
+        "f".into()
+    }
+}
+
+/// `\max(…)` or `\min(…)` around a single expression in one letter.
+fn largest_or_smallest(source: &str, others: &[String], defs: &Defs) -> Option<Report> {
+    let t = source.trim();
+    let (want, rest) = if let Some(r) = t
+        .strip_prefix("\\max")
+        .or_else(|| t.strip_prefix("\\operatorname{max}"))
+    {
+        (extrema::Want::Max, r)
+    } else {
+        let r = t
+            .strip_prefix("\\min")
+            .or_else(|| t.strip_prefix("\\operatorname{min}"))?;
+        (extrema::Want::Min, r)
+    };
+    // An optional subscript: an interval a ≤ t ≤ b, or a condition |z| = r.
+    let mut rest = rest.trim_start();
+    let mut under: Option<String> = None;
+    if let Some(r) = rest.strip_prefix("_{") {
+        let close = parametric_close(r)?;
+        under = Some(r[..close].to_owned());
+        rest = r[close + 1..].trim_start();
+    }
+    let inner = match rest
+        .strip_prefix("\\left(")
+        .and_then(|r| r.strip_suffix("\\right)"))
+    {
+        Some(i) if split_top(i).len() == 1 && balanced(i) => i.to_owned(),
+        _ if !rest.is_empty() && !rest.starts_with('(') && split_top(rest).len() == 1 => {
+            rest.to_owned()
+        }
+        _ => return None,
+    };
+    let (op, label) = match want {
+        extrema::Want::Max => ("max", "Largest value"),
+        _ => ("min", "Smallest value"),
+    };
+    let mut st = Steps::new();
+    st.push(label, source.to_owned());
+    // |z| = r on another row (or under the max): z goes round that circle.
+    let circle = under
+        .iter()
+        .chain(others.iter())
+        .find_map(|row| modulus_row(row, defs));
+    let mut inner = inner;
+    let mut circle_letter = None;
+    if let Some((z, r)) = &circle {
+        if mentions_letter(&inner, z) {
+            let theta = "\\theta";
+            let on = format!(
+                "\\left({}\\left(\\cos\\left({theta}\\right)+i\\sin\\left({theta}\\right)\\right)\\right)",
+                latex(r)
+            );
+            inner = replace_letter(&inner, z, &on);
+            st.push(
+                format!(
+                    "On $\\left|{z}\\right|={}$ write ${z}={}\\left(\\cos\\theta+i\\sin\\theta\\right)$, so $\\theta$ goes all the way round the circle",
+                    latex(r),
+                    latex(r)
+                ),
+                inner.clone(),
+            );
+            circle_letter = Some(z.clone());
+        }
+    }
+    let Ok(Form::Expr(body)) = read(&inner, defs) else {
+        return None;
+    };
+    if circle_letter.is_some() {
+        let tidy_body = tidy::final_form(&nice(&expand(&body)), &mut Steps::quiet());
+        st.push("Work out the real part", latex(&tidy_body));
+    }
+    let names = ordered_names(&body);
+    let [v] = names.as_slice() else {
+        return None;
+    };
+    // A bare letter (often the solution of a differential equation on
+    // another row) is not a function to maximize here.
+    if matches!(&body, Sym::Var(_)) {
+        return None;
+    }
+    let interval = under
+        .as_deref()
+        .filter(|_| circle_letter.is_none())
+        .and_then(|u| read_interval(u, v, defs));
+    let done = match interval {
+        Some((a, b)) => extrema::on_interval(&body, v, &a, &b, want, &mut st),
+        None => extrema::extrema(&body, v, "f", want, &mut st),
+    };
+    let mut report = Report {
+        op: op.into(),
+        choices: vec![choice(op, label)],
+        steps: st.list,
+        ..Default::default()
+    };
+    match done {
+        Ok((result, answer)) => {
+            report.result = Some(result);
+            report.answer = answer;
+        }
+        Err(e) => report.error = Some(e),
+    }
+    Some(report)
+}
+
+/// The index of the `}` that closes a group whose `{` came just before `s`.
+fn parametric_close(s: &str) -> Option<usize> {
+    let mut depth = 0i32;
+    for (i, c) in s.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth == 0 => return Some(i),
+            '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A row `|z| = r` with r a positive number: the letter and r.
+fn modulus_row(row: &str, defs: &Defs) -> Option<(String, Sym)> {
+    let compact: String = row.chars().filter(|c| !c.is_whitespace()).collect();
+    let body = compact
+        .strip_prefix("\\left|")
+        .and_then(|r| r.split_once("\\right|="))
+        .or_else(|| compact.strip_prefix('|').and_then(|r| r.split_once("|=")))?;
+    let (z, r) = body;
+    if z.chars().count() != 1 || !z.chars().all(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let Ok(Statement::Expr(e)) = crate::parse(r) else {
+        return None;
+    };
+    let r = to_sym(&e, defs).ok()?;
+    (r.is_constant() && r.value() > 0.0).then(|| (z.to_owned(), r))
+}
+
+/// Whether the single letter `z` appears in `latex` on its own (not inside
+/// a command name such as \zeta).
+fn mentions_letter(latex: &str, z: &str) -> bool {
+    replace_letter(latex, z, "\u{1}") != latex
+}
+
+fn replace_letter(latex: &str, z: &str, with: &str) -> String {
+    let mut out = String::new();
+    let chars: Vec<char> = latex.chars().collect();
+    let zc = z.chars().next().unwrap_or(' ');
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\\' {
+            // Copy the whole command name.
+            out.push(c);
+            i += 1;
+            while i < chars.len() && chars[i].is_ascii_alphabetic() {
+                out.push(chars[i]);
+                i += 1;
+            }
+            continue;
+        }
+        if c == zc {
+            out.push_str(with);
+        } else {
+            out.push(c);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// `a \le t \le b` (or < ) under a max or min, for the letter `v`.
+fn read_interval(u: &str, v: &str, defs: &Defs) -> Option<(Sym, Sym)> {
+    let parts: Vec<&str> = u
+        .split("\\le")
+        .flat_map(|p| p.split('<'))
+        .map(|p| p.trim().trim_start_matches("q").trim())
+        .collect();
+    let [a, mid, b] = parts.as_slice() else {
+        return None;
+    };
+    if mid.trim() != v {
+        return None;
+    }
+    let num = |s: &str| -> Option<Sym> {
+        let Ok(Statement::Expr(e)) = crate::parse(s) else {
+            return None;
+        };
+        to_sym(&e, defs).ok().filter(Sym::is_constant)
+    };
+    Some((num(a)?, num(b)?))
+}
+
+/// Whether `\left(` and `\right)` pair up all the way through `s`, so a
+/// bracket opened at the start isn't closed before the end.
+fn balanced(s: &str) -> bool {
+    let mut depth = 0i32;
+    let mut i = 0;
+    while i < s.len() {
+        if s[i..].starts_with("\\left") {
+            depth += 1;
+            i += 5;
+        } else if s[i..].starts_with("\\right") {
+            depth -= 1;
+            if depth < 0 {
+                return false;
+            }
+            i += 6;
+        } else {
+            i += s[i..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    depth == 0
+}
 
 pub(crate) type Done = Result<(String, Option<String>), String>;
 
@@ -1193,7 +1450,11 @@ pub(crate) fn simplify_first(s: &Sym, what: &str, st: &mut Steps) -> Sym {
     }
     let mut quiet = Steps::new();
     let out = tidy::final_form(s, &mut quiet);
-    if out == *s || latex(&out).len() >= latex(s).len() {
+    let (new_len, old_len) = (latex(&out).len(), latex(s).len());
+    // As long, but with a root gone (√(1 − sin²x) = |cos x|), is simpler.
+    let roots = |t: &str| t.matches("\\sqrt").count();
+    let fewer_roots = roots(&latex(&out)) < roots(&latex(s));
+    if out == *s || new_len > old_len || (new_len == old_len && !fewer_roots) {
         return s.clone();
     }
     st.push(format!("Simplify the {what} first"), latex(s));
@@ -1216,6 +1477,7 @@ pub fn polish(report: &mut Report, others: &[String]) {
         || cplx::is_complex_op(&report.op)
         || vecalc::is_vector_op(&report.op)
         || fourier::is_fourier_op(&report.op)
+        || matches!(report.op.as_str(), "max" | "min" | "critical")
     {
         return;
     }
@@ -1239,7 +1501,12 @@ pub fn polish(report: &mut Report, others: &[String]) {
             .as_bytes()
             .windows(2)
             .any(|w| w[0] == b'.' && w[1].is_ascii_digit());
-        if has_decimal || (lhs.is_none() && part.contains("\\approx")) || rhs.is_empty() {
+        // Whole numbers past 15 digits would read back rounded (as f64).
+        let long_number = rhs
+            .split(|c: char| !c.is_ascii_digit())
+            .any(|d| d.len() > 15);
+        // Catalan's G would read back as the gravitational constant.
+        if has_decimal || long_number || rhs.is_empty() || rhs.contains("\\mathrm{G}") {
             out.push(part.to_owned());
             continue;
         }
@@ -1253,6 +1520,11 @@ pub fn polish(report: &mut Report, others: &[String]) {
             out.push(part.to_owned());
             continue;
         };
+        // x ≈ 0.57 names a letter, not an exact value: it stays.
+        if lhs.is_none() && part.contains("\\approx") && !value.is_constant() {
+            out.push(part.to_owned());
+            continue;
+        }
         let mut quiet = Steps::new();
         let best = match shape {
             Some(shape) => tidy::final_form_in(&value, shape, &mut quiet),
@@ -2000,6 +2272,11 @@ fn integral_op(s: &Sym, v: &str, bounds: Option<(Bound, Bound)>, st: &mut Steps)
             }
         }
     }
+    if let Some((Bound::At(lo), Bound::At(hi))) = &bounds {
+        if let Some(done) = split_absolute(s, v, lo, hi, st) {
+            return done;
+        }
+    }
     if let Some((lo, hi)) = &bounds {
         let mut quiet = Steps::quiet();
         if integrate::antiderivative(s, v, &mut quiet).is_none() {
@@ -2019,6 +2296,143 @@ fn integral_op(s: &Sym, v: &str, bounds: Option<(Bound, Bound)>, st: &mut Steps)
 /// in t = ln v, which turns slow power-and-log tails into fast exponential
 /// ones); an oscillating tail that never settles gives NaN rather than a
 /// confident wrong number.
+/// ∫ₐᵇ of something with |u| in it: split where u = 0, so on each piece
+/// |u| is u or −u, and integrate each piece.
+fn split_absolute(s: &Sym, v: &str, lo: &Sym, hi: &Sym, st: &mut Steps) -> Option<Done> {
+    if !lo.is_constant() || !hi.is_constant() {
+        return None;
+    }
+    let (a, b) = (lo.value(), hi.value());
+    if a >= b || !a.is_finite() || !b.is_finite() {
+        return None;
+    }
+    let mut inside: Vec<Sym> = Vec::new();
+    trigint::walk(s, &mut |t| {
+        if let Sym::Fn(Func::Abs, u) = t {
+            if u.has(v) && !inside.contains(u) {
+                inside.push((**u).clone());
+            }
+        }
+    });
+    if inside.is_empty()
+        || inside.len() > 2
+        || s.names().iter().any(|n| n != v && !is_constant_name(n))
+    {
+        return None;
+    }
+    // Where each inside is zero, strictly between the bounds.
+    let mut cuts: Vec<Sym> = Vec::new();
+    for u in &inside {
+        let roots = match solve::solve(u.clone(), n(0), v, &mut Steps::quiet(), 0) {
+            solve::Outcome::Roots(r) => r,
+            _ => return None,
+        };
+        let k = solve::integer_name(v);
+        for r in roots {
+            let family: Vec<Sym> = if r.has(k) {
+                (-200..=200).map(|j| nice(&r.subs_var(k, &n(j)))).collect()
+            } else {
+                vec![r]
+            };
+            for c in family {
+                let x = c.value();
+                if x > a + 1e-12
+                    && x < b - 1e-12
+                    && !cuts.iter().any(|d| (d.value() - x).abs() < 1e-9)
+                {
+                    cuts.push(c);
+                }
+            }
+            if cuts.len() > 40 {
+                return None;
+            }
+        }
+    }
+    cuts.sort_by(|p, q| p.value().total_cmp(&q.value()));
+    let mut points = vec![lo.clone()];
+    points.extend(cuts.iter().cloned());
+    points.push(hi.clone());
+    let mark = st.mark();
+    let x = name(v);
+    if cuts.is_empty() {
+        st.push(
+            "Inside the absolute value the sign doesn't change between the bounds",
+            "",
+        );
+    } else {
+        st.push(
+            format!(
+                "The absolute value changes form where its inside is zero: split the integral at ${}$",
+                cuts.iter().map(|c| format!("{x}={}", latex(c))).collect::<Vec<_>>().join(",\\ ")
+            ),
+            "",
+        );
+    }
+    let mut total = Vec::new();
+    for w in points.windows(2) {
+        let (p, q) = (&w[0], &w[1]);
+        let mid = (p.value() + q.value()) / 2.0;
+        let piece = nice(&tidy::map(s, &|t| match t {
+            Sym::Fn(Func::Abs, u) if u.has(v) => Some(if u.at(v, mid) >= 0.0 {
+                (**u).clone()
+            } else {
+                neg((**u).clone())
+            }),
+            _ => None,
+        }));
+        st.push(
+            format!(
+                "From ${}$ to ${}$ the absolute value is the inside{}",
+                latex(p),
+                latex(q),
+                if inside.iter().all(|u| u.at(v, mid) >= 0.0) {
+                    ""
+                } else {
+                    " with its sign changed"
+                }
+            ),
+            format!(
+                "\\int_{{{}}}^{{{}}}{}\\ d{x}",
+                latex(p),
+                latex(q),
+                latex(&piece)
+            ),
+        );
+        let Some(f) = integrate::antiderivative(&piece, v, st) else {
+            st.undo(mark);
+            return None;
+        };
+        let value = nice(&sub(f.subs_var(v, q), f.subs_var(v, p)));
+        if !value.value().is_finite() {
+            st.undo(mark);
+            return None;
+        }
+        st.push(
+            "Put in the bounds",
+            format!(
+                "\\int_{{{}}}^{{{}}}{}\\ d{x}={}",
+                latex(p),
+                latex(q),
+                latex(&piece),
+                latex(&value)
+            ),
+        );
+        total.push(value);
+    }
+    let sum = nice(&add(total));
+    if points.len() > 2 {
+        st.push("Add the pieces", latex(&sum));
+    }
+    let sum = tidy::final_form(&sum, st);
+    let check = settled_integral(s, v, a, b);
+    if check.is_finite() && (check - sum.value()).abs() > 1e-6 * (1.0 + check.abs()) {
+        st.undo(mark);
+        return None;
+    }
+    st.push("Checked numerically", "");
+    Some(Ok((with_approx(&sum), Some(latex(&sum)))))
+}
+
 pub(crate) fn settled_integral(s: &Sym, v: &str, a: f64, b: f64) -> f64 {
     let integrate = crate::calculus::integrate;
     if a.is_finite() && b.is_finite() {
@@ -2491,14 +2905,25 @@ pub(crate) fn finish_numeric(num: f64, st: &mut Steps) -> Done {
     }
     if let Some(exact) = identify(num) {
         let result = with_approx(&exact);
+        let catalan = if exact.has(CATALAN) {
+            " ($\\mathrm{G}=1-\\frac{1}{3^{2}}+\\frac{1}{5^{2}}-\\dots\\approx 0.9160$ is Catalan's constant)"
+        } else {
+            ""
+        };
         st.push(
             format!(
-                "The value matches ${}$ to 10 significant figures, so that is almost certainly its exact value (recognized from the number, not derived)",
+                "The value matches ${}$ to 10 significant figures, so that is almost certainly its exact value (recognized from the number, not derived){catalan}",
                 latex(&exact)
             ),
             result.clone(),
         );
-        return Ok((result, Some(latex(&exact))));
+        // G alone would read as the gravitational constant on the graph.
+        let answer = if exact.has(CATALAN) {
+            crate::format::value_latex(num)
+        } else {
+            latex(&exact)
+        };
+        return Ok((result, Some(answer)));
     }
     let shown = crate::format::value_latex(num);
     st.push("So", format!("\\approx {shown}"));
@@ -2537,6 +2962,12 @@ pub(crate) fn identify(v: f64) -> Option<Sym> {
         var(EULER),
         powi(func(Func::Gamma, frac(1, 4)), 2),
         powi(func(Func::Gamma, frac(1, 3)), 3),
+        var(CATALAN),
+        func(Func::Ln, add2(n(1), var("e"))),
+        mul2(pi(), func(Func::Ln, div(add2(n(1), sqrt(n(5))), n(2)))),
+        mul2(pi(), func(Func::Ln, add2(n(1), sqrt(n(2))))),
+        powi(func(Func::Ln, n(2)), 3),
+        mul2(powi(pi(), 2), func(Func::Ln, n(2))),
     ];
     let tol = 2e-10 * v.abs().max(1.0);
     let mut best: Option<(i128, Sym)> = None;
@@ -2592,7 +3023,7 @@ pub(crate) fn identify(v: f64) -> Option<Sym> {
     best.map(|(_, s)| s)
 }
 
-fn has_decimal(s: &Sym) -> bool {
+pub(crate) fn has_decimal(s: &Sym) -> bool {
     let mut found = false;
     trigint::walk(s, &mut |t| found |= matches!(t, Sym::Real(_)));
     found
@@ -2842,12 +3273,37 @@ pub fn solution_definition(
         compact.contains(&format!("{letter}(")) || compact.contains(&format!("{letter}\\left("))
     };
     if ode {
-        if !calls("y") || !initial.given() {
+        // With no starting point only a solution with no constant left
+        // (such as the polynomial solution) can be used.
+        if !calls("y") {
             return None;
         }
         let r = run_row(latex, others, Some("ode"), initial);
         let answer = r.answer.filter(|_| r.error.is_none())?;
-        let body = answer.strip_prefix("y=")?;
+        let root;
+        let body = match answer.strip_prefix("y=") {
+            Some(b) => b,
+            None => {
+                // y² = B: y = √B or −√B, whichever goes through the start.
+                let b = answer.strip_prefix("y^{2}=")?;
+                let (x0, y0) = start_point(initial, others)?;
+                let defs = Defs::from_rows(others);
+                let Ok(Statement::Expr(e)) = crate::parse(b) else {
+                    return None;
+                };
+                let bv = to_sym(&e, &defs).ok()?.at("x", x0);
+                let through = bv > 0.0 && (bv.sqrt() - y0.abs()).abs() <= 1e-9 * (1.0 + y0.abs());
+                if !through {
+                    return None;
+                }
+                root = if y0 > 0.0 {
+                    format!("\\sqrt{{{b}}}")
+                } else {
+                    format!("-\\sqrt{{{b}}}")
+                };
+                &root
+            }
+        };
         if body.contains("c_{") || body.contains('C') {
             return None;
         }
@@ -2865,6 +3321,29 @@ pub fn solution_definition(
     answer
         .contains("(x,t)=")
         .then(|| (answer.replace("(x,t)", "\\left(x,t\\right)"), r.steps))
+}
+
+/// The starting point (x₀, y(x₀)) of a differential equation's row.
+fn start_point(initial: &Initial, others: &[String]) -> Option<(f64, f64)> {
+    let defs = Defs::from_rows(others);
+    let value = |t: &str| -> Option<f64> {
+        let Ok(Statement::Expr(e)) = crate::parse(t) else {
+            return None;
+        };
+        Some(to_sym(&e, &defs).ok()?.value()).filter(|v| v.is_finite())
+    };
+    if let Some(seeds) = &initial.seeds {
+        if let Ok(Statement::Expr(Expr::Point(a, b))) = crate::parse(seeds) {
+            let (a, b) = (
+                to_sym(&a, &defs).ok()?.value(),
+                to_sym(&b, &defs).ok()?.value(),
+            );
+            return (a.is_finite() && b.is_finite()).then_some((a, b));
+        }
+    }
+    let (k, x, y) = initial.at.first()?;
+    (*k == 0).then_some(())?;
+    Some((value(x)?, value(y)?))
 }
 
 pub fn in_typed_letters(report: &mut Report, source: &str) {

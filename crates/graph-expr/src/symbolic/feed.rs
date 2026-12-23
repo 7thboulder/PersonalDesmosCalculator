@@ -103,10 +103,20 @@ pub fn letters_of(latex: &str, others: &[String]) -> Option<Letters> {
     let [p] = primed.as_slice() else {
         return None;
     };
-    if p == "y" || !plain_letter(p) || names.iter().any(|n| n == "y" || n.starts_with("y'")) {
+    let uses = |v: &str| names.iter().any(|n| n == v);
+    // y' = 0.2e^{−0.2t} − 0.05y: no x anywhere, so t is the variable (t
+    // must not be read as a constant), unless a row gives t a value.
+    if p == "y" {
+        let set = |v: &str| defs.is_var(v);
+        return (uses("t") && !uses("x") && !set("t")).then(|| Letters {
+            unknown: "y".into(),
+            var: "t".into(),
+            calls: false,
+        });
+    }
+    if !plain_letter(p) || names.iter().any(|n| n == "y" || n.starts_with("y'")) {
         return None;
     }
-    let uses = |v: &str| names.iter().any(|n| n == v);
     let var = if uses("t") || p == "x" || !uses("x") {
         "t"
     } else {
@@ -1115,4 +1125,444 @@ pub fn conditions_for(latex: &str, others: &[String]) -> Option<(Initial, Vec<St
             .unwrap_or_else(|| ("y".to_owned(), "x".to_owned())),
     };
     conditions_in_rows(&unknown, &var, others)
+}
+
+/// `M dx + N dy = 0` (terms ending in dx or dy on either side, in any
+/// order) as `\frac{dy}{dx} = -\frac{M}{N}`, which the rest of Solve reads
+/// as a differential equation. None when the row isn't of that form.
+pub fn differential_form(latex: &str) -> Option<String> {
+    let (left, right) = split_eq(latex)?;
+    let mut m: Vec<String> = Vec::new();
+    let mut nn: Vec<String> = Vec::new();
+    for (side, flip) in [(left, false), (right, true)] {
+        for (sign, term) in top_terms(side) {
+            let t = trim_spacing(&term);
+            if t.is_empty() || t == "0" {
+                continue;
+            }
+            let negative = sign ^ flip;
+            let (coef, which) = match t.strip_suffix("dx") {
+                Some(c) => (c, &mut m),
+                None => (t.strip_suffix("dy")?, &mut nn),
+            };
+            let c = trim_spacing(coef);
+            let c = if c.is_empty() { "1" } else { c };
+            // Square brackets group here; the engine would read them as a list.
+            let c = c
+                .replace("\\left[", "\\left(")
+                .replace("\\right]", "\\right)")
+                .replace('[', "(")
+                .replace(']', ")");
+            let c = format!("\\left({c}\\right)");
+            which.push(if negative {
+                format!("-{c}")
+            } else {
+                format!("+{c}")
+            });
+        }
+    }
+    if m.is_empty() || nn.is_empty() {
+        return None;
+    }
+    let join = |v: &[String]| {
+        let s = v.concat();
+        s.strip_prefix('+').map(str::to_owned).unwrap_or(s)
+    };
+    Some(format!(
+        "\\frac{{dy}}{{dx}}=-\\frac{{{}}}{{{}}}",
+        join(&m),
+        join(&nn)
+    ))
+}
+
+/// `s` without spaces, `\ `, `\,` or `\cdot` at its ends.
+fn trim_spacing(s: &str) -> &str {
+    let mut t = s.trim();
+    loop {
+        let before = t;
+        for mark in ["\\ ", "\\,", "\\cdot", "\\;"] {
+            t = t.strip_suffix(mark).unwrap_or(t).trim();
+        }
+        t = t.trim_end_matches('\\').trim();
+        if t == before {
+            return t;
+        }
+    }
+}
+
+/// The two sides of the one `=` outside every bracket.
+fn split_eq(latex: &str) -> Option<(&str, &str)> {
+    let k = super::top_level_eq(latex)?;
+    Some((&latex[..k], &latex[k + 1..]))
+}
+
+/// The terms of a sum outside every bracket, each with whether a minus
+/// sign comes before it.
+fn top_terms(s: &str) -> Vec<(bool, String)> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut cur = String::new();
+    let mut negative = false;
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let rest: String = chars[i..].iter().take(7).collect();
+        if rest.starts_with("\\left") {
+            depth += 1;
+        } else if rest.starts_with("\\right") {
+            depth -= 1;
+        }
+        match c {
+            '{' | '(' | '[' => depth += 1,
+            '}' | ')' | ']' => depth -= 1,
+            '+' | '-' if depth == 0 => {
+                if !cur.trim().is_empty() {
+                    out.push((negative, std::mem::take(&mut cur)));
+                } else {
+                    cur.clear();
+                }
+                negative = c == '-';
+                i += 1;
+                continue;
+            }
+            _ => {}
+        }
+        cur.push(c);
+        i += 1;
+    }
+    if !cur.trim().is_empty() {
+        out.push((negative, cur));
+    }
+    out
+}
+
+/// `\lim_{x\to a^{+}} y(x) = b` as the condition on a first-order
+/// differential equation: its general solution y = G(x, C), with C chosen
+/// so that G tends to b at a. The solution as a row `y(x) = …`, the steps,
+/// and the condition row it used.
+pub fn limit_condition(ode: &str, others: &[String]) -> Option<(String, Vec<super::Step>, String)> {
+    if !is_ode(ode) {
+        return None;
+    }
+    let (row, a, side, b) = others.iter().find_map(|o| {
+        let (a, side, b) = read_limit_row(o)?;
+        Some((o.clone(), a, side, b))
+    })?;
+    let rest: Vec<String> = others.iter().filter(|o| **o != row).cloned().collect();
+    let general = super::run(ode, &rest, Some("ode:general"));
+    if general.error.is_some() {
+        return None;
+    }
+    let answer = general.answer.clone()?;
+    let body = answer.strip_prefix("y=")?;
+    let defs = Defs::from_rows(&rest);
+    let g = match crate::parse(body).ok()? {
+        Statement::Expr(e) => super::convert::to_sym(&e, &defs).ok()?,
+        _ => return None,
+    };
+    let c = ["C", "C_{1}", "c_{1}"]
+        .into_iter()
+        .find(|c| g.has(c))?
+        .to_owned();
+    let mut st = super::Steps::new();
+    st.list.extend(general.steps);
+    let at = |cv: i128, st: &mut super::Steps| -> Option<Sym> {
+        let gc = super::nice(&g.subs_var(&c, &n(cv)));
+        super::limits::finite_limit(&gc, "x", &a, st)
+    };
+    let mut quiet = super::Steps::quiet();
+    let (l0, l1) = (at(0, &mut quiet)?, at(1, &mut quiet)?);
+    // The limit is l0 + (l1 − l0)C, so C = (b − l0)/(l1 − l0).
+    let slope = super::nice(&sub(l1, l0.clone()));
+    if slope.is_zero() {
+        return None;
+    }
+    let (l0_shown, slope_shown) = (l0.clone(), slope.clone());
+    let cv = super::nice(&div(sub(b.clone(), l0), slope));
+    let fitted = super::nice(&g.subs_var(&c, &cv));
+    let side_text = match side {
+        Some(true) => "^{+}",
+        Some(false) => "^{-}",
+        None => "",
+    };
+    let shown = |s: &Sym| super::latex::latex(s);
+    st.push(
+        format!(
+            "Use the condition: as $x\\to {}{side_text}$, $y$ tends to ${}$",
+            shown(&a),
+            shown(&b)
+        ),
+        format!(
+            "\\lim_{{x\\to {}{side_text}}}\\left({}\\right)={}={}",
+            shown(&a),
+            shown(&g),
+            shown(&super::nice(&add2(
+                l0_shown.clone(),
+                mul2(slope_shown.clone(), var(&c))
+            ))),
+            shown(&b)
+        ),
+    );
+    st.push(
+        format!("Take the limit and solve for ${}$", super::latex::name(&c)),
+        format!("{}={}", super::latex::name(&c), shown(&cv)),
+    );
+    st.push("So the solution is", format!("y={}", shown(&fitted)));
+    // The solution must really tend to b.
+    let near = a.value() + if side == Some(false) { -1e-7 } else { 1e-7 };
+    let got = fitted.at("x", near);
+    if !got.is_finite() || (got - b.value()).abs() > 1e-3 * (1.0 + b.value().abs()) {
+        return None;
+    }
+    Some((
+        format!("y\\left(x\\right)={}", shown(&fitted)),
+        st.list,
+        row,
+    ))
+}
+
+/// `\lim_{x\to a^{±}} y(x) = b` (or `\lim … y = b`): a, the side (true for
+/// from above), and b.
+fn read_limit_row(latex: &str) -> Option<(Sym, Option<bool>, Sym)> {
+    let s: String = latex.chars().filter(|c| !c.is_whitespace()).collect();
+    let rest = s.strip_prefix("\\lim_{x\\to")?;
+    let end = {
+        let mut depth = 0;
+        let mut found = None;
+        for (i, c) in rest.char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' if depth == 0 => {
+                    found = Some(i);
+                    break;
+                }
+                '}' => depth -= 1,
+                _ => {}
+            }
+        }
+        found?
+    };
+    let mut point = &rest[..end];
+    let mut side = None;
+    for (mark, above) in [("^{+}", true), ("^{-}", false), ("^+", true), ("^-", false)] {
+        if let Some(p) = point.strip_suffix(mark) {
+            point = p;
+            side = Some(above);
+            break;
+        }
+    }
+    let after = &rest[end + 1..];
+    let value = ["y\\left(x\\right)=", "y(x)=", "y="]
+        .iter()
+        .find_map(|p| after.strip_prefix(p))?;
+    let defs = Defs::default();
+    let read = |t: &str| -> Option<Sym> {
+        match crate::parse(t).ok()? {
+            Statement::Expr(e) => super::convert::to_sym(&e, &defs).ok(),
+            _ => None,
+        }
+    };
+    let (a, b) = (read(point)?, read(value)?);
+    (a.is_constant() && b.is_constant() && a.value().is_finite()).then_some((a, side, b))
+}
+
+/// The calls `f(…)` in `latex`: (start, end, argument) for each.
+fn calls_of(latex: &str, f: char) -> Vec<(usize, usize, String)> {
+    let mut out = Vec::new();
+    let b = latex.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i] as char;
+        let standalone = c == f
+            && (i == 0 || {
+                // Not part of a command name or a longer word.
+                let before = &latex[..i];
+                let run = before.trim_end_matches(|ch: char| ch.is_ascii_alphabetic());
+                !run.ends_with('\\') && !before.ends_with(|ch: char| ch.is_ascii_alphabetic())
+            });
+        if standalone {
+            let rest = &latex[i + 1..];
+            let (open, close) = if rest.starts_with("\\left(") {
+                ("\\left(", "\\right)")
+            } else if rest.starts_with('(') {
+                ("(", ")")
+            } else {
+                i += 1;
+                continue;
+            };
+            let body_start = i + 1 + open.len();
+            // Find the matching close.
+            let mut depth = 0i32;
+            let mut j = body_start;
+            let mut end = None;
+            while j < latex.len() {
+                let s = &latex[j..];
+                if s.starts_with(open) {
+                    depth += 1;
+                    j += open.len();
+                } else if s.starts_with(close) {
+                    if depth == 0 {
+                        end = Some(j);
+                        break;
+                    }
+                    depth -= 1;
+                    j += close.len();
+                } else {
+                    j += s.chars().next().map_or(1, char::len_utf8);
+                }
+            }
+            let Some(e) = end else { break };
+            out.push((i, e + close.len(), latex[body_start..e].to_owned()));
+            i = e + close.len();
+            continue;
+        }
+        i += latex[i..].chars().next().map_or(1, char::len_utf8);
+    }
+    out
+}
+
+/// A row relating two unknown functions, as 2f(x) = 2g(x) + 1, where g is
+/// the unknown of a differential equation on another row: f is written in
+/// terms of g everywhere (f(a) = g(a) + ½), so conditions on f become
+/// conditions on g. The rewritten row and other rows, and the step.
+pub fn relate_functions(source: &str, others: &[String]) -> Option<(String, Vec<String>, Step)> {
+    for (k, rel) in others.iter().enumerate() {
+        let Some((l, r)) = split_eq(rel) else {
+            continue;
+        };
+        if rel.contains('\'') {
+            continue;
+        }
+        let letters: Vec<char> = ('a'..='z')
+            .filter(|c| !calls_of(rel, *c).is_empty())
+            .collect();
+        let [f1, f2] = letters.as_slice() else {
+            continue;
+        };
+        // The one with a derivative row is g (the unknown); the other is f.
+        let primed = |c: char| {
+            others
+                .iter()
+                .any(|o| o.contains(&format!("{c}'")) || o.contains(&format!("{c}^{{\\prime")))
+        };
+        let (f, g) = match (primed(*f1), primed(*f2)) {
+            (false, true) => (*f1, *f2),
+            (true, false) => (*f2, *f1),
+            _ => continue,
+        };
+        // Both called at the same plain letter.
+        let fc = calls_of(rel, f);
+        let gc = calls_of(rel, g);
+        let arg = fc.first()?.2.trim().to_owned();
+        if arg.chars().count() != 1 || fc.iter().chain(&gc).any(|(_, _, a)| a.trim() != arg) {
+            continue;
+        }
+        // Solve the relation for f(x), with f(x), g(x) as letters.
+        let (fx, gx) = ("\\Upsilon", "\\Xi");
+        let swap = |s: &str| -> String {
+            let mut s = s.to_owned();
+            for (c, with) in [(f, fx), (g, gx)] {
+                let calls = calls_of(&s, c);
+                for (a, b, _) in calls.into_iter().rev() {
+                    s.replace_range(a..b, &format!("{with} "));
+                }
+            }
+            s
+        };
+        let defs = Defs::from_rows(&[]);
+        let read = |s: &str| -> Option<Sym> {
+            let Ok(Statement::Expr(e)) = crate::parse(s) else {
+                return None;
+            };
+            convert::to_sym(&e, &defs).ok()
+        };
+        let (ls, rs) = (read(&swap(l))?, read(&swap(r))?);
+        let fname = ls
+            .names()
+            .into_iter()
+            .chain(rs.names())
+            .find(|n| n.contains("psilon"))?;
+        let gname = ls
+            .names()
+            .into_iter()
+            .chain(rs.names())
+            .find(|n| n.contains("Xi"))?;
+        let super::solve::Outcome::Roots(roots) =
+            super::solve::solve(ls, rs, &fname, &mut Steps::quiet(), 0)
+        else {
+            continue;
+        };
+        let [expr] = roots.as_slice() else { continue };
+        if expr.has(&fname) || !expr.has(&gname) {
+            continue;
+        }
+        let expr_latex = latex(expr);
+        let in_terms = |a: &str| -> String {
+            format!(
+                "\\left({}\\right)",
+                expr_latex.replace(&latex(&var(&gname)), &format!("{g}\\left({a}\\right)"))
+            )
+        };
+        let rewrite = |s: &str| -> String {
+            let mut s = s.to_owned();
+            for (a, b, inner) in calls_of(&s, f).into_iter().rev() {
+                s.replace_range(a..b, &in_terms(&inner));
+            }
+            s
+        };
+        // A condition f(a) = b becomes g(a) = …, solved for g(a).
+        let as_condition = |s: &str| -> String {
+            let new = rewrite(s);
+            if new == s {
+                return new;
+            }
+            let calls = calls_of(&new, g);
+            let Some((_, _, a)) = calls.first() else {
+                return new;
+            };
+            if calls.iter().any(|(_, _, b)| b != a) || calls_of(s, f).len() != 1 {
+                return new;
+            }
+            let Some((l2, r2)) = split_eq(&new) else {
+                return new;
+            };
+            let swapped = |t: &str| {
+                let mut t = t.to_owned();
+                for (x0, x1, _) in calls_of(&t, g).into_iter().rev() {
+                    t.replace_range(x0..x1, &format!("{gx} "));
+                }
+                t
+            };
+            let (Some(lv), Some(rv)) = (read(&swapped(l2)), read(&swapped(r2))) else {
+                return new;
+            };
+            match super::solve::solve(lv, rv, &gname, &mut Steps::quiet(), 0) {
+                super::solve::Outcome::Roots(v) if v.len() == 1 && v[0].is_constant() => {
+                    format!("{g}\\left({a}\\right)={}", latex(&nice(&v[0])))
+                }
+                _ => new,
+            }
+        };
+        let mut rest: Vec<String> = Vec::new();
+        for (j, o) in others.iter().enumerate() {
+            if j != k {
+                rest.push(as_condition(o));
+            }
+        }
+        let new_source = rewrite(source);
+        let step = Step {
+            note: format!(
+                "Solve the row ${rel}$ for ${f}\\left({arg}\\right)$ and use it wherever ${f}$ appears, so everything is about ${g}$"
+            ),
+            latex: {
+                let t = in_terms(&arg);
+                let t = t.strip_prefix("\\left(").unwrap_or(&t);
+                let t = t.strip_suffix("\\right)").unwrap_or(t);
+                format!("{f}\\left({arg}\\right)={t}")
+            },
+        };
+        return Some((new_source, rest, step));
+    }
+    None
 }

@@ -165,6 +165,42 @@ pub(crate) fn integral(source: &str, defs: &Defs, st: &mut Steps) -> Option<Done
                 big_g.subs_var(&v, &add2(kv.clone(), n(1))),
                 big_g.subs_var(&v, &kv),
             )));
+            // Pieces where the general formula for a piece is wrong, as when
+            // k(k+1)/x² has k cancelled at k = 0 (that piece is 0, not 1),
+            // or where the antiderivative has a pole: done on their own.
+            let mut special: Vec<(i128, Sym)> = Vec::new();
+            for j in first..=last {
+                let gj = nice(&big_g.subs_var(k, &n(j)));
+                let ends = [gj.at(&v, j as f64), gj.at(&v, (j + 1) as f64)];
+                let general = h.subs_var(k, &n(j)).value();
+                if ends.iter().all(|e| e.is_finite()) {
+                    let actual = ends[1] - ends[0];
+                    if (actual - general).abs() > 1e-9 * (1.0 + actual.abs()) {
+                        let exact = nice(&sub(gj.subs_var(&v, &n(j + 1)), gj.subs_var(&v, &n(j))));
+                        special.push((j, exact));
+                    }
+                    continue;
+                }
+                if nice(&expand(&g.subs_var(k, &n(j)))).is_zero() {
+                    special.push((j, n(0)));
+                } else {
+                    return Some(Err(format!(
+                        "The piece from ${j}$ to ${}$ has a pole in it, so the integral doesn't converge",
+                        j + 1
+                    )));
+                }
+            }
+            for (j, value) in &special {
+                st.push(
+                    format!("The piece from ${j}$ to ${}$ is worked out on its own (the general formula doesn't hold there)", j + 1),
+                    format!(
+                        "\\int_{{{j}}}^{{{}}}{}\\ d{x}={}",
+                        j + 1,
+                        latex(&nice(&g.subs_var(k, &n(*j)))),
+                        latex(value)
+                    ),
+                );
+            }
             st.push(
                 "Evaluate each piece from the antiderivative",
                 format!(
@@ -197,10 +233,31 @@ pub(crate) fn integral(source: &str, defs: &Defs, st: &mut Steps) -> Option<Done
                         }
                         total = total.add(q.mul(s)?)?;
                     }
+                    // Take back what the formula gave the zero pieces.
+                    for (j, value) in &special {
+                        let wrong = nice(&h.subs_var(k, &n(*j))).as_q()?;
+                        total = total.sub(wrong)?.add(value.as_q()?)?;
+                    }
                     st.push(
                         "Add the pieces term by term with the power-sum formulas",
                         shown.join(",\\ "),
                     );
+                    if !special.is_empty() {
+                        st.push(
+                            "Swap in the pieces worked out on their own",
+                            special
+                                .iter()
+                                .map(|(j, value)| {
+                                    format!(
+                                        "{kk}={j}:\\ {}\\to {}",
+                                        latex(&nice(&h.subs_var(k, &n(*j)))),
+                                        latex(value)
+                                    )
+                                })
+                                .collect::<Vec<_>>()
+                                .join(",\\ "),
+                        );
+                    }
                     let result = Sym::Num(total);
                     let shown = with_approx(&result);
                     st.push("So", shown.clone());
@@ -210,7 +267,10 @@ pub(crate) fn integral(source: &str, defs: &Defs, st: &mut Steps) -> Option<Done
             // Otherwise add the pieces one by one.
             if last - first <= 60 {
                 let terms: Vec<Sym> = (first..=last)
-                    .map(|j| nice(&h.subs_var(k, &n(j))))
+                    .map(|j| match special.iter().find(|(i, _)| *i == j) {
+                        Some((_, value)) => value.clone(),
+                        None => nice(&h.subs_var(k, &n(j))),
+                    })
                     .collect();
                 let total = super::tidy::final_form(&nice(&add(terms)), &mut Steps::quiet());
                 let shown = with_approx(&total);
