@@ -1033,6 +1033,7 @@ mod tests {
                 eye: eye as f32,
                 center: view.center,
                 half: view.half,
+                reach: 1.0,
             }),
         };
         let text = graph_core::TextAtlas::empty();

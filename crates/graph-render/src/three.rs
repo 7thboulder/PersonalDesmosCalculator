@@ -307,6 +307,7 @@ const NO_RAYS: crate::Rays = crate::Rays {
     eye: 1.0,
     center: [0.0; 3],
     half: [1.0; 3],
+    reach: 1.0,
 };
 
 impl Renderer3 {

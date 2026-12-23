@@ -632,15 +632,16 @@ fn march_ray(
         hit: None,
         closest: None,
     };
-    // Where the ray enters and leaves the box.
-    let (mut t, mut out) = (0.0f64, end);
+    // Where the ray enters and leaves the box (or the open world).
+    let r = view.reach;
+    let (mut t, mut out) = (0.06f64, end);
     for i in 0..3 {
         if dir[i].abs() > 1e-12 {
-            let a = (-1.0 - eye[i]) / dir[i];
-            let c = (1.0 - eye[i]) / dir[i];
+            let a = (-r - eye[i]) / dir[i];
+            let c = (r - eye[i]) / dir[i];
             t = t.max(a.min(c));
             out = out.min(a.max(c));
-        } else if eye[i].abs() > 1.0 {
+        } else if eye[i].abs() > r {
             return found;
         }
     }
@@ -689,7 +690,7 @@ fn settle_on_surface(
                 .map(|i| (b[i] - start[i]).powi(2))
                 .sum::<f64>()
                 .sqrt();
-            let inside = b.iter().all(|v| v.abs() <= 1.0);
+            let inside = b.iter().all(|v| v.abs() <= view.reach);
             return (inside && moved < 0.5).then_some(b);
         }
         let step = (d * 0.25).max(close);
@@ -2008,8 +2009,6 @@ impl Engine {
         let style = three::BoxStyle::of(&self.grid);
         let lines = three::box_lines(view, scale, &style);
         let marks = self.lines3.as_ref().map_or(&[][..], |(_, l)| &l[..]);
-        // Opaque surfaces hide the numbers behind them; see-through ones don't.
-        let hiding: &[&Mesh] = if self.grid.translucent { &[] } else { &meshes };
         let fractals = self.fractals_3d(view);
         // Numbers behind a 3D fractal are hidden, as behind a surface: a ray
         // marched on the CPU, with a budget so turning stays smooth.
@@ -2017,7 +2016,7 @@ impl Engine {
         solid.retain(|(_, f)| f.opacity > 0.5);
         let budget = std::cell::Cell::new(4000u32);
         let hidden = |b: [f64; 3]| !solid.is_empty() && fractal_hides(view, &solid, b, &budget);
-        let mut overlay = three::box_labels_hiding(view, scale, &style, text, hiding, &hidden);
+        let mut overlay = three::box_labels_hiding(view, scale, &style, text, &hidden);
         overlay.extend_from_slice(extra);
         let step = three::steps(view);
         // Surfaces carry the square grid's lines; without it, lines so far
@@ -2053,6 +2052,7 @@ impl Engine {
                     eye: eye as f32,
                     center: view.center,
                     half: view.half,
+                    reach: view.reach as f32,
                 }
             }),
         };

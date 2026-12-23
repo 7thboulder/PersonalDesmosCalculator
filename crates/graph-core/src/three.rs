@@ -1343,14 +1343,8 @@ fn polar_grid(view: &View3, z: f64, scale: f32, out: &mut Vec<LineVertex>) {
 /// Numbers along each axis and the axes' names, as 2D triangles over the
 /// graph area. They are placed by projecting, so they are rebuilt whenever
 /// the camera turns.
-pub fn box_labels(
-    view: &View3,
-    scale: f32,
-    style: &BoxStyle,
-    text: &mut TextAtlas,
-    surfaces: &[&Mesh],
-) -> Vec<Vertex> {
-    box_labels_hiding(view, scale, style, text, surfaces, &|_| false)
+pub fn box_labels(view: &View3, scale: f32, style: &BoxStyle, text: &mut TextAtlas) -> Vec<Vertex> {
+    box_labels_hiding(view, scale, style, text, &|_| false)
 }
 
 /// As [`box_labels`], also leaving out numbers at box points `hidden`
@@ -1360,14 +1354,12 @@ pub fn box_labels_hiding(
     scale: f32,
     style: &BoxStyle,
     text: &mut TextAtlas,
-    surfaces: &[&Mesh],
     hidden: &dyn Fn([f64; 3]) -> bool,
 ) -> Vec<Vertex> {
     let mut out = Vec::new();
     if !text.has_font() {
         return out;
     }
-    let occluder = Occluder::new(view, surfaces);
     let origin = view.to_box([0.0; 3]);
     let world = view.is_world();
     let r = view.reach;
@@ -1412,29 +1404,68 @@ pub fn box_labels_hiding(
         let m = 2.0 * scale;
         a[0] < b[2] + m && b[0] < a[2] + m && a[1] < b[3] + m && b[1] < a[3] + m
     };
+    // Every number that could show, from all three axes: placed nearest
+    // the camera first, so which one gives way where two would overlap
+    // stays the same as the camera turns.
+    struct Number {
+        label: String,
+        spot: [f64; 2],
+        rect: [f32; 4],
+        depth: f64,
+    }
+    let mut numbers: Vec<Number> = Vec::new();
+    let mut bases = [origin; 3];
     for axis in 0..3 {
-        if !style.axes[axis] {
-            continue;
-        }
         let (p, q) = ((axis + 1) % 3, (axis + 2) % 3);
         // Along the axis when it is in the box, otherwise along the edge
         // of the box nearest to where it would be.
         let mut base = origin;
         base[p] = base[p].clamp(-r, r);
         base[q] = base[q].clamp(-r, r);
+        bases[axis] = base;
+        if !style.axes[axis] || !style.numbers[axis] {
+            continue;
+        }
+        let through = inside(origin[p]) && inside(origin[q]);
+        // The axis's direction on screen, and the side its numbers sit on,
+        // the same for every number on it so none jumps across as the
+        // camera turns: beside the z axis to the right, under the others,
+        // and away from the box's middle when the axis runs along an edge.
+        let pivot = view.project(base);
+        let mut ahead = base;
+        ahead[axis] += 0.05;
+        let ahead = view.project(ahead);
+        let (dx, dy) = (ahead[0] - pivot[0], ahead[1] - pivot[1]);
+        let len = (dx * dx + dy * dy).sqrt();
+        let (ux, uy) = if len > 1e-9 {
+            (dx / len, dy / len)
+        } else {
+            (0.0, 1.0)
+        };
+        let (mut nx, mut ny) = (-uy, ux);
+        let flip = if !through {
+            let mid = view.project([0.0; 3]);
+            (pivot[0] - mid[0]) * nx + (pivot[1] - mid[1]) * ny < 0.0
+        } else if axis == 2 || uy.abs() > 0.8 {
+            nx < 0.0
+        } else {
+            ny < 0.0
+        };
+        if flip {
+            nx = -nx;
+            ny = -ny;
+        }
+        let step_box = step[axis] / view.half[axis];
         let lo = view.center[axis] - label_reach * view.half[axis];
         let hi = view.center[axis] + label_reach * view.half[axis];
-        // Leave room at the ends for the axis's name.
         for i in line_indices(lo, hi, step[axis]) {
-            if !style.numbers[axis] {
-                break;
-            }
-            if i == 0 && inside(origin[p]) && inside(origin[q]) {
+            if i == 0 && through {
                 continue;
             }
             let mut b = base;
             b[axis] = (i as f64 * step[axis] - view.center[axis]) / view.half[axis];
-            if (!world && b[axis].abs() > 0.97) || !on_screen(b) {
+            // Leave room at the ends for the axis's name.
+            if (!world && b[axis].abs() > 0.97) || !on_screen(b) || hidden(b) {
                 continue;
             }
             let (label, exponent) = axis_label(i, step[axis]);
@@ -1443,39 +1474,54 @@ pub fn box_labels_hiding(
                 None => label,
             };
             let at = view.project(b);
-            // Beside the axis, at right angles to it on screen, on the
-            // side away from the middle of the box.
-            let mut ahead = b;
-            ahead[axis] += 0.05;
-            let ahead = view.project(ahead);
-            let (dx, dy) = (ahead[0] - at[0], ahead[1] - at[1]);
-            let len = (dx * dx + dy * dy).sqrt();
-            let (mut nx, mut ny) = if len > 1e-9 {
-                (-dy / len, dx / len)
-            } else {
-                (0.7, 0.7)
+            let w = text.measure(&label, size);
+            // Where the numbers crowd together along the axis (far off in
+            // the open world, or an axis seen end on) only every 2nd, 5th
+            // or 10th shows, decided by the step itself so the same ones
+            // stay as the camera turns.
+            let mut next = b;
+            next[axis] += step_box;
+            let n = view.project(next);
+            let gap = (n[0] - at[0]).hypot(n[1] - at[1]);
+            let need = ux.abs() * w as f64 + uy.abs() * size as f64 + 6.0 * scale as f64;
+            let Some(every) = [1i64, 2, 5, 10]
+                .into_iter()
+                .find(|&k| k as f64 * gap >= need)
+            else {
+                continue;
             };
-            let mid = view.project([0.0; 3]);
-            if (at[0] - mid[0]) * nx + (at[1] - mid[1]) * ny < 0.0 {
-                nx = -nx;
-                ny = -ny;
+            if i.rem_euclid(every) != 0 {
+                continue;
             }
             let reach = size as f64 * 0.9;
             let spot = [at[0] + nx * reach, at[1] + ny * reach];
-            let w = text.measure(&label, size);
             let rect = [
                 spot[0] as f32 - w / 2.0,
                 spot[1] as f32 - size * 0.5,
                 spot[0] as f32 + w / 2.0,
                 spot[1] as f32 + size * 0.5,
             ];
-            // A number on the axis where a surface hides it stays hidden.
-            if placed.iter().any(|p| overlaps(p, &rect)) || occluder.hides(view, b) || hidden(b) {
-                continue;
-            }
-            placed.push(rect);
-            centre(text, &label, size, spot, &mut out);
+            numbers.push(Number {
+                label,
+                spot,
+                rect,
+                depth: view.depth_of(b),
+            });
         }
+    }
+    numbers.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+    for n in &numbers {
+        if placed.iter().any(|p| overlaps(p, &n.rect)) {
+            continue;
+        }
+        placed.push(n.rect);
+        centre(text, &n.label, size, n.spot, &mut out);
+    }
+    for axis in 0..3 {
+        if !style.axes[axis] {
+            continue;
+        }
+        let base = bases[axis];
         let mut end = base;
         end[axis] = 1.12;
         if world {
@@ -1514,80 +1560,6 @@ pub fn box_labels_hiding(
         spoke_labels(view, scale, style.degrees, text, &mut out);
     }
     out
-}
-
-/// Whether a surface is in front of a point, seen from the camera: each
-/// surface vertex projected once, then each triangle tested.
-struct Occluder<'a> {
-    surfaces: &'a [&'a Mesh],
-    /// Screen x, y and depth of each vertex of each surface.
-    projected: Vec<Vec<[f64; 3]>>,
-}
-
-impl<'a> Occluder<'a> {
-    fn new(view: &View3, surfaces: &'a [&'a Mesh]) -> Occluder<'a> {
-        let toward = view.toward();
-        let projected = surfaces
-            .iter()
-            .map(|m| {
-                m.vertices
-                    .iter()
-                    .map(|v| {
-                        let b = v.pos.map(f64::from);
-                        let at = view.project(b);
-                        [at[0], at[1], EYE_DISTANCE - dot(b, toward)]
-                    })
-                    .collect()
-            })
-            .collect();
-        Occluder {
-            surfaces,
-            projected,
-        }
-    }
-
-    fn hides(&self, view: &View3, b: [f64; 3]) -> bool {
-        let at = view.project(b);
-        let depth = EYE_DISTANCE - dot(b, view.toward());
-        for (mesh, proj) in self.surfaces.iter().zip(&self.projected) {
-            for tri in mesh.indices.chunks_exact(3) {
-                let (i, j, k) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
-                let (Some(p), Some(q), Some(r)) = (proj.get(i), proj.get(j), proj.get(k)) else {
-                    continue;
-                };
-                if at[0] < p[0].min(q[0]).min(r[0])
-                    || at[0] > p[0].max(q[0]).max(r[0])
-                    || at[1] < p[1].min(q[1]).min(r[1])
-                    || at[1] > p[1].max(q[1]).max(r[1])
-                {
-                    continue;
-                }
-                let d = (q[1] - r[1]) * (p[0] - r[0]) + (r[0] - q[0]) * (p[1] - r[1]);
-                if d.abs() < 1e-12 {
-                    continue;
-                }
-                let u = ((q[1] - r[1]) * (at[0] - r[0]) + (r[0] - q[0]) * (at[1] - r[1])) / d;
-                let v = ((r[1] - p[1]) * (at[0] - r[0]) + (p[0] - r[0]) * (at[1] - r[1])) / d;
-                let w = 1.0 - u - v;
-                if u < 0.0 || v < 0.0 || w < 0.0 {
-                    continue;
-                }
-                let z = u * p[2] + v * q[2] + w * r[2];
-                if z >= depth - 0.02 {
-                    continue;
-                }
-                // Only the part of the surface inside the box is drawn.
-                let vs = &mesh.vertices;
-                let pos = |n: usize, c: usize| f64::from(vs[n].pos[c]);
-                let inside =
-                    view.shows([0, 1, 2].map(|c| u * pos(i, c) + v * pos(j, c) + w * pos(k, c)));
-                if inside {
-                    return true;
-                }
-            }
-        }
-        false
-    }
 }
 
 /// The polar grid's spokes, as Desmos labels them in 2D.
@@ -2021,7 +1993,7 @@ mod tests {
         // 12 edges, 5 grid lines each way at step 5 (-10 to 10), 3 axes.
         assert_eq!(lines.len(), (12 + 10 + 3) * 6);
         let mut text = TextAtlas::system();
-        let labels = box_labels(&v, 1.0, &style, &mut text, &[]);
+        let labels = box_labels(&v, 1.0, &style, &mut text);
         assert!(!text.has_font() || !labels.is_empty());
     }
 }
