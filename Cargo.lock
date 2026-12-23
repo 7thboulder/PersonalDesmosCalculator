@@ -1244,6 +1244,7 @@ version = "0.0.1"
 dependencies = [
  "bytemuck",
  "graph-core",
+ "naga",
  "pollster",
  "wgpu",
 ]
