@@ -112,3 +112,10 @@ fn sets_are_not_piecewise() {
     let r = run("x^2=4", &["A=\\left\\{x:x>0\\right\\}".to_string()], None);
     assert_eq!(r.result.as_deref(), Some("x=-2\\quad\\text{or}\\quad x=2"));
 }
+
+#[test]
+fn recurrences_are_left_to_the_recurrence_solver() {
+    let fact = "f\\left(n\\right)=\\left\\{n=0:1,2f\\left(n-1\\right)+1\\right\\}";
+    let r = run(fact, &[], None);
+    assert_ne!(r.op, "piecewise");
+}

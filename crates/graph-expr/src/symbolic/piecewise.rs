@@ -519,6 +519,13 @@ pub(super) fn run(
         return None;
     }
     let pw = locate(source, others, defs)?;
+    // A function defined by itself, f(n) = {n=0: 1, 2f(n−1)+1}, is a
+    // recurrence, which Solve reads on its own.
+    if let Some(f) = &pw.func {
+        if pw.cases.iter().any(|c| !find_calls(&c.val, f).is_empty()) {
+            return None;
+        }
+    }
     // A brace on its own is offered its Fourier transform first, as before.
     if op.is_none()
         && pw.row.is_none()
