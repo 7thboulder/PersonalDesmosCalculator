@@ -3665,7 +3665,7 @@
       ['\\left(\\cos t,\\sin t\\right)', 'Parametric curve'],
       ['y=x^2\\left\\{x>0\\right\\}', 'Restriction'],
       ['z=x\\left\\{0\\le x\\le 2\\pi\\ \\operatorname{and}\\ y\\ge 0\\right\\}', 'Both must hold: type and, or use {…}{…}. A comma, {a, b}, or "or" means either'],
-      ['\\left\\{x<0:-x,x\\right\\}', 'Piecewise'],
+      ['\\left\\{x<0:-x,x\\right\\}', 'Piecewise: type {x<0:-x,x}. It stacks at the colon; a comma starts the next line, ↑ ↓ move between lines. Solve works on it'],
       ['y_1\\sim mx_1+b', 'Regression: fits m and b'],
       ['\\hat{k}=2', 'A letter with a hat is a name of its own (type hat, then the letter)'],
       ["y'=x-y", 'Slope field, with solution curves through the points under it (drag them)'],

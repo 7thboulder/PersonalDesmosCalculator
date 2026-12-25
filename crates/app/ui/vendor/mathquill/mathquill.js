@@ -8,7 +8,8 @@
  * one at http://mozilla.org/MPL/2.0/.
  *
  * Modified for the graphing calculator: matrices typed in place
- * (\begin{bmatrix}...\end{bmatrix}), near the end of this file.
+ * (\begin{bmatrix}...\end{bmatrix}) and piecewise definitions stacked in a
+ * tall brace ({x<0:-x,x}), near the end of this file.
  */
 
 (function() {
@@ -5121,11 +5122,28 @@ LatexCmds.left = P(MathCommand, function(_) {
       .then(function(ctrlSeq) { // TODO: \langle, \rangle
         var open = (ctrlSeq.charAt(0) === '\\' ? ctrlSeq.slice(1) : ctrlSeq);
         if (NAMED_DELIMS[ctrlSeq]) { open = NAMED_DELIMS[ctrlSeq][0]; ctrlSeq = NAMED_DELIMS[ctrlSeq][1]; }
-        return latexMathParser.then(function (block) {
+        // The content's own LaTeX is kept, to split a piecewise brace.
+        var content = Parser(function(stream, onSuccess, onFailure) {
+          return latexMathParser._(stream, function(rest, block) {
+            block.source = stream.slice(0, stream.length - rest.length);
+            return onSuccess(rest, block);
+          }, onFailure);
+        });
+        return content.then(function (block) {
           return string('\\right').skip(optWhitespace)
             .then(regex(/^(?:[\])|]|\\\}|\\r(?:floor|ceil|angle)(?![a-zA-Z]))/)).map(function(end) {
               var close = (end.charAt(0) === '\\' ? end.slice(1) : end);
               if (NAMED_DELIMS[end]) { close = NAMED_DELIMS[end][0]; end = NAMED_DELIMS[end][1]; }
+              // A brace with a condition and a colon is a piecewise
+              // definition, stacked one line per piece.
+              if (ctrlSeq === '\\{' && end === '\\}') {
+                var lines = piecewiseLinesOf(block.source || '');
+                if (piecewiseStacks(lines)) {
+                  var pw = Piecewise(lines);
+                  pw.createBlocks();
+                  return pw;
+                }
+              }
               var cmd = Bracket(0, open, close, ctrlSeq, end);
               cmd.blocks = [ block ];
               block.adopt(cmd, 0, 0);
@@ -5544,13 +5562,367 @@ var Matrix = P(MathCommand, function(_, super_) {
 LatexCmds.matrix = Matrix;
 LatexCmds.begin = P(MathCommand, function(_, super_) {
   _.parser = function() {
-    return Parser.regex(/^\{(bmatrix|pmatrix|matrix)\}/).then(function(env) {
+    return Parser.regex(/^\{(bmatrix|pmatrix|matrix|cases)\}/).then(function(env) {
+      if (env === '{cases}') return Piecewise.casesParser();
       var close = '\\end{' + env.slice(1, -1) + '}';
       // Every kind of matrix is read as a bracketed one.
       return Parser(function(stream, onSuccess, onFailure) {
         return Matrix().parser()._(stream.split(close).join('\\end{bmatrix}'), onSuccess, onFailure);
       });
     });
+  };
+});
+
+/*************************************************
+ * Piecewise definitions stacked in a tall brace, as in a textbook:
+ *
+ *   ⎧ −x,  if x < 0
+ *   ⎨
+ *   ⎩ x,   otherwise
+ *
+ * Added for the graphing calculator; not part of MathQuill 0.10.1.
+ *
+ * It is still typed the Desmos way, {x<0:-x,x}: the first : typed in a
+ * brace after a comparison turns the brace into this, with the cursor in
+ * the value. A comma starts a new line (an "otherwise" line until a : is
+ * typed in it), Up and Down move between lines, and Backspace at the start
+ * of a line undoes the : or the comma that made it. The LaTeX it writes is
+ * the Desmos form, \left\{x<0:-x,x\right\}, so the engine, files and
+ * Export to Desmos read it as before; \begin{cases} is read too.
+ *
+ * In the tree each line is its value cell then, when it has one, its
+ * condition cell, so Left and Right go across the screen.
+ ************************************************/
+
+// A condition compares: x<0, 0\le x\le 1, x=2. {x : x>0} and {x\in A : ...}
+// are sets, so their braces stay as they are.
+function isPiecewiseCondition(latex) {
+  return /[<>=]|\\(?:le|ge|leq|geq|ne|neq|lt|gt|leqslant|geqslant)(?![a-zA-Z])/.test(latex);
+}
+
+// The lines of a brace's content, split at its top-level commas and first
+// colon in each piece: [{ cond: latex or null, val: latex }].
+function piecewiseLines(block) {
+  var lines = [], cond = null, parts = [];
+  block.eachChild(function(node) {
+    if (node.ctrlSeq === ',') {
+      lines.push({ cond: cond, val: parts.join('') });
+      cond = null; parts = [];
+    }
+    else if (node.ctrlSeq === ':' && cond === null) { cond = parts.join(''); parts = []; }
+    else parts.push(node.latex());
+  });
+  lines.push({ cond: cond, val: parts.join('') });
+  return lines;
+}
+
+// The same, from LaTeX that has just been read: a parsed block's LaTeX
+// is not whole until it is in place (x^2 writes itself then).
+function piecewiseLinesOf(src) {
+  var lines = [], cond = null, start = 0, depth = 0, nest = 0;
+  var push = function(end) {
+    lines.push({ cond: cond, val: src.slice(start, end).trim() });
+    cond = null;
+    start = end + 1;
+  };
+  for (var i = 0; i < src.length; i += 1) {
+    var ch = src.charAt(i);
+    if (ch === '\\') {
+      var m = /^\\([a-zA-Z]+|[^a-zA-Z]?)/.exec(src.slice(i));
+      if (m[1] === 'left' || m[1] === 'begin') nest += 1;
+      else if (m[1] === 'right' || m[1] === 'end') nest -= 1;
+      i += m[0].length - 1;
+    }
+    else if (ch === '{') depth += 1;
+    else if (ch === '}') depth -= 1;
+    else if (!depth && !nest && ch === ',') push(i);
+    else if (!depth && !nest && ch === ':' && cond === null) {
+      cond = src.slice(start, i).trim();
+      start = i + 1;
+    }
+  }
+  push(src.length);
+  return lines;
+}
+
+function piecewiseStacks(lines) {
+  return lines.some(function(l) { return l.cond !== null && isPiecewiseCondition(l.cond); });
+}
+
+function piecewiseLatex(lines) {
+  return '\\left\\{' + lines.map(function(l) {
+    return l.cond !== null ? l.cond + ':' + l.val : l.val;
+  }).join(',') + '\\right\\}';
+}
+
+// Swaps `node` for the math in `latex`, and gives the new first node.
+function replaceWithLatex(node, latex, cursor) {
+  var block = latexMathParser.parse(latex);
+  var fresh = block.ends[L];
+  cursor.insRightOf(node);
+  cursor[L] = node[L];
+  node.remove();
+  block.children().adopt(cursor.parent, cursor[L], cursor[R]);
+  block.jQize().insertBefore(cursor.jQ);
+  cursor[L] = fresh;
+  fresh.finalizeInsert(cursor.options, cursor);
+  return fresh;
+}
+
+// Puts the cursor in `block` after its first `count` children.
+function insAfterChildren(cursor, block, count) {
+  var node = block.ends[L];
+  if (!count || !node) return cursor.insAtLeftEnd(block);
+  for (var i = 1; i < count && node[R]; i += 1) node = node[R];
+  cursor.insRightOf(node);
+}
+
+function countChildren(block) {
+  var n = 0;
+  block.eachChild(function() { n += 1; });
+  return n;
+}
+
+// The LaTeX of a cell's children left and right of the cursor.
+function splitAtCursor(cell, cursor) {
+  var left = '', right = '', before = true;
+  cell.eachChild(function(node) {
+    if (node === cursor[R]) before = false;
+    if (before) left += node.latex(); else right += node.latex();
+  });
+  return { left: left, right: right };
+}
+
+var PiecewiseCell = P(MathBlock, function(_, super_) {
+  _.write = function(cursor, ch) {
+    var pw = this.parent;
+    if (!cursor.selection && ch === ',') return pw.newLine(this, cursor);
+    // Typing the closing brace steps out, as it closes a typed bracket.
+    if (!cursor.selection && ch === '}') return cursor.insRightOf(pw);
+    if (!cursor.selection && ch === ':' && !this.isCond && !pw.conds[this.line]) {
+      return pw.addCondition(this, cursor);
+    }
+    return super_.write.apply(this, arguments);
+  };
+  _.deleteOutOf = function(dir, cursor) {
+    this.parent.deleteOutOf(this, dir, cursor);
+  };
+});
+
+var Piecewise = P(MathCommand, function(_, super_) {
+  _.ctrlSeq = '\\left\\{';
+  _.init = function(lines) {
+    super_.init.call(this, '\\left\\{');
+    this.layout(lines || [{ cond: '', val: '' }]);
+  };
+  _.layout = function(lines) {
+    this.lines = lines;
+    this.conds = lines.map(function(l) { return l.cond !== null; });
+    var last = lines.length - 1, n = 0;
+    var html = '<span class="mq-non-leaf mq-piecewise">'
+      + '<span class="mq-scaled mq-paren mq-piecewise-brace">{</span>'
+      + '<span class="mq-non-leaf mq-piecewise-body"><table class="mq-piecewise-table"><tbody>';
+    lines.forEach(function(l, i) {
+      var cond = l.cond !== null;
+      html += '<tr><td class="mq-piecewise-value"><span class="mq-piecewise-cell">&' + (n++) + '</span>'
+        + (cond || i === last ? '<span class="mq-piecewise-comma">,</span>' : '')
+        + '</td><td class="mq-piecewise-condition">';
+      if (cond) html += '<span class="mq-piecewise-word">if</span><span class="mq-piecewise-cell">&' + (n++) + '</span>';
+      else if (i === last) html += '<span class="mq-piecewise-word">otherwise</span>';
+      html += '</td></tr>';
+    });
+    this.htmlTemplate = html + '</tbody></table></span></span>';
+  };
+  // Cells from this.lines, each line's LaTeX parsed into its cells.
+  _.createBlocks = function() {
+    var self = this, blocks = this.blocks = [];
+    this.lines.forEach(function(l, i) {
+      var cells = [[l.val, false]];
+      if (l.cond !== null) cells.push([l.cond, true]);
+      cells.forEach(function(c) {
+        var cell = PiecewiseCell();
+        cell.line = i;
+        cell.isCond = c[1];
+        latexMathParser.parse(c[0]).children().adopt(cell, cell.ends[R], 0);
+        cell.adopt(self, self.ends[R], 0);
+        blocks.push(cell);
+      });
+    });
+  };
+  _.cell = function(line, isCond) {
+    for (var i = 0; i < this.blocks.length; i += 1) {
+      var b = this.blocks[i];
+      if (b.line === line && b.isCond === !!isCond) return b;
+    }
+    return undefined;
+  };
+  _.finalizeTree = function() {
+    var self = this;
+    this.blocks.forEach(function(cell) {
+      var near = function(line) {
+        return (cell.isCond && self.cell(line, true)) || self.cell(line, false);
+      };
+      cell.upOutOf = near(cell.line - 1);
+      cell.downOutOf = near(cell.line + 1);
+    });
+  };
+  _.jQadd = function() {
+    super_.jQadd.apply(this, arguments);
+    this.braceJQ = this.jQ.children(':first');
+    this.bodyJQ = this.jQ.children(':eq(1)');
+  };
+  _.reflow = function() {
+    var body = this.bodyJQ && this.bodyJQ[0];
+    var height = body
+      ? body.getBoundingClientRect().height / parseFloat(getComputedStyle(body).fontSize)
+      : 0;
+    var brace = this.braceJQ;
+    later(function() { scale(brace, min(1 + .2*(height - 1), 1.2), 1.1*height); });
+  };
+  // The current lines, as LaTeX.
+  _.model = function() {
+    var self = this;
+    return this.conds.map(function(hasCond, i) {
+      var cond = self.cell(i, true);
+      return { cond: hasCond ? cond.latex() : null, val: self.cell(i, false).latex() };
+    });
+  };
+  _.latex = function() { return piecewiseLatex(this.model()); };
+  _.text = function() {
+    var self = this;
+    return '{' + this.conds.map(function(hasCond, i) {
+      var val = self.cell(i, false).text();
+      return hasCond ? self.cell(i, true).text() + ':' + val : val;
+    }).join(',') + '}';
+  };
+  // Swaps this for `lines`, with the cursor in line `line` after `count`
+  // children of its value (or condition) cell. With no condition left it
+  // becomes a plain brace again, {a,b}.
+  _.rebuild = function(lines, line, isCond, count, cursor) {
+    var fresh = replaceWithLatex(this, piecewiseLatex(lines), cursor);
+    if (fresh instanceof Piecewise) {
+      insAfterChildren(cursor, fresh.cell(line, isCond) || fresh.cell(line, false), count);
+    }
+    else if (fresh && fresh.ends && fresh.ends[L]) {
+      // A plain brace: past `line` commas, then `count` more children.
+      var block = fresh.ends[L], node = block.ends[L], commas = 0, seen = 0;
+      cursor.insAtLeftEnd(block);
+      while (node && commas < line) {
+        if (node.ctrlSeq === ',') commas += 1;
+        cursor.insRightOf(node);
+        node = node[R];
+      }
+      while (node && seen < count) { cursor.insRightOf(node); node = node[R]; seen += 1; }
+    }
+    cursor.parent.bubble('reflow');
+  };
+  // A comma: the rest of the cell starts a new line below.
+  _.newLine = function(cell, cursor) {
+    var lines = this.model(), parts = splitAtCursor(cell, cursor);
+    if (cell.isCond) lines[cell.line].cond = parts.left;
+    else lines[cell.line].val = parts.left;
+    lines.splice(cell.line + 1, 0, { cond: null, val: parts.right });
+    this.rebuild(lines, cell.line + 1, false, 0, cursor);
+  };
+  // A colon in an "otherwise" line: what is left of it is the condition.
+  _.addCondition = function(cell, cursor) {
+    var lines = this.model(), parts = splitAtCursor(cell, cursor);
+    lines[cell.line] = { cond: parts.left, val: parts.right };
+    this.rebuild(lines, cell.line, false, 0, cursor);
+  };
+  _.deleteOutOf = function(cell, dir, cursor) {
+    var lines = this.model(), i = cell.line, line = lines[i];
+    if (dir === L && !cell.isCond && line.cond !== null && cell.isEmpty()) {
+      // Undo the colon: the condition is the line's text again.
+      var count = countChildren(this.cell(i, true));
+      lines[i] = { cond: null, val: line.cond };
+      return this.rebuild(lines, i, false, count, cursor);
+    }
+    if (dir === L && cell.isCond && cell.isEmpty()) {
+      // No condition: an "otherwise" line.
+      var keep = countChildren(this.cell(i, false));
+      lines[i] = { cond: null, val: line.val };
+      return this.rebuild(lines, i, false, keep, cursor);
+    }
+    if (dir === L && !cell.isCond && line.cond === null && i > 0) {
+      // Undo the comma: this line joins the end of the one above.
+      var prev = countChildren(this.cell(i - 1, false));
+      lines[i - 1].val += line.val;
+      lines.splice(i, 1);
+      return this.rebuild(lines, i - 1, false, prev, cursor);
+    }
+    if (dir === L && this.isEmpty() && lines.length === 1) {
+      cursor.insLeftOf(this);
+      this.remove();
+      return;
+    }
+    if (cell[dir]) cursor.insAtDirEnd(-dir, cell[dir]);
+    else cursor.insDirOf(dir, this);
+  };
+});
+
+// \begin{cases} v_1 & \text{if } c_1 \\ v_2 & \text{otherwise} \end{cases}
+Piecewise.casesParser = function() {
+  return Parser(function(stream, onSuccess, onFailure) {
+    var rows = [[]], start = 0, depth = 0, nest = 0, i = 0;
+    var cell = function(end) { rows[rows.length - 1].push(stream.slice(start, end)); };
+    for (; i < stream.length; i += 1) {
+      var ch = stream.charAt(i);
+      if (ch === '{') depth += 1;
+      else if (ch === '}') depth -= 1;
+      else if (ch === '&' && depth === 0 && !nest) { cell(i); start = i + 1; }
+      else if (ch === '\\') {
+        if (stream.slice(i, i + 7) === '\\begin{') nest += 1;
+        else if (stream.slice(i, i + 5) === '\\end{') {
+          if (!nest && depth === 0 && stream.slice(i, i + 11) === '\\end{cases}') { cell(i); break; }
+          nest -= 1;
+        }
+        else if (depth === 0 && !nest && stream.charAt(i + 1) === '\\') {
+          cell(i); rows.push([]); start = i + 2;
+        }
+        i += 1;
+      }
+    }
+    if (i >= stream.length) return onFailure(stream, 'unfinished cases');
+    var words = /^\s*(?:,\s*)?(?:\\(?:text|textrm|mathrm|operatorname)\{\s*,?\s*(if|when|for|otherwise|else|elsewhere)?\s*\}|(?:\\quad|\\qquad|\\,|\\ |~)\s*)*/;
+    var lines = [];
+    rows.forEach(function(r) {
+      var val = (r[0] || '').replace(/\s*,\s*$/, '').trim();
+      var cond = (r[1] || '').trim(), m, otherwise = false;
+      while ((m = words.exec(cond)) && m[0]) {
+        if (m[1] && /^(otherwise|else|elsewhere)$/.test(m[1])) otherwise = true;
+        cond = cond.slice(m[0].length);
+      }
+      cond = cond.trim();
+      if (!val && !cond && rows.length > 1) return;
+      lines.push({ cond: otherwise || !cond ? null : cond, val: val });
+    });
+    if (!lines.length) lines.push({ cond: '', val: '' });
+    try {
+      var pw = Piecewise(lines);
+      pw.createBlocks();
+    }
+    catch (err) { return onFailure(stream, 'bad cases line'); }
+    return onSuccess(stream.slice(i + 11), pw);
+  });
+};
+
+// Typing : in a brace after a comparison stacks it: {x<0: becomes a
+// piecewise line with the cursor in its value.
+MathBlock.open(function(_, super_) {
+  var write = _.write;
+  _.write = function(cursor, ch) {
+    write.apply(this, arguments);
+    var brace = this.parent;
+    if (ch !== ':' || !(brace instanceof Bracket) || brace.sides[L].ctrlSeq !== '\\{') return;
+    if (brace.sides[R].ctrlSeq !== '\\}') return;
+    var lines = piecewiseLines(this);
+    if (!piecewiseStacks(lines)) return;
+    var line = 0;
+    for (var node = cursor[L]; node; node = node[L]) if (node.ctrlSeq === ',') line += 1;
+    var fresh = replaceWithLatex(brace, piecewiseLatex(lines), cursor);
+    if (fresh instanceof Piecewise) cursor.insAtLeftEnd(fresh.cell(line, false));
+    cursor.parent.bubble('reflow');
   };
 });
 

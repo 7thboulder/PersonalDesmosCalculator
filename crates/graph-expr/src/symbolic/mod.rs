@@ -21,6 +21,7 @@ mod nth;
 pub mod ode;
 mod parametric;
 pub mod pde;
+mod piecewise;
 pub mod poly;
 pub mod sets;
 pub mod solve;
@@ -825,6 +826,11 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
         };
     }
     sets::set_domains(domains);
+    // {x<0: -x, x}, typed here or in a function another row defines: each
+    // piece on its own, put back together by where it holds.
+    if let Some(r) = piecewise::run(source, others, &defs, op, initial) {
+        return r;
+    }
     // f(a), f'(a), f''(a) of f = g⁻¹ (a row f(x) = g^{-1}(x)).
     if let Some(r) = inverse::run(source, others, &defs) {
         return r;
