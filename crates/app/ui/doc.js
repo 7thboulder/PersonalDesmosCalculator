@@ -2487,7 +2487,7 @@
 
   // LaTeX math as plain text with Unicode symbols: ∀ε>0 ∃N∈ℕ, x², (a)/(b).
   function texToText(latex) {
-    var s = String(latex || ''), i = 0;
+    var s = piecewiseAs(String(latex || ''), 'text'), i = 0;
     function group() {
       while (s[i] === ' ') i++;
       if (s[i] === '{') {
@@ -2576,9 +2576,77 @@
     return out;
   }
 
+  // Piecewise braces, {x<0:-x,x}, written as a textbook writes them:
+  // \begin{cases} for LaTeX, or "{−x if x<0, x otherwise}" for plain text.
+  // A brace whose pieces have no comparison before the colon is a set,
+  // {x : x>0}, and stays as it is (as the editor shows it).
+  function piecewiseParts(src) {
+    var lines = [], cond = null, start = 0, depth = 0, nest = 0;
+    var push = function (end) {
+      lines.push({ cond: cond, val: src.slice(start, end).trim() });
+      cond = null;
+      start = end + 1;
+    };
+    for (var i = 0; i < src.length; i++) {
+      var ch = src[i];
+      if (ch === '\\') {
+        var m = /^\\([a-zA-Z]+|[^a-zA-Z]?)/.exec(src.slice(i));
+        if (m[1] === 'left' || m[1] === 'begin') nest++;
+        else if (m[1] === 'right' || m[1] === 'end') nest--;
+        i += m[0].length - 1;
+      } else if (ch === '{') depth++;
+      else if (ch === '}') depth--;
+      else if (!depth && !nest && ch === ',') push(i);
+      else if (!depth && !nest && ch === ':' && cond === null) {
+        cond = src.slice(start, i).trim();
+        start = i + 1;
+      }
+    }
+    push(src.length);
+    return lines;
+  }
+  var PIECEWISE_CONDITION = /[<>=]|\\(?:le|ge|leq|geq|ne|neq|lt|gt)(?![a-zA-Z])/;
+  function piecewiseAs(latex, kind) {
+    var s = String(latex || ''), out = '', i = 0;
+    while (i < s.length) {
+      var at = s.indexOf('\\left\\{', i);
+      if (at < 0) { out += s.slice(i); break; }
+      out += s.slice(i, at);
+      // The matching \right, counting \left and \right in between.
+      var j = at + 7, nest = 1, end = -1;
+      while (j < s.length) {
+        var m = /^\\(left|right)(?![a-zA-Z])/.exec(s.slice(j));
+        if (m) {
+          nest += m[1] === 'left' ? 1 : -1;
+          if (!nest) { end = j; break; }
+          j += m[0].length;
+        } else j += s[j] === '\\' ? 2 : 1;
+      }
+      if (end < 0) { out += s.slice(at); break; }
+      var close = /^\\right\\\}/.exec(s.slice(end));
+      var inner = s.slice(at + 7, end);
+      var lines = piecewiseParts(inner);
+      var stacked = close && lines.some(function (l) { return l.cond !== null && PIECEWISE_CONDITION.test(l.cond); });
+      if (!stacked) {
+        out += '\\left\\{' + piecewiseAs(inner, kind);
+        i = end;
+        continue;
+      }
+      var parts = lines.map(function (l) {
+        var val = piecewiseAs(l.val, kind), cond = l.cond === null ? null : piecewiseAs(l.cond, kind);
+        if (kind === 'latex') return val + ', & ' + (cond === null ? '\\text{otherwise}' : '\\text{if } ' + cond);
+        return val + (cond === null ? '~\\text{otherwise}' : '~\\text{if}~' + cond);
+      });
+      out += kind === 'latex' ? '\\begin{cases} ' + parts.join(' \\\\ ') + ' \\end{cases}' :
+        '\\left\\{' + parts.join(',~') + '\\right\\}';
+      i = end + close[0].length;
+    }
+    return out;
+  }
+
   // MathQuill's LaTeX made to compile with amsmath and amssymb.
   function texForLatex(latex) {
-    return String(latex || '')
+    return piecewiseAs(String(latex || ''), 'latex')
       .replace(/\\embed\{[^}]*\}(\[[^\]]*\])?/g, '')
       .replace(/\\nsubset(?![a-z])/g, '\\not\\subset')
       .replace(/\\nsupset(?![a-z])/g, '\\not\\supset')

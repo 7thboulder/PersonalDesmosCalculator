@@ -1487,6 +1487,32 @@ button.icon:disabled { color: #bbb; cursor: default; }
   min-width: 0.6em;
 }
 
+/* Piecewise definitions, one piece per line in a tall brace. */
+.mq-math-mode .mq-piecewise-body {
+  display: inline-block;
+  vertical-align: middle;
+}
+.mq-math-mode .mq-piecewise-table {
+  display: inline-table;
+  vertical-align: middle;
+  border-collapse: collapse;
+  margin-left: 0.15em;
+}
+.mq-math-mode .mq-piecewise-table td {
+  text-align: left;
+  padding: 0.08em 0;
+  white-space: nowrap;
+}
+.mq-math-mode .mq-piecewise-value { padding-right: 0.9em !important; }
+.mq-math-mode .mq-piecewise-cell { display: inline-block; min-width: 0.5em; }
+.mq-math-mode .mq-piecewise-word {
+  font-family: Symbola, "Times New Roman", serif;
+  font-style: normal;
+}
+.mq-math-mode .mq-piecewise-condition .mq-piecewise-word:first-child:not(:last-child) {
+  padding-right: 0.35em;
+}
+
 /* Dragging a row by its tab: it lifts above the others, which slide aside. */
 .row.drag-shift { transition: transform 0.15s ease; }
 .row.dragging {
