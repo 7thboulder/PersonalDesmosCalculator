@@ -14,6 +14,12 @@ struct Uniforms {
     grid: vec4<f32>,
     /// Graph area in pixels (xy), whether to linearize colours (z).
     size: vec4<f32>,
+    /// The open world: how far it reaches (x), where it starts to fade
+    /// (y), in box units from the centre, and whether it is on (z).
+    world: vec4<f32>,
+    /// Clip depth is `a * d + b` for a point `d` in front of the camera:
+    /// a (x) and b (y).
+    depth: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 
@@ -21,6 +27,33 @@ fn clip(p: vec3<f32>) -> vec4<f32> {
     let q = vec4<f32>(p, 1.0);
     return vec4<f32>(dot(u.m[0], q), dot(u.m[1], q), dot(u.m[2], q), dot(u.m[3], q));
 }
+
+/// How far a box point has faded into the background (0 to 1), or more
+/// than 1 where it is cut off: outside the box, or past the open world's
+/// edge.
+fn fade(p: vec3<f32>, slack: f32) -> f32 {
+    if (u.world.z > 0.5) {
+        let r = length(p);
+        if (r > u.world.x) {
+            return 2.0;
+        }
+        // Fog with distance past the centre, away from the camera, so
+        // what is near stays clear; and a fade at the ball's rim, so the
+        // world has no hard edge at the sides.
+        let behind = max(-dot(p, u.toward.xyz), 0.0);
+        let fog = smoothstep(u.world.y, u.world.x, behind);
+        let rim = smoothstep(u.world.x * 0.8, u.world.x, r);
+        return max(fog, rim);
+    }
+    if (any(abs(p) > vec3<f32>(1.0 + slack))) {
+        return 2.0;
+    }
+    return 0.0;
+}
+
+/// Lines and dots closer to the camera than this are cut off there: in
+/// the open world they can reach behind it.
+const NEAR: f32 = 0.06;
 
 fn to_linear(c: vec3<f32>) -> vec3<f32> {
     let lo = c / 12.92;
@@ -54,8 +87,10 @@ fn surface_vs(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>, @location(2)
 
 @fragment
 fn surface_fs(i: SurfaceOut) -> @location(0) vec4<f32> {
-    // The box trims everything outside it.
-    if (any(abs(i.at) > vec3<f32>(1.0001))) {
+    // The box trims everything outside it; the open world fades it away
+    // toward its edge.
+    let faded = fade(i.at, 0.0001);
+    if (faded > 1.0) {
         discard;
     }
     var n = normalize(i.normal);
@@ -77,7 +112,8 @@ fn surface_fs(i: SurfaceOut) -> @location(0) vec4<f32> {
     let d = abs(fract(g + 0.5) - 0.5) / max(fwidth(g), vec2<f32>(1e-6));
     let line = 1.0 - min(min(d.x, d.y), 1.0);
     rgb = mix(rgb, rgb * 0.75, line * 0.6);
-    return output(vec4<f32>(min(rgb, vec3<f32>(1.0)), i.color.a));
+    rgb = mix(min(rgb, vec3<f32>(1.0)), vec3<f32>(1.0), faded);
+    return output(vec4<f32>(rgb, i.color.a));
 }
 
 struct LineOut {
@@ -97,8 +133,28 @@ fn line_vs(
     @location(4) c: vec4<f32>, @location(5) width: f32, @location(6) round: f32,
 ) -> LineOut {
     let half_size = u.size.xy / 2.0;
-    let ca = clip(a);
-    let cb = clip(b);
+    var a1 = a;
+    var b1 = b;
+    var ca = clip(a);
+    var cb = clip(b);
+    // Cut the line where it passes behind the near plane; one entirely
+    // behind it is left out (moved off screen).
+    if (ca.w < NEAR && cb.w < NEAR) {
+        var gone: LineOut;
+        gone.pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+        gone.color = c;
+        gone.uv = vec2<f32>(0.0);
+        gone.round = 0.0;
+        gone.at = a;
+        return gone;
+    }
+    if (ca.w < NEAR) {
+        a1 = mix(a, b, (NEAR - ca.w) / (cb.w - ca.w));
+        ca = clip(a1);
+    } else if (cb.w < NEAR) {
+        b1 = mix(b, a, (NEAR - cb.w) / (ca.w - cb.w));
+        cb = clip(b1);
+    }
     let pa = ca.xy / ca.w * half_size;
     let pb = cb.xy / cb.w * half_size;
     var dir = pb - pa;
@@ -116,10 +172,12 @@ fn line_vs(
     p = vec4<f32>(p.xy + offset / half_size * p.w, p.z, p.w);
     o.uv = vec2<f32>(end * 2.0 - 1.0, side);
     o.round = round;
-    o.at = select(a, b, end > 0.5);
+    o.at = select(a1, b1, end > 0.5);
     // Lines win against a surface at the same depth, such as the grid
-    // under z = 0.
-    p.z = p.z - 0.002 * p.w;
+    // under z = 0: drawn as if a little nearer, by a share of their
+    // distance (about 0.002 of the depth range at the box's centre).
+    let nearer = p.w * (1.0 - 0.0012);
+    p.z = (u.depth.x + u.depth.y / nearer) * p.w;
     o.pos = p;
     o.color = c;
     return o;
@@ -130,10 +188,11 @@ fn line_fs(i: LineOut) -> @location(0) vec4<f32> {
     if (i.round > 0.5 && dot(i.uv, i.uv) > 1.0) {
         discard;
     }
-    if (any(abs(i.at) > vec3<f32>(1.001))) {
+    let faded = fade(i.at, 0.001);
+    if (faded > 1.0) {
         discard;
     }
-    return output(i.color);
+    return output(vec4<f32>(mix(i.color.rgb, vec3<f32>(1.0), faded), i.color.a));
 }
 "#;
 
@@ -144,6 +203,8 @@ struct Uniforms {
     toward: [f32; 4],
     grid: [f32; 4],
     size: [f32; 4],
+    world: [f32; 4],
+    depth: [f32; 4],
 }
 
 /// What a 3D frame draws.
@@ -154,6 +215,12 @@ pub struct Frame3<'a> {
     pub toward: [f32; 3],
     /// The surfaces' grid lines: spacing and offset in box units.
     pub grid: [f32; 4],
+    /// How far graphs reach from the centre, in box units: 1 for the box
+    /// (`View3::reach`), more for the open world, which fades out.
+    pub reach: f32,
+    /// Clip-space depth as `a * d + b` of distance `d` from the camera
+    /// (`View3::depth_terms`).
+    pub depth: [f32; 2],
     pub surfaces: &'a [&'a Mesh],
     /// Changes whenever `surfaces` do, so unchanged ones are not uploaded
     /// again while the box turns.
@@ -240,6 +307,7 @@ const NO_RAYS: crate::Rays = crate::Rays {
     eye: 1.0,
     center: [0.0; 3],
     half: [1.0; 3],
+    reach: 1.0,
 };
 
 impl Renderer3 {
@@ -422,6 +490,17 @@ impl Renderer3 {
                 if linearize { 1.0 } else { 0.0 },
                 0.0,
             ],
+            world: if frame.reach > 1.0 {
+                [
+                    frame.reach,
+                    frame.reach * graph_core::three::WORLD_FADE as f32,
+                    1.0,
+                    0.0,
+                ]
+            } else {
+                [1.0, 1.0, 0.0, 0.0]
+            },
+            depth: [frame.depth[0], frame.depth[1], 0.0, 0.0],
         };
         gpu.queue
             .write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));

@@ -78,8 +78,14 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     ]
 }
 
-fn in_box(b: [f64; 3]) -> bool {
-    b.iter().all(|v| v.abs() <= 1.0005)
+/// Whether a box point is drawn: inside the box, or in the open world's
+/// ball in front of the camera.
+fn in_box(view: &View3, b: [f64; 3]) -> bool {
+    if view.is_world() {
+        view.shows(b) && view.in_front(b)
+    } else {
+        b.iter().all(|v| v.abs() <= 1.0005)
+    }
 }
 
 /// Box coordinates to graph units.
@@ -95,7 +101,12 @@ fn depth(view: &View3, b: [f64; 3]) -> f64 {
 
 /// The nearest place the ray from `eye` along `dir` meets `mesh` inside
 /// the box: its distance along the ray (in units of `dir`) and the point.
-pub fn ray_mesh(eye: [f64; 3], dir: [f64; 3], mesh: &Mesh) -> Option<(f64, [f64; 3])> {
+pub fn ray_mesh(
+    view: &View3,
+    eye: [f64; 3],
+    dir: [f64; 3],
+    mesh: &Mesh,
+) -> Option<(f64, [f64; 3])> {
     let mut best: Option<(f64, [f64; 3])> = None;
     let corner = |i: u32| mesh.vertices[i as usize].pos.map(f64::from);
     for tri in mesh.indices.chunks_exact(3) {
@@ -123,7 +134,7 @@ pub fn ray_mesh(eye: [f64; 3], dir: [f64; 3], mesh: &Mesh) -> Option<(f64, [f64;
         }
         let at = [0, 1, 2].map(|i| eye[i] + t * dir[i]);
         // The box trims surfaces, so what is outside it isn't there.
-        if in_box(at) {
+        if in_box(view, at) {
             best = Some((t, at));
         }
     }
@@ -148,11 +159,14 @@ fn nearest_on_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> (f64, f64) {
 /// reach, unless a surface hides it, or else the surface the click lands
 /// on. `scale` is the display's DPI scale.
 pub fn pick(engine: &Engine, view: &View3, px: [f64; 2], scale: f64) -> Option<Hit> {
+    let mut clipped = *view;
+    clipped.set_clip(engine.grid.clip_box);
+    let view = &clipped;
     let (eye, dir) = view.ray(px);
     // The nearest surface along the ray.
     let mut surface: Option<(usize, f64, [f64; 3])> = None;
     for (i, (_, mesh)) in engine.surface_meshes().enumerate() {
-        if let Some((t, at)) = ray_mesh(eye, dir, mesh) {
+        if let Some((t, at)) = ray_mesh(view, eye, dir, mesh) {
             if surface.is_none_or(|(_, best, _)| t < best) {
                 surface = Some((i, t, at));
             }
@@ -167,7 +181,7 @@ pub fn pick(engine: &Engine, view: &View3, px: [f64; 2], scale: f64) -> Option<H
     for (i, p) in engine.points3.iter().enumerate() {
         for (k, q) in p.points.iter().enumerate() {
             let b = view.to_box(*q);
-            if !in_box(b) || !seen(b) {
+            if !in_box(view, b) || !seen(b) {
                 continue;
             }
             let at = view.project(b);
@@ -198,7 +212,7 @@ pub fn pick(engine: &Engine, view: &View3, px: [f64; 2], scale: f64) -> Option<H
         for k in 0..=CURVE_SAMPLES {
             let t = lo + (hi - lo) * k as f64 / CURVE_SAMPLES as f64;
             let b = view.to_box(point(t));
-            if !(b.iter().all(|v| v.is_finite()) && in_box(b)) {
+            if !(b.iter().all(|v| v.is_finite()) && in_box(view, b)) {
                 last = None;
                 continue;
             }
@@ -239,13 +253,16 @@ pub fn pick(engine: &Engine, view: &View3, px: [f64; 2], scale: f64) -> Option<H
 
 /// The draggable point under `px`, as `pick` would find it.
 pub fn grab(engine: &Engine, view: &View3, px: [f64; 2], scale: f64) -> Option<Drag> {
+    let mut clipped = *view;
+    clipped.set_clip(engine.grid.clip_box);
+    let view = &clipped;
     let mut best: Option<(f64, Drag)> = None;
     for p in &engine.points3 {
         let (Some(drag), [q]) = (&p.drag, p.points.as_slice()) else {
             continue;
         };
         let b = view.to_box(*q);
-        if !in_box(b) {
+        if !in_box(view, b) {
             continue;
         }
         let at = view.project(b);
@@ -398,7 +415,7 @@ pub fn follow(engine: &Engine, trace: &mut Option<Trace>) {
 /// Where the trace point shows on screen, while it is inside the box.
 pub fn trace_px(view: &View3, trace: &Trace) -> Option<[f64; 2]> {
     let b = view.to_box(trace.hit.at);
-    in_box(b).then(|| view.project(b))
+    in_box(view, b).then(|| view.project(b))
 }
 
 /// A number typed into the wrench menu's range fields, such as `-2\pi`.

@@ -17,6 +17,9 @@ pub struct GridSettings {
     pub z_numbers: bool,
     /// The 3D box's edges.
     pub show_box: bool,
+    /// 3D graphs are cut off at the box, as in Desmos 3D; off, they run
+    /// out into an open world with a grid floor, fading into the distance.
+    pub clip_box: bool,
     /// 3D surfaces drawn see-through, so what is behind them shows.
     pub translucent: bool,
     /// Angles in degrees: trig functions take degrees, and the polar grid's
@@ -202,6 +205,7 @@ impl Default for GridSettings {
             z_axis: true,
             z_numbers: true,
             show_box: true,
+            clip_box: true,
             translucent: false,
             degrees: false,
             x_log: false,

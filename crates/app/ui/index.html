@@ -68,7 +68,8 @@
     <div class="bound-line"><span class="step-field" data-bound="ymin"></span><span class="bound-name">&le; y &le;</span><span class="step-field" data-bound="ymax"></span></div>
     <div class="bound-line"><span class="step-field" data-bound="zmin"></span><span class="bound-name">&le; z &le;</span><span class="step-field" data-bound="zmax"></span></div>
     <div class="set-note">Shift+scroll stretches z alone; Alt+scroll x and y.</div>
-    <label><input type="checkbox" data-set="showBox"> Box</label>
+    <label title="Off: graphs run out past the box into an open world with a grid floor, fading into the distance (Ctrl+Shift+B)"><input type="checkbox" data-set="clipToBox"> Clip to box</label>
+    <label class="sub"><input type="checkbox" data-set="showBox"> Box</label>
     <label><input type="checkbox" data-set="translucentSurfaces"> Translucent surfaces</label>
   </div>
   <div class="set-head">Grid</div>
@@ -447,6 +448,7 @@
       <tr><td>2D / 3D at the top</td><td>Switch this graph between 2D and 3D</td></tr>
       <tr><td>Drag</td><td>Turn the box</td></tr>
       <tr><td>Shift+drag</td><td>Slide what the box shows</td></tr>
+      <tr><td>Ctrl+Shift+B</td><td>Clip to box on or off: off, graphs run past the box into an open world with a grid floor</td></tr>
       <tr><td>Scroll wheel</td><td>Zoom in or out</td></tr>
       <tr><td>Shift+scroll, Alt+scroll</td><td>Stretch z alone, or x and y alone</td></tr>
       <tr><td>+, &minus; and the house at the graph's top right</td><td>Zoom in, zoom out, back to the starting view</td></tr>
@@ -454,7 +456,7 @@
       <tr><td>Drag a point like (a, b, c)</td><td>Move it across; Shift+drag moves it up and down</td></tr>
       <tr><td>Arrow keys (after clicking the graph)</td><td>Turn the box</td></tr>
       <tr><td>+ and &minus; keys (after clicking the graph)</td><td>Zoom in or out</td></tr>
-      <tr><td>Wrench menu</td><td>Top, front and side views, Spin, x/y/z ranges, box, axes, polar grid, translucent surfaces</td></tr>
+      <tr><td>Wrench menu</td><td>Top, front and side views, Spin, x/y/z ranges, clip to box, box, axes, polar grid, translucent surfaces</td></tr>
     </table>
     <h2>Typing</h2>
     <table>

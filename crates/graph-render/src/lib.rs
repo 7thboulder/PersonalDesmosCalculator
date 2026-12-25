@@ -1018,6 +1018,8 @@ mod tests {
             matrix: view.matrix(),
             toward: view.toward().map(|v| v as f32),
             grid: [1e6, 1e6, 5e5, 5e5],
+            reach: 1.0,
+            depth: view.depth_terms().map(|v| v as f32),
             surfaces: &[],
             surfaces_key: 1,
             lines: &[],
@@ -1031,6 +1033,7 @@ mod tests {
                 eye: eye as f32,
                 center: view.center,
                 half: view.half,
+                reach: 1.0,
             }),
         };
         let text = graph_core::TextAtlas::empty();
@@ -1060,6 +1063,8 @@ mod tests {
             matrix: view.matrix(),
             toward: view.toward().map(|v| v as f32),
             grid: [0.5, 0.5, 0.0, 0.0],
+            reach: 1.0,
+            depth: view.depth_terms().map(|v| v as f32),
             surfaces: &[&mesh],
             surfaces_key: 1,
             lines: &lines,

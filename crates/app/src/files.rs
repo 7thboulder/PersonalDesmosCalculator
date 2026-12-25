@@ -187,6 +187,7 @@ pub fn settings_json(s: &GridSettings) -> Value {
         ("showZAxis", s.z_axis, true),
         ("zAxisNumbers", s.z_numbers, true),
         ("showBox", s.show_box, true),
+        ("clipToBox", s.clip_box, true),
         ("translucentSurfaces", s.translucent, false),
     ] {
         if on != default {
@@ -263,6 +264,7 @@ pub fn settings_from(v: &Value) -> GridSettings {
         z_axis: flag("showZAxis", d.z_axis),
         z_numbers: flag("zAxisNumbers", d.z_numbers),
         show_box: flag("showBox", d.show_box),
+        clip_box: flag("clipToBox", d.clip_box),
         translucent: flag("translucentSurfaces", d.translucent),
         degrees: flag("degreeMode", d.degrees),
         x_log: v["xAxisScale"] == "logarithmic",
@@ -1912,6 +1914,7 @@ mod tests {
             degrees: true,
             z_numbers: false,
             show_box: false,
+            clip_box: false,
             translucent: true,
             ..Default::default()
         };
@@ -1943,6 +1946,7 @@ mod tests {
         let flat = GridSettings {
             z_numbers: true,
             show_box: true,
+            clip_box: true,
             translucent: false,
             ..settings
         };

@@ -303,6 +303,19 @@ pub fn render_png(path: &str, width: u32, height: u32, latex: &[String]) -> Resu
                 view.set_bounds(axis, pair[0], pair[1]);
             }
         }
+        // --scroll3d=N,PX,PY scrolls in N notches with the mouse at
+        // (PX, PY), as the window does (toward a 3D fractal's surface).
+        view.set_clip(engine.grid.clip_box);
+        if let Some(s) = flag("--scroll3d=") {
+            let v: Vec<f64> = s.split(',').filter_map(|v| v.parse().ok()).collect();
+            if let [n, px, py] = v[..] {
+                for _ in 0..n as usize {
+                    let (at, factor) = engine.zoom_3d_target(&view, [px, py], 1.25);
+                    view.zoom_about(at, [factor; 3]);
+                }
+                println!("scrolled to half {:?} centre {:?}", view.half, view.center);
+            }
+        }
         // --click=PX,PY clicks the graph there, showing the trace point;
         // --controls draws the corner buttons.
         let mut extra = Vec::new();

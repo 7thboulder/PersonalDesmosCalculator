@@ -60,6 +60,10 @@ pub struct Rays {
     /// The box's centre and half its extent on each axis, in graph units.
     pub center: [f64; 3],
     pub half: [f64; 3],
+    /// How far from the centre rays look, in box units: 1 for the box,
+    /// more for the open world (Clip to box off), so the fractal fills
+    /// the view however far in it is zoomed.
+    pub reach: f32,
 }
 
 #[repr(C)]
@@ -81,7 +85,7 @@ struct Uniforms {
     /// Iterations, |p| to escape, the bulb's power, the share of the
     /// distance estimate each step goes.
     params: [f32; 4],
-    /// A Julia bulb's c.
+    /// A Julia bulb's c (xyz); how far rays look, in box units (w).
     julia: [f32; 4],
     /// 0 for any formula, 1 for a Mandelbulb, 2 for a Julia bulb; colour
     /// by orbit trap; most steps per ray; unused.
@@ -185,7 +189,7 @@ impl Fractal3Renderer {
                 center_lo: [c[0].1, c[1].1, c[2].1, 0.0],
                 half: [h[0], h[1], h[2], h[0].max(h[1]).max(h[2])],
                 params: [f.iterations.max(1) as f32, f.bailout.max(1.0001), d, stride],
-                julia: [julia[0], julia[1], julia[2], 0.0],
+                julia: [julia[0], julia[1], julia[2], rays.reach.max(1.0)],
                 flags: [mode, f.trap as u32, max_steps, 0],
                 k,
             };
@@ -326,6 +330,8 @@ fn start3(x: f32, y: f32, z: f32, e0: f32, e1: f32, e2: f32, e3: f32) -> vec3<f3
 }
 
 const MARCH: &str = r#"
+// The longest step a ray takes in the open world, in box units.
+const WORLD_STEP: f32 = 0.5;
 @vertex
 fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
     let p = array<vec2<f32>, 3>(
@@ -529,13 +535,15 @@ fn shade(pos: vec4<f32>) -> Out {
     let sy = (u.area.w * 0.5 - px.y) / focal;
     let eye = u.toward.xyz * u.toward.w;
     let dir = normalize(u.right.xyz * sx + u.up.xyz * sy - u.toward.xyz);
-    // Where the ray enters and leaves the box.
+    // Where the ray enters and leaves the box (or the open world).
+    let reach = u.julia.w;
     let inv = 1.0 / select(dir, vec3<f32>(1e-12), abs(dir) < vec3<f32>(1e-12));
-    let ta = (vec3<f32>(-1.0) - eye) * inv;
-    let tb = (vec3<f32>(1.0) - eye) * inv;
+    let ta = (vec3<f32>(-reach) - eye) * inv;
+    let tb = (vec3<f32>(reach) - eye) * inv;
     let tmin = min(ta, tb);
     let tmax = max(ta, tb);
-    let t_in = max(max(tmin.x, tmin.y), max(tmin.z, 0.0));
+    // Not right at the eye, which the open world surrounds.
+    let t_in = max(max(tmin.x, tmin.y), max(tmin.z, 0.06));
     let t_out = min(min(tmax.x, tmax.y), tmax.z);
     if (t_in >= t_out) {
         return missed();
@@ -546,6 +554,26 @@ fn shade(pos: vec4<f32>) -> Out {
     var hit = false;
     var steps = 0u;
     var o: Orbit;
+    // In the open world, zoomed in close, the camera itself can sit inside
+    // the set: go on through the solid part, in growing steps, to where
+    // space opens up, so what shows is the surface around the camera
+    // rather than nothing.
+    if (reach > 1.0) {
+        var inside = 0u;
+        loop {
+            let d0 = orbit(eye + dir * t, t * spread * 0.6 * u.half.w).distance / u.half.w;
+            if (d0 >= t * spread * 0.6 || inside >= 96u || t > t_out) {
+                break;
+            }
+            t += max(t * 0.04, 0.005);
+            inside += 1u;
+        }
+        // Solid all the way: show where the view starts cutting it, as the
+        // box shows its cut faces.
+        if (inside >= 96u) {
+            t = t_in;
+        }
+    }
     loop {
         if (steps >= max_steps || t > t_out) {
             break;
@@ -558,7 +586,11 @@ fn shade(pos: vec4<f32>) -> Out {
             hit = true;
             break;
         }
-        t += d * u.params.w;
+        // The distance estimate runs high far from the set, which the box
+        // never sees (its rays start beside it); in the open world rays
+        // start at the camera, so steps are kept short enough not to jump
+        // past it.
+        t += min(d * u.params.w, select(1e9, WORLD_STEP, reach > 1.0));
         steps += 1u;
     }
     if (!hit) {
