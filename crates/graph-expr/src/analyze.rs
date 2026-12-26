@@ -22,6 +22,7 @@ use std::sync::Arc;
 mod curvefit;
 mod fractal;
 mod fractal3;
+pub mod pdesim;
 mod statistics;
 mod tools;
 pub use fractal::{reads as recurrence_reads, Fractal, Power, Recurrence};
@@ -435,6 +436,9 @@ pub struct RowAnalysis {
     /// For `c = rgb(255, 0, 0)` or `hsv(120, 1, 1)`: the colors, each red,
     /// green and blue from 0 to 255 (one per list element).
     pub colors: Vec<[f64; 3]>,
+    /// A partial differential equation in time to simulate live, with the
+    /// start and edges other rows give it.
+    pub pde: Option<pdesim::PdeSim>,
 }
 
 /// How a point written with plain numbers moves when dragged.
@@ -513,6 +517,7 @@ impl RowAnalysis {
             slices: Vec::new(),
             tool: None,
             facets3: Vec::new(),
+            pde: None,
         }
     }
 
@@ -565,6 +570,7 @@ impl RowAnalysis {
             && self.facets3.is_empty()
             && self.heat.is_empty()
             && self.slices.is_empty()
+            && self.pde.is_none()
             && self.columns.iter().all(|c| c.points.is_empty()))
     }
 }
@@ -1834,7 +1840,12 @@ fn analyze_rows_in(
     }
     env.new.names = names;
 
-    // Partial differential equations and their conditions: Solve's.
+    // Partial differential equations in time are simulated live; the rows
+    // setting their starts and edges say so.
+    for (id, done) in pdesim::rows(&mut env, rows) {
+        finished.insert(id, done);
+    }
+    // Other partial differential equations and their conditions: Solve's.
     let mut pde_notes = HashMap::new();
     if rows
         .iter()

@@ -442,6 +442,7 @@
           id: r.id, latex: r.field.latex(), domain: r.domain, slider: r.slider,
           transform: transformOf(r),
           seeds: r.seeds, derivs: r.derivs,
+          sim: r.sim || undefined,
           axes: r.axes || undefined,
           start: r.start[0] || r.start[1] ? r.start : undefined,
           stats: statsSent(r),
@@ -1542,6 +1543,8 @@
       derivsEl.title = ode.derivsError || '';
     }
 
+    showSim(row, r.pde);
+
     showCheck(row, r.check);
 
     // div F of a field in space shows on a plane the row moves.
@@ -1691,6 +1694,86 @@
     });
   }
 
+  // ---- Live PDE simulations ----------------------------------------------
+
+  // How many times real time a simulation can run, slowest first.
+  var SIM_SPEEDS = [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50, 100];
+
+  // A PDE row's play bar: it plays as soon as it is typed, like a
+  // simulation should; the engine says how far it has got.
+  function showSim(row, pde) {
+    row.el.classList.toggle('has-sim', !!pde);
+    if (!pde) return;
+    if (!row.sim) row.sim = { playing: true, speed: 1 };
+    var bar = row.el.querySelector('.sim-bar');
+    if (!bar.bound) {
+      bar.bound = true;
+      bar.querySelector('.sim-play').addEventListener('click', function () { toggleSim(row); });
+      bar.querySelector('.sim-restart').addEventListener('click', function () { restartSim(row); });
+      bar.querySelector('.sim-slower').addEventListener('click', function () { simSpeed(row, -1); });
+      bar.querySelector('.sim-faster').addEventListener('click', function () { simSpeed(row, 1); });
+    }
+    paintSim(row);
+    var note = bar.querySelector('.sim-note');
+    if (!row.simError) {
+      note.classList.remove('bad');
+      note.textContent = pde.noStart
+        ? 'Starts from ' + quantityText(pde.unknown) + ' = 0: add a row like ' + quantityText(pde.unknown) +
+          (pde.dims === 2 ? '(x,y,0)' : '(x,0)') + ' = \u2026 for its starting shape'
+        : '';
+    }
+  }
+
+  function paintSim(row) {
+    var bar = row.el.querySelector('.sim-bar');
+    var play = bar.querySelector('.sim-play');
+    play.textContent = row.sim.playing ? '\u275A\u275A' : '\u25B6';
+    play.title = row.sim.playing ? 'Pause the simulation' : 'Play the simulation';
+    bar.querySelector('.sim-speed').textContent = formatNumber(row.sim.speed, 2) + '\u00D7';
+  }
+
+  function toggleSim(row) {
+    row.sim.playing = !row.sim.playing;
+    paintSim(row);
+    sendRows();
+  }
+
+  function restartSim(row) {
+    row.simError = null;
+    send({ type: 'pdeRestart', id: row.id });
+    if (!row.sim.playing) toggleSim(row);
+  }
+
+  function simSpeed(row, by) {
+    var at = 0;
+    SIM_SPEEDS.forEach(function (v, i) {
+      if (Math.abs(v - row.sim.speed) < Math.abs(SIM_SPEEDS[at] - row.sim.speed)) at = i;
+    });
+    row.sim.speed = SIM_SPEEDS[Math.max(0, Math.min(SIM_SPEEDS.length - 1, at + by))];
+    paintSim(row);
+    sendRows();
+  }
+
+  // From the engine, ten times a second while simulations play.
+  window.pdeStatus = function (list) {
+    list.forEach(function (st) {
+      var row = rows.filter(function (r) { return r.id === st.id; })[0];
+      if (!row || !row.sim) return;
+      var bar = row.el.querySelector('.sim-bar');
+      bar.querySelector('.sim-time').textContent = 't = ' + st.t + (st.slowed ? ' (slowed to keep up)' : '');
+      row.simError = st.error || null;
+      var note = bar.querySelector('.sim-note');
+      if (st.error) {
+        note.textContent = st.error + '. Press \u27F2 to start again.';
+        note.classList.add('bad');
+        if (row.sim.playing) { row.sim.playing = false; paintSim(row); sendRows(); }
+      } else if (note.classList.contains('bad')) {
+        note.classList.remove('bad');
+        note.textContent = '';
+      }
+    });
+  };
+
   function sliderButton(row, latex, names, label) {
     var b = document.createElement('button');
     b.className = 'add-slider';
@@ -1729,6 +1812,11 @@
       '<span class="bound dmax"></span></div>' +
       '<div class="seeds" title="">through <span class="bound seeds-field"></span>' +
       '<span class="derivs"></span></div>' +
+      '<div class="sim-bar"><button class="sim-play" title="Pause or play the simulation"></button>' +
+      '<button class="sim-restart" title="Start the simulation again">\u27F2</button>' +
+      '<button class="sim-slower" title="Slower">\u2212</button><span class="sim-speed"></span>' +
+      '<button class="sim-faster" title="Faster">+</button><span class="sim-time"></span>' +
+      '<span class="sim-note"></span></div>' +
       '<div class="phase" title="Choose what each axis shows, as angle against angular velocity for a pendulum">' +
       'horizontal <select class="ax-h"></select> vertical <select class="ax-v"></select></div>' +
       '<div class="check"><span class="check-reason"></span> <button class="show-fix">Show correct step</button>' +
@@ -4379,6 +4467,7 @@
       loadTransform(row, s);
       if (typeof s.seeds === 'string') row.seeds = s.seeds;
       if (Array.isArray(s.derivs)) row.derivs = s.derivs.map(String);
+      if (s.sim && typeof s.sim === 'object') row.sim = { playing: s.sim.playing !== false, speed: +s.sim.speed || 1 };
       if (Array.isArray(s.axes) && s.axes.length === 2) row.axes = s.axes.map(Number);
       if (Array.isArray(s.start)) row.start = [String(s.start[0] || ''), String(s.start[1] || '')];
       if (s.stats && typeof s.stats === 'object') row.stats = s.stats;

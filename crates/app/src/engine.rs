@@ -133,6 +133,19 @@ pub struct GraphHeat {
     pub opacity: f32,
 }
 
+/// A PDE row's live simulation, with how the row asks it to run and look.
+pub struct GraphSim {
+    pub row: u64,
+    pub sim: std::sync::Mutex<crate::pdesim::Sim>,
+    pub playing: bool,
+    /// Times real time.
+    pub speed: f64,
+    pub color: [f32; 4],
+    pub width: f32,
+    pub style: LineStyle,
+    pub opacity: f32,
+}
+
 /// One polygon ready to draw.
 /// A segment, line, circle, angle mark or other geometric object, drawn
 /// for the current view (lines reach its edges).
@@ -858,6 +871,9 @@ pub struct Engine {
     /// The last reference orbit worked out with more digits than f64,
     /// kept while it stays in view, as it is slow to work out.
     deep_orbit: std::sync::Mutex<Option<deep::CachedOrbit>>,
+    /// Live simulations of PDE rows, kept across updates so a slider
+    /// moved mid-run carries on from where it got to.
+    pub sims: Vec<GraphSim>,
 }
 
 impl Engine {
@@ -1027,6 +1043,41 @@ impl Engine {
         self.curves3.clear();
         self.polygons3.clear();
         self.fractals.clear();
+        let mut old_sims: Vec<GraphSim> = std::mem::take(&mut self.sims);
+        for (row, result) in rows.iter().zip(&results) {
+            if let Some(spec) = &result.pde {
+                if !(row["hidden"].as_bool().unwrap_or(false)
+                    || row["folderHidden"].as_bool().unwrap_or(false))
+                {
+                    let sim = match old_sims.iter().position(|g| g.row == result.id) {
+                        Some(i) => {
+                            let old = old_sims.swap_remove(i);
+                            let mut sim = old.sim.into_inner().unwrap_or_else(|e| e.into_inner());
+                            if sim.key == crate::pdesim::reset_key(spec) {
+                                sim.retune(spec.clone());
+                                sim
+                            } else {
+                                crate::pdesim::Sim::new(spec.clone())
+                            }
+                        }
+                        None => crate::pdesim::Sim::new(spec.clone()),
+                    };
+                    let settings = &row["sim"];
+                    self.sims.push(GraphSim {
+                        row: result.id,
+                        sim: std::sync::Mutex::new(sim),
+                        playing: settings["playing"].as_bool().unwrap_or(true),
+                        speed: settings["speed"].as_f64().unwrap_or(1.0).clamp(0.0, 1000.0),
+                        color: style_color(row),
+                        width: style_width(row),
+                        style: style_line(row),
+                        opacity: row["opacity"]
+                            .as_f64()
+                            .map_or(1.0, |o| o.clamp(0.0, 1.0) as f32),
+                    });
+                }
+            }
+        }
         for (row, result) in rows.iter().zip(&results) {
             if row["hidden"].as_bool().unwrap_or(false)
                 || row["folderHidden"].as_bool().unwrap_or(false)
@@ -1571,6 +1622,28 @@ impl Engine {
     ) -> R {
         let ((x0, x1), (y0, y1)) = (vp.x_range(), vp.y_range());
         *self.last_view.lock().unwrap_or_else(|e| e.into_inner()) = Some([x0, x1, y0, y1]);
+        self.advance_sims();
+        // Simulations on a line draw u against x; in the plane, colors.
+        let mut sim_lines: Vec<(Vec<[f64; 2]>, &GraphSim)> = Vec::new();
+        let mut sim_grids: Vec<(Vec<f64>, Vec<f64>, Vec<f64>, f64, f32)> = Vec::new();
+        for g in &self.sims {
+            let Ok(sim) = g.sim.lock() else { continue };
+            if sim.spec.dims == 1 {
+                sim_lines.push((sim.line(), g));
+            } else {
+                sim_grids.push(sim_grid(&sim, g.opacity));
+            }
+        }
+        let maps: Vec<graph_core::ColorMap> = sim_grids
+            .iter()
+            .map(|(xs, ys, values, scale, opacity)| graph_core::ColorMap {
+                xs,
+                ys,
+                values,
+                scale: *scale,
+                opacity: *opacity * SIM_OPACITY,
+            })
+            .collect();
         let fns: Vec<_> = self
             .curves
             .iter()
@@ -1684,6 +1757,14 @@ impl Engine {
                 line: p.line,
             })
             .collect();
+        points.extend(sim_lines.iter().map(|(line, g)| Points {
+            points: line,
+            color: g.color,
+            size: 0.0,
+            style: PointStyle::Filled,
+            dots: false,
+            line: Some((g.width, g.style)),
+        }));
         points.extend(geo_lines.iter().map(|(line, g)| Points {
             points: line,
             color: g.color,
@@ -1776,6 +1857,7 @@ impl Engine {
             polygons: &polygons,
             points: &points,
             fields: &fields,
+            maps: &maps,
             marks: &marks,
             grid: self.grid.clone(),
             steps: if self.mode == Mode::Flat {
@@ -1834,11 +1916,53 @@ impl Engine {
     /// to keep redrawing.
     #[cfg_attr(not(gui), allow(dead_code))]
     pub fn animating(&self) -> bool {
-        self.mode == Mode::Flat
-            && self
-                .odes
+        self.sims
+            .iter()
+            .any(|s| s.playing && s.sim.lock().is_ok_and(|s| s.error.is_none()))
+            || (self.mode == Mode::Flat
+                && self
+                    .odes
+                    .iter()
+                    .any(|o| o.vector.is_some_and(|v| v.particles)))
+    }
+
+    /// Steps every playing simulation up to the wall clock.
+    pub fn advance_sims(&self) {
+        let now = clock();
+        for g in &self.sims {
+            if let Ok(mut sim) = g.sim.lock() {
+                sim.advance(now, g.playing, g.speed);
+            }
+        }
+    }
+
+    /// Starts row `id`'s simulation again from its starting shape.
+    pub fn restart_sim(&mut self, id: u64) {
+        for g in &mut self.sims {
+            if g.row == id {
+                let sim = g.sim.get_mut().unwrap_or_else(|e| e.into_inner());
+                *sim = crate::pdesim::Sim::new(sim.spec.clone());
+            }
+        }
+    }
+
+    /// Where each simulation has got to, for the panel: its time, whether
+    /// it is keeping up with real time, and any failure.
+    pub fn sim_status(&self) -> Value {
+        Value::Array(
+            self.sims
                 .iter()
-                .any(|o| o.vector.is_some_and(|v| v.particles))
+                .filter_map(|g| {
+                    let sim = g.sim.lock().ok()?;
+                    Some(json!({
+                        "id": g.row,
+                        "t": crate::pdesim::short(sim.t),
+                        "slowed": sim.slowed,
+                        "error": sim.error,
+                    }))
+                })
+                .collect(),
+        )
     }
 
     /// The grid lines of the view that complex rows drawn as grids carry
@@ -1987,7 +2111,39 @@ impl Engine {
             kept.push((key, mesh));
         }
         self.meshes = kept;
-        let meshes: Vec<&Mesh> = self.meshes.iter().map(|(_, m)| m).collect();
+        // Simulations in the plane are surfaces z = u; on a line, a curve
+        // in the xz plane. Both change every frame while they play.
+        self.advance_sims();
+        let mut sim_meshes: Vec<Mesh> = Vec::new();
+        let mut sim_lines: Vec<three::LineVertex> = Vec::new();
+        let mut sims_key = 0u64;
+        for g in &self.sims {
+            let Ok(sim) = g.sim.lock() else { continue };
+            sims_key = mix(mix(sims_key, sim.generation), sim.key);
+            if sim.spec.dims == 2 {
+                let f = |x: f64, y: f64| sim.sample(x, y);
+                sim_meshes.push(three::surface_mesh(
+                    view,
+                    &f,
+                    shown_color(g.color),
+                    three::SURFACE_SAMPLES,
+                ));
+            } else {
+                let [lo, hi] = sim.spec.domain[0];
+                three::curve_3d(
+                    view,
+                    &|t| t,
+                    &|_| 0.0,
+                    &|t| sim.sample(t, 0.0),
+                    (lo, hi),
+                    g.width * scale,
+                    g.color,
+                    &mut sim_lines,
+                );
+            }
+        }
+        let mut meshes: Vec<&Mesh> = self.meshes.iter().map(|(_, m)| m).collect();
+        meshes.extend(sim_meshes.iter());
         let selected = self.selected;
         let lines_key = mix(
             mix(self.generation, range),
@@ -2030,7 +2186,12 @@ impl Engine {
         }
         let style = three::BoxStyle::of(&self.grid);
         let lines = three::box_lines(view, scale, &style);
-        let marks = self.lines3.as_ref().map_or(&[][..], |(_, l)| &l[..]);
+        let mut marks = self.lines3.as_ref().map_or(&[][..], |(_, l)| &l[..]);
+        let joined: Vec<three::LineVertex>;
+        if !sim_lines.is_empty() {
+            joined = marks.iter().copied().chain(sim_lines).collect();
+            marks = &joined;
+        }
         let fractals = self.fractals_3d(view);
         // Numbers behind a 3D fractal are hidden, as behind a surface: a ray
         // marched on the CPU, with a budget so turning stays smooth.
@@ -2060,10 +2221,13 @@ impl Engine {
             reach: view.reach as f32,
             depth: view.depth_terms().map(|v| v as f32),
             surfaces: &meshes,
-            surfaces_key: keys.iter().fold(keys.len() as u64, |k, &v| mix(k, v)),
+            surfaces_key: mix(
+                keys.iter().fold(keys.len() as u64, |k, &v| mix(k, v)),
+                sims_key,
+            ),
             lines: &lines,
             marks,
-            marks_key: lines_key,
+            marks_key: mix(lines_key, sims_key),
             fractals: &fractals,
             rays: (!fractals.is_empty()).then(|| {
                 let (axes, focal, eye) = view.camera();
@@ -2626,6 +2790,33 @@ impl Engine {
     }
 }
 
+/// A simulation in the plane as a color map's grid: its coordinates, its
+/// values (joined ends repeat their first row or column), its color scale
+/// and opacity.
+fn sim_grid(sim: &crate::pdesim::Sim, opacity: f32) -> (Vec<f64>, Vec<f64>, Vec<f64>, f64, f32) {
+    use graph_expr::pdesim::Side;
+    let wrap_x = matches!(sim.spec.sides[0], Side::Periodic);
+    let wrap_y = matches!(sim.spec.sides[2], Side::Periodic);
+    let mut xs = sim.xs.clone();
+    let mut ys = sim.ys.clone();
+    if wrap_x {
+        xs.push(sim.spec.domain[0][1]);
+    }
+    if wrap_y {
+        ys.push(sim.spec.domain[1][1]);
+    }
+    let (nx, ny) = (xs.len(), ys.len());
+    let mut values = Vec::with_capacity(nx * ny);
+    for j in 0..ny {
+        let j = if j == sim.ny { 0 } else { j };
+        for i in 0..nx {
+            let i = if i == sim.nx { 0 } else { i };
+            values.push(sim.at(i, j));
+        }
+    }
+    (xs, ys, values, sim.scale, opacity)
+}
+
 /// The orbit of z → z² + c from `z`, in f64, until it escapes or has
 /// taken `iterations` steps.
 fn orbit(mut z: [f64; 2], c: [f64; 2], iterations: u32, power: u32) -> Vec<[f32; 2]> {
@@ -2738,6 +2929,8 @@ fn field_3d(view: &View3, field: &GraphField3, scale: f32, out: &mut Vec<three::
 
 /// How opaque a heat map is at its strongest.
 const HEAT_OPACITY: f32 = 0.7;
+/// How strongly a simulation in the plane colors it at full size.
+const SIM_OPACITY: f32 = 0.85;
 
 /// The value a heat map shows at full color: the size most of the view's
 /// values stay under, so one spike does not wash the rest out.
@@ -3022,6 +3215,13 @@ fn row_json(r: &RowAnalysis, defined: &HashMap<&str, u64>, degrees: bool) -> Val
             .chain(r.polygons.iter().map(|_| "polygon"))
             .chain(r.points.iter().take(1).map(|_| "point"))
             .collect::<Vec<_>>(),
+        // A PDE simulated live: the panel shows its play bar.
+        "pde": r.pde.as_ref().map(|p| json!({
+            "dims": p.dims,
+            "order": p.order,
+            "unknown": p.unknown,
+            "noStart": p.no_start,
+        })),
         // A complex plot's style menu offers Colors or Grid.
         "complex": !r.complex.is_empty(),
         // An escape-time fractal's style menu offers a gradient; one typed
