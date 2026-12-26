@@ -259,6 +259,12 @@ fn run(args: &[String]) -> Result<(), String> {
             };
             headless::bench_suite(frames)
         }
+        Some("--bench-fractal") => {
+            // --bench-fractal [FRAMES] [LATEX...]
+            let frames = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(10);
+            let skip = if args.get(1).is_some_and(|n| n.parse::<u32>().is_ok()) { 2 } else { 1 };
+            headless::bench_fractal(&args[skip.min(args.len())..], frames)
+        }
         Some("--bench-suite-3d") => {
             let frames = match args.get(1) {
                 Some(n) => n.parse().map_err(|_| format!("bad frame count: {n}"))?,

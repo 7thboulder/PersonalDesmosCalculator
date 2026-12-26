@@ -780,7 +780,7 @@ fn solve(
     if symbolic::cplx::is_complex_op(&ours.op) || symbolic::vecalc::is_vector_op(&ours.op) {
         return ours;
     }
-    if ours.error.is_some() && op.is_none() {
+    if ours.error.is_some() && op.is_none() && !giac_hopeless(ours.error.as_deref(), latex) {
         let theirs = worked(with_giac(latex, others, None, giac), latex, others, giac);
         // Solve found the area never settles: the calculator's own number
         // for it would only look like an answer.
@@ -1020,6 +1020,9 @@ fn exact(r: &symbolic::Report) -> bool {
             .is_some_and(|s| s.note.starts_with("Checked numerically"))
 }
 
+/// How long Giac may look for a tidier form of an answer Solve has.
+const POLISH_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Simplify's answer, replaced by a tidier equivalent from Giac when there
 /// is one, as one more step.
 fn tidier(mut ours: symbolic::Report, latex: &str, others: &[String]) -> symbolic::Report {
@@ -1034,7 +1037,10 @@ fn tidier(mut ours: symbolic::Report, latex: &str, others: &[String]) -> symboli
     let Ok(plan) = cas::plan(body, others, Some("giac:nicest")) else {
         return ours;
     };
-    let answer = crate::giac::run(&plan);
+    // Only polish: Solve has its answer, so a few seconds at most. Giac
+    // works the problem out again from the start, and on one like
+    // f^{(2026)}(π/6) it took the full 30 s for nothing.
+    let answer = crate::giac::run_within(&plan, POLISH_LIMIT);
     let Ok(theirs) = std::panic::catch_unwind(|| cas::finish(&plan, answer)) else {
         return ours;
     };
@@ -1058,6 +1064,16 @@ fn tidier(mut ours: symbolic::Report, latex: &str, others: &[String]) -> symboli
         }
     }
     ours
+}
+
+/// Solve's reasons for giving up that Giac can't get past either, so
+/// asking it only waits out its 30 s: thousands of derivatives (Giac writes
+/// each one out, as Solve won't), and a row that is a matrix.
+fn giac_hopeless(error: Option<&str>, latex: &str) -> bool {
+    error.is_some_and(|e| {
+        e.contains("can only take this many derivatives")
+            || (e.contains("not on lists, points") && latex.contains("\\begin{matrix}"))
+    })
 }
 
 fn crate_parse_is_relation(latex: &str) -> bool {

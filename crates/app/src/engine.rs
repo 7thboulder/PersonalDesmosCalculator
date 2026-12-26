@@ -822,7 +822,8 @@ pub struct Engine {
     /// with plain numbers can be dragged, and points show their names.
     pub geometry: bool,
     /// Surface meshes for the current view, by surface and range.
-    meshes: Vec<(u64, Mesh)>,
+    /// The bool is true for a draft mesh (see `mesh_draft`).
+    meshes: Vec<(u64, Mesh, bool)>,
     /// The 3D points' and curves' lines, by rows and range. They are in box
     /// coordinates, so turning the box keeps them.
     lines3: Option<(u64, Vec<three::LineVertex>)>,
@@ -855,6 +856,10 @@ pub struct Engine {
     /// The view is moving: fractals draw one sample per pixel, quickly,
     /// and smooth again once it stops.
     pub fractal_draft: bool,
+    /// The graph is changing frame after frame (a slider dragged or
+    /// playing, a zoom): equations in space and solids are meshed on a
+    /// coarser grid, an eighth of the work, and again in full once it stops.
+    pub mesh_draft: bool,
     /// The last reference orbit worked out with more digits than f64,
     /// kept while it stays in view, as it is slow to work out.
     deep_orbit: std::sync::Mutex<Option<deep::CachedOrbit>>,
@@ -1822,11 +1827,16 @@ impl Engine {
 
     /// Each 3D surface with its mesh for the view last drawn, for picking
     /// what the mouse clicked. Empty until a frame has been drawn.
+    /// Some surface was last meshed as a draft, to redo in full.
+    pub fn has_draft_meshes(&self) -> bool {
+        self.meshes.iter().any(|(_, _, coarse)| *coarse)
+    }
+
     pub fn surface_meshes(&self) -> impl Iterator<Item = (&GraphSurface, &Mesh)> {
         let ready = self.meshes.len() == self.surfaces.len();
         self.surfaces
             .iter()
-            .zip(self.meshes.iter().map(|(_, m)| m))
+            .zip(self.meshes.iter().map(|(_, m, _)| m))
             .filter(move |_| ready)
     }
 
@@ -1943,10 +1953,25 @@ impl Engine {
                 mix(mix(s.key, color), range)
             })
             .collect();
-        let mut kept: Vec<(u64, Mesh)> = Vec::with_capacity(keys.len());
+        let mut kept: Vec<(u64, Mesh, bool)> = Vec::with_capacity(keys.len());
+        let draft = self.mesh_draft;
+        let fine = if draft {
+            three::IMPLICIT_SAMPLES / 2
+        } else {
+            three::IMPLICIT_SAMPLES
+        };
         for (s, &key) in self.surfaces.iter().zip(&keys) {
             let color = shown_color(s.color);
-            let mesh = match self.meshes.iter().position(|(k, _)| *k == key) {
+            // A draft is kept while drafting, and redone in full after.
+            let found = self
+                .meshes
+                .iter()
+                .position(|(k, _, coarse)| *k == key && (draft || !coarse));
+            let coarse = found.map_or(
+                draft && matches!(s.shape, Shape::Implicit(_) | Shape::Solid { .. }),
+                |i| self.meshes[i].2,
+            );
+            let mesh = match found {
                 Some(i) => self.meshes.swap_remove(i).1,
                 None => match &s.shape {
                     Shape::Explicit(p) => {
@@ -1955,12 +1980,12 @@ impl Engine {
                     }
                     Shape::Implicit(p) => {
                         let f = |x: f64, y: f64, z: f64| p.eval3(x, y, z);
-                        three::implicit_mesh(view, &f, color, three::IMPLICIT_SAMPLES)
+                        three::implicit_mesh(view, &f, color, fine)
                     }
                     Shape::Solid { program, above } => {
                         let sign = if *above { -1.0 } else { 1.0 };
                         let f = |x: f64, y: f64, z: f64| sign * program.eval3(x, y, z);
-                        three::solid_mesh(view, &f, color, three::IMPLICIT_SAMPLES)
+                        three::solid_mesh(view, &f, color, fine)
                     }
                     Shape::Polygon(corners) => three::polygon_mesh(view, corners, color),
                     Shape::Facets(facets) => {
@@ -1984,10 +2009,10 @@ impl Engine {
                     }
                 },
             };
-            kept.push((key, mesh));
+            kept.push((key, mesh, coarse));
         }
         self.meshes = kept;
-        let meshes: Vec<&Mesh> = self.meshes.iter().map(|(_, m)| m).collect();
+        let meshes: Vec<&Mesh> = self.meshes.iter().map(|(_, m, _)| m).collect();
         let selected = self.selected;
         let lines_key = mix(
             mix(self.generation, range),
@@ -2003,17 +2028,43 @@ impl Engine {
         };
         if !matches!(&self.lines3, Some((k, _)) if *k == lines_key) {
             let mut lines = Vec::new();
-            for c in &self.curves3 {
-                three::curve_3d(
-                    view,
-                    &|t| c.x.eval(t),
-                    &|t| c.y.eval(t),
-                    &|t| c.z.eval(t),
-                    c.domain,
-                    c.width * scale * bold(c.row),
-                    c.color,
-                    &mut lines,
-                );
+            // Each curve is a few thousand segments: split them over the
+            // cores, keeping their order.
+            let threads = std::thread::available_parallelism()
+                .map_or(1, |n| n.get())
+                .min(self.curves3.len())
+                .max(1);
+            let per = self.curves3.len().div_ceil(threads).max(1);
+            let parts: Vec<Vec<_>> = std::thread::scope(|scope| {
+                let jobs: Vec<_> = self
+                    .curves3
+                    .chunks(per)
+                    .map(|chunk| {
+                        scope.spawn(move || {
+                            let mut part = Vec::new();
+                            for c in chunk {
+                                three::curve_3d(
+                                    view,
+                                    &|t| c.x.eval(t),
+                                    &|t| c.y.eval(t),
+                                    &|t| c.z.eval(t),
+                                    c.domain,
+                                    c.width * scale * bold(c.row),
+                                    c.color,
+                                    &mut part,
+                                );
+                            }
+                            part
+                        })
+                    })
+                    .collect();
+                jobs.into_iter()
+                    .map(|j| j.join().unwrap_or_default())
+                    .collect()
+            });
+            lines.reserve(parts.iter().map(Vec::len).sum());
+            for part in parts {
+                lines.extend(part);
             }
             for p in &self.polygons3 {
                 let width = p.width * scale * bold(p.row);

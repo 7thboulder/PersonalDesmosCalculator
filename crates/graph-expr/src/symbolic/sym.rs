@@ -1804,6 +1804,12 @@ pub fn modulus(m: Order) -> Sym {
 
 /// Multiplies out products and whole-number powers of sums.
 pub fn expand(s: &Sym) -> Sym {
+    // Multiplying out can grow without end (L'Hôpital on a big quotient).
+    // Past Solve's time budget the expression is left as it is, which is
+    // still equal to it, and the solve stops at its next check.
+    if super::out_of_time() {
+        return s.clone();
+    }
     match s {
         Sym::Add(xs) => add(xs.iter().map(expand).collect()),
         Sym::Mul(xs) => {

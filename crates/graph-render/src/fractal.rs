@@ -174,6 +174,95 @@ const KEPT: u32 = 1000;
 const SAMPLES: u32 = 16;
 const WORKGROUP: u32 = 64;
 
+/// How far below the orbit's own size a pixel's offset must stay for the
+/// steps it skips to be as good as doing them in f32.
+const SKIP_EPSILON: f64 = 1.0 / (1u64 << 24) as f64;
+
+/// A table for skipping runs of steps (bilinear approximation): while a
+/// pixel's offset dz from the reference orbit Z stays tiny next to Z, the
+/// step dz → (Z + dz)^d - Z^d + dc is d Z^(d-1) dz + dc to f32's digits,
+/// and runs of 2^k such steps from orbit index m merge into one,
+/// dz → A dz + B dc, valid while |dz| < r. A deep view's pixels all follow
+/// the reference closely for most of their steps, so most are skipped.
+///
+/// Level k (1 up) has a run for each m = 1 + j 2^k (orbit index 0 is z = 0,
+/// where nothing is linear), three entries each: A, B, then (r, 0), r
+/// shrunk by √2 as the shader compares it with max(|dz.x|, |dz.y|). The
+/// table starts with 16 entries giving each level's start (from the
+/// table's own start) and number of runs, as bits.
+/// `far` is the largest |dc| of the view. None when no run is long enough
+/// to help.
+pub fn skips(orbit: &[[f32; 2]], power: u32, far: f64) -> Option<(u32, Vec<[f32; 2]>)> {
+    const HEADER: usize = 16;
+    let n = orbit.len();
+    if n < 8 {
+        return None;
+    }
+    type Run = ([f64; 2], [f64; 2], f64);
+    let mul = |a: [f64; 2], b: [f64; 2]| [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]];
+    let abs = |a: [f64; 2]| a[0].hypot(a[1]);
+    let d = f64::from(power);
+    // One step from orbit index m: A = d Z^(d-1), B = 1. What it leaves out
+    // is about (d-1)/2 |dz|/|Z| of what it keeps.
+    let single = |m: usize| -> Run {
+        let z = orbit[m].map(f64::from);
+        let mut zp = [1.0, 0.0];
+        for _ in 1..power {
+            zp = mul(zp, z);
+        }
+        let a = [d * zp[0], d * zp[1]];
+        let r = 2.0 * SKIP_EPSILON * abs(z) / (d - 1.0);
+        (a, [1.0, 0.0], r)
+    };
+    // x then y.
+    let merge = |x: Run, y: Run| -> Run {
+        let a = mul(y.0, x.0);
+        let b = mul(y.0, x.1);
+        let b = [b[0] + y.1[0], b[1] + y.1[1]];
+        let r = x.2.min(((y.2 - abs(x.1) * far) / abs(x.0)).max(0.0));
+        (a, b, r)
+    };
+    // Runs that stay in f32 and end before the orbit's last entry.
+    let fits = |run: &Run| {
+        let big = abs(run.0).max(abs(run.1));
+        big < 1e30 && run.2 > 0.0 && run.2.is_finite()
+    };
+    let mut level: Vec<Run> = (1..n - 1).map(single).collect();
+    let mut table = vec![[0.0f32; 2]; HEADER];
+    let mut levels = 0;
+    for k in 1..HEADER as u32 {
+        let half = 1usize << (k - 1);
+        // level[j] is the run of 2^(k-1) steps from m = 1 + j 2^(k-1).
+        let next: Vec<Run> = (0..level.len() / 2)
+            .map(|j| merge(level[2 * j], level[2 * j + 1]))
+            .collect();
+        // The run must end before the orbit's last entry.
+        let usable = next
+            .iter()
+            .enumerate()
+            .filter(|(j, run)| 1 + (j + 1) * 2 * half < n - 1 && fits(run))
+            .count();
+        if next.is_empty() || usable == 0 {
+            break;
+        }
+        table[k as usize] = [
+            f32::from_bits(table.len() as u32),
+            f32::from_bits(next.len() as u32),
+        ];
+        for (j, run) in next.iter().enumerate() {
+            let ok = 1 + (j + 1) * 2 * half < n - 1 && fits(run);
+            let r = if ok { (run.2 / std::f64::consts::SQRT_2) as f32 } else { -1.0 };
+            table.push(run.0.map(|v| v as f32));
+            table.push(run.1.map(|v| v as f32));
+            table.push([r, 0.0]);
+        }
+        levels = k;
+        level = next;
+    }
+    // The header's offsets count from the table's own start.
+    (levels > 0).then_some((levels, table))
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct EscapeUniforms {
@@ -187,7 +276,10 @@ struct EscapeUniforms {
     julia: u32,
     linearize: u32,
     power: u32,
-    _pad: [u32; 2],
+    /// Where the step-skipping table starts in the orbits buffer (see
+    /// [`skips`]), and how many levels it has; 0 for none.
+    skip_at: u32,
+    skip_levels: u32,
 }
 
 #[repr(C)]
@@ -420,15 +512,31 @@ impl FractalRenderer {
                         julia: e.julia as u32,
                         linearize,
                         power: e.power.max(2),
-                        _pad: [0; 2],
+                        skip_at: 0,
+                        skip_levels: 0,
                     };
+                    let mut uniforms = uniforms;
                     let palette =
                         PaletteUniforms::new(e.palette.as_ref(), e.iterations, e.color[3]);
-                    let orbits = if e.orbits.is_empty() {
-                        &[[0.0, 0.0]][..]
+                    let mut orbits = if e.orbits.is_empty() {
+                        vec![[0.0, 0.0]]
                     } else {
-                        &e.orbits[..]
+                        e.orbits.clone()
                     };
+                    if !e.julia && std::env::var_os("GRAPHCALC_NO_SKIPS").is_none() {
+                        // The farthest any sample of the target is from the
+                        // reference point, in world units.
+                        let (w, h) = (target_size.0 as f64, target_size.1 as f64);
+                        let [rx, ry] = e.reference_px.map(f64::from);
+                        let far = rx.max(w - rx).hypot(ry.max(h - ry)) + 1.0;
+                        let table = skips(&orbits, e.power.max(2), far * f64::from(e.units_per_px));
+                        if let Some((levels, table)) = table {
+                            uniforms.skip_at = orbits.len() as u32;
+                            uniforms.skip_levels = levels;
+                            orbits.extend(table);
+                        }
+                    }
+                    let orbits = &orbits[..];
                     let bind = self.bind_with(
                         gpu,
                         &self.escape_layout,
@@ -932,6 +1040,8 @@ struct Uniforms {{
     julia: u32,
     linearize: u32,
     power: u32,
+    skip_at: u32,
+    skip_levels: u32,
 }};
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var<storage, read> orbits: array<vec2<f32>>;
@@ -987,9 +1097,47 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
     // dz/dc (or dz/dz₀ for a Julia set), for the distance to the set.
     var der = select(vec2<f32>(0.0), vec2<f32>(1.0, 0.0), u.julia != 0u);
     let one = select(vec2<f32>(1.0, 0.0), vec2<f32>(0.0), u.julia != 0u);
+    var skipping = u.skip_levels > 0u;
     loop {{
         if (n >= u.iterations || r2 > BAILOUT) {{
             break;
+        }}
+        // Skip the longest run of steps that stays linear (see `skips`).
+        if (skipping && m >= 1u) {{
+            let rel = m - 1u;
+            let big = max(abs(dz.x), abs(dz.y));
+            var k = min(u.skip_levels, countTrailingZeros(rel));
+            var skipped = false;
+            loop {{
+                if (k == 0u) {{
+                    break;
+                }}
+                let steps = 1u << k;
+                let level = orbits[u.skip_at + k];
+                if (n + steps <= u.iterations && (rel >> k) < bitcast<u32>(level.y)) {{
+                    let at = u.skip_at + bitcast<u32>(level.x) + 3u * (rel >> k);
+                    let r = orbits[at + 2u].x;
+                    if (big < r) {{
+                        let a = orbits[at];
+                        let b = orbits[at + 1u];
+                        dz = mul(a, dz) + mul(b, dc);
+                        der = mul(a, der) + b;
+                        m += steps;
+                        n += steps;
+                        skipped = true;
+                        break;
+                    }}
+                }}
+                k -= 1u;
+            }}
+            if (skipped) {{
+                z = orbits[base + m] + dz;
+                r2 = dot(z, z);
+                continue;
+            }}
+            // Once the pixel has left the reference's side, nothing skips
+            // again until it moves back onto the orbit's start.
+            skipping = false;
         }}
         der = f32(u.power) * mul(cpow(z, u.power - 1u), der) + one;
         // (Z + dz)^d + c = Z^d + C + ((Z + dz)^d - Z^d) + dc, and Z^d + C
@@ -1006,6 +1154,7 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
             base = u.crit_offset;
             len = u.crit_len;
             m = 0u;
+            skipping = u.skip_levels > 0u;
         }}
     }}
     let logd = log2(f32(u.power));
