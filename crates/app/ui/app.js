@@ -1838,9 +1838,9 @@
         }
       });
     };
-    row.domainMin = MQ.MathField(el.querySelector('.dmin'), domainOptions());
-    row.domainMax = MQ.MathField(el.querySelector('.dmax'), domainOptions());
-    row.seedsField = MQ.MathField(el.querySelector('.seeds-field'), Object.assign({}, MATH_OPTIONS, {
+    row.domainMin = lazyCell(el.querySelector('.dmin'), domainOptions());
+    row.domainMax = lazyCell(el.querySelector('.dmax'), domainOptions());
+    row.seedsField = lazyCell(el.querySelector('.seeds-field'), Object.assign({}, MATH_OPTIONS, {
       handlers: {
         edit: function () {
           if (row.settingSeeds) return;
@@ -1983,10 +1983,10 @@
         }
       });
     };
-    row.cdfMin = MQ.MathField(el.querySelector('.st-min'), fieldOptions('cdf'));
-    row.cdfMax = MQ.MathField(el.querySelector('.st-max'), fieldOptions('cdf'));
-    row.offsetField = MQ.MathField(el.querySelector('.st-offset'), fieldOptions('offset'));
-    row.heightField = MQ.MathField(el.querySelector('.st-bh'), fieldOptions('boxHeight'));
+    row.cdfMin = lazyCell(el.querySelector('.st-min'), fieldOptions('cdf'));
+    row.cdfMax = lazyCell(el.querySelector('.st-max'), fieldOptions('cdf'));
+    row.offsetField = lazyCell(el.querySelector('.st-offset'), fieldOptions('offset'));
+    row.heightField = lazyCell(el.querySelector('.st-bh'), fieldOptions('boxHeight'));
     el.querySelectorAll('button').forEach(function (b) {
       b.addEventListener('mousedown', function (e) { e.preventDefault(); });
     });
@@ -2820,17 +2820,79 @@
     });
   }
 
+  // A field that stays plain text until it is edited: a table cell, or one
+  // of the boxes a row keeps hidden until it needs them (domain, through
+  // points, statistics bounds). Making a MathQuill field took about half a
+  // millisecond each, so a pasted table of thousands of numbers took seconds
+  // to show, and every row made eight. A field holding a plain number shows
+  // it as text; anything else, and any field that is focused, clicked or
+  // moved into, becomes a real one.
+  var PLAIN_CELL = /^-?(\d+\.?\d*|\.\d+)?$/;
+  function lazyCell(span, options) {
+    var mq = null, latex = '';
+    span.classList.add('lazy-cell');
+    var upgrade = function () {
+      if (mq) return mq;
+      span.textContent = '';
+      span.classList.remove('lazy-cell');
+      mq = MQ.MathField(span, options);
+      if (latex) mq.latex(latex);
+      return mq;
+    };
+    var cell = {
+      latex: function (v) {
+        if (!arguments.length) return mq ? mq.latex() : latex;
+        if (mq) { mq.latex(v); return cell; }
+        latex = String(v == null ? '' : v);
+        if (PLAIN_CELL.test(latex)) span.textContent = latex.replace(/^-/, '\u2212');
+        else upgrade();
+        return cell;
+      },
+      el: function () { return mq ? mq.el() : span; },
+      upgrade: upgrade
+    };
+    span.addEventListener('mousedown', function (e) {
+      if (mq) return;
+      e.preventDefault();
+      e.stopPropagation();
+      cell.focus();
+    });
+    ['focus', 'blur', 'moveToLeftEnd', 'moveToRightEnd', 'write', 'cmd', 'typedText',
+      'keystroke', 'select', 'clearSelection', 'reflow'].forEach(function (name) {
+      cell[name] = function () {
+        var f = upgrade();
+        var out = f[name].apply(f, arguments);
+        return out === f ? cell : out;
+      };
+    });
+    return cell;
+  }
+
+  // A computed column's value, typeset only once it has one.
+  function lazyValue(span) {
+    var mq = null;
+    return {
+      latex: function (v) {
+        if (!arguments.length) return mq ? mq.latex() : '';
+        if (!mq && !v) return this;
+        if (!mq) mq = MQ.StaticMath(span);
+        mq.latex(v);
+        return this;
+      }
+    };
+  }
+
   function addCell(t, c) {
     var ri = c.cells.length;
     var box = document.createElement('div');
     box.className = 'cell';
     box.innerHTML = '<span class="cell-field"></span><span class="cell-value"></span>';
     c.el.appendChild(box);
-    var field = MQ.MathField(box.querySelector('.cell-field'), cellOptions(t, c, function () {
+    var field = lazyCell(box.querySelector('.cell-field'), cellOptions(t, c, function () {
       return c.cells.indexOf(field);
     }));
     c.cells.push(field);
-    c.values.push(MQ.StaticMath(box.querySelector('.cell-value')));
+    c.values.push(lazyValue(box.querySelector('.cell-value')));
     box.addEventListener('mousedown', function (e) {
       if (!e.target.closest('.mq-editable-field')) { e.preventDefault(); field.focus(); }
     });
@@ -4340,7 +4402,9 @@
     (saved || []).filter(function (s) { return s.ticker; }).slice(0, 1).forEach(function (s) {
       addTicker(s.latex || '', s.ticker.step || '0');
     });
-    (saved || []).filter(function (s) { return !s.ticker; }).forEach(function (s, i) {
+    // Brackets in every row are sized together once all rows are in,
+    // still while loading, so sizing them sends nothing.
+    MQ.deferReflows(function () { (saved || []).filter(function (s) { return !s.ticker; }).forEach(function (s, i) {
       if (s.folder && typeof s.folder === 'object') {
         addFolder(i, s.folder.title || '', { collapsed: s.folder.collapsed, hidden: s.hidden });
         return;
@@ -4384,13 +4448,17 @@
       if (s.stats && typeof s.stats === 'object') row.stats = s.stats;
       if (s.generated) markGenerated(row);
       paintRow(row);
-    });
+    }); });
     if (rows.length === 0) addRow('', 0);
     // Colors carry on after the last one used, as in Desmos.
     nextColor = rows.length;
     loading = false;
     renumber();
-    focusRow(0);
+    // Focus typesets a shortened long list in full (seconds for thousands
+    // of points), so the first row that isn't one takes it.
+    var first = 0;
+    while (first < rows.length - 1 && typeof rows[first].big === 'string') first++;
+    if (typeof rows[first].big !== 'string') focusRow(first);
     sendRows();
   }
 
