@@ -9,20 +9,92 @@ use super::{template, Build, Done, Kind, Level, Rng, Template};
 const O: Kind = Kind::Differential;
 
 pub(super) static TEMPLATES: [Template; 14] = [
-    template("ode-separable-root", O, Level::Easy, "Separable equations", separable_root),
-    template("ode-separable-y2", O, Level::Easy, "Separable equations", separable_y2),
-    template("ode-linear", O, Level::Easy, "First-order linear equations", linear_const),
-    template("ode-cooling", O, Level::Easy, "Newton's law of cooling", cooling),
-    template("ode-half-life", O, Level::Easy, "Exponential growth and decay", half_life),
-    template("ode-2nd-distinct", O, Level::Medium, "Second-order constant coefficients", distinct),
-    template("ode-2nd-repeated", O, Level::Medium, "Second-order constant coefficients", repeated),
-    template("ode-2nd-complex", O, Level::Medium, "Second-order constant coefficients", complex_roots),
-    template("ode-undetermined", O, Level::Medium, "Undetermined coefficients", undetermined),
-    template("ode-logistic", O, Level::Medium, "Logistic growth", logistic),
+    template(
+        "ode-separable-root",
+        O,
+        Level::Easy,
+        "Separable equations",
+        separable_root,
+    ),
+    template(
+        "ode-separable-y2",
+        O,
+        Level::Easy,
+        "Separable equations",
+        separable_y2,
+    ),
+    template(
+        "ode-linear",
+        O,
+        Level::Easy,
+        "First-order linear equations",
+        linear_const,
+    ),
+    template(
+        "ode-cooling",
+        O,
+        Level::Easy,
+        "Newton's law of cooling",
+        cooling,
+    ),
+    template(
+        "ode-half-life",
+        O,
+        Level::Easy,
+        "Exponential growth and decay",
+        half_life,
+    ),
+    template(
+        "ode-2nd-distinct",
+        O,
+        Level::Medium,
+        "Second-order constant coefficients",
+        distinct,
+    ),
+    template(
+        "ode-2nd-repeated",
+        O,
+        Level::Medium,
+        "Second-order constant coefficients",
+        repeated,
+    ),
+    template(
+        "ode-2nd-complex",
+        O,
+        Level::Medium,
+        "Second-order constant coefficients",
+        complex_roots,
+    ),
+    template(
+        "ode-undetermined",
+        O,
+        Level::Medium,
+        "Undetermined coefficients",
+        undetermined,
+    ),
+    template(
+        "ode-logistic",
+        O,
+        Level::Medium,
+        "Logistic growth",
+        logistic,
+    ),
     template("ode-euler", O, Level::Hard, "Cauchy-Euler equations", euler),
-    template("ode-variation", O, Level::Hard, "Variation of parameters", variation),
+    template(
+        "ode-variation",
+        O,
+        Level::Hard,
+        "Variation of parameters",
+        variation,
+    ),
     template("ode-system", O, Level::Hard, "Linear systems", system),
-    template("ode-bernoulli", O, Level::Hard, "Bernoulli equations", bernoulli),
+    template(
+        "ode-bernoulli",
+        O,
+        Level::Hard,
+        "Bernoulli equations",
+        bernoulli,
+    ),
 ];
 
 fn q(n: i64) -> Q {
@@ -54,21 +126,37 @@ fn separable_root(r: &mut Rng) -> Done {
     let k = r.int(1, 5);
     let y0 = r.int(1, 4);
     let a = r.int(1, 3);
-    let kx = if k == 1 { "x".to_string() } else { format!("{k}x") };
+    let kx = if k == 1 {
+        "x".to_string()
+    } else {
+        format!("{k}x")
+    };
     let ans = sqrt_lin(q(k * a * a + y0 * y0));
-    let sol = format!("\\sqrt{{{}+{}}}", if k == 1 { "x^{2}".to_string() } else { format!("{k}x^{{2}}") }, y0 * y0);
+    let sol = format!(
+        "\\sqrt{{{}+{}}}",
+        if k == 1 {
+            "x^{2}".to_string()
+        } else {
+            format!("{k}x^{{2}}")
+        },
+        y0 * y0
+    );
     let mut p = Build::new("Solve a First Order Separable Differential Equation");
     p.text("A function $y$ satisfies the differential equation")
         .math(format!("\\frac{{dy}}{{dx}}=\\frac{{{kx}}}{{y}}"))
         .text(format!("with $y(0)={y0}$. Find $y({a})$."))
-        .hint("Separate the variables: $y\\,dy=" .to_string() + &format!("{kx}\\,dx$."))
+        .hint("Separate the variables: $y\\ dy=" .to_string() + &format!("{kx}\\ dx$."))
         .hint("Integrate both sides, then use $y(0)$ to find the constant. Take the positive root, since $y(0)>0$.")
-        .step("Separate and integrate.", format!("\\int y\\,dy=\\int {kx}\\,dx\\Rightarrow\\frac{{y^{{2}}}}{{2}}={}+C", Q::new(k as i128, 2).times("x^{2}")))
+        .step("Separate and integrate.", format!("\\int y\\ dy=\\int {kx}\\ dx\\Rightarrow\\frac{{y^{{2}}}}{{2}}={}+C", Q::new(k as i128, 2).times("x^{2}")))
         .step(format!("$y(0)={y0}$ gives the constant."), format!("y^{{2}}={}x^{{2}}+{}", if k == 1 { String::new() } else { k.to_string() }, y0 * y0))
         .step("Take the positive root.", format!("y={sol}"))
         .step(format!("Put in $x={a}$."), format!("y\\left({a}\\right)={}", ans.latex()));
     let defs = vec![format!("Y\\left(x\\right)={sol}")];
-    residuals(&mut p, &defs, &format!("Y'\\left({{x}}\\right)-\\frac{{{k}\\cdot {{x}}}}{{Y\\left({{x}}\\right)}}"));
+    residuals(
+        &mut p,
+        &defs,
+        &format!("Y'\\left({{x}}\\right)-\\frac{{{k}\\cdot {{x}}}}{{Y\\left({{x}}\\right)}}"),
+    );
     p.checks(with(&defs, "Y\\left(0\\right)".into()), y0 as f64)
         .checks(with(&defs, format!("Y\\left({a}\\right)")), ans.value());
     p.done(&ans)
@@ -88,22 +176,41 @@ fn separable_y2(r: &mut Rng) -> Done {
         let ans = Lin::q(end.recip());
         let kx = q(k).times("x");
         let mut p = Build::new("Separable Equation with a Square");
-        let sol = format!("\\frac{{1}}{{{}{}}}", Q::new(1, y0 as i128).latex(), signed(Q::new(-k as i128, 2).times("x^{2}")));
+        let sol = format!(
+            "\\frac{{1}}{{{}{}}}",
+            Q::new(1, y0 as i128).latex(),
+            signed(Q::new(-k as i128, 2).times("x^{2}"))
+        );
         p.text("Solve the initial value problem")
             .math(format!("y'={kx}y^{{2}},\\ y\\left(0\\right)={y0}"))
             .text(format!("and find $y({a})$."))
-            .hint("Separate: $\\frac{dy}{y^{2}}=" .to_string() + &format!("{kx}\\,dx$."))
+            .hint("Separate: $\\frac{dy}{y^{2}}=".to_string() + &format!("{kx}\\ dx$."))
             .hint("$\\int y^{-2}dy=-\\frac{1}{y}$.")
             .step(
                 "Separate and integrate.",
-                format!("-\\frac{{1}}{{y}}={}+C", Q::new(k as i128, 2).times("x^{2}")),
+                format!(
+                    "-\\frac{{1}}{{y}}={}+C",
+                    Q::new(k as i128, 2).times("x^{2}")
+                ),
             )
-            .step(format!("$y(0)={y0}$ gives $C={}$.", Q::new(-1, y0 as i128).latex()), format!("y={sol}"))
-            .step(format!("Put in $x={a}$."), format!("y\\left({a}\\right)={}", ans.latex()));
+            .step(
+                format!("$y(0)={y0}$ gives $C={}$.", Q::new(-1, y0 as i128).latex()),
+                format!("y={sol}"),
+            )
+            .step(
+                format!("Put in $x={a}$."),
+                format!("y\\left({a}\\right)={}", ans.latex()),
+            );
         let defs = vec![format!("Y\\left(x\\right)={sol}")];
         // Sample points inside [0, a] where the solution exists.
         for x in ["0.2", "0.5"] {
-            p.checks(with(&defs, format!("Y'\\left({x}\\right)-{k}\\cdot {x}Y\\left({x}\\right)^{{2}}")), 0.0);
+            p.checks(
+                with(
+                    &defs,
+                    format!("Y'\\left({x}\\right)-{k}\\cdot {x}Y\\left({x}\\right)^{{2}}"),
+                ),
+                0.0,
+            );
         }
         p.checks(with(&defs, "Y\\left(0\\right)".into()), y0 as f64)
             .checks(with(&defs, format!("Y\\left({a}\\right)")), ans.value());
@@ -120,22 +227,60 @@ fn linear_const(r: &mut Rng) -> Done {
     let c = q(y0) - eq;
     let mut ans = Lin::q(eq);
     ans.add(c, exp(q(-pp * a)));
-    let sol = format!("{}{}", eq.latex(), signed(c.times(&format!("e^{{{}}}", q(-pp).times("x")))));
+    let sol = format!(
+        "{}{}",
+        eq.latex(),
+        signed(c.times(&format!("e^{{{}}}", q(-pp).times("x"))))
+    );
     let mut p = Build::new("First Order Linear Initial Value Problem");
     p.text("Solve")
-        .math(format!("y'{}={qq},\\ y\\left(0\\right)={y0}", signed(q(pp).times("y"))))
+        .math(format!(
+            "y'{}={qq},\\ y\\left(0\\right)={y0}",
+            signed(q(pp).times("y"))
+        ))
         .text(format!("and find $y({a})$."))
-        .hint(format!("Multiply by the integrating factor $e^{{{}}}$.", q(pp).times("x")))
-        .hint(format!("The constant solution is $y={}$; the rest decays or grows like $e^{{{}}}$.", eq.latex(), q(-pp).times("x")))
+        .hint(format!(
+            "Multiply by the integrating factor $e^{{{}}}$.",
+            q(pp).times("x")
+        ))
+        .hint(format!(
+            "The constant solution is $y={}$; the rest decays or grows like $e^{{{}}}$.",
+            eq.latex(),
+            q(-pp).times("x")
+        ))
         .step(
-            format!("Multiply by $e^{{{}}}$; the left side is a product's derivative.", q(pp).times("x")),
-            format!("\\left(e^{{{}}}y\\right)'={qq}e^{{{}}}", q(pp).times("x"), q(pp).times("x")),
+            format!(
+                "Multiply by $e^{{{}}}$; the left side is a product's derivative.",
+                q(pp).times("x")
+            ),
+            format!(
+                "\\left(e^{{{}}}y\\right)'={qq}e^{{{}}}",
+                q(pp).times("x"),
+                q(pp).times("x")
+            ),
         )
-        .step("Integrate and divide.", format!("y={}+Ce^{{{}}}", eq.latex(), q(-pp).times("x")))
-        .step(format!("$y(0)={y0}$ gives $C={}$.", c.latex()), format!("y={sol}"))
-        .step(format!("Put in $x={a}$."), format!("y\\left({a}\\right)={}", ans.latex()));
+        .step(
+            "Integrate and divide.",
+            format!("y={}+Ce^{{{}}}", eq.latex(), q(-pp).times("x")),
+        )
+        .step(
+            format!("$y(0)={y0}$ gives $C={}$.", c.latex()),
+            format!("y={sol}"),
+        )
+        .step(
+            format!("Put in $x={a}$."),
+            format!("y\\left({a}\\right)={}", ans.latex()),
+        );
     let defs = vec![format!("Y\\left(x\\right)={sol}")];
-    residuals(&mut p, &defs, &format!("Y'\\left({{x}}\\right)+{}Y\\left({{x}}\\right)-{}", q(pp).paren(), q(qq).paren()));
+    residuals(
+        &mut p,
+        &defs,
+        &format!(
+            "Y'\\left({{x}}\\right)+{}Y\\left({{x}}\\right)-{}",
+            q(pp).paren(),
+            q(qq).paren()
+        ),
+    );
     p.checks(with(&defs, "Y\\left(0\\right)".into()), y0 as f64)
         .checks(with(&defs, format!("Y\\left({a}\\right)")), ans.value());
     p.done(&ans)
@@ -143,7 +288,15 @@ fn linear_const(r: &mut Rng) -> Done {
 
 fn cooling(r: &mut Rng) -> Done {
     let room = r.pick(&[15, 20, 20, 22, 25]);
-    let (gap0, gap1) = r.pick(&[(80, 40), (64, 48), (60, 30), (72, 48), (81, 54), (50, 40), (90, 60)]);
+    let (gap0, gap1) = r.pick(&[
+        (80, 40),
+        (64, 48),
+        (60, 30),
+        (72, 48),
+        (81, 54),
+        (50, 40),
+        (90, 60),
+    ]);
     let t1 = r.pick(&[5, 10, 15, 20]);
     let mult = r.int(2, 3);
     let ratio = Q::new(gap1 as i128, gap0 as i128);
@@ -156,22 +309,59 @@ fn cooling(r: &mut Rng) -> Done {
     ))
     .text("Its temperature obeys Newton's law of cooling,")
     .math(format!("\\frac{{dT}}{{dt}}=-k\\left(T-{room}\\right)"))
-    .text(format!("What is its temperature, in °C, after {} minutes?", t1 * mult))
-    .hint(format!("The gap $T-{room}$ shrinks by the same factor in every {t1} minutes."))
-    .hint(format!("$T(t)={room}+{gap0}e^{{-kt}}$, and $e^{{-{t1}k}}={}$.", ratio.latex()))
-    .step("Solve the equation: the gap to room temperature decays exponentially.", format!("T\\left(t\\right)={room}+{gap0}e^{{-kt}}"))
-    .step(format!("At $t={t1}$: ${gap0}e^{{-{t1}k}}={gap1}$."), format!("e^{{-{t1}k}}={}", ratio.latex()))
+    .text(format!(
+        "What is its temperature, in °C, after {} minutes?",
+        t1 * mult
+    ))
+    .hint(format!(
+        "The gap $T-{room}$ shrinks by the same factor in every {t1} minutes."
+    ))
+    .hint(format!(
+        "$T(t)={room}+{gap0}e^{{-kt}}$, and $e^{{-{t1}k}}={}$.",
+        ratio.latex()
+    ))
     .step(
-        format!("${}$ minutes is {mult} times as long, so the factor is used {mult} times.", t1 * mult),
-        format!("T\\left({}\\right)={room}+{gap0}\\left({}\\right)^{{{mult}}}={}", t1 * mult, ratio.latex(), ans.latex()),
+        "Solve the equation: the gap to room temperature decays exponentially.",
+        format!("T\\left(t\\right)={room}+{gap0}e^{{-kt}}"),
+    )
+    .step(
+        format!("At $t={t1}$: ${gap0}e^{{-{t1}k}}={gap1}$."),
+        format!("e^{{-{t1}k}}={}", ratio.latex()),
+    )
+    .step(
+        format!(
+            "${}$ minutes is {mult} times as long, so the factor is used {mult} times.",
+            t1 * mult
+        ),
+        format!(
+            "T\\left({}\\right)={room}+{gap0}\\left({}\\right)^{{{mult}}}={}",
+            t1 * mult,
+            ratio.latex(),
+            ans.latex()
+        ),
     );
-    let k = format!("\\frac{{\\ln\\left({}\\right)}}{{{t1}}}", ratio.recip().latex());
+    let k = format!(
+        "\\frac{{\\ln\\left({}\\right)}}{{{t1}}}",
+        ratio.recip().latex()
+    );
     let defs = vec![format!("T\\left(t\\right)={room}+{gap0}e^{{-{k}t}}")];
     for t in ["1", "7"] {
-        p.checks(with(&defs, format!("T'\\left({t}\\right)+{k}\\left(T\\left({t}\\right)-{room}\\right)")), 0.0);
+        p.checks(
+            with(
+                &defs,
+                format!("T'\\left({t}\\right)+{k}\\left(T\\left({t}\\right)-{room}\\right)"),
+            ),
+            0.0,
+        );
     }
-    p.checks(with(&defs, format!("T\\left({t1}\\right)")), (room + gap1) as f64)
-        .checks(with(&defs, format!("T\\left({}\\right)", t1 * mult)), ans.value());
+    p.checks(
+        with(&defs, format!("T\\left({t1}\\right)")),
+        (room + gap1) as f64,
+    )
+    .checks(
+        with(&defs, format!("T\\left({}\\right)", t1 * mult)),
+        ans.value(),
+    );
     p.done(&ans)
 }
 
@@ -183,22 +373,45 @@ fn half_life(r: &mut Rng) -> Done {
     // m · 2^{-n/2}
     let ans = sqrt_lin(Q::new(1, 1i128 << n)).scale(q(m));
     let mut p = Build::new("Radioactive Decay with a Half-Life");
-    p.text(format!("A sample of {m} g of an isotope decays at a rate proportional to the amount left,"))
-        .math("\\frac{dA}{dt}=-kA")
-        .text(format!("and its half-life is {half} years. How many grams are left after {t} years?"))
-        .hint("$A(t)=A_0e^{-kt}$, and the half-life $h$ has $e^{-kh}=\\frac{1}{2}$.")
-        .hint("So $A(t)=A_0\\left(\\frac{1}{2}\\right)^{t/h}$.")
-        .step("Solve the equation.", format!("A\\left(t\\right)={m}e^{{-kt}}"))
-        .step(format!("The half-life gives $e^{{-{half}k}}=\\frac{{1}}{{2}}$."), format!("A\\left(t\\right)={m}\\left(\\frac{{1}}{{2}}\\right)^{{\\frac{{t}}{{{half}}}}}"))
-        .step(
-            format!("Put in $t={t}$: the power is ${}$.", Q::new(n as i128, 2).latex()),
-            format!("A\\left({t}\\right)={m}\\left(\\frac{{1}}{{2}}\\right)^{{{}}}={}", Q::new(n as i128, 2).latex(), ans.latex()),
-        );
+    p.text(format!(
+        "A sample of {m} g of an isotope decays at a rate proportional to the amount left,"
+    ))
+    .math("\\frac{dA}{dt}=-kA")
+    .text(format!(
+        "and its half-life is {half} years. How many grams are left after {t} years?"
+    ))
+    .hint("$A(t)=A_0e^{-kt}$, and the half-life $h$ has $e^{-kh}=\\frac{1}{2}$.")
+    .hint("So $A(t)=A_0\\left(\\frac{1}{2}\\right)^{t/h}$.")
+    .step(
+        "Solve the equation.",
+        format!("A\\left(t\\right)={m}e^{{-kt}}"),
+    )
+    .step(
+        format!("The half-life gives $e^{{-{half}k}}=\\frac{{1}}{{2}}$."),
+        format!("A\\left(t\\right)={m}\\left(\\frac{{1}}{{2}}\\right)^{{\\frac{{t}}{{{half}}}}}"),
+    )
+    .step(
+        format!(
+            "Put in $t={t}$: the power is ${}$.",
+            Q::new(n as i128, 2).latex()
+        ),
+        format!(
+            "A\\left({t}\\right)={m}\\left(\\frac{{1}}{{2}}\\right)^{{{}}}={}",
+            Q::new(n as i128, 2).latex(),
+            ans.latex()
+        ),
+    );
     let k = format!("\\frac{{\\ln\\left(2\\right)}}{{{half}}}");
     let defs = vec![format!("A\\left(t\\right)={m}e^{{-{k}t}}")];
-    p.checks(with(&defs, format!("A'\\left(3\\right)+{k}A\\left(3\\right)")), 0.0)
-        .checks(with(&defs, format!("A\\left({half}\\right)")), m as f64 / 2.0)
-        .checks(with(&defs, format!("A\\left({t}\\right)")), ans.value());
+    p.checks(
+        with(&defs, format!("A'\\left(3\\right)+{k}A\\left(3\\right)")),
+        0.0,
+    )
+    .checks(
+        with(&defs, format!("A\\left({half}\\right)")),
+        m as f64 / 2.0,
+    )
+    .checks(with(&defs, format!("A\\left({t}\\right)")), ans.value());
     p.done(&ans)
 }
 
@@ -206,7 +419,19 @@ fn half_life(r: &mut Rng) -> Done {
 
 /// y'' + b y' + c y written out.
 fn lhs(b: i64, c: i64) -> String {
-    format!("y''{}{}", if b == 0 { String::new() } else { signed(q(b).times("y'")) }, if c == 0 { String::new() } else { signed(q(c).times("y")) })
+    format!(
+        "y''{}{}",
+        if b == 0 {
+            String::new()
+        } else {
+            signed(q(b).times("y'"))
+        },
+        if c == 0 {
+            String::new()
+        } else {
+            signed(q(c).times("y"))
+        }
+    )
 }
 
 fn residual2(b: i64, c: i64, rhs: &str) -> String {
@@ -219,7 +444,11 @@ fn residual2(b: i64, c: i64, rhs: &str) -> String {
 
 /// c·e^{rx}, written.
 fn term(c: Q, r: i64) -> String {
-    let e = if r == 0 { String::new() } else { format!("e^{{{}}}", q(r).times("x")) };
+    let e = if r == 0 {
+        String::new()
+    } else {
+        format!("e^{{{}}}", q(r).times("x"))
+    };
     if e.is_empty() {
         c.latex()
     } else {
@@ -250,16 +479,39 @@ fn distinct(r: &mut Rng) -> Done {
     let mut p = Build::new("Second Order Homogeneous Initial Value Problem");
     p.text("Solve")
         .math(format!("{}=0", lhs(b, c)))
-        .text(format!("with $y(0)={y0}$ and $y'(0)={d0}$, and find $y(1)$."))
-        .hint("Try $y=e^{rx}$: the characteristic equation is $r^{2}" .to_string() + &format!("{}=0$.", poly_tail(b, c)))
-        .hint(format!("Its roots are ${r1}$ and ${r2}$, so $y=c_1e^{{{}}}+c_2e^{{{}}}$.", q(r1).times("x"), q(r2).times("x")))
-        .step("The characteristic equation and its roots.", format!("r^{{2}}{}=0\\Rightarrow r={r1},\\ {r2}", poly_tail(b, c)))
+        .text(format!(
+            "with $y(0)={y0}$ and $y'(0)={d0}$, and find $y(1)$."
+        ))
+        .hint(
+            "Try $y=e^{rx}$: the characteristic equation is $r^{2}".to_string()
+                + &format!("{}=0$.", poly_tail(b, c)),
+        )
+        .hint(format!(
+            "Its roots are ${r1}$ and ${r2}$, so $y=c_1e^{{{}}}+c_2e^{{{}}}$.",
+            q(r1).times("x"),
+            q(r2).times("x")
+        ))
+        .step(
+            "The characteristic equation and its roots.",
+            format!("r^{{2}}{}=0\\Rightarrow r={r1},\\ {r2}", poly_tail(b, c)),
+        )
         .step(
             "The conditions give two equations for the constants.",
-            format!("c_1+c_2={y0},\\ {}c_1{}c_2={d0}", r1, signed(r2.to_string())).replace("1c_1", "c_1"),
+            format!(
+                "c_1+c_2={y0},\\ {}c_1{}c_2={d0}",
+                r1,
+                signed(r2.to_string())
+            )
+            .replace("1c_1", "c_1"),
         )
-        .step(format!("Solve: $c_1={}$, $c_2={}$.", c1.latex(), c2.latex()), format!("y={sol}"))
-        .step("Put in $x=1$.", format!("y\\left(1\\right)={}", ans.latex()));
+        .step(
+            format!("Solve: $c_1={}$, $c_2={}$.", c1.latex(), c2.latex()),
+            format!("y={sol}"),
+        )
+        .step(
+            "Put in $x=1$.",
+            format!("y\\left(1\\right)={}", ans.latex()),
+        );
     let defs = vec![format!("Y\\left(x\\right)={sol}")];
     residuals(&mut p, &defs, &residual2(b, c, "0"));
     p.checks(with(&defs, "Y\\left(0\\right)".into()), y0 as f64)
@@ -272,8 +524,16 @@ fn distinct(r: &mut Rng) -> Done {
 fn poly_tail(b: i64, c: i64) -> String {
     format!(
         "{}{}",
-        if b == 0 { String::new() } else { signed(q(b).times("r")) },
-        if c == 0 { String::new() } else { signed(c.to_string()) }
+        if b == 0 {
+            String::new()
+        } else {
+            signed(q(b).times("r"))
+        },
+        if c == 0 {
+            String::new()
+        } else {
+            signed(c.to_string())
+        }
     )
 }
 
@@ -294,15 +554,34 @@ fn repeated(r: &mut Rng) -> Done {
     let mut p = Build::new("Second Order Equation with a Repeated Root");
     p.text("Solve")
         .math(format!("{}=0", lhs(b, c)))
-        .text(format!("with $y(0)={y0}$ and $y'(0)={d0}$, and find $y(1)$."))
+        .text(format!(
+            "with $y(0)={y0}$ and $y'(0)={d0}$, and find $y(1)$."
+        ))
         .hint("The characteristic equation has a double root.")
-        .hint(format!("With a double root $r={rr}$, $y=\\left(c_1+c_2x\\right)e^{{{}}}$.", q(rr).times("x")))
-        .step("The characteristic equation.", format!("r^{{2}}{}=\\left({}\\right)^{{2}}=0", poly_tail(b, c), shift("r", q(-rr))))
+        .hint(format!(
+            "With a double root $r={rr}$, $y=\\left(c_1+c_2x\\right)e^{{{}}}$.",
+            q(rr).times("x")
+        ))
         .step(
-            format!("$y(0)={y0}$ gives $c_1={y0}$; $y'(0)=c_2+{}c_1={d0}$ gives $c_2={}$.", q(rr).paren(), c2.latex()),
+            "The characteristic equation.",
+            format!(
+                "r^{{2}}{}=\\left({}\\right)^{{2}}=0",
+                poly_tail(b, c),
+                shift("r", q(-rr))
+            ),
+        )
+        .step(
+            format!(
+                "$y(0)={y0}$ gives $c_1={y0}$; $y'(0)=c_2+{}c_1={d0}$ gives $c_2={}$.",
+                q(rr).paren(),
+                c2.latex()
+            ),
             format!("y={sol}"),
         )
-        .step("Put in $x=1$.", format!("y\\left(1\\right)={}", ans.latex()));
+        .step(
+            "Put in $x=1$.",
+            format!("y\\left(1\\right)={}", ans.latex()),
+        );
     let defs = vec![format!("Y\\left(x\\right)={sol}")];
     residuals(&mut p, &defs, &residual2(b, c, "0"));
     p.checks(with(&defs, "Y\\left(0\\right)".into()), y0 as f64)
@@ -326,7 +605,11 @@ fn complex_roots(r: &mut Rng) -> Done {
     let shift_q = Q::new(al as i128, (2 * be) as i128);
     let ans = Lin::of(c2, exp_pi(shift_q));
     let bx = q(be).times("x");
-    let ex = if al == 0 { String::new() } else { format!("e^{{{}}}", q(al).times("x")) };
+    let ex = if al == 0 {
+        String::new()
+    } else {
+        format!("e^{{{}}}", q(al).times("x"))
+    };
     let sol = format!(
         "{ex}\\left({}\\cos\\left({bx}\\right){}\\right)",
         y0,
@@ -419,7 +702,11 @@ fn undetermined(r: &mut Rng) -> Done {
         .step(format!("The conditions give $c_1={}$, $c_2={}$.", c1.latex(), c2.latex()), format!("y={sol}"))
         .step("Put in $x=1$.", format!("y\\left(1\\right)={}", ans.latex()));
     let defs = vec![format!("Y\\left(x\\right)={sol}")];
-    residuals(&mut p, &defs, &residual2(b, c, &format!("{amp}e^{{{k}\\cdot {{x}}}}")));
+    residuals(
+        &mut p,
+        &defs,
+        &residual2(b, c, &format!("{amp}e^{{{k}\\cdot {{x}}}}")),
+    );
     p.checks(with(&defs, "Y\\left(0\\right)".into()), y0 as f64)
         .checks(with(&defs, "Y'\\left(0\\right)".into()), d0 as f64)
         .checks(with(&defs, "Y\\left(1\\right)".into()), ans.value());
@@ -437,12 +724,21 @@ fn exp_x(r: i64) -> String {
 fn logistic(r: &mut Rng) -> Done {
     let cap = r.pick(&[100, 200, 500, 1000]);
     let p0 = cap / r.pick(&[4, 5, 10, 20]);
-    let rate = r.pick(&[Q::new(1, 2), Q::new(1, 5), Q::new(1, 10), Q::ONE, Q::new(3, 10)]);
+    let rate = r.pick(&[
+        Q::new(1, 2),
+        Q::new(1, 5),
+        Q::new(1, 10),
+        Q::ONE,
+        Q::new(3, 10),
+    ]);
     let t = r.pick(&[2, 3, 5, 10]);
     let m = Q::new((cap - p0) as i128, p0 as i128);
     let expo = -rate * q(t);
     let value = cap as f64 / (1.0 + m.f() * expo.f().exp());
-    let answer = format!("\\frac{{{cap}}}{{1+{}}}", m.times(&format!("e^{{{}}}", expo.latex())));
+    let answer = format!(
+        "\\frac{{{cap}}}{{1+{}}}",
+        m.times(&format!("e^{{{}}}", expo.latex()))
+    );
     let mut p = Build::new("Logistic Population Growth");
     p.text(format!("A population starts at {p0} and grows logistically with rate ${}$ and carrying capacity {cap}:", rate.latex()))
         .math(format!("\\frac{{dP}}{{dt}}={}P\\left(1-\\frac{{P}}{{{cap}}}\\right)", rate.latex().replace("^1$", "")))
@@ -452,7 +748,11 @@ fn logistic(r: &mut Rng) -> Done {
         .step("The logistic solution.", format!("P\\left(t\\right)=\\frac{{{cap}}}{{1+Ae^{{-{}}}}}", rate.times("t")))
         .step(format!("$P(0)={p0}$ gives $A=\\frac{{{cap}-{p0}}}{{{p0}}}={}$.", m.latex()), format!("P\\left(t\\right)=\\frac{{{cap}}}{{1+{}}}", m.times(&format!("e^{{-{}}}", rate.times("t")))))
         .step(format!("Put in $t={t}$."), format!("P\\left({t}\\right)={answer}"));
-    let defs = vec![format!("P\\left(t\\right)=\\frac{{{cap}}}{{1+{}e^{{-{}t}}}}", m.paren(), rate.paren())];
+    let defs = vec![format!(
+        "P\\left(t\\right)=\\frac{{{cap}}}{{1+{}e^{{-{}t}}}}",
+        m.paren(),
+        rate.paren()
+    )];
     p.checks(with(&defs, format!("P'\\left(1\\right)-{}P\\left(1\\right)\\left(1-\\frac{{P\\left(1\\right)}}{{{cap}}}\\right)", rate.paren())), 0.0)
         .checks(with(&defs, "P\\left(0\\right)".into()), p0 as f64)
         .checks(with(&defs, format!("P\\left({t}\\right)")), value);
@@ -496,25 +796,52 @@ fn euler(r: &mut Rng) -> Done {
     let sol = if sol.is_empty() { "0".into() } else { sol };
     let eq = format!(
         "x^{{2}}y''{}{}=0",
-        if a == 0 { String::new() } else { signed(q(a).times("xy'")) },
-        if b == 0 { String::new() } else { signed(q(b).times("y")) }
+        if a == 0 {
+            String::new()
+        } else {
+            signed(q(a).times("xy'"))
+        },
+        if b == 0 {
+            String::new()
+        } else {
+            signed(q(b).times("y"))
+        }
     );
     let mut p = Build::new("Cauchy-Euler Equation");
     p.text("Solve the equation")
         .math(&eq)
-        .text(format!("for $x>0$ with $y(1)={y1}$ and $y'(1)={d1}$, and find $y(2)$."))
+        .text(format!(
+            "for $x>0$ with $y(1)={y1}$ and $y'(1)={d1}$, and find $y(2)$."
+        ))
         .hint("Try $y=x^{m}$.")
-        .hint(format!("The indicial equation is $m(m-1){}m{}=0$.", signed(a.to_string()), signed(b.to_string())).replace("+0m", "").replace("+0=", "="))
+        .hint(
+            format!(
+                "The indicial equation is $m(m-1){}m{}=0$.",
+                signed(a.to_string()),
+                signed(b.to_string())
+            )
+            .replace("+0m", "")
+            .replace("+0=", "="),
+        )
         .step(
             "Put $y=x^{m}$ in: the indicial equation and its roots.",
-            format!("m^{{2}}{}=0\\Rightarrow m={r1},\\ {r2}", poly_tail(a - 1, b).replace('r', "m")),
+            format!(
+                "m^{{2}}{}=0\\Rightarrow m={r1},\\ {r2}",
+                poly_tail(a - 1, b).replace('r', "m")
+            ),
         )
         .step(
             "So $y=c_1x^{m_1}+c_2x^{m_2}$; the conditions at $x=1$ give the constants.",
             format!("c_1+c_2={y1},\\ {r1}c_1+{r2}c_2={d1}").replace("+-", "-"),
         )
-        .step(format!("$c_1={}$, $c_2={}$.", c1.latex(), c2.latex()), format!("y={sol}"))
-        .step("Put in $x=2$.", format!("y\\left(2\\right)={}", ans.latex()));
+        .step(
+            format!("$c_1={}$, $c_2={}$.", c1.latex(), c2.latex()),
+            format!("y={sol}"),
+        )
+        .step(
+            "Put in $x=2$.",
+            format!("y\\left(2\\right)={}", ans.latex()),
+        );
     let defs = vec![format!("Y\\left(x\\right)={sol}")];
     for x in ["0.6", "1.3", "2.2"] {
         p.checks(
@@ -533,30 +860,69 @@ fn variation(r: &mut Rng) -> Done {
     let c = r.pick(&[1, 2, 3, -1]);
     // y'' + 2a y' + a² y = c e^{-ax}/x², y(1) = y'(1) = 0: y = c e^{-ax}(x − 1 − ln x).
     let ex = format!("e^{{{}}}", q(-a).times("x"));
-    let rhs = format!("\\frac{{{}{ex}}}{{x^{{2}}}}", if c == 1 { String::new() } else if c == -1 { "-".into() } else { c.to_string() });
+    let rhs = format!(
+        "\\frac{{{}{ex}}}{{x^{{2}}}}",
+        if c == 1 {
+            String::new()
+        } else if c == -1 {
+            "-".into()
+        } else {
+            c.to_string()
+        }
+    );
     let value = c as f64 * (-(a as f64) * std::f64::consts::E).exp() * (std::f64::consts::E - 2.0);
     let ee = Q::int(-a).times("e");
     let answer = format!(
         "{}\\left(e-2\\right)e^{{{ee}}}",
-        if c == 1 { String::new() } else if c == -1 { "-".into() } else { c.to_string() }
+        if c == 1 {
+            String::new()
+        } else if c == -1 {
+            "-".into()
+        } else {
+            c.to_string()
+        }
     );
-    let sol = format!("{}{ex}\\left(x-1-\\ln\\left(x\\right)\\right)", if c == 1 { String::new() } else if c == -1 { "-".into() } else { c.to_string() });
+    let sol = format!(
+        "{}{ex}\\left(x-1-\\ln\\left(x\\right)\\right)",
+        if c == 1 {
+            String::new()
+        } else if c == -1 {
+            "-".into()
+        } else {
+            c.to_string()
+        }
+    );
     let mut p = Build::new("Second Order Non-Homogeneous Initial Value Problem");
     p.text("Given the initial value problem")
         .math(format!("{}={rhs}", lhs(2 * a, a * a)))
         .text("with $y(1)=0$ and $y'(1)=0$, find $y(e)$.")
-        .hint(format!("The homogeneous equation has the double root $r={}$, so $y_1={ex}$, $y_2=x{ex}$.", -a))
-        .hint("Use variation of parameters, or put $y=" .to_string() + &format!("{ex}u$: then $u''=\\frac{{{c}}}{{x^{{2}}}}$."))
+        .hint(format!(
+            "The homogeneous equation has the double root $r={}$, so $y_1={ex}$, $y_2=x{ex}$.",
+            -a
+        ))
+        .hint(
+            "Use variation of parameters, or put $y=".to_string()
+                + &format!("{ex}u$: then $u''=\\frac{{{c}}}{{x^{{2}}}}$."),
+        )
         .step(
             format!("Let $y={ex}u$. The equation becomes"),
             format!("u''=\\frac{{{c}}}{{x^{{2}}}}"),
         )
-        .step("Integrate twice.", format!("u={}+c_1x+c_2", q(-c).times("\\ln\\left(x\\right)")))
         .step(
-            format!("$y(1)=0$ and $y'(1)=0$ give $u(1)=0$, $u'(1)=0$: $c_1={c}$, $c_2={}$.", -c),
+            "Integrate twice.",
+            format!("u={}+c_1x+c_2", q(-c).times("\\ln\\left(x\\right)")),
+        )
+        .step(
+            format!(
+                "$y(1)=0$ and $y'(1)=0$ give $u(1)=0$, $u'(1)=0$: $c_1={c}$, $c_2={}$.",
+                -c
+            ),
             format!("y={sol}"),
         )
-        .step("Put in $x=e$, where $\\ln e=1$.", format!("y\\left(e\\right)={answer}"));
+        .step(
+            "Put in $x=e$, where $\\ln e=1$.",
+            format!("y\\left(e\\right)={answer}"),
+        );
     let defs = vec![format!("Y\\left(x\\right)={sol}")];
     for x in ["1.4", "2", "2.6"] {
         p.checks(
@@ -580,7 +946,15 @@ fn variation(r: &mut Rng) -> Done {
 
 fn system(r: &mut Rng) -> Done {
     // A = P D P⁻¹ with det P = ±1, so everything stays whole.
-    let pm = r.pick(&[[1, 1, 1, 2], [1, 1, 0, 1], [2, 1, 1, 1], [1, 2, 1, 3], [1, -1, 1, 0], [1, 0, 1, 1], [1, 1, -1, 0]]);
+    let pm = r.pick(&[
+        [1, 1, 1, 2],
+        [1, 1, 0, 1],
+        [2, 1, 1, 1],
+        [1, 2, 1, 3],
+        [1, -1, 1, 0],
+        [1, 0, 1, 1],
+        [1, 1, -1, 0],
+    ]);
     let (l1, l2) = loop {
         let a = r.int(-3, 2);
         let b = r.int(-3, 2);
@@ -613,10 +987,28 @@ fn system(r: &mut Rng) -> Done {
     };
     let mut ans = Lin::of(q(k1), exp(q(l1)));
     ans.add(q(k2), exp(q(l2)));
-    let et = |l: i64| if l == 0 { String::new() } else { format!("e^{{{}}}", q(l).times("t")) };
+    let et = |l: i64| {
+        if l == 0 {
+            String::new()
+        } else {
+            format!("e^{{{}}}", q(l).times("t"))
+        }
+    };
     let comb = |c1: i64, c2: i64| -> String {
-        let t1 = if c1 == 0 { String::new() } else if l1 == 0 { c1.to_string() } else { q(c1).times(&et(l1)) };
-        let t2 = if c2 == 0 { String::new() } else if l2 == 0 { c2.to_string() } else { q(c2).times(&et(l2)) };
+        let t1 = if c1 == 0 {
+            String::new()
+        } else if l1 == 0 {
+            c1.to_string()
+        } else {
+            q(c1).times(&et(l1))
+        };
+        let t2 = if c2 == 0 {
+            String::new()
+        } else if l2 == 0 {
+            c2.to_string()
+        } else {
+            q(c2).times(&et(l2))
+        };
         match (t1.is_empty(), t2.is_empty()) {
             (true, true) => "0".into(),
             (false, true) => t1,
@@ -629,10 +1021,24 @@ fn system(r: &mut Rng) -> Done {
     let rhs = |a: i64, b: i64| -> String {
         let s = format!(
             "{}{}",
-            if a == 0 { String::new() } else { q(a).times("x") },
-            if b == 0 { String::new() } else if a == 0 { q(b).times("y") } else { signed(q(b).times("y")) }
+            if a == 0 {
+                String::new()
+            } else {
+                q(a).times("x")
+            },
+            if b == 0 {
+                String::new()
+            } else if a == 0 {
+                q(b).times("y")
+            } else {
+                signed(q(b).times("y"))
+            }
         );
-        if s.is_empty() { "0".into() } else { s }
+        if s.is_empty() {
+            "0".into()
+        } else {
+            s
+        }
     };
     let ask = if sum { "x(1)+y(1)" } else { "x(1)" };
     let mut p = Build::new("Linear System of Differential Equations");
@@ -657,21 +1063,45 @@ fn system(r: &mut Rng) -> Done {
         )
         .step("Each eigenvector part grows by its own exponential.", format!("x={xs},\\ y={ys}"))
         .step("Put in $t=1$.", format!("{ask}={}", ans.latex()));
-    let defs = vec![format!("X\\left(t\\right)={xs}"), format!("Y\\left(t\\right)={ys}")];
+    let defs = vec![
+        format!("X\\left(t\\right)={xs}"),
+        format!("Y\\left(t\\right)={ys}"),
+    ];
     for t in ["0.4", "0.9"] {
         p.checks(
-            with(&defs, format!("X'\\left({t}\\right)-{}X\\left({t}\\right)-{}Y\\left({t}\\right)", q(a11).paren(), q(a12).paren())),
+            with(
+                &defs,
+                format!(
+                    "X'\\left({t}\\right)-{}X\\left({t}\\right)-{}Y\\left({t}\\right)",
+                    q(a11).paren(),
+                    q(a12).paren()
+                ),
+            ),
             0.0,
         )
         .checks(
-            with(&defs, format!("Y'\\left({t}\\right)-{}X\\left({t}\\right)-{}Y\\left({t}\\right)", q(a21).paren(), q(a22).paren())),
+            with(
+                &defs,
+                format!(
+                    "Y'\\left({t}\\right)-{}X\\left({t}\\right)-{}Y\\left({t}\\right)",
+                    q(a21).paren(),
+                    q(a22).paren()
+                ),
+            ),
             0.0,
         );
     }
     p.checks(with(&defs, "X\\left(0\\right)".into()), x0 as f64)
         .checks(with(&defs, "Y\\left(0\\right)".into()), y0 as f64)
         .checks(
-            with(&defs, if sum { "X\\left(1\\right)+Y\\left(1\\right)".into() } else { "X\\left(1\\right)".into() }),
+            with(
+                &defs,
+                if sum {
+                    "X\\left(1\\right)+Y\\left(1\\right)".into()
+                } else {
+                    "X\\left(1\\right)".into()
+                },
+            ),
             ans.value(),
         );
     p.done(&ans)
@@ -680,10 +1110,17 @@ fn system(r: &mut Rng) -> Done {
 fn bernoulli(r: &mut Rng) -> Done {
     loop {
         let k = r.nonzero(-3, 3);
-        let y0 = r.pick(&[Q::ONE, Q::new(1, 2), Q::new(1, 3), Q::int(2), Q::new(-1, 2), Q::int(-1)]);
+        let y0 = r.pick(&[
+            Q::ONE,
+            Q::new(1, 2),
+            Q::new(1, 3),
+            Q::int(2),
+            Q::new(-1, 2),
+            Q::int(-1),
+        ]);
         let start = y0.recip(); // 1/y at x = 1
         let m = start - q(k); // 1/y·(1/x) at x = e: 1/y0 − k
-        // 1/(xy) = 1/y0 − k ln x must keep its sign on [1, e].
+                              // 1/(xy) = 1/y0 − k ln x must keep its sign on [1, e].
         if m.is_zero() || (m.n > 0) != (start.n > 0) {
             continue;
         }

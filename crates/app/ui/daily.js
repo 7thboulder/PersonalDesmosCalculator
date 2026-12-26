@@ -749,6 +749,8 @@
   }
 
   function toggle(on) {
+    // Practice shares this page's place; any change of view leaves it.
+    document.body.classList.remove('practice-view');
     var was = showing();
     document.body.classList.toggle('daily-view', on);
     setViewButtons(on ? 'daily' : 'doc');
@@ -806,6 +808,9 @@
       setStatus('');
       if (window.doc) window.doc.show(true);
     },
+    // For the practice page.
+    staticMath: staticMath,
+    richText: richText,
     // For tests.
     statement: statement,
     solveRequest: solveRequest,

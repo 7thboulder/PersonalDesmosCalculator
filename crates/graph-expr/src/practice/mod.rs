@@ -11,9 +11,9 @@
 //! template over many seeds against them.
 
 mod derivatives;
+mod exact;
 mod integrals;
 mod odes;
-mod exact;
 
 pub use exact::{Lin, Q};
 
@@ -137,6 +137,7 @@ impl Rng {
         Rng(seed ^ 0x5DEE_CE66_D1CE_4E5B)
     }
 
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
@@ -363,7 +364,8 @@ pub fn generate(
         }
         at -= w;
     }
-    Some(chosen.make(rng.next()))
+    // Seeds stay below 2⁵³ so the panel's JavaScript numbers keep them exact.
+    Some(chosen.make(rng.next() >> 11))
 }
 
 /// What marking a typed answer says.

@@ -1051,46 +1051,6 @@ fn parts(e: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Sym> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn check(e: Sym) {
-        let f = antiderivative(&e, "x", &mut Steps::quiet())
-            .unwrap_or_else(|| panic!("no antiderivative for {e:?}"));
-        // The derivative of the answer is the integrand, checked at points.
-        let d = derivative(&f, "x");
-        for x in [0.3, 0.7, 1.9, 2.6] {
-            let (a, b) = (d.at("x", x), e.at("x", x));
-            assert!(
-                (a - b).abs() < 1e-9 * b.abs().max(1.0),
-                "{e:?} at {x}: {a} vs {b}"
-            );
-        }
-    }
-
-    #[test]
-    fn standard_integrals() {
-        let x = var("x");
-        check(powi(x.clone(), 3));
-        check(mul2(x.clone(), exp(powi(x.clone(), 2))));
-        check(mul2(x.clone(), func(Func::Sin, x.clone())));
-        check(func(Func::Ln, x.clone()));
-        check(div(n(1), add2(powi(x.clone(), 2), n(1))));
-        check(div(n(1), sub(powi(x.clone(), 2), n(1))));
-        check(div(
-            add2(x.clone(), n(3)),
-            add(vec![powi(x.clone(), 2), x.clone(), n(1)]),
-        ));
-        check(mul2(exp(x.clone()), func(Func::Cos, x.clone())));
-        check(mul2(x.clone(), sqrt(add2(x.clone(), n(1)))));
-        check(powi(add2(mul2(n(2), x.clone()), n(1)), 5));
-        check(mul2(func(Func::Sin, x.clone()), func(Func::Cos, x.clone())));
-        check(div(powi(x.clone(), 3), sub(powi(x.clone(), 2), n(4))));
-        check(div(n(1), mul2(x.clone(), powi(add2(x.clone(), n(1)), 2))));
-    }
-}
-
 /// x^x(1 + ln x) is the derivative of x^x: when the integrand is a
 /// constant times the derivative of one of its own parts, that part (times
 /// the constant) is the antiderivative.
@@ -1157,4 +1117,44 @@ fn derivative_of_part(e: &Sym, v: &str, st: &mut Steps) -> Option<Sym> {
         return Some(r);
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(e: Sym) {
+        let f = antiderivative(&e, "x", &mut Steps::quiet())
+            .unwrap_or_else(|| panic!("no antiderivative for {e:?}"));
+        // The derivative of the answer is the integrand, checked at points.
+        let d = derivative(&f, "x");
+        for x in [0.3, 0.7, 1.9, 2.6] {
+            let (a, b) = (d.at("x", x), e.at("x", x));
+            assert!(
+                (a - b).abs() < 1e-9 * b.abs().max(1.0),
+                "{e:?} at {x}: {a} vs {b}"
+            );
+        }
+    }
+
+    #[test]
+    fn standard_integrals() {
+        let x = var("x");
+        check(powi(x.clone(), 3));
+        check(mul2(x.clone(), exp(powi(x.clone(), 2))));
+        check(mul2(x.clone(), func(Func::Sin, x.clone())));
+        check(func(Func::Ln, x.clone()));
+        check(div(n(1), add2(powi(x.clone(), 2), n(1))));
+        check(div(n(1), sub(powi(x.clone(), 2), n(1))));
+        check(div(
+            add2(x.clone(), n(3)),
+            add(vec![powi(x.clone(), 2), x.clone(), n(1)]),
+        ));
+        check(mul2(exp(x.clone()), func(Func::Cos, x.clone())));
+        check(mul2(x.clone(), sqrt(add2(x.clone(), n(1)))));
+        check(powi(add2(mul2(n(2), x.clone()), n(1)), 5));
+        check(mul2(func(Func::Sin, x.clone()), func(Func::Cos, x.clone())));
+        check(div(powi(x.clone(), 3), sub(powi(x.clone(), 2), n(4))));
+        check(div(n(1), mul2(x.clone(), powi(add2(x.clone(), n(1)), 2))));
+    }
 }

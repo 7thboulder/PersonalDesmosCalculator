@@ -923,10 +923,7 @@ impl Env {
         let inner = match g {
             Some(g) => {
                 let gb = self.tool_body(g, usage)?;
-                match self.in_x(&gb, problems)? {
-                    Some(p) => Some(Some(p)),
-                    None => None,
-                }
+                self.in_x(&gb, problems)?.map(Some)
             }
             None => Some(None),
         };

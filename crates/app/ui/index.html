@@ -7,6 +7,7 @@
 <style>{{STYLE}}</style>
 <style>{{DOC_STYLE}}</style>
 <style>{{DAILY_STYLE}}</style>
+<style>{{PRACTICE_STYLE}}</style>
 </head>
 <body>
 <div id="panel">
@@ -52,6 +53,7 @@
     <button data-file="csv">Open CSV as table&hellip;</button>
     <button data-file="exportDesmos">Export to Desmos&hellip;</button>
     <button data-file="daily">Daily problems&hellip;</button>
+    <button data-file="practice">Practice&hellip;</button>
     <button data-file="help">Functions and shortcuts<span class="key">Ctrl+/</span></button>
   </div>
 </div>
@@ -165,7 +167,7 @@
   <div id="doc-bar">
     <button id="doc-side-toggle" class="icon" title="Documents">&#x2630;</button>
     <div id="views">
-      <button data-view="graph" title="Graphing calculator (Ctrl+Alt+G)">Graph</button><button data-view="doc" class="on" title="Math document (Ctrl+Alt+D)">Document</button><button data-view="daily" title="Daily problems from dailyintegral.com">Daily</button>
+      <button data-view="graph" title="Graphing calculator (Ctrl+Alt+G)">Graph</button><button data-view="doc" class="on" title="Math document (Ctrl+Alt+D)">Document</button><button data-view="daily" title="Daily problems from dailyintegral.com">Daily</button><button data-view="practice" title="Practice problems like the daily ones, with a record of what you miss">Practice</button>
     </div>
     <span class="doc-status"></span>
     <span class="spacer"></span>
@@ -216,6 +218,36 @@
         <div id="daily-status"></div>
       </div>
       <div id="daily-days"></div>
+      <div id="practice">
+        <div id="practice-head">
+          <h1>Practice</h1>
+          <p class="daily-sub">New problems like the daily ones, with fresh numbers every time. Answers can be
+            exact or decimal and are marked to 4 decimal places. Everything you try goes in your record.</p>
+          <div class="daily-actions">
+            <select id="practice-kind" title="Which kind of problem">
+              <option value="">Any kind</option>
+              <option value="integral">Integrals</option>
+              <option value="derivative">Derivatives</option>
+              <option value="differential">Differential equations</option>
+            </select>
+            <select id="practice-level" title="How hard">
+              <option value="">Any level</option>
+              <option value="BEGINNER">Beginner</option>
+              <option value="EASY">Easy</option>
+              <option value="MEDIUM">Medium</option>
+              <option value="HARD">Hard</option>
+            </select>
+            <button id="practice-new" class="primary" title="A new problem (Ctrl+Enter)">New problem</button>
+            <button id="practice-set" title="Ten problems, one of each kind and level the daily problems have">Set of 10</button>
+            <label title="Serve more of the kinds of problem you miss"><input type="checkbox" id="practice-focus"> Focus on what I miss</label>
+            <span class="grow"></span>
+            <button id="practice-record-btn" title="Your record: how you do on each topic, and the problems you missed">Record</button>
+          </div>
+          <div id="practice-status"></div>
+        </div>
+        <div id="practice-body"></div>
+        <div id="practice-record"></div>
+      </div>
     </div>
     <div id="daily-pick" class="overlay">
       <div class="box">
@@ -552,6 +584,7 @@
 <script>{{DOC_SCRIPT}}</script>
 <script>{{REFERENCE_SCRIPT}}</script>
 <script>{{DAILY_SCRIPT}}</script>
+<script>{{PRACTICE_SCRIPT}}</script>
 <script>{{UPDATE_SCRIPT}}</script>
 <script>{{GEOMETRY_SCRIPT}}</script>
 <script>{{PYTHON_SCRIPT}}</script>

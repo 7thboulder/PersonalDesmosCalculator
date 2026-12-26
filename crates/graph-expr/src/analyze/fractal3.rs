@@ -477,7 +477,7 @@ impl Env {
         }
         let mut problems = Problems::default();
         match self.constant(d, &mut problems) {
-            Some(Value::Number(d)) if d >= 1.0 && d <= 64.0 => Some(d),
+            Some(Value::Number(d)) if (1.0..=64.0).contains(&d) => Some(d),
             _ => None,
         }
     }

@@ -321,7 +321,10 @@ pub fn exp_pi(q: Q) -> Basis {
     if q.is_zero() {
         return one();
     }
-    named(format!("e^{{{}}}", q.times("\\pi")), (q.f() * std::f64::consts::PI).exp())
+    named(
+        format!("e^{{{}}}", q.times("\\pi")),
+        (q.f() * std::f64::consts::PI).exp(),
+    )
 }
 
 /// ln q for a positive fraction q (not 1).
@@ -379,7 +382,10 @@ pub fn sqrt_times(q: Q, b: &Basis) -> Lin {
     } else {
         Lin::of(
             c,
-            named(format!("\\sqrt{{{k}}}{}", b.latex), (k as f64).sqrt() * b.value),
+            named(
+                format!("\\sqrt{{{k}}}{}", b.latex),
+                (k as f64).sqrt() * b.value,
+            ),
         )
     }
 }
@@ -487,7 +493,9 @@ mod tests {
     #[test]
     fn sums_gather_like_terms() {
         let mut l = Lin::q(Q::int(1));
-        l.add(Q::new(3, 4), pi()).add(Q::new(1, 4), pi()).add(Q::int(-1), one());
+        l.add(Q::new(3, 4), pi())
+            .add(Q::new(1, 4), pi())
+            .add(Q::int(-1), one());
         assert_eq!(l.latex(), "\\pi");
         let mut l = Lin::new();
         l.add(Q::int(2), ln(Q::int(3))).add(Q::int(-1), one());
@@ -505,6 +513,9 @@ mod tests {
     fn polynomials_read_naturally() {
         assert_eq!(polyi(&[3, 0, -2], "x"), "3x^{2}-2");
         assert_eq!(polyi(&[1, -1, 0], "x"), "x^{2}-x");
-        assert_eq!(poly(&antideriv(&[Q::int(3), Q::int(2)]), "x"), "\\frac{3x^{2}}{2}+2x");
+        assert_eq!(
+            poly(&antideriv(&[Q::int(3), Q::int(2)]), "x"),
+            "\\frac{3x^{2}}{2}+2x"
+        );
     }
 }

@@ -8,26 +8,98 @@ const I: Kind = Kind::Integral;
 pub(super) static TEMPLATES: [Template; 22] = [
     template("int-poly", I, Level::Beginner, "Power rule", poly_rule),
     template("int-exp", I, Level::Beginner, "Exponentials", exp_rule),
-    template("int-log-deriv", I, Level::Beginner, "Logarithmic integrals", log_deriv),
-    template("int-trig", I, Level::Beginner, "Trigonometric integrals", trig_basic),
-    template("int-parts-exp", I, Level::Easy, "Integration by parts", parts_exp),
-    template("int-parts-trig", I, Level::Easy, "Integration by parts", parts_trig),
-    template("int-partial", I, Level::Easy, "Partial fractions", partial_fractions),
+    template(
+        "int-log-deriv",
+        I,
+        Level::Beginner,
+        "Logarithmic integrals",
+        log_deriv,
+    ),
+    template(
+        "int-trig",
+        I,
+        Level::Beginner,
+        "Trigonometric integrals",
+        trig_basic,
+    ),
+    template(
+        "int-parts-exp",
+        I,
+        Level::Easy,
+        "Integration by parts",
+        parts_exp,
+    ),
+    template(
+        "int-parts-trig",
+        I,
+        Level::Easy,
+        "Integration by parts",
+        parts_trig,
+    ),
+    template(
+        "int-partial",
+        I,
+        Level::Easy,
+        "Partial fractions",
+        partial_fractions,
+    ),
     template("int-usub-root", I, Level::Easy, "u-substitution", usub_root),
-    template("int-improper-exp", I, Level::Easy, "Improper integrals", improper_exp),
+    template(
+        "int-improper-exp",
+        I,
+        Level::Easy,
+        "Improper integrals",
+        improper_exp,
+    ),
     template("int-root-sub", I, Level::Easy, "Substitution", root_sub),
-    template("int-wallis", I, Level::Medium, "Powers of sine and cosine", wallis),
+    template(
+        "int-wallis",
+        I,
+        Level::Medium,
+        "Powers of sine and cosine",
+        wallis,
+    ),
     template("int-king", I, Level::Medium, "Symmetry (King's rule)", king),
-    template("int-arctan", I, Level::Medium, "Completing the square", arctan_quad),
-    template("int-exp-sin", I, Level::Medium, "Integration by parts twice", exp_sin),
+    template(
+        "int-arctan",
+        I,
+        Level::Medium,
+        "Completing the square",
+        arctan_quad,
+    ),
+    template(
+        "int-exp-sin",
+        I,
+        Level::Medium,
+        "Integration by parts twice",
+        exp_sin,
+    ),
     template("int-beta", I, Level::Medium, "Beta function", beta),
     template("int-xlnx", I, Level::Medium, "Integration by parts", x_ln_x),
     template("int-gauss", I, Level::Medium, "Gaussian integrals", gauss),
-    template("int-frullani", I, Level::Hard, "Frullani integrals", frullani),
-    template("int-feynman", I, Level::Hard, "Differentiating under the integral", feynman),
+    template(
+        "int-frullani",
+        I,
+        Level::Hard,
+        "Frullani integrals",
+        frullani,
+    ),
+    template(
+        "int-feynman",
+        I,
+        Level::Hard,
+        "Differentiating under the integral",
+        feynman,
+    ),
     template("int-gamma-log", I, Level::Hard, "Gamma function", gamma_log),
     template("int-zeta", I, Level::Hard, "Zeta values", zeta),
-    template("int-rational-inf", I, Level::Hard, "Beta function", rational_inf),
+    template(
+        "int-rational-inf",
+        I,
+        Level::Hard,
+        "Beta function",
+        rational_inf,
+    ),
 ];
 
 fn int(a: &str, b: &str, body: &str) -> String {
@@ -71,14 +143,24 @@ fn poly_rule(r: &mut Rng) -> Done {
     let fa = eval(&big, q(a));
     let fb = eval(&big, q(b));
     let ans = fb - fa;
-    let problem = int(&a.to_string(), &b.to_string(), &format!("\\left({f}\\right)"));
+    let problem = int(
+        &a.to_string(),
+        &b.to_string(),
+        &format!("\\left({f}\\right)"),
+    );
     let mut p = Build::new("Definite Integral of a Polynomial");
     p.math(&problem)
         .hint("Integrate each term with the power rule: $\\int x^{n}dx=\\frac{x^{n+1}}{n+1}$.")
-        .hint(format!("An antiderivative is $F(x)={}$. Work out $F({b})-F({a})$.", poly(&big, "x")))
+        .hint(format!(
+            "An antiderivative is $F(x)={}$. Work out $F({b})-F({a})$.",
+            poly(&big, "x")
+        ))
         .step(
             "Integrate term by term with the power rule.",
-            format!("{problem}=\\left[{}\\right]_{{{a}}}^{{{b}}}", poly(&big, "x")),
+            format!(
+                "{problem}=\\left[{}\\right]_{{{a}}}^{{{b}}}",
+                poly(&big, "x")
+            ),
         )
         .step(
             format!("Put in the bounds: $F({b})-F({a})$."),
@@ -93,7 +175,11 @@ fn exp_rule(r: &mut Rng) -> Done {
     let k = r.nonzero(-3, 3);
     let c = r.pick(&[1, 2, 3, 4, 6]) * if r.chance(0.2) { -1 } else { 1 };
     let b = r.int(1, 2);
-    let problem = int("0", &b.to_string(), &format!("{}e^{{{}}}", coef(c), Q::int(k).times("x")));
+    let problem = int(
+        "0",
+        &b.to_string(),
+        &format!("{}e^{{{}}}", coef(c), Q::int(k).times("x")),
+    );
     // (c/k)(e^{kb} - 1)
     let ck = q(c) / q(k);
     let mut ans = Lin::of(ck, exp(q(k * b)));
@@ -101,10 +187,16 @@ fn exp_rule(r: &mut Rng) -> Done {
     let mut p = Build::new("Definite Integral of an Exponential");
     p.math(&problem)
         .hint("$\\int e^{kx}dx=\\frac{1}{k}e^{kx}+C$.")
-        .hint(format!("Here $k={k}$, so an antiderivative is ${}$.", ck.times(&format!("e^{{{}}}", q(k).times("x")))))
+        .hint(format!(
+            "Here $k={k}$, so an antiderivative is ${}$.",
+            ck.times(&format!("e^{{{}}}", q(k).times("x")))
+        ))
         .step(
             format!("Integrate: $\\int e^{{kx}}dx=\\frac{{1}}{{k}}e^{{kx}}$ with $k={k}$."),
-            format!("{problem}=\\left[{}\\right]_{{0}}^{{{b}}}", ck.times(&format!("e^{{{}}}", q(k).times("x")))),
+            format!(
+                "{problem}=\\left[{}\\right]_{{0}}^{{{b}}}",
+                ck.times(&format!("e^{{{}}}", q(k).times("x")))
+            ),
         )
         .step(
             "Put in the bounds; $e^{0}=1$.",
@@ -135,7 +227,11 @@ fn log_deriv(r: &mut Rng) -> Done {
         }
         let num = polyi(&[2 * m, m * pp], "x");
         let d = polyi(&[1, pp, qq], "x");
-        let problem = int(&a.to_string(), &b.to_string(), &format!("\\frac{{{num}}}{{{d}}}"));
+        let problem = int(
+            &a.to_string(),
+            &b.to_string(),
+            &format!("\\frac{{{num}}}{{{d}}}"),
+        );
         let ratio = Q::new(den(b) as i128, den(a) as i128);
         let ans = ln_lin(ratio).scale(q(m));
         let mut p = Build::new("Definite Integral of a Rational Function");
@@ -162,7 +258,10 @@ fn trig_at(m: i64) -> (Lin, Lin) {
     match m {
         2 => (Lin::new(), Lin::q(Q::ONE)),
         3 => (Lin::q(half), sqrt_lin(Q::int(3)).scale(half)),
-        4 => (sqrt_lin(Q::int(2)).scale(half), sqrt_lin(Q::int(2)).scale(half)),
+        4 => (
+            sqrt_lin(Q::int(2)).scale(half),
+            sqrt_lin(Q::int(2)).scale(half),
+        ),
         6 => (sqrt_lin(Q::int(3)).scale(half), Lin::q(half)),
         _ => unreachable!(),
     }
@@ -183,10 +282,12 @@ fn trig_basic(r: &mut Rng) -> Done {
     let problem = int("0", &top, &body);
     let (c, s) = trig_at(m);
     // [-a cos x + b sin x] from 0 to π/m = a(1 - cos) + b sin
-    let ans = Lin::q(q(a)).plus(&c.clone().scale(q(-a))).plus(&s.clone().scale(q(b)));
+    let ans = Lin::q(q(a))
+        .plus(&c.clone().scale(q(-a)))
+        .plus(&s.clone().scale(q(b)));
     let mut p = Build::new("Definite Integral of Sine and Cosine");
     p.math(&problem)
-        .hint("$\\int\\sin x\\,dx=-\\cos x$ and $\\int\\cos x\\,dx=\\sin x$.")
+        .hint("$\\int\\sin x\\ dx=-\\cos x$ and $\\int\\cos x\\ dx=\\sin x$.")
         .hint(format!(
             "You need $\\cos\\frac{{\\pi}}{{{m}}}={}$ and $\\sin\\frac{{\\pi}}{{{m}}}={}$.",
             c.latex(),
@@ -236,10 +337,16 @@ fn parts_exp(r: &mut Rng) -> Done {
     let ekx = format!("e^{{{}}}", kq.times("x"));
     let mut p = Build::new("Integration by Parts with an Exponential");
     p.math(&problem)
-        .hint("Use integration by parts, $\\int u\\,dv=uv-\\int v\\,du$.")
-        .hint(format!("Take $u=x$ and $dv={ekx}dx$, so $v={}$.", kq.recip().times(&ekx)))
+        .hint("Use integration by parts, $\\int u\\ dv=uv-\\int v\\ du$.")
+        .hint(format!(
+            "Take $u=x$ and $dv={ekx}dx$, so $v={}$.",
+            kq.recip().times(&ekx)
+        ))
         .step(
-            format!("By parts with $u=x$, $dv={ekx}dx$, $v={}$.", kq.recip().times(&ekx)),
+            format!(
+                "By parts with $u=x$, $dv={ekx}dx$, $v={}$.",
+                kq.recip().times(&ekx)
+            ),
             format!(
                 "\\int xe^{{{}}}dx={}-\\int {}dx",
                 kq.times("x"),
@@ -255,12 +362,23 @@ fn parts_exp(r: &mut Rng) -> Done {
                 kq.recip().times("x"),
                 {
                     let t = -(kq.recip() * kq.recip());
-                    if t.n < 0 { t.latex() } else { format!("+{}", t.latex()) }
+                    if t.n < 0 {
+                        t.latex()
+                    } else {
+                        format!("+{}", t.latex())
+                    }
                 }
             ),
         )
         .step(
-            format!("Put in the bounds 0 and 1{}.", if c != 1 { format!(", times {c}") } else { String::new() }),
+            format!(
+                "Put in the bounds 0 and 1{}.",
+                if c != 1 {
+                    format!(", times {c}")
+                } else {
+                    String::new()
+                }
+            ),
             format!("{problem}={}", ans.latex()),
         )
         .check(&[&problem], ans.value());
@@ -270,7 +388,11 @@ fn parts_exp(r: &mut Rng) -> Done {
 fn parts_trig(r: &mut Rng) -> Done {
     let k = r.int(1, 4);
     let sine = r.chance(0.5);
-    let k = if sine { k } else { [1, 3][r.int(0, 1) as usize] };
+    let k = if sine {
+        k
+    } else {
+        [1, 3][r.int(0, 1) as usize]
+    };
     let f = if sine { "\\sin" } else { "\\cos" };
     let kx = q(k).times("x");
     let problem = int("0", "\\pi", &format!("x{f}\\left({kx}\\right)"));
@@ -290,7 +412,8 @@ fn parts_trig(r: &mut Rng) -> Done {
     });
     let (v, rest, anti) = if sine {
         (
-            kr.times(&format!("-\\cos\\left({kx}\\right)")).replace("--", ""),
+            kr.times(&format!("-\\cos\\left({kx}\\right)"))
+                .replace("--", ""),
             format!("+{}", kr.times(&format!("\\int\\cos\\left({kx}\\right)dx"))),
             format!(
                 "{}+{}",
@@ -357,8 +480,16 @@ fn partial_fractions(r: &mut Rng) -> Done {
             continue;
         }
         let num = polyi(&[c, d], "x");
-        let den = format!("\\left({}\\right)\\left({}\\right)", shift("x", q(-r1)), shift("x", q(-r2)));
-        let problem = int(&a.to_string(), &b.to_string(), &format!("\\frac{{{num}}}{{{den}}}"));
+        let den = format!(
+            "\\left({}\\right)\\left({}\\right)",
+            shift("x", q(-r1)),
+            shift("x", q(-r2))
+        );
+        let problem = int(
+            &a.to_string(),
+            &b.to_string(),
+            &format!("\\frac{{{num}}}{{{den}}}"),
+        );
         let l1 = Q::new((b - r1) as i128, (a - r1) as i128);
         let l2 = Q::new((b - r2) as i128, (a - r2) as i128);
         let ans = ln_lin(l1).scale(ca).plus(&ln_lin(l2).scale(cb));
@@ -395,22 +526,50 @@ fn partial_fractions(r: &mut Rng) -> Done {
 fn usub_root(r: &mut Rng) -> Done {
     if r.chance(0.5) {
         // ∫ m x / √(x²+s²) from 0 to b, with √(b²+s²) whole.
-        let (b, s, h) = r.pick(&[(3, 4, 5), (4, 3, 5), (5, 12, 13), (12, 5, 13), (8, 6, 10), (6, 8, 10), (15, 8, 17), (8, 15, 17)]);
+        let (b, s, h) = r.pick(&[
+            (3, 4, 5),
+            (4, 3, 5),
+            (5, 12, 13),
+            (12, 5, 13),
+            (8, 6, 10),
+            (6, 8, 10),
+            (15, 8, 17),
+            (8, 15, 17),
+        ]);
         let m = r.pick(&[1, 2, 3]);
         let c = s * s;
-        let problem = int("0", &b.to_string(), &format!("\\frac{{{}x}}{{\\sqrt{{x^{{2}}+{c}}}}}", if m == 1 { String::new() } else { m.to_string() }));
+        let problem = int(
+            "0",
+            &b.to_string(),
+            &format!(
+                "\\frac{{{}x}}{{\\sqrt{{x^{{2}}+{c}}}}}",
+                if m == 1 { String::new() } else { m.to_string() }
+            ),
+        );
         let ans = Lin::q(q(m * (h - s)));
         let mut p = Build::new("Integral of a Radical by Substitution");
         p.math(&problem)
             .hint(format!("Let $u=x^{{2}}+{c}$."))
-            .hint("Then $x\\,dx=\\frac{1}{2}du$, and $\\int u^{-1/2}du=2\\sqrt{u}$.")
+            .hint("Then $x\\ dx=\\frac{1}{2}du$, and $\\int u^{-1/2}du=2\\sqrt{u}$.")
             .step(
-                format!("Let $u=x^{{2}}+{c}$, $du=2x\\,dx$. The bounds become $u={c}$ and $u={}$.", b * b + c),
-                format!("{problem}={}\\int_{{{c}}}^{{{}}}u^{{-\\frac{{1}}{{2}}}}du", Q::new(m as i128, 2).latex(), b * b + c),
+                format!(
+                    "Let $u=x^{{2}}+{c}$, $du=2x\\ dx$. The bounds become $u={c}$ and $u={}$.",
+                    b * b + c
+                ),
+                format!(
+                    "{problem}={}\\int_{{{c}}}^{{{}}}u^{{-\\frac{{1}}{{2}}}}du",
+                    Q::new(m as i128, 2).latex(),
+                    b * b + c
+                ),
             )
             .step(
                 "Integrate.",
-                format!("={}\\left[\\sqrt{{u}}\\right]_{{{c}}}^{{{}}}={}\\left({h}-{s}\\right)", coef(m), b * b + c, coef(m)),
+                format!(
+                    "={}\\left[\\sqrt{{u}}\\right]_{{{c}}}^{{{}}}={}\\left({h}-{s}\\right)",
+                    coef(m),
+                    b * b + c,
+                    coef(m)
+                ),
             )
             .step("Simplify.", format!("={}", ans.latex()))
             .check(&[&problem], ans.value());
@@ -420,15 +579,19 @@ fn usub_root(r: &mut Rng) -> Done {
         let n = r.int(2, 3);
         let c = r.int(1, 3);
         let b = r.int(1, 2);
-        let problem = int("0", &b.to_string(), &format!("x\\left(x^{{2}}+{c}\\right)^{{{n}}}"));
+        let problem = int(
+            "0",
+            &b.to_string(),
+            &format!("x\\left(x^{{2}}+{c}\\right)^{{{n}}}"),
+        );
         let top = q(b * b + c).pow((n + 1) as i32) - q(c).pow((n + 1) as i32);
         let ans = Lin::q(top / q(2 * (n + 1)));
         let mut p = Build::new("Integral of a Power by Substitution");
         p.math(&problem)
             .hint(format!("Let $u=x^{{2}}+{c}$."))
-            .hint(format!("Then $x\\,dx=\\frac{{1}}{{2}}du$ and the integral is $\\frac{{1}}{{2}}\\int u^{{{n}}}du$."))
+            .hint(format!("Then $x\\ dx=\\frac{{1}}{{2}}du$ and the integral is $\\frac{{1}}{{2}}\\int u^{{{n}}}du$."))
             .step(
-                format!("Let $u=x^{{2}}+{c}$, $du=2x\\,dx$; the bounds become ${c}$ and ${}$.", b * b + c),
+                format!("Let $u=x^{{2}}+{c}$, $du=2x\\ dx$; the bounds become ${c}$ and ${}$.", b * b + c),
                 format!("{problem}=\\frac{{1}}{{2}}\\int_{{{c}}}^{{{}}}u^{{{n}}}du", b * b + c),
             )
             .step(
@@ -477,16 +640,20 @@ fn improper_exp(r: &mut Rng) -> Done {
 fn root_sub(r: &mut Rng) -> Done {
     let a = r.int(0, 2);
     let b = a + r.int(1, 3);
-    let problem = int(&(a * a).to_string(), &(b * b).to_string(), "\\frac{1}{1+\\sqrt{x}}");
+    let problem = int(
+        &(a * a).to_string(),
+        &(b * b).to_string(),
+        "\\frac{1}{1+\\sqrt{x}}",
+    );
     // u = √x: ∫ 2u/(1+u) du = 2[u - ln(1+u)]
     let mut ans = Lin::q(q(2 * (b - a)));
     ans = ans.plus(&ln_lin(Q::new((1 + b) as i128, (1 + a) as i128)).scale(q(-2)));
     let mut p = Build::new("Definite Integral of a Reciprocal Radical");
     p.math(&problem)
-        .hint("Let $u=\\sqrt{x}$, so $x=u^{2}$ and $dx=2u\\,du$.")
+        .hint("Let $u=\\sqrt{x}$, so $x=u^{2}$ and $dx=2u\\ du$.")
         .hint("Then $\\frac{2u}{1+u}=2-\\frac{2}{1+u}$.")
         .step(
-            format!("Let $u=\\sqrt{{x}}$, $dx=2u\\,du$; the bounds become ${a}$ and ${b}$."),
+            format!("Let $u=\\sqrt{{x}}$, $dx=2u\\ du$; the bounds become ${a}$ and ${b}$."),
             format!("{problem}=\\int_{{{a}}}^{{{b}}}\\frac{{2u}}{{1+u}}du"),
         )
         .step(
@@ -518,7 +685,10 @@ fn wallis(r: &mut Rng) -> Done {
     };
     let body = format!("{}{}", trig_power("\\sin", m), trig_power("\\cos", n));
     let problem = int("0", "\\frac{\\pi}{2}", &body);
-    let ratio = Q::new(double_factorial(m - 1) * double_factorial(n - 1), double_factorial(m + n));
+    let ratio = Q::new(
+        double_factorial(m - 1) * double_factorial(n - 1),
+        double_factorial(m + n),
+    );
     let even = m % 2 == 0 && n % 2 == 0;
     let ans = if even {
         Lin::of(ratio / q(2), pi())
@@ -532,7 +702,7 @@ fn wallis(r: &mut Rng) -> Done {
         } else {
             "Both powers are even: use $\\sin^2x=\\frac{1-\\cos 2x}{2}$, or the Wallis formula."
         })
-        .hint("Wallis: $\\int_0^{\\pi/2}\\sin^m x\\cos^n x\\,dx=\\frac{(m-1)!!\\,(n-1)!!}{(m+n)!!}$, times $\\frac{\\pi}{2}$ when $m$ and $n$ are both even.")
+        .hint("Wallis: $\\int_0^{\\pi/2}\\sin^m x\\cos^n x\\ dx=\\frac{(m-1)!!\\ (n-1)!!}{(m+n)!!}$, times $\\frac{\\pi}{2}$ when $m$ and $n$ are both even.")
         .step(
             format!("Use the Wallis formula with $m={m}$, $n={n}$ (where $(-1)!!=0!!=1$)."),
             format!(
@@ -570,16 +740,20 @@ fn king(r: &mut Rng) -> Done {
                 int("0", "\\frac{\\pi}{2}", &format!("\\frac{{{s}}}{{{s}+{c}}}")),
                 Lin::of(Q::new(1, 4), pi()),
                 "x\\to\\frac{\\pi}{2}-x".to_string(),
-                format!("\\frac{{1}}{{2}}\\int_{{0}}^{{\\frac{{\\pi}}{{2}}}}1dx"),
+                "\\frac{1}{2}\\int_{0}^{\\frac{\\pi}{2}}1dx".to_string(),
             )
         }
         1 => {
             let n = r.int(2, 7);
             (
-                int("0", "\\frac{\\pi}{2}", &format!("\\frac{{1}}{{1+\\tan^{{{n}}}\\left(x\\right)}}")),
+                int(
+                    "0",
+                    "\\frac{\\pi}{2}",
+                    &format!("\\frac{{1}}{{1+\\tan^{{{n}}}\\left(x\\right)}}"),
+                ),
                 Lin::of(Q::new(1, 4), pi()),
                 "x\\to\\frac{\\pi}{2}-x".to_string(),
-                format!("\\frac{{1}}{{2}}\\int_{{0}}^{{\\frac{{\\pi}}{{2}}}}1dx"),
+                "\\frac{1}{2}\\int_{0}^{\\frac{\\pi}{2}}1dx".to_string(),
             )
         }
         _ => {
@@ -588,7 +762,10 @@ fn king(r: &mut Rng) -> Done {
             let pp = r.int(if way == 3 { 2 - a } else { 1 - a }, 3);
             let s = a + b + pp;
             let (u, v) = if way == 2 {
-                (format!("\\sqrt{{{}}}", shift("x", q(pp))), format!("\\sqrt{{{s}-x}}"))
+                (
+                    format!("\\sqrt{{{}}}", shift("x", q(pp))),
+                    format!("\\sqrt{{{s}-x}}"),
+                )
             } else {
                 (
                     format!("\\ln\\left({}\\right)", shift("x", q(pp))),
@@ -596,7 +773,11 @@ fn king(r: &mut Rng) -> Done {
                 )
             };
             (
-                int(&a.to_string(), &b.to_string(), &format!("\\frac{{{u}}}{{{u}+{v}}}")),
+                int(
+                    &a.to_string(),
+                    &b.to_string(),
+                    &format!("\\frac{{{u}}}{{{u}+{v}}}"),
+                ),
                 Lin::q(Q::new((b - a) as i128, 2)),
                 format!("x\\to{}-x", a + b),
                 format!("\\frac{{1}}{{2}}\\int_{{{a}}}^{{{b}}}1dx"),
@@ -622,7 +803,10 @@ fn arctan_value(t: i64) -> Lin {
         1 => Lin::of(Q::new(1, 4), pi()),
         -1 => Lin::of(Q::new(-1, 4), pi()),
         _ => {
-            let b = named(format!("\\arctan\\left({}\\right)", t.abs()), (t.abs() as f64).atan());
+            let b = named(
+                format!("\\arctan\\left({}\\right)", t.abs()),
+                (t.abs() as f64).atan(),
+            );
             Lin::of(q(t.signum()), b)
         }
     }
@@ -643,8 +827,14 @@ fn arctan_quad(r: &mut Rng) -> Done {
     let b = -pp + s * t2;
     let qq = pp * pp + s * s;
     let den = polyi(&[1, 2 * pp, qq], "x");
-    let problem = int(&a.to_string(), &b.to_string(), &format!("\\frac{{{m}}}{{{den}}}"));
-    let ans = arctan_value(t2).plus(&arctan_value(t1).scale(-Q::ONE)).scale(Q::new(m as i128, s as i128));
+    let problem = int(
+        &a.to_string(),
+        &b.to_string(),
+        &format!("\\frac{{{m}}}{{{den}}}"),
+    );
+    let ans = arctan_value(t2)
+        .plus(&arctan_value(t1).scale(-Q::ONE))
+        .scale(Q::new(m as i128, s as i128));
     let xp = shift("x", q(pp));
     let mut p = Build::new("Definite Integral by Completing the Square");
     p.math(&problem)
@@ -715,7 +905,11 @@ fn gamma_half(n: i64) -> Q {
 fn beta(r: &mut Rng) -> Done {
     let m = r.pick(&[1, 3, 5, 7]);
     let c = r.pick(&[1, 2, 4, 8]);
-    let body = format!("\\sqrt{{{}x^{{{m}}}-x^{{{}}}}}", if c == 1 { String::new() } else { c.to_string() }, m + 1);
+    let body = format!(
+        "\\sqrt{{{}x^{{{m}}}-x^{{{}}}}}",
+        if c == 1 { String::new() } else { c.to_string() },
+        m + 1
+    );
     let body = body.replace("x^{1}", "x");
     let problem = int("0", &c.to_string(), &body);
     // ∫ x^{m/2}(c-x)^{1/2} = c^{(m+3)/2} B(m/2+1, 3/2)
@@ -763,7 +957,11 @@ fn beta(r: &mut Rng) -> Done {
 
 fn x_ln_x(r: &mut Rng) -> Done {
     let n = r.int(1, 4);
-    let xn = if n == 1 { "x".to_string() } else { format!("x^{{{n}}}") };
+    let xn = if n == 1 {
+        "x".to_string()
+    } else {
+        format!("x^{{{n}}}")
+    };
     let problem = int("1", "e", &format!("{xn}\\ln\\left(x\\right)"));
     let d = ((n + 1) * (n + 1)) as i128;
     let mut ans = Lin::of(Q::new(n as i128, d), exp(q(n + 1)));
@@ -809,7 +1007,10 @@ fn gauss(r: &mut Rng) -> Done {
         root_pi
     } else {
         let e = exp(shift_q);
-        named(format!("\\sqrt{{\\pi}}{}", e.latex), std::f64::consts::PI.sqrt() * e.value)
+        named(
+            format!("\\sqrt{{\\pi}}{}", e.latex),
+            std::f64::consts::PI.sqrt() * e.value,
+        )
     };
     let ans = Lin::of(Q::new(1, k as i128), basis);
     let center = Q::new(b as i128, (2 * k * k) as i128);
@@ -821,7 +1022,11 @@ fn gauss(r: &mut Rng) -> Done {
             "Complete the square in the exponent.",
             format!(
                 "{expo}=-{}\\left({}\\right)^{{2}}+{}",
-                if k == 1 { String::new() } else { (k * k).to_string() },
+                if k == 1 {
+                    String::new()
+                } else {
+                    (k * k).to_string()
+                },
                 shift("x", -center),
                 shift_q.latex()
             ),
@@ -835,7 +1040,10 @@ fn gauss(r: &mut Rng) -> Done {
             ),
         )
         .step(
-            format!("Use $\\int e^{{-au^{{2}}}}du=\\sqrt{{\\frac{{\\pi}}{{a}}}}$ with $a={}$.", k * k),
+            format!(
+                "Use $\\int e^{{-au^{{2}}}}du=\\sqrt{{\\frac{{\\pi}}{{a}}}}$ with $a={}$.",
+                k * k
+            ),
             format!("={}", ans.latex()),
         )
         .check(&[&problem], ans.value());
@@ -853,15 +1061,26 @@ fn frullani(r: &mut Rng) -> Done {
     let bx = q(b).times("x");
     let (problem, ans, f, limit) = if exp_way {
         (
-            int("0", "\\infty", &format!("\\frac{{e^{{-{ax}}}-e^{{-{bx}}}}}{{x}}")),
+            int(
+                "0",
+                "\\infty",
+                &format!("\\frac{{e^{{-{ax}}}-e^{{-{bx}}}}}{{x}}"),
+            ),
             ln_lin(ratio),
             "f(t)=e^{-t}",
             "f(0)-f(\\infty)=1",
         )
     } else {
-        let basis = named(format!("\\pi\\ln\\left({}\\right)", ratio.latex()), std::f64::consts::PI * ratio.f().ln());
+        let basis = named(
+            format!("\\pi\\ln\\left({}\\right)", ratio.latex()),
+            std::f64::consts::PI * ratio.f().ln(),
+        );
         (
-            int("0", "\\infty", &format!("\\frac{{\\arctan\\left({bx}\\right)-\\arctan\\left({ax}\\right)}}{{x}}")),
+            int(
+                "0",
+                "\\infty",
+                &format!("\\frac{{\\arctan\\left({bx}\\right)-\\arctan\\left({ax}\\right)}}{{x}}"),
+            ),
             Lin::of(Q::new(1, 2), basis),
             "f(t)=\\arctan t",
             "f(\\infty)-f(0)=\\frac{\\pi}{2}",
@@ -893,7 +1112,11 @@ fn feynman(r: &mut Rng) -> Done {
         format!("x^{{{a}}}-x^{{{b}}}")
     }
     .replace("x^{1}", "x");
-    let problem = int("0", "1", &format!("\\frac{{{top}}}{{\\ln\\left(x\\right)}}"));
+    let problem = int(
+        "0",
+        "1",
+        &format!("\\frac{{{top}}}{{\\ln\\left(x\\right)}}"),
+    );
     let ans = ln_lin(Q::new((a + 1) as i128, (b + 1) as i128));
     let mut p = Build::new("Integral solved by Feynman's Trick");
     p.math(&problem)
@@ -920,7 +1143,11 @@ fn gamma_log(r: &mut Rng) -> Done {
         1 => "x".into(),
         _ => format!("x^{{{m}}}"),
     };
-    let problem = int("0", "1", &format!("{xm}\\left(\\ln\\left(x\\right)\\right)^{{{n}}}"));
+    let problem = int(
+        "0",
+        "1",
+        &format!("{xm}\\left(\\ln\\left(x\\right)\\right)^{{{n}}}"),
+    );
     let sign = if n % 2 == 0 { 1 } else { -1 };
     let val = Q::new(sign * factorial(n), ((m + 1) as i128).pow((n + 1) as u32));
     let ans = Lin::q(val);
@@ -944,7 +1171,11 @@ fn gamma_log(r: &mut Rng) -> Done {
 fn zeta(r: &mut Rng) -> Done {
     let n = r.pick(&[1, 1, 3, 3, 5]);
     let a = r.int(1, 3);
-    let xn = if n == 1 { "x".to_string() } else { format!("x^{{{n}}}") };
+    let xn = if n == 1 {
+        "x".to_string()
+    } else {
+        format!("x^{{{n}}}")
+    };
     let ax = q(a).times("x");
     let problem = int("0", "\\infty", &format!("\\frac{{{xn}}}{{e^{{{ax}}}-1}}"));
     // n! ζ(n+1) / a^{n+1}; ζ(2) = π²/6, ζ(4) = π⁴/90, ζ(6) = π⁶/945
@@ -962,17 +1193,37 @@ fn zeta(r: &mut Rng) -> Done {
     };
     let mut p = Build::new("Improper Integral giving a Zeta Value");
     p.math(&problem)
-        .hint(format!("Expand $\\frac{{1}}{{e^{{{ax}}}-1}}=\\sum_{{k=1}}^{{\\infty}}e^{{-{}kx}}$.", if a == 1 { String::new() } else { a.to_string() }))
-        .hint(format!("Each term is a Gamma integral; the sum is $\\zeta({})$.", n + 1))
+        .hint(format!(
+            "Expand $\\frac{{1}}{{e^{{{ax}}}-1}}=\\sum_{{k=1}}^{{\\infty}}e^{{-{}kx}}$.",
+            if a == 1 { String::new() } else { a.to_string() }
+        ))
+        .hint(format!(
+            "Each term is a Gamma integral; the sum is $\\zeta({})$.",
+            n + 1
+        ))
         .step(
             "Expand as a geometric series and swap the sum and integral.",
-            format!("{problem}=\\sum_{{k=1}}^{{\\infty}}\\int_{{0}}^{{\\infty}}{xn}e^{{-{}kx}}dx", if a == 1 { String::new() } else { a.to_string() }),
+            format!(
+                "{problem}=\\sum_{{k=1}}^{{\\infty}}\\int_{{0}}^{{\\infty}}{xn}e^{{-{}kx}}dx",
+                if a == 1 { String::new() } else { a.to_string() }
+            ),
         )
         .step(
-            format!("Each integral is $\\frac{{{n}!}}{{({}k)^{{{}}}}}$.", if a == 1 { String::new() } else { a.to_string() }, n + 1),
-            format!("=\\frac{{{n}!}}{{{a}^{{{}}}}}\\zeta\\left({}\\right)", n + 1, n + 1),
+            format!(
+                "Each integral is $\\frac{{{n}!}}{{({}k)^{{{}}}}}$.",
+                if a == 1 { String::new() } else { a.to_string() },
+                n + 1
+            ),
+            format!(
+                "=\\frac{{{n}!}}{{{a}^{{{}}}}}\\zeta\\left({}\\right)",
+                n + 1,
+                n + 1
+            ),
         )
-        .step(format!("Use $\\zeta({})={zl}$.", n + 1), format!("={}", ans.latex()))
+        .step(
+            format!("Use $\\zeta({})={zl}$.", n + 1),
+            format!("={}", ans.latex()),
+        )
         .check(&[&problem], ans.value());
     p.done(&ans)
 }

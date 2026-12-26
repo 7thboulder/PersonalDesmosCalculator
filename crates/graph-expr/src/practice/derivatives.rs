@@ -11,15 +11,63 @@ pub(super) static TEMPLATES: [Template; 14] = [
     template("der-quotient", D, Level::Easy, "Quotient rule", quotient),
     template("der-trig-power", D, Level::Easy, "Chain rule", trig_power),
     template("der-exp-chain", D, Level::Easy, "Chain rule", exp_chain),
-    template("der-implicit", D, Level::Medium, "Implicit differentiation", implicit),
-    template("der-logdiff", D, Level::Medium, "Logarithmic differentiation", log_diff),
-    template("der-inverse", D, Level::Medium, "Inverse functions", inverse),
-    template("der-parametric", D, Level::Medium, "Parametric curves", parametric),
-    template("der-related-rates", D, Level::Medium, "Related rates", related_rates),
+    template(
+        "der-implicit",
+        D,
+        Level::Medium,
+        "Implicit differentiation",
+        implicit,
+    ),
+    template(
+        "der-logdiff",
+        D,
+        Level::Medium,
+        "Logarithmic differentiation",
+        log_diff,
+    ),
+    template(
+        "der-inverse",
+        D,
+        Level::Medium,
+        "Inverse functions",
+        inverse,
+    ),
+    template(
+        "der-parametric",
+        D,
+        Level::Medium,
+        "Parametric curves",
+        parametric,
+    ),
+    template(
+        "der-related-rates",
+        D,
+        Level::Medium,
+        "Related rates",
+        related_rates,
+    ),
     template("der-nth", D, Level::Hard, "Higher derivatives", nth),
-    template("der-leibniz", D, Level::Hard, "Leibniz integral rule", leibniz),
-    template("der-implicit2", D, Level::Hard, "Implicit differentiation", implicit_second),
-    template("der-removable", D, Level::Hard, "Series at a removable point", removable),
+    template(
+        "der-leibniz",
+        D,
+        Level::Hard,
+        "Leibniz integral rule",
+        leibniz,
+    ),
+    template(
+        "der-implicit2",
+        D,
+        Level::Hard,
+        "Implicit differentiation",
+        implicit_second,
+    ),
+    template(
+        "der-removable",
+        D,
+        Level::Hard,
+        "Series at a removable point",
+        removable,
+    ),
     template("der-tangent", D, Level::Easy, "Tangent lines", tangent),
 ];
 
@@ -36,8 +84,13 @@ fn xn_ln(r: &mut Rng) -> Done {
     } else {
         "Derivative of a Power times a Logarithm"
     });
-    let d1 = format!("{n}x^{{{}}}\\ln\\left(x\\right)+x^{{{}}}", n - 1, n - 1).replace("x^{1}", "x");
-    let ask = if second { "f''\\left(e\\right)" } else { "f'\\left(e\\right)" };
+    let d1 =
+        format!("{n}x^{{{}}}\\ln\\left(x\\right)+x^{{{}}}", n - 1, n - 1).replace("x^{1}", "x");
+    let ask = if second {
+        "f''\\left(e\\right)"
+    } else {
+        "f'\\left(e\\right)"
+    };
     p.text(format!("Let $f(x)={f}$."))
         .text(format!("Find ${ask}$."))
         .hint("Use the product rule, $(uv)'=u'v+uv'$, with $u=x^{n}$ and $v=\\ln x$.")
@@ -59,8 +112,14 @@ fn xn_ln(r: &mut Rng) -> Done {
     } else {
         Lin::of(q(n + 1), exp(q(n - 1)))
     };
-    p.step("Put in $x=e$, where $\\ln e=1$.", format!("{ask}={}", ans.latex()))
-        .checks(vec![format!("f\\left(x\\right)={f}"), ask.to_string()], ans.value());
+    p.step(
+        "Put in $x=e$, where $\\ln e=1$.",
+        format!("{ask}={}", ans.latex()),
+    )
+    .checks(
+        vec![format!("f\\left(x\\right)={f}"), ask.to_string()],
+        ans.value(),
+    );
     p.done(&ans)
 }
 
@@ -111,7 +170,11 @@ fn trig_power(r: &mut Rng) -> Done {
     let m = r.pick(&[3, 4, 6]);
     let cosine = r.chance(0.4);
     let (s2, c2) = sq_at(m);
-    let (g, h) = if cosine { ("\\cos", "\\sin") } else { ("\\sin", "\\cos") };
+    let (g, h) = if cosine {
+        ("\\cos", "\\sin")
+    } else {
+        ("\\sin", "\\cos")
+    };
     let f = format!("{g}^{{{n}}}\\left(x\\right)");
     // n g^{n-1} g', with g' = ±h; both positive on (0, π/2).
     let (gg, hh) = if cosine { (c2, s2) } else { (s2, c2) };
@@ -126,13 +189,19 @@ fn trig_power(r: &mut Rng) -> Done {
     });
     let d = format!(
         "{}{g}^{{{}}}\\left(x\\right){h}\\left(x\\right)",
-        if cosine { format!("-{n}") } else { n.to_string() },
+        if cosine {
+            format!("-{n}")
+        } else {
+            n.to_string()
+        },
         n - 1
     )
     .replace("^{1}", "");
     p.text(format!("Let $f(x)={f}$."))
         .text(format!("Find ${ask}$."))
-        .hint(format!("Chain rule: the outside is $u^{{{n}}}$, the inside is ${g} x$."))
+        .hint(format!(
+            "Chain rule: the outside is $u^{{{n}}}$, the inside is ${g} x$."
+        ))
         .hint(format!(
             "$\\sin\\frac{{\\pi}}{{{m}}}={}$ and $\\cos\\frac{{\\pi}}{{{m}}}={}$.",
             sqrt_lin(s2).latex(),
@@ -147,7 +216,10 @@ fn trig_power(r: &mut Rng) -> Done {
             ),
             format!("{ask}={}", ans.latex()),
         )
-        .checks(vec![format!("f\\left(x\\right)={f}"), ask.clone()], ans.value());
+        .checks(
+            vec![format!("f\\left(x\\right)={f}"), ask.clone()],
+            ans.value(),
+        );
     p.done(&ans)
 }
 
@@ -165,15 +237,26 @@ fn exp_chain(r: &mut Rng) -> Done {
         .text(format!("Find ${ask}$."))
         .hint("Chain rule: $\\frac{d}{dx}e^{g(x)}=g'(x)e^{g(x)}$.")
         .hint(format!("Here $g(x)={inner}$ and $g'(x)={d_inner}$."))
-        .step("Chain rule.", format!("f'\\left(x\\right)=\\left({d_inner}\\right)e^{{{inner}}}"))
+        .step(
+            "Chain rule.",
+            format!("f'\\left(x\\right)=\\left({d_inner}\\right)e^{{{inner}}}"),
+        )
         .step(format!("Put in $x={c}$."), format!("{ask}={}", ans.latex()))
-        .checks(vec![format!("f\\left(x\\right)={f}"), ask.clone()], ans.value());
+        .checks(
+            vec![format!("f\\left(x\\right)={f}"), ask.clone()],
+            ans.value(),
+        );
     p.done(&ans)
 }
 
 fn tangent(r: &mut Rng) -> Done {
     // y-intercept of the tangent to a cubic at x0.
-    let c: Vec<Q> = vec![q(r.nonzero(-2, 2)), q(r.int(-3, 3)), q(r.int(-4, 4)), q(r.int(-5, 5))];
+    let c: Vec<Q> = vec![
+        q(r.nonzero(-2, 2)),
+        q(r.int(-3, 3)),
+        q(r.int(-4, 4)),
+        q(r.int(-5, 5)),
+    ];
     let x0 = r.nonzero(-2, 2);
     let f = poly(&c, "x");
     let y0 = eval(&c, q(x0));
@@ -182,17 +265,36 @@ fn tangent(r: &mut Rng) -> Done {
     let ans = Lin::q(b);
     let mut p = Build::new("Tangent Line to a Cubic");
     p.text(format!("Let $f(x)={f}$."))
-        .text(format!("The tangent line to $y=f(x)$ at $x={x0}$ crosses the $y$-axis at $y=b$. Find $b$."))
+        .text(format!(
+            "The tangent line to $y=f(x)$ at $x={x0}$ crosses the $y$-axis at $y=b$. Find $b$."
+        ))
         .hint("The tangent at $a$ is $y=f(a)+f'(a)(x-a)$.")
         .hint("Put $x=0$ in the tangent line.")
-        .step("Differentiate.", format!("f'\\left(x\\right)={}", poly(&deriv(&c), "x")))
         .step(
-            format!("At $x={x0}$: $f({x0})={}$ and $f'({x0})={}$.", y0.latex(), m.latex()),
-            format!("y={}{}", y0.latex(), signed(m.times(&format!("\\left({}\\right)", shift("x", q(-x0)))))),
+            "Differentiate.",
+            format!("f'\\left(x\\right)={}", poly(&deriv(&c), "x")),
+        )
+        .step(
+            format!(
+                "At $x={x0}$: $f({x0})={}$ and $f'({x0})={}$.",
+                y0.latex(),
+                m.latex()
+            ),
+            format!(
+                "y={}{}",
+                y0.latex(),
+                signed(m.times(&format!("\\left({}\\right)", shift("x", q(-x0)))))
+            ),
         )
         .step("Put in $x=0$.", format!("b={}", ans.latex()))
         .checks(
-            vec![format!("f\\left(x\\right)={f}"), format!("f\\left({x0}\\right)-{x0}f'\\left({x0}\\right)", x0 = Q::int(x0).paren())],
+            vec![
+                format!("f\\left(x\\right)={f}"),
+                format!(
+                    "f\\left({x0}\\right)-{x0}f'\\left({x0}\\right)",
+                    x0 = Q::int(x0).paren()
+                ),
+            ],
             ans.value(),
         );
     p.done(&ans)
@@ -242,7 +344,7 @@ fn implicit(r: &mut Rng) -> Done {
         let slope = -fx / fy;
         let ans = Lin::q(slope);
         p.text(format!("The curve ${curve}$ passes through $({x0},{y0})$."))
-            .text(format!("Find $\\frac{{dy}}{{dx}}$ at that point."))
+            .text("Find $\\frac{dy}{dx}$ at that point.".to_string())
             .hint("Differentiate both sides with respect to $x$, treating $y$ as a function of $x$.")
             .hint("Every $y$ term picks up a factor $y'$; then solve for $y'$.")
             .step(
@@ -274,7 +376,11 @@ fn implicit(r: &mut Rng) -> Done {
 fn log_diff(r: &mut Rng) -> Done {
     let a = r.pick(&[1, 1, 2]);
     let c = r.pick(&[1, 2, 3]);
-    let ax = if a == 1 { "x".to_string() } else { format!("{a}x") };
+    let ax = if a == 1 {
+        "x".to_string()
+    } else {
+        format!("{a}x")
+    };
     let f = format!("x^{{{ax}}}");
     let power = q(c).pow((a * c) as i32);
     // f' = x^{ax} a (ln x + 1)
@@ -315,15 +421,41 @@ fn inverse(r: &mut Rng) -> Done {
     p.text(format!("Let $f(x)={f}$ and let $g$ be the inverse of $f$."))
         .text(format!("Find ${ask}$."))
         .hint("$g'(b)=\\frac{1}{f'(g(b))}$.")
-        .hint(format!("First find $a$ with $f(a)={}$; try small whole numbers.", b.latex()))
-        .step(format!("Find $g({})$: $f({x0})={}$, so $g({})={x0}$.", b.latex(), b.latex(), b.latex()), format!("g\\left({}\\right)={x0}", b.latex()))
-        .step("Differentiate $f$.", format!("f'\\left(x\\right)=3x^{{2}}+{pp}"))
+        .hint(format!(
+            "First find $a$ with $f(a)={}$; try small whole numbers.",
+            b.latex()
+        ))
+        .step(
+            format!(
+                "Find $g({})$: $f({x0})={}$, so $g({})={x0}$.",
+                b.latex(),
+                b.latex(),
+                b.latex()
+            ),
+            format!("g\\left({}\\right)={x0}", b.latex()),
+        )
+        .step(
+            "Differentiate $f$.",
+            format!("f'\\left(x\\right)=3x^{{2}}+{pp}"),
+        )
         .step(
             "Use $g'(b)=\\frac{1}{f'(g(b))}$.",
             format!("{ask}=\\frac{{1}}{{f'\\left({x0}\\right)}}={}", ans.latex()),
         )
-        .checks(vec![format!("f\\left(x\\right)={f}"), format!("f\\left({x0}\\right)")], b.f())
-        .checks(vec![format!("f\\left(x\\right)={f}"), format!("\\frac{{1}}{{f'\\left({x0}\\right)}}")], ans.value());
+        .checks(
+            vec![
+                format!("f\\left(x\\right)={f}"),
+                format!("f\\left({x0}\\right)"),
+            ],
+            b.f(),
+        )
+        .checks(
+            vec![
+                format!("f\\left(x\\right)={f}"),
+                format!("\\frac{{1}}{{f'\\left({x0}\\right)}}"),
+            ],
+            ans.value(),
+        );
     p.done(&ans)
 }
 
@@ -346,11 +478,19 @@ fn parametric(r: &mut Rng) -> Done {
             .hint("Differentiate each in $t$ and divide.")
             .step(
                 "Differentiate in $t$.",
-                format!("\\frac{{dx}}{{dt}}={},\\ \\frac{{dy}}{{dt}}={}", polyi(&[2, a], "t"), polyi(&[3, 0, b], "t")),
+                format!(
+                    "\\frac{{dx}}{{dt}}={},\\ \\frac{{dy}}{{dt}}={}",
+                    polyi(&[2, a], "t"),
+                    polyi(&[3, 0, b], "t")
+                ),
             )
             .step(
                 format!("Divide and put in $t={t0}$."),
-                format!("\\frac{{dy}}{{dx}}=\\frac{{{}}}{{{dx}}}={}", 3 * t0 * t0 + b, ans.latex()),
+                format!(
+                    "\\frac{{dy}}{{dx}}=\\frac{{{}}}{{{dx}}}={}",
+                    3 * t0 * t0 + b,
+                    ans.latex()
+                ),
             )
             .checks(
                 vec![
@@ -366,7 +506,16 @@ fn parametric(r: &mut Rng) -> Done {
 
 fn related_rates(r: &mut Rng) -> Done {
     if r.chance(0.5) {
-        let (x, y, l) = r.pick(&[(3, 4, 5), (4, 3, 5), (6, 8, 10), (8, 6, 10), (5, 12, 13), (12, 5, 13), (9, 12, 15), (12, 9, 15)]);
+        let (x, y, l) = r.pick(&[
+            (3, 4, 5),
+            (4, 3, 5),
+            (6, 8, 10),
+            (8, 6, 10),
+            (5, 12, 13),
+            (12, 5, 13),
+            (9, 12, 15),
+            (12, 9, 15),
+        ]);
         let v = r.int(1, 4);
         let ans = Lin::q(Q::new((x * v) as i128, y as i128));
         let mut p = Build::new("Related Rates for a Sliding Ladder");
@@ -424,12 +573,19 @@ fn nth(r: &mut Rng) -> Done {
         // f^{(n)}(0) = Im((a+bi)^n)
         let (mut re, mut im) = (1i128, 0i128);
         for _ in 0..n {
-            (re, im) = (re * a as i128 - im * b as i128, re * b as i128 + im * a as i128);
+            (re, im) = (
+                re * a as i128 - im * b as i128,
+                re * b as i128 + im * a as i128,
+            );
         }
         let ans = Lin::q(Q::new(im, 1));
         let ax = q(a).times("x");
         let bx = q(b).times("x");
-        let z = if b == 1 { format!("{a}+i") } else { format!("{a}+{b}i") };
+        let z = if b == 1 {
+            format!("{a}+i")
+        } else {
+            format!("{a}+{b}i")
+        };
         let f = format!("e^{{{ax}}}\\sin\\left({bx}\\right)");
         let ask = format!("f^{{\\left({n}\\right)}}\\left(0\\right)");
         let mut p = Build::new("High Derivative of an Exponential times Sine");
@@ -466,7 +622,11 @@ fn nth(r: &mut Rng) -> Done {
         let a = r.nonzero(-3, 3);
         let n = r.int(m + 3, m + 6);
         let ax = q(a).times("x");
-        let xm = if m == 1 { "x".to_string() } else { format!("x^{{{m}}}") };
+        let xm = if m == 1 {
+            "x".to_string()
+        } else {
+            format!("x^{{{m}}}")
+        };
         let f = format!("{xm}e^{{{ax}}}");
         let ask = format!("f^{{\\left({n}\\right)}}\\left(0\\right)");
         // n!/(n-m)! a^{n-m}
@@ -519,24 +679,56 @@ fn leibniz(r: &mut Rng) -> Done {
             "Leibniz rule with $b(x)=x^{2}$, $a(x)=x$.",
             format!(
                 "F'\\left(x\\right)={}\\ln\\left(x^{{2}}\\right)\\cdot 2x-{}\\ln\\left(x\\right)",
-                match pw { 0 => String::new(), 1 => "x^{2}".into(), _ => format!("x^{{{}}}", 2 * pw) },
-                match pw { 0 => String::new(), 1 => "x".into(), _ => format!("x^{{{pw}}}") }
+                match pw {
+                    0 => String::new(),
+                    1 => "x^{2}".into(),
+                    _ => format!("x^{{{}}}", 2 * pw),
+                },
+                match pw {
+                    0 => String::new(),
+                    1 => "x".into(),
+                    _ => format!("x^{{{pw}}}"),
+                }
             ),
         )
         .step(
             "Use $\\ln x^{2}=2\\ln x$.",
             format!(
                 "F'\\left(x\\right)=\\left({}\\right)\\ln\\left(x\\right)",
-                if pw == 0 { "4x-1".to_string() } else { format!("4x^{{{}}}-{}", 2 * pw + 1, if pw == 1 { "x".to_string() } else { format!("x^{{{pw}}}") }) }
+                if pw == 0 {
+                    "4x-1".to_string()
+                } else {
+                    format!(
+                        "4x^{{{}}}-{}",
+                        2 * pw + 1,
+                        if pw == 1 {
+                            "x".to_string()
+                        } else {
+                            format!("x^{{{pw}}}")
+                        }
+                    )
+                }
             ),
         )
         .step(format!("Put in $x={c}$."), format!("{ask}={}", ans.latex()))
-        .checks(vec![format!("F\\left(x\\right)={big}"), ask.clone()], ans.value());
+        .checks(
+            vec![format!("F\\left(x\\right)={big}"), ask.clone()],
+            ans.value(),
+        );
     p.done(&ans)
 }
 
 fn implicit_second(r: &mut Rng) -> Done {
-    let (a, b, rr) = r.pick(&[(3, 4, 5), (4, 3, 5), (5, 12, 13), (12, 5, 13), (6, 8, 10), (8, 6, 10), (0, 2, 2), (0, 3, 3)]);
+    let (a, b, rr) = r.pick(&[
+        (3, 4, 5),
+        (4, 3, 5),
+        (5, 12, 13),
+        (12, 5, 13),
+        (6, 8, 10),
+        (8, 6, 10),
+        (0, 2, 2),
+        (0, 3, 3),
+    ]);
     let x0 = if r.chance(0.5) { a } else { -a };
     let y0 = if r.chance(0.5) { b } else { -b };
     // y'' = −r²/y³
@@ -571,22 +763,39 @@ fn removable(r: &mut Rng) -> Done {
     let ax = q(a).times("x");
     let (expr, at0, ans, series) = match way {
         0 => (
-            format!("\\frac{{e^{{{ax}}}-1{}}}{{x^{{2}}}}", signed(q(-a).times("x"))),
+            format!(
+                "\\frac{{e^{{{ax}}}-1{}}}{{x^{{2}}}}",
+                signed(q(-a).times("x"))
+            ),
             Q::new((a * a) as i128, 2),
             Q::new((a * a * a) as i128, 6),
-            format!("{}{}+\\ldots", Q::new((a * a) as i128, 2).latex(), signed(Q::new((a * a * a) as i128, 6).times("x"))),
+            format!(
+                "{}{}+\\ldots",
+                Q::new((a * a) as i128, 2).latex(),
+                signed(Q::new((a * a * a) as i128, 6).times("x"))
+            ),
         ),
         1 => (
             format!("\\frac{{1-\\cos\\left({ax}\\right)}}{{x}}"),
             Q::ZERO,
             Q::new((a * a) as i128, 2),
-            format!("{}{}+\\ldots", Q::new((a * a) as i128, 2).times("x"), signed(Q::new(-(a.pow(4)) as i128, 24).times("x^{3}"))),
+            format!(
+                "{}{}+\\ldots",
+                Q::new((a * a) as i128, 2).times("x"),
+                signed(Q::new(-(a.pow(4)) as i128, 24).times("x^{3}"))
+            ),
         ),
         _ => (
-            format!("\\frac{{\\ln\\left(1{}\\right)}}{{x}}", signed(q(a).times("x"))),
+            format!(
+                "\\frac{{\\ln\\left(1{}\\right)}}{{x}}",
+                signed(q(a).times("x"))
+            ),
             q(a),
             Q::new(-(a * a) as i128, 2),
-            format!("{a}{}+\\ldots", signed(Q::new(-(a * a) as i128, 2).times("x"))),
+            format!(
+                "{a}{}+\\ldots",
+                signed(Q::new(-(a * a) as i128, 2).times("x"))
+            ),
         ),
     };
     let ans = Lin::q(ans);

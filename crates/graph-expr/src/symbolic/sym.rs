@@ -1521,7 +1521,11 @@ fn zeta_int(k: i128) -> Option<Sym> {
     if k < 0 {
         let m = (-k) as usize;
         let b = bernoulli(m + 1)?;
-        let sign = if m % 2 == 0 { Q::ONE } else { Q::int(-1) };
+        let sign = if m.is_multiple_of(2) {
+            Q::ONE
+        } else {
+            Q::int(-1)
+        };
         return Some(Sym::Num(sign.mul(b)?.div(Q::int(m as i128 + 1))?));
     }
     if k % 2 == 1 || k > 30 {
