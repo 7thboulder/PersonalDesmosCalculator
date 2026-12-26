@@ -482,6 +482,8 @@
       var c = Object.assign({}, r);
       delete c.id;
       if (c.ticker) c.ticker = { step: c.ticker.step, playing: false };
+      // Play and pause aren't steps to undo.
+      if (c.sim) c.sim = Object.assign({}, c.sim, { playing: false });
       return c;
     }));
   }
@@ -4527,7 +4529,8 @@
       loadTransform(row, s);
       if (typeof s.seeds === 'string') row.seeds = s.seeds;
       if (Array.isArray(s.derivs)) row.derivs = s.derivs.map(String);
-      if (s.sim && typeof s.sim === 'object') row.sim = { playing: s.sim.playing !== false, speed: +s.sim.speed || 1 };
+      // A simulation saved while playing opens paused: it waits for Play.
+      if (s.sim && typeof s.sim === 'object') row.sim = { playing: false, speed: +s.sim.speed || 1, end: +s.sim.end || undefined };
       if (Array.isArray(s.axes) && s.axes.length === 2) row.axes = s.axes.map(Number);
       if (Array.isArray(s.start)) row.start = [String(s.start[0] || ''), String(s.start[1] || '')];
       if (s.stats && typeof s.stats === 'object') row.stats = s.stats;

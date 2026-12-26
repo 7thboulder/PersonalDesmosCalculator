@@ -112,3 +112,26 @@ fn a_plain_subscripted_variable_is_not_a_pde() {
     let out = rows(&["a_{t}=3", "a_{t}+1"]);
     assert!(out[0].pde.is_none());
 }
+
+#[test]
+fn a_second_row_for_the_same_thing_says_it_is_not_used() {
+    let out = rows(&[
+        "u_{t}=u_{xx}",
+        "u\\left(0,t\\right)=0",
+        "u\\left(0,t\\right)=1",
+        "u\\left(x,0\\right)=1",
+        "u\\left(x,0\\right)=2",
+    ]);
+    let s = out[0].pde.as_ref().expect("simulated");
+    assert!((s.start.eval(0.3) - 1.0).abs() < 1e-12);
+    assert!(out[2]
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("already sets this end"));
+    assert!(out[4]
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("already gives the starting shape"));
+}

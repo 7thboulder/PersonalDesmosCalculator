@@ -117,6 +117,14 @@ pub struct PdeSim {
     pub no_start: bool,
 }
 
+/// Notes on condition rows that another row overrules.
+const UNUSED_START: &str =
+    "Another row already gives the starting shape, so the simulation doesn't use this one";
+const UNUSED_VELOCITY: &str =
+    "Another row already gives the starting speed, so the simulation doesn't use this one";
+const UNUSED_EDGE: &str =
+    "Another row already sets this end, so the simulation doesn't use this one";
+
 /// What a condition row says about the unknown.
 enum Says {
     /// The starting shape, and when it is.
@@ -375,7 +383,13 @@ fn program(
     }
     let low = match val.items.as_slice() {
         [Item::Num(l)] if !val.list => l.clone(),
-        _ => return Err("Each side must be a number".into()),
+        _ => {
+            return Err(if val.list {
+                "A simulation needs single numbers here, not lists".into()
+            } else {
+                "Each side must be a number".into()
+            })
+        }
     };
     Program::compile(&low.fold())
 }
@@ -627,14 +641,23 @@ fn read(
     let mut joined: [Option<(f64, f64)>; 2] = [None, None];
     for (id, s) in says {
         match s {
+            Says::Start(..) if start.is_some() => {
+                notes.push((id, UNUSED_START.into()));
+            }
             Says::Start(p, at) => {
                 t0 = at;
                 notes.push((id, format!("Where the simulation of {unknown} starts")));
                 start = Some(p);
             }
+            Says::Velocity(_) if velocity.is_some() => {
+                notes.push((id, UNUSED_VELOCITY.into()));
+            }
             Says::Velocity(p) => {
                 notes.push((id, format!("How fast {unknown} is changing at the start")));
                 velocity = Some(p);
+            }
+            Says::Edge { axis, at, .. } if ends[axis].iter().any(|e| e.0 == at) => {
+                notes.push((id, UNUSED_EDGE.into()));
             }
             Says::Edge { axis, at, side } => {
                 notes.push((id, format!("An edge of the simulation of {unknown}")));
@@ -660,7 +683,6 @@ fn read(
         }
         let list = &mut ends[axis];
         list.sort_by(|p, q| p.0.total_cmp(&q.0));
-        list.dedup_by(|p, q| p.0 == q.0);
         match list.len() {
             0 => {}
             1 => {

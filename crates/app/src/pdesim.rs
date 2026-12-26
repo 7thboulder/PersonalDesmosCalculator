@@ -1148,3 +1148,56 @@ mod speed {
         }
     }
 }
+
+#[cfg(test)]
+mod in_engine {
+    use crate::engine::Engine;
+    use serde_json::json;
+
+    fn rows(k: f64, playing: bool) -> serde_json::Value {
+        json!([
+            {"id": 1, "latex": "u_{t}=ku_{xx}", "sim": {"playing": playing, "speed": 1}},
+            {"id": 2, "latex": format!("k={k}")},
+            {"id": 3, "latex": "u\\left(x,0\\right)=\\sin\\left(x\\right)"},
+            {"id": 4, "latex": "u\\left(0,t\\right)=0"},
+            {"id": 5, "latex": "u\\left(\\pi,t\\right)=0"},
+        ])
+    }
+
+    fn settle(engine: &Engine) {
+        for _ in 0..1000 {
+            if !engine.animating() {
+                return;
+            }
+            engine.advance_sims();
+        }
+        panic!("never settled");
+    }
+
+    fn mid(engine: &Engine) -> f64 {
+        let sim = engine.sims[0].sim.lock().unwrap();
+        sim.sample(std::f64::consts::FRAC_PI_2, 0.0)
+    }
+
+    #[test]
+    fn waits_for_play_then_a_slider_recomputes_the_same_moment() {
+        let mut engine = Engine::default();
+        engine.update(&rows(1.0, false));
+        assert!(!engine.animating(), "it must wait for Play");
+        engine.seek_sim(1, 0.5);
+        settle(&engine);
+        assert!((mid(&engine) - (-0.5f64).exp()).abs() < 2e-3);
+        // Moving k shows t = 0.5 under the new k.
+        engine.update(&rows(2.0, false));
+        settle(&engine);
+        assert!(
+            (mid(&engine) - (-1.0f64).exp()).abs() < 2e-3,
+            "{}",
+            mid(&engine)
+        );
+        // Pressing Play alone keeps where it is.
+        engine.update(&rows(2.0, true));
+        assert!((engine.sims[0].sim.lock().unwrap().shown_t() - 0.5).abs() < 1e-9);
+        assert!(engine.animating());
+    }
+}
