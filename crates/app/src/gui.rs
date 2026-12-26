@@ -1664,8 +1664,9 @@ impl Running {
                     format!("window.engine.scriptDone({reply})")
                 });
             }
-            Some("pdeRestart") => {
-                self.engine.restart_sim(value["id"].as_u64().unwrap_or(0));
+            Some("pdeSeek") => {
+                let t = value["t"].as_f64().unwrap_or(f64::NAN);
+                self.engine.seek_sim(value["id"].as_u64().unwrap_or(0), t);
                 self.window.request_redraw();
             }
             Some("stopScript") => crate::python::cancel(value["run"].as_u64().unwrap_or(0)),

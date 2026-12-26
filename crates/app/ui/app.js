@@ -1699,20 +1699,47 @@
   // How many times real time a simulation can run, slowest first.
   var SIM_SPEEDS = [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50, 100];
 
-  // A PDE row's play bar: it plays as soon as it is typed, like a
-  // simulation should; the engine says how far it has got.
+  // A PDE row's play bar. It waits for Play; the slider goes to any time
+  // between the start and its end, and the engine says how far it has got.
   function showSim(row, pde) {
     row.el.classList.toggle('has-sim', !!pde);
     if (!pde) return;
-    if (!row.sim) row.sim = { playing: true, speed: 1 };
+    if (!row.sim) row.sim = { playing: false, speed: 1 };
+    row.simT0 = +pde.t0 || 0;
+    if (!(row.sim.end > row.simT0)) row.sim.end = row.simT0 + 10;
     var bar = row.el.querySelector('.sim-bar');
+    var range = bar.querySelector('.sim-range');
+    var endEl = bar.querySelector('.sim-end');
     if (!bar.bound) {
       bar.bound = true;
       bar.querySelector('.sim-play').addEventListener('click', function () { toggleSim(row); });
       bar.querySelector('.sim-restart').addEventListener('click', function () { restartSim(row); });
       bar.querySelector('.sim-slower').addEventListener('click', function () { simSpeed(row, -1); });
       bar.querySelector('.sim-faster').addEventListener('click', function () { simSpeed(row, 1); });
+      range.addEventListener('input', function () {
+        if (row.sim.playing) { row.sim.playing = false; paintSim(row); sendRows(); }
+        seekSim(row, +range.value);
+      });
+      range.addEventListener('mousedown', function () { row.simDragging = true; });
+      document.addEventListener('mouseup', function () { row.simDragging = false; });
+      endEl.addEventListener('change', function () {
+        var v = parseFloat(endEl.value);
+        if (isFinite(v) && v > row.simT0) {
+          row.sim.end = v;
+          range.max = String(v);
+          if (row.simValue > v) seekSim(row, v);
+          sendRows();
+        } else {
+          endEl.value = formatNumber(row.sim.end, 4);
+        }
+      });
+      endEl.addEventListener('keydown', function (e) { if (e.key === 'Enter') endEl.blur(); });
+      row.simValue = row.simT0;
+      showSimTime(row, row.simT0);
     }
+    range.min = String(row.simT0);
+    range.max = String(row.sim.end);
+    if (document.activeElement !== endEl) endEl.value = formatNumber(row.sim.end, 4);
     paintSim(row);
     var note = bar.querySelector('.sim-note');
     if (!row.simError) {
@@ -1727,21 +1754,44 @@
   function paintSim(row) {
     var bar = row.el.querySelector('.sim-bar');
     var play = bar.querySelector('.sim-play');
-    play.textContent = row.sim.playing ? '\u275A\u275A' : '\u25B6';
+    play.textContent = row.sim.playing ? '\u275A\u275A' : '\u25B6 Play';
     play.title = row.sim.playing ? 'Pause the simulation' : 'Play the simulation';
     bar.querySelector('.sim-speed').textContent = formatNumber(row.sim.speed, 2) + '\u00D7';
   }
 
+  function showSimTime(row, t, slowed) {
+    var bar = row.el.querySelector('.sim-bar');
+    bar.querySelector('.sim-time').textContent = 't = ' + formatNumber(t, 3) + (slowed ? ' (slowed to keep up)' : '');
+    if (!row.simDragging) bar.querySelector('.sim-range').value = String(t);
+  }
+
+  // Asks the engine for time t, at most once a frame while dragging.
+  function seekSim(row, t) {
+    row.simValue = t;
+    showSimTime(row, t);
+    if (row.seekPending) return;
+    row.seekPending = true;
+    requestAnimationFrame(function () {
+      row.seekPending = false;
+      send({ type: 'pdeSeek', id: row.id, t: row.simValue });
+    });
+  }
+
   function toggleSim(row) {
     row.sim.playing = !row.sim.playing;
+    // Play at the end starts again from the beginning.
+    if (row.sim.playing && row.simValue != null && row.simValue >= row.sim.end - 1e-9) {
+      row.simError = null;
+      seekSim(row, row.simT0);
+    }
     paintSim(row);
     sendRows();
   }
 
   function restartSim(row) {
     row.simError = null;
-    send({ type: 'pdeRestart', id: row.id });
-    if (!row.sim.playing) toggleSim(row);
+    if (row.sim.playing) { row.sim.playing = false; paintSim(row); sendRows(); }
+    seekSim(row, row.simT0);
   }
 
   function simSpeed(row, by) {
@@ -1760,16 +1810,24 @@
       var row = rows.filter(function (r) { return r.id === st.id; })[0];
       if (!row || !row.sim) return;
       var bar = row.el.querySelector('.sim-bar');
-      bar.querySelector('.sim-time').textContent = 't = ' + st.t + (st.slowed ? ' (slowed to keep up)' : '');
+      // While a drag's time is on its way, the slider keeps the drag's.
+      if (!row.seekPending && !row.simDragging) {
+        row.simValue = st.value;
+        showSimTime(row, st.value, st.slowed);
+      }
       row.simError = st.error || null;
       var note = bar.querySelector('.sim-note');
       if (st.error) {
-        note.textContent = st.error + '. Press \u27F2 to start again.';
+        note.textContent = st.error + '. Drag the time back or press \u27F2 to start again.';
         note.classList.add('bad');
-        if (row.sim.playing) { row.sim.playing = false; paintSim(row); sendRows(); }
       } else if (note.classList.contains('bad')) {
         note.classList.remove('bad');
         note.textContent = '';
+      }
+      if ((st.ended || st.error) && row.sim.playing) {
+        row.sim.playing = false;
+        paintSim(row);
+        sendRows();
       }
     });
   };
@@ -1816,6 +1874,8 @@
       '<button class="sim-restart" title="Start the simulation again">\u27F2</button>' +
       '<button class="sim-slower" title="Slower">\u2212</button><span class="sim-speed"></span>' +
       '<button class="sim-faster" title="Faster">+</button><span class="sim-time"></span>' +
+      '<span class="sim-break"></span><input class="sim-range" type="range" step="any" title="Drag to any time">' +
+      '<span class="sim-end-box">to <input class="sim-end" size="4" title="Where the time slider ends"></span>' +
       '<span class="sim-note"></span></div>' +
       '<div class="phase" title="Choose what each axis shows, as angle against angular velocity for a pendulum">' +
       'horizontal <select class="ax-h"></select> vertical <select class="ax-v"></select></div>' +

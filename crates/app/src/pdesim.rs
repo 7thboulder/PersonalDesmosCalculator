@@ -60,7 +60,23 @@ pub struct Sim {
     pub slowed: bool,
     /// What it restarts over when it changes.
     pub key: u64,
+    /// Where the time slider ends; playing stops there.
+    pub end: f64,
+    /// Saved states to go back to when the time slider moves back: time,
+    /// u and u_t, oldest first, about one per `every` of time.
+    checkpoints: Vec<(f64, Vec<f64>, Vec<f64>)>,
+    every: f64,
+    /// A time the slider asked for that stepping is still working toward,
+    /// with what to show until it gets there.
+    target: Option<f64>,
+    frozen: Option<Vec<f64>>,
 }
+
+/// Default end of the time slider, past the start.
+pub const DEFAULT_SPAN: f64 = 10.0;
+/// Saved states along the slider: lines are small, planes are not.
+const CHECKPOINTS_1D: f64 = 200.0;
+const CHECKPOINTS_2D: f64 = 40.0;
 
 #[derive(Clone, Copy, Debug)]
 struct Plan {
@@ -155,8 +171,15 @@ impl Sim {
             last_wall: None,
             slowed: false,
             key,
+            end: t + DEFAULT_SPAN,
+            checkpoints: Vec::new(),
+            every: 0.0,
+            target: None,
+            frozen: None,
         };
         sim.hold_edges();
+        sim.set_end(t + DEFAULT_SPAN);
+        sim.checkpoints.push((sim.t, sim.u.clone(), sim.v.clone()));
         sim.scale = sim.u.iter().fold(0.0f64, |m, v| m.max(v.abs()));
         if sim.scale == 0.0 {
             sim.scale = 1.0;
@@ -164,17 +187,83 @@ impl Sim {
         sim
     }
 
-    /// Takes a new equation and edge values (a slider moved), keeping
-    /// where the simulation has got to.
+    /// Takes a new equation or edge values (a slider moved): works out
+    /// the same time again from the start under them, showing the old
+    /// picture until it gets there.
     pub fn retune(&mut self, spec: PdeSim) {
-        self.spec = spec;
-        self.plan = None;
-        self.hold_edges();
+        let (at, end, shown) = (self.t, self.end, self.shown().to_vec());
+        let mut fresh = Sim::new(spec);
+        fresh.set_end(end);
+        fresh.scale = fresh.scale.max(self.scale);
+        if at > fresh.t + 1e-12 {
+            fresh.target = Some(at);
+            fresh.frozen = Some(shown);
+        }
+        fresh.generation = self.generation + 1;
+        *self = fresh;
+    }
+
+    /// Sets where the time slider ends, which spaces the saved states.
+    pub fn set_end(&mut self, end: f64) {
+        let t0 = self.spec.t0;
+        self.end = if end > t0 { end } else { t0 + DEFAULT_SPAN };
+        let n = if self.spec.dims == 2 {
+            CHECKPOINTS_2D
+        } else {
+            CHECKPOINTS_1D
+        };
+        self.every = (self.end - t0) / n;
+    }
+
+    /// Goes to time `t`: back to the nearest saved state before it, then
+    /// forward over the next frames, showing the current picture until
+    /// it gets there.
+    pub fn seek(&mut self, t: f64) {
+        let t = t.max(self.spec.t0);
+        if (t - self.t).abs() < 1e-12 && self.target.is_none() {
+            return;
+        }
+        let shown = self.frozen.take().unwrap_or_else(|| self.u.clone());
+        if t < self.t {
+            let at = self
+                .checkpoints
+                .iter()
+                .rposition(|(ct, _, _)| *ct <= t + 1e-12)
+                .unwrap_or(0);
+            let (ct, u, v) = self.checkpoints[at].clone();
+            self.checkpoints.truncate(at + 1);
+            self.t = ct;
+            self.u = u;
+            self.v = v;
+            self.plan = None;
+            self.error = None;
+        }
+        if t > self.t + 1e-12 {
+            self.target = Some(t);
+            self.frozen = Some(shown);
+        } else {
+            self.target = None;
+        }
+        self.generation += 1;
+    }
+
+    /// Whether playing has reached the slider's end.
+    pub fn ended(&self) -> bool {
+        self.target.is_none() && self.t >= self.end - 1e-9
+    }
+
+    /// The time the picture shows: the one asked for once it is reached.
+    pub fn shown_t(&self) -> f64 {
+        self.target.unwrap_or(self.t)
+    }
+
+    fn shown(&self) -> &[f64] {
+        self.frozen.as_deref().unwrap_or(&self.u)
     }
 
     /// u at grid point (i, j).
     pub fn at(&self, i: usize, j: usize) -> f64 {
-        self.u[j * self.nx + i]
+        self.shown()[j * self.nx + i]
     }
 
     /// u at (x, y) between grid points, or NaN outside the region.
@@ -228,25 +317,41 @@ impl Sim {
 
     /// The curve u against x, for a simulation on a line.
     pub fn line(&self) -> Vec<[f64; 2]> {
-        let mut out: Vec<[f64; 2]> = self.xs.iter().zip(&self.u).map(|(x, u)| [*x, *u]).collect();
+        let u = self.shown();
+        let mut out: Vec<[f64; 2]> = self.xs.iter().zip(u).map(|(x, u)| [*x, *u]).collect();
         if matches!(self.spec.sides[0], Side::Periodic) {
-            out.push([self.spec.domain[0][1], self.u[0]]);
+            out.push([self.spec.domain[0][1], u[0]]);
         }
         out
     }
 
-    /// Steps toward the wall clock `now` (seconds) at `speed` times real
-    /// time. Stopped, it only forgets the clock.
+    /// Steps toward a time the slider asked for, or else, playing, toward
+    /// the wall clock `now` (seconds) at `speed` times real time, up to
+    /// the slider's end. Stopped, it only forgets the clock.
     pub fn advance(&mut self, now: f64, playing: bool, speed: f64) {
-        if !playing || self.error.is_some() {
+        let started = Instant::now();
+        if let Some(target) = self.target {
+            self.last_wall = None;
+            self.slowed = false;
+            while self.t < target - 1e-12 && self.error.is_none() {
+                if started.elapsed().as_secs_f64() > FRAME_BUDGET {
+                    return;
+                }
+                self.step(target - self.t);
+            }
+            self.target = None;
+            self.frozen = None;
+            self.generation += 1;
+            return;
+        }
+        if !playing || self.error.is_some() || self.ended() {
             self.last_wall = None;
             self.slowed = false;
             return;
         }
         let wall = self.last_wall.map_or(0.0, |w| (now - w).clamp(0.0, 0.1));
         self.last_wall = Some(now);
-        let goal = self.t + wall * speed.max(0.0);
-        let started = Instant::now();
+        let goal = (self.t + wall * speed.max(0.0)).min(self.end);
         self.slowed = false;
         let mut stepped = false;
         while self.t < goal - 1e-12 {
@@ -263,6 +368,12 @@ impl Sim {
         if stepped {
             self.generation += 1;
         }
+    }
+
+    /// Whether the picture will change without anything else happening:
+    /// playing, or catching up with the time slider.
+    pub fn busy(&self, playing: bool) -> bool {
+        self.target.is_some() || (playing && self.error.is_none() && !self.ended())
     }
 
     /// Runs `duration` of simulated time at once, as a test does.
@@ -321,6 +432,11 @@ impl Sim {
             let m = self.u.iter().fold(0.0f64, |m, v| m.max(v.abs()));
             if m > self.scale {
                 self.scale = m;
+            }
+            let last = self.checkpoints.last().map_or(f64::NEG_INFINITY, |c| c.0);
+            if self.every > 0.0 && self.t >= last + self.every - 1e-12 {
+                self.checkpoints
+                    .push((self.t, self.u.clone(), self.v.clone()));
             }
         }
     }
@@ -892,6 +1008,43 @@ mod tests {
             "{}",
             s.sample(0.0, 0.0)
         );
+    }
+
+    #[test]
+    fn seeking_back_and_forth_matches_running_straight() {
+        let rows = [
+            "u_{t}=u_{xx}",
+            "u\\left(x,0\\right)=\\sin\\left(x\\right)",
+            "u\\left(0,t\\right)=0",
+            "u\\left(\\pi,t\\right)=0",
+        ];
+        let mut straight = sim_of(&rows);
+        straight.run_for(0.7);
+        let mut s = sim_of(&rows);
+        s.seek(2.0);
+        while s.target.is_some() {
+            s.advance(0.0, false, 1.0);
+        }
+        assert!((s.t - 2.0).abs() < 1e-9);
+        s.seek(0.7);
+        assert!((s.shown_t() - 0.7).abs() < 1e-9);
+        while s.target.is_some() {
+            s.advance(0.0, false, 1.0);
+        }
+        let mid = std::f64::consts::FRAC_PI_2;
+        assert!((s.sample(mid, 0.0) - straight.sample(mid, 0.0)).abs() < 1e-6);
+        assert!((s.sample(mid, 0.0) - (-0.7f64).exp()).abs() < 2e-3);
+    }
+
+    #[test]
+    fn playing_stops_at_the_end() {
+        let mut s = sim_of(&["u_{t}=-u", "u\\left(x,0\\right)=1"]);
+        s.set_end(0.5);
+        for k in 0..100 {
+            s.advance(k as f64 * 0.05, true, 1.0);
+        }
+        assert!(s.ended());
+        assert!((s.t - 0.5).abs() < 1e-9);
     }
 
     #[test]

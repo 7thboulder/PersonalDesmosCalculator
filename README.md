@@ -270,22 +270,25 @@ on the right. What you type is graphed as you type it:
   with no time derivative show a grey note in the graph instead of an
   error.
 - Live PDE simulation: any equation that gives a time derivative of u,
-  `u_t = …` or `u_tt = …` (also as ∂ fractions), plays out on the graph as
-  soon as it is typed, linear or not, including ones Solve can't do:
+  `u_t = …` or `u_tt = …` (also as ∂ fractions), plays out on the graph
+  when you press Play under it, linear or not, including ones Solve can't do:
   heat and waves, damped waves (`u_tt = c^2 u_xx - 0.2u_t`), Burgers
   (`u_t + u u_x = 0.05u_xx`), KdV (`u_t + 6u u_x + u_xxx = 0`), beams
   (`u_tt = -u_xxxx`), reaction–diffusion (`u_t = 0.1∇²u + u - u^3`). The
   right side can read u, u_x to u_xxxx, u_y to u_yyyy, u_xy, ∇²u, x, y,
-  t and sliders; moving a slider retunes the running simulation without
-  restarting it. The same condition rows set it up: `u(x,0)=f(x)` is the
+  t and sliders; moving a slider works the same moment out again under
+  the new value. The same condition rows set it up: `u(x,0)=f(x)` is the
   starting shape (from 0 without one), `u_t(x,0)=g(x)` a wave's starting
   speed, `u(a,t)=…` holds an end (it may move with t), `u_x(a,t)=…` sets
   its slope, and `u(-π,t)=u(π,t)` joins the ends in a ring. The ends
   given set the region; an axis without them runs from -10 to 10 with
   free ends. u(x,t) draws as a moving curve; u(x,y,t) (any y, or `∇²`)
   colors the plane blue to red in 2D and is a moving surface in 3D. Under
-  the row: pause/play, ⟲ start again, speed 0.05× to 100×, and the time
-  (with "slowed to keep up" when the grid is too much for real time). On
+  the row: Play/pause, ⟲ back to the start, speed 0.05× to 100×, the time
+  (with "slowed to keep up" when the grid is too much for real time), and
+  a time slider from the start to an end you type (10 by default) that
+  goes to any moment; playing stops at the end. Going back starts from
+  the nearest saved moment, so it is quick. On
   321 points along a line or 121 × 121 in the plane, with Runge–Kutta
   steps, or Runge–Kutta–Chebyshev ones when diffusion makes the grid stiff;
   big grids use every core. A solution that blows up stops with a message.

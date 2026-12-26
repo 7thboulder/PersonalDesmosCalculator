@@ -1054,7 +1054,9 @@ impl Engine {
                             let old = old_sims.swap_remove(i);
                             let mut sim = old.sim.into_inner().unwrap_or_else(|e| e.into_inner());
                             if sim.key == crate::pdesim::reset_key(spec) {
-                                sim.retune(spec.clone());
+                                if sim.spec != *spec {
+                                    sim.retune(spec.clone());
+                                }
                                 sim
                             } else {
                                 crate::pdesim::Sim::new(spec.clone())
@@ -1063,10 +1065,18 @@ impl Engine {
                         None => crate::pdesim::Sim::new(spec.clone()),
                     };
                     let settings = &row["sim"];
+                    let mut sim = sim;
+                    let end = settings["end"]
+                        .as_f64()
+                        .unwrap_or(spec.t0 + crate::pdesim::DEFAULT_SPAN);
+                    if end != sim.end {
+                        sim.set_end(end);
+                    }
                     self.sims.push(GraphSim {
                         row: result.id,
                         sim: std::sync::Mutex::new(sim),
-                        playing: settings["playing"].as_bool().unwrap_or(true),
+                        // Nothing runs until Play is pressed.
+                        playing: settings["playing"].as_bool().unwrap_or(false),
                         speed: settings["speed"].as_f64().unwrap_or(1.0).clamp(0.0, 1000.0),
                         color: style_color(row),
                         width: style_width(row),
@@ -1918,7 +1928,7 @@ impl Engine {
     pub fn animating(&self) -> bool {
         self.sims
             .iter()
-            .any(|s| s.playing && s.sim.lock().is_ok_and(|s| s.error.is_none()))
+            .any(|g| g.sim.lock().is_ok_and(|s| s.busy(g.playing)))
             || (self.mode == Mode::Flat
                 && self
                     .odes
@@ -1936,12 +1946,11 @@ impl Engine {
         }
     }
 
-    /// Starts row `id`'s simulation again from its starting shape.
-    pub fn restart_sim(&mut self, id: u64) {
+    /// Moves row `id`'s simulation to time `t`, as its time slider does.
+    pub fn seek_sim(&mut self, id: u64, t: f64) {
         for g in &mut self.sims {
-            if g.row == id {
-                let sim = g.sim.get_mut().unwrap_or_else(|e| e.into_inner());
-                *sim = crate::pdesim::Sim::new(sim.spec.clone());
+            if g.row == id && t.is_finite() {
+                g.sim.get_mut().unwrap_or_else(|e| e.into_inner()).seek(t);
             }
         }
     }
@@ -1956,7 +1965,9 @@ impl Engine {
                     let sim = g.sim.lock().ok()?;
                     Some(json!({
                         "id": g.row,
-                        "t": crate::pdesim::short(sim.t),
+                        "t": crate::pdesim::short(sim.shown_t()),
+                        "value": sim.shown_t(),
+                        "ended": sim.ended(),
                         "slowed": sim.slowed,
                         "error": sim.error,
                     }))
@@ -3221,6 +3232,7 @@ fn row_json(r: &RowAnalysis, defined: &HashMap<&str, u64>, degrees: bool) -> Val
             "order": p.order,
             "unknown": p.unknown,
             "noStart": p.no_start,
+            "t0": p.t0,
         })),
         // A complex plot's style menu offers Colors or Grid.
         "complex": !r.complex.is_empty(),
