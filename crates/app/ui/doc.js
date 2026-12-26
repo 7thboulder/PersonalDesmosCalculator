@@ -103,7 +103,7 @@
     el.appendChild(gb);
     el.classList.toggle('live', line.live);
     line.field = MQ.MathField(span, mathOptions({
-      edit: function () { clearCheck(line); changed(); },
+      edit: function () { line.latexCache = null; clearCheck(line); changed(); },
       enter: function () {
         var i = indexOf(line);
         var latex = line.field.latex();
@@ -148,6 +148,7 @@
         }
       }
     }));
+    cacheLatex(line);
     if (latex) {
       loading++;
       line.field.latex(absBars(latex));
@@ -205,6 +206,33 @@
       }
     }, true);
     return insertLine(line, at);
+  }
+
+  // A math line's LaTeX, kept until the line changes. Layout, undo and
+  // saving read every line's LaTeX after each key, and MathQuill builds it
+  // afresh from the whole formula each time it is asked.
+  function cacheLatex(line) {
+    var field = line.field;
+    var real = field.latex;
+    line.latexCache = null;
+    field.latex = function (v) {
+      if (arguments.length) {
+        line.latexCache = null;
+        return real.apply(field, arguments);
+      }
+      if (line.latexCache === null) line.latexCache = real.call(field);
+      return line.latexCache;
+    };
+    ['write', 'cmd', 'typedText', 'keystroke', 'select', 'clearSelection'].forEach(function (name) {
+      var method = field[name];
+      if (typeof method !== 'function') return;
+      field[name] = function () {
+        line.latexCache = null;
+        var out = method.apply(field, arguments);
+        line.latexCache = null;
+        return out;
+      };
+    });
   }
 
   function newMath(latex, at, opts) {
@@ -307,33 +335,54 @@
     lines.forEach(function (l) {
       if (l.kind === 'math') return;
       l.el.classList.remove('step', 'cont');
-      l.el.querySelector('.gut').textContent = '';
+      setText(l.gutEl || (l.gutEl = l.el.querySelector('.gut')), '');
     });
     layoutBlocks();
     numbers = {};
     var n = 0;
+    // Every write first, then every measurement, then the paddings: a
+    // measurement after a write makes the browser lay out the whole
+    // document again, and doing that once per line made typing in a long
+    // document slow.
     groups.forEach(function (g) {
       var numbered = g.lines.some(function (l) { return relationAt(l.field.latex()) >= 0; });
       if (numbered) numbers[g.lines[0].id] = ++n;
       g.lines.forEach(function (l, k) {
         l.el.classList.toggle('step', k > 0);
         l.el.classList.toggle('cont', k < g.lines.length - 1);
-        l.el.querySelector('.gut').textContent = k === 0 && numbered ? '(' + n + ')' : '';
+        setText(l.gutEl || (l.gutEl = l.el.querySelector('.gut')), k === 0 && numbered ? '(' + n + ')' : '');
       });
+    });
+    // A line on its own lines up with nothing, so only groups of steps are
+    // measured.
+    var pads = groups.map(function (g) {
+      if (g.lines.length < 2) return null;
       var xs = g.lines.map(relationX);
       var known = xs.filter(function (x) { return x !== null; });
       var max = known.length > 1 ? Math.max.apply(null, known) : 0;
+      return xs.map(function (x) { return known.length > 1 && x !== null ? max - x : 0; });
+    });
+    groups.forEach(function (g, gi) {
       g.lines.forEach(function (l, k) {
-        var pad = known.length > 1 && xs[k] !== null ? max - xs[k] : 0;
-        l.el.querySelector('.dmath').style.paddingLeft = pad ? pad + 'px' : '';
+        var pad = pads[gi] ? pads[gi][k] : 0;
+        var box = l.mathEl || (l.mathEl = l.el.querySelector('.dmath'));
+        var want = pad ? pad + 'px' : '';
+        if (box.style.paddingLeft !== want) box.style.paddingLeft = want;
       });
     });
     document.querySelectorAll('#doc .dref[data-g]').forEach(function (el) {
       var num = numbers[el.dataset.g];
-      el.textContent = '(' + (num || '?') + ')';
+      setText(el, '(' + (num || '?') + ')');
       el.classList.toggle('missing', !num);
-      el.title = num ? 'Equation ' + num : 'That equation was deleted';
+      var title = num ? 'Equation ' + num : 'That equation was deleted';
+      if (el.title !== title) el.title = title;
     });
+  }
+
+  // Sets an element's text only when it differs, so an unchanged line
+  // isn't laid out again.
+  function setText(el, text) {
+    if (el && el.textContent !== text) el.textContent = text;
   }
 
   // References to a group of steps: (3), kept up to date as lines move.
@@ -1876,7 +1925,18 @@
     return out;
   }
 
+  // Brackets in every line are sized together once all lines are in.
+  // (Still loading meanwhile, so sizing them isn't an edit.)
   function build(doc) {
+    loading++;
+    try {
+      MQ.deferReflows(function () { buildNow(doc); });
+    } finally {
+      loading--;
+    }
+  }
+
+  function buildNow(doc) {
     loading++;
     lines.slice().forEach(removeLine);
     titleEl.value = doc.title || '';
@@ -1958,25 +2018,41 @@
   var undoButton = document.getElementById('doc-undo');
   var redoButton = document.getElementById('doc-redo');
 
+  // What each history entry holds, kept beside it so a snapshot compares
+  // strings instead of parsing the previous entry back.
+  var historyDocs = [];
+  var historyMeta = [];
+
   function snapshot() {
     var doc = JSON.stringify(serialize());
-    var state = JSON.stringify({ doc: JSON.parse(doc), focus: lastFocus });
+    var state = '{"doc":' + doc + ',"focus":' + JSON.stringify(lastFocus === undefined ? null : lastFocus) + '}';
     var now = Date.now();
-    if (history[historyAt] && JSON.stringify(JSON.parse(history[historyAt]).doc) === doc) return;
+    if (history[historyAt] && historyDocs[historyAt] === doc) return;
     history.length = historyAt + 1;
+    historyDocs.length = historyAt + 1;
+    historyMeta.length = historyAt + 1;
     // Typing in one line merges into one step; a new or removed line, or a
     // different line, starts the next step.
-    var prev = history[historyAt] ? JSON.parse(history[historyAt]) : null;
-    var sameLine = prev && prev.focus === lastFocus && prev.doc.lines.length === lines.length;
-    if (historyAt > 0 && sameLine && now - lastChange < MERGE_MS) history[historyAt] = state;
-    else history.push(state);
+    var prev = historyMeta[historyAt] || null;
+    var sameLine = prev && prev.focus === lastFocus && prev.lines === lines.length;
+    if (!(historyAt > 0 && sameLine && now - lastChange < MERGE_MS)) {
+      history.push(null);
+      historyDocs.push(null);
+      historyMeta.push(null);
+    }
     historyAt = history.length - 1;
+    history[historyAt] = state;
+    historyDocs[historyAt] = doc;
+    historyMeta[historyAt] = { focus: lastFocus, lines: lines.length };
     lastChange = now;
     showUndo();
   }
 
   function forgetHistory() {
-    history = [JSON.stringify({ doc: serialize(), focus: 0 })];
+    var doc = JSON.stringify(serialize());
+    history = ['{"doc":' + doc + ',"focus":0}'];
+    historyDocs = [doc];
+    historyMeta = [{ focus: 0, lines: lines.length }];
     historyAt = 0;
     lastChange = 0;
     showUndo();
@@ -1989,6 +2065,9 @@
     historyAt = at;
     var state = JSON.parse(history[at]);
     build(state.doc);
+    // Rebuilt lines serialize as the entry did; keep its own text so the
+    // next snapshot compares like with like.
+    historyDocs[at] = JSON.stringify(serialize());
     lastChange = 0;
     dirty = true;
     clearTimeout(saveTimer);

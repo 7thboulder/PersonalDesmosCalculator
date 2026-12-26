@@ -995,10 +995,23 @@ function getInterface(v) {
     }
     for (var name in newOptions) if (newOptions.hasOwnProperty(name)) {
       var value = newOptions[name], processor = optionProcessors[name];
-      currentOptions[name] = (processor ? processor(value) : value);
+      currentOptions[name] = (processor ? processed(name, processor, value) : value);
     }
   }
+  // The long word lists (autoCommands, autoOperatorNames) are read into the
+  // same lookup table for every field made: kept from the first time, as
+  // no one changes those tables.
+  var processedOptions = {};
+  function processed(name, processor, value) {
+    if (typeof value !== 'string') return processor(value);
+    var key = name + '\u0000' + value;
+    if (!processedOptions.hasOwnProperty(key)) processedOptions[key] = processor(value);
+    return processedOptions[key];
+  }
   MQ.config = function(opts) { config(Options.p, opts); return this; };
+  // Runs fn, sizing the brackets of every formula it typesets only at the
+  // end, all measured together (see deferReflows).
+  MQ.deferReflows = function(fn) { return deferReflows(fn); };
   MQ.registerEmbed = function(name, options) {
     if (!/^[a-z][a-z0-9]*$/i.test(name)) {
       throw 'Embed name must start with letter and be only letters and digits';
@@ -4173,6 +4186,41 @@ CharCmds['~'] = LatexCmds.sim = bind(BinaryOperator, '\\sim ', '~', '~');
 // measurement happens before any of them; otherwise they run at once.
 // `plain` marks a resize of a bracket around one line of math.
 var reflowWrites = null;
+// While a whole list of formulas is typeset at once (opening a graph), each
+// formula's bracket sizing waits here: measuring one formula right after
+// the previous was put in the page made the browser lay the page out again
+// for every formula. At the end every bracket is measured in one pass and
+// then resized.
+var reflowDeferred = null;
+function deferReflows(fn) {
+  if (reflowDeferred) return fn();
+  reflowDeferred = [];
+  var walks;
+  try { return fn(); }
+  finally {
+    walks = reflowDeferred;
+    reflowDeferred = null;
+    // Every walk's measures first, then every write; each formula keeps
+    // its own count for the many-brackets rule in reflowBatched.
+    var writes = reflowWrites = [], ends = [];
+    try {
+      for (var i = 0; i < walks.length; i += 1) {
+        walks[i]();
+        ends.push(writes.length);
+      }
+    } finally {
+      reflowWrites = null;
+      var start = 0;
+      for (var k = 0; k < ends.length; k += 1) {
+        var many = ends[k] - start > MANY_REFLOWS;
+        for (var w = start; w < ends[k]; w += 1) {
+          if (!(many && writes[w].plain)) writes[w]();
+        }
+        start = ends[k];
+      }
+    }
+  }
+}
 var MANY_REFLOWS = 300;
 function later(write, plain) {
   write.plain = !!plain;
@@ -4188,6 +4236,7 @@ function later(write, plain) {
 // points), brackets around a single line keep their plain shape: Chrome
 // lays out a line of thousands of transformed elements in quadratic time.
 function reflowBatched(walk) {
+  if (reflowDeferred) { reflowDeferred.push(walk); return; }
   if (reflowWrites) return walk();
   reflowWrites = [];
   try { walk(); }

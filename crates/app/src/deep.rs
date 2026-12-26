@@ -472,10 +472,13 @@ pub fn twin(julia: Option<[f64; 2]>) -> Option<Recurrence> {
 /// A reference orbit worked out with more digits than f64, and what it
 /// was worked out for.
 pub struct CachedOrbit {
-    /// The formula, iterations, bailout and digits.
+    /// The formula, bailout and digits.
     pub key: u64,
     pub point: Anchor,
     pub orbit: Vec<[f32; 2]>,
+    /// How many steps it was worked out for: an orbit that ends sooner
+    /// escaped, and serves any number of steps.
+    pub iterations: u32,
     /// Whether it was the best of the candidates tried (so worth keeping
     /// even though it ends early).
     pub chosen: bool,

@@ -822,7 +822,8 @@ pub struct Engine {
     /// with plain numbers can be dragged, and points show their names.
     pub geometry: bool,
     /// Surface meshes for the current view, by surface and range.
-    meshes: Vec<(u64, Mesh)>,
+    /// The bool is true for a draft mesh (see `mesh_draft`).
+    meshes: Vec<(u64, Mesh, bool)>,
     /// The 3D points' and curves' lines, by rows and range. They are in box
     /// coordinates, so turning the box keeps them.
     lines3: Option<(u64, Vec<three::LineVertex>)>,
@@ -855,6 +856,10 @@ pub struct Engine {
     /// The view is moving: fractals draw one sample per pixel, quickly,
     /// and smooth again once it stops.
     pub fractal_draft: bool,
+    /// The graph is changing frame after frame (a slider dragged or
+    /// playing, a zoom): equations in space and solids are meshed on a
+    /// coarser grid, an eighth of the work, and again in full once it stops.
+    pub mesh_draft: bool,
     /// The last reference orbit worked out with more digits than f64,
     /// kept while it stays in view, as it is slow to work out.
     deep_orbit: std::sync::Mutex<Option<deep::CachedOrbit>>,
@@ -1822,11 +1827,16 @@ impl Engine {
 
     /// Each 3D surface with its mesh for the view last drawn, for picking
     /// what the mouse clicked. Empty until a frame has been drawn.
+    /// Some surface was last meshed as a draft, to redo in full.
+    pub fn has_draft_meshes(&self) -> bool {
+        self.meshes.iter().any(|(_, _, coarse)| *coarse)
+    }
+
     pub fn surface_meshes(&self) -> impl Iterator<Item = (&GraphSurface, &Mesh)> {
         let ready = self.meshes.len() == self.surfaces.len();
         self.surfaces
             .iter()
-            .zip(self.meshes.iter().map(|(_, m)| m))
+            .zip(self.meshes.iter().map(|(_, m, _)| m))
             .filter(move |_| ready)
     }
 
@@ -1943,10 +1953,25 @@ impl Engine {
                 mix(mix(s.key, color), range)
             })
             .collect();
-        let mut kept: Vec<(u64, Mesh)> = Vec::with_capacity(keys.len());
+        let mut kept: Vec<(u64, Mesh, bool)> = Vec::with_capacity(keys.len());
+        let draft = self.mesh_draft;
+        let fine = if draft {
+            three::IMPLICIT_SAMPLES / 2
+        } else {
+            three::IMPLICIT_SAMPLES
+        };
         for (s, &key) in self.surfaces.iter().zip(&keys) {
             let color = shown_color(s.color);
-            let mesh = match self.meshes.iter().position(|(k, _)| *k == key) {
+            // A draft is kept while drafting, and redone in full after.
+            let found = self
+                .meshes
+                .iter()
+                .position(|(k, _, coarse)| *k == key && (draft || !coarse));
+            let coarse = found.map_or(
+                draft && matches!(s.shape, Shape::Implicit(_) | Shape::Solid { .. }),
+                |i| self.meshes[i].2,
+            );
+            let mesh = match found {
                 Some(i) => self.meshes.swap_remove(i).1,
                 None => match &s.shape {
                     Shape::Explicit(p) => {
@@ -1955,12 +1980,12 @@ impl Engine {
                     }
                     Shape::Implicit(p) => {
                         let f = |x: f64, y: f64, z: f64| p.eval3(x, y, z);
-                        three::implicit_mesh(view, &f, color, three::IMPLICIT_SAMPLES)
+                        three::implicit_mesh(view, &f, color, fine)
                     }
                     Shape::Solid { program, above } => {
                         let sign = if *above { -1.0 } else { 1.0 };
                         let f = |x: f64, y: f64, z: f64| sign * program.eval3(x, y, z);
-                        three::solid_mesh(view, &f, color, three::IMPLICIT_SAMPLES)
+                        three::solid_mesh(view, &f, color, fine)
                     }
                     Shape::Polygon(corners) => three::polygon_mesh(view, corners, color),
                     Shape::Facets(facets) => {
@@ -1984,10 +2009,10 @@ impl Engine {
                     }
                 },
             };
-            kept.push((key, mesh));
+            kept.push((key, mesh, coarse));
         }
         self.meshes = kept;
-        let meshes: Vec<&Mesh> = self.meshes.iter().map(|(_, m)| m).collect();
+        let meshes: Vec<&Mesh> = self.meshes.iter().map(|(_, m, _)| m).collect();
         let selected = self.selected;
         let lines_key = mix(
             mix(self.generation, range),
@@ -2003,17 +2028,43 @@ impl Engine {
         };
         if !matches!(&self.lines3, Some((k, _)) if *k == lines_key) {
             let mut lines = Vec::new();
-            for c in &self.curves3 {
-                three::curve_3d(
-                    view,
-                    &|t| c.x.eval(t),
-                    &|t| c.y.eval(t),
-                    &|t| c.z.eval(t),
-                    c.domain,
-                    c.width * scale * bold(c.row),
-                    c.color,
-                    &mut lines,
-                );
+            // Each curve is a few thousand segments: split them over the
+            // cores, keeping their order.
+            let threads = std::thread::available_parallelism()
+                .map_or(1, |n| n.get())
+                .min(self.curves3.len())
+                .max(1);
+            let per = self.curves3.len().div_ceil(threads).max(1);
+            let parts: Vec<Vec<_>> = std::thread::scope(|scope| {
+                let jobs: Vec<_> = self
+                    .curves3
+                    .chunks(per)
+                    .map(|chunk| {
+                        scope.spawn(move || {
+                            let mut part = Vec::new();
+                            for c in chunk {
+                                three::curve_3d(
+                                    view,
+                                    &|t| c.x.eval(t),
+                                    &|t| c.y.eval(t),
+                                    &|t| c.z.eval(t),
+                                    c.domain,
+                                    c.width * scale * bold(c.row),
+                                    c.color,
+                                    &mut part,
+                                );
+                            }
+                            part
+                        })
+                    })
+                    .collect();
+                jobs.into_iter()
+                    .map(|j| j.join().unwrap_or_default())
+                    .collect()
+            });
+            lines.reserve(parts.iter().map(Vec::len).sum());
+            for part in parts {
+                lines.extend(part);
             }
             for p in &self.polygons3 {
                 let width = p.width * scale * bold(p.row);
@@ -2297,6 +2348,17 @@ impl Engine {
                         .iterations
                         .or(explicit)
                         .unwrap_or_else(auto_iterations);
+                    // mandelbrot() keeps its own quick shader while f32
+                    // still holds a pixel's offset, following an orbit
+                    // worked out with as many digits as the view needs.
+                    if matches!(f.fractal, Fractal::Mandelbrot { .. })
+                        && units_per_px > 1e-34
+                        && !f.style.converge
+                    {
+                        if let Some(e) = self.deep_escape(f, r, origin, units_per_px, size, n) {
+                            return Some(e);
+                        }
+                    }
                     self.perturbed(f, r, origin, units_per_px, size, n)
                 })
                 .collect();
@@ -2374,6 +2436,53 @@ impl Engine {
     /// digits as `units_per_px` needs, and its offset from `center`. The
     /// last one is kept while it stays in view, since trig and exp at a
     /// few hundred bits take a while.
+    /// mandelbrot() in an extreme zoom's view, drawn by the escape shader
+    /// around the many-digit orbit of the view's centre.
+    fn deep_escape(
+        &self,
+        f: &GraphFractal,
+        r: &graph_expr::Recurrence,
+        origin: [f64; 2],
+        units_per_px: f64,
+        size: (u32, u32),
+        iterations: u32,
+    ) -> Option<graph_render::Fractal> {
+        let anchor = self.anchor.as_ref()?;
+        let half = [size.0 as f64 / 2.0, size.1 as f64 / 2.0];
+        let center = [
+            origin[0] + half[0] * units_per_px,
+            origin[1] - half[1] * units_per_px,
+        ];
+        let half_world = [half[0] * units_per_px, half[1] * units_per_px];
+        // The escape shader's own bailout, so the orbit runs as far.
+        let (offset, orbits) = self.big_reference(
+            r,
+            anchor,
+            center,
+            half_world,
+            units_per_px,
+            iterations,
+            4096.0,
+            false,
+            true,
+        )?;
+        Some(graph_render::Fractal::Escape(graph_render::Escape {
+            orbits,
+            start_len: 0,
+            julia: false,
+            reference_px: [
+                (half[0] + offset[0] / units_per_px) as f32,
+                (half[1] - offset[1] / units_per_px) as f32,
+            ],
+            units_per_px: units_per_px as f32,
+            iterations,
+            color: f.color,
+            power: 2,
+            palette: f.style.palette.clone(),
+            aa: self.fractal_aa(),
+        }))
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn big_reference(
         &self,
@@ -2393,7 +2502,9 @@ impl Engine {
         for p in r.step.iter().chain(&r.start) {
             p.fingerprint().hash(&mut h);
         }
-        (iterations, bailout2.to_bits(), converge, bits).hash(&mut h);
+        // Not the number of steps, which changes with every frame of a
+        // zoom: an orbit worked out for more (or one that escaped) serves.
+        (bailout2.to_bits(), converge, bits).hash(&mut h);
         let key = h.finish();
         let mut cache = self.deep_orbit.lock().ok()?;
         let offset_of = |point: &deep::Anchor| {
@@ -2403,9 +2514,12 @@ impl Engine {
         if let Some(c) = cache.as_ref().filter(|c| c.key == key) {
             let o = offset_of(&c.point);
             let inside = o[0].abs() <= half_world[0] && o[1].abs() <= half_world[1];
+            let escaped = c.orbit.len() <= c.iterations as usize;
+            let enough = escaped || c.iterations >= iterations;
             let full = c.orbit.len() > iterations as usize;
-            if inside && (full || rebase || c.chosen) {
-                return Some((o, c.orbit.clone()));
+            if inside && enough && (full || rebase || c.chosen) {
+                let keep = c.orbit.len().min(iterations as usize + 1);
+                return Some((o, c.orbit[..keep].to_vec()));
             }
         }
         let mut eval = deep::BigEval::new(bits)?;
@@ -2415,10 +2529,13 @@ impl Engine {
             deep::candidate_offsets(half_world)
         };
         let start = std::time::Instant::now();
+        // A quarter more steps than asked, as zooming in asks a few more
+        // each frame and this one can then serve the frames that follow.
+        let ahead = iterations.saturating_add(iterations / 4);
         let mut best: Option<(deep::Anchor, Vec<[f32; 2]>)> = None;
         for o in offsets {
             let point = anchor.shifted([center[0] + o[0], center[1] + o[1]], bits);
-            let orbit = eval.orbit(r, &point, iterations, bailout2, converge);
+            let orbit = eval.orbit(r, &point, ahead, bailout2, converge);
             let full = orbit.len() > iterations as usize;
             if best.as_ref().is_none_or(|(_, b)| orbit.len() > b.len()) {
                 best = Some((point, orbit));
@@ -2433,9 +2550,11 @@ impl Engine {
             key,
             point,
             orbit: orbit.clone(),
+            iterations: ahead,
             chosen: true,
         });
-        Some((o, orbit))
+        let keep = orbit.len().min(iterations as usize + 1);
+        Some((o, orbit[..keep].to_vec()))
     }
 
     /// A typed fractal zoomed in past f32: the GPU follows each pixel's

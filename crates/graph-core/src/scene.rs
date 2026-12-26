@@ -243,6 +243,10 @@ pub struct LineCache {
     curves: HashMap<u64, Sampled>,
     parametrics: HashMap<u64, Sampled>,
     implicits: HashMap<u64, Sampled>,
+    /// Each line's triangles, by its key, width, style and colour, for the
+    /// exact view they were made in: typing in one row or moving one slider
+    /// redraws every other line from here instead of stroking it again.
+    strokes: HashMap<u64, (Viewport, Vec<Vertex>)>,
 }
 
 /// Lines in the screen coordinates of the view they were sampled in.
@@ -387,6 +391,59 @@ fn sample_all<T: Sync>(
 /// Lines to stroke: the lines, width in pixels, style and colour.
 type Stroke = (Vec<Vec<[f32; 2]>>, f32, LineStyle, [f32; 4]);
 
+fn stroke_key(kind: u64, key: u64, width: f32, style: LineStyle, color: [f32; 4]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (kind, key, width.to_bits(), style as u8).hash(&mut h);
+    color.map(f32::to_bits).hash(&mut h);
+    h.finish()
+}
+
+/// As [`stroke_all`], taking each keyed line's triangles from `cache` when
+/// it was stroked in this same view, and keeping what this frame made.
+fn stroke_cached(
+    strokes: &[Stroke],
+    keys: &[Option<u64>],
+    vp: &Viewport,
+    cache: &mut HashMap<u64, (Viewport, Vec<Vertex>)>,
+    out: &mut Vec<Vertex>,
+) {
+    let hit = |k: &Option<u64>| k.and_then(|k| cache.get(&k)).is_some_and(|(v, _)| v == vp);
+    let missing: Vec<usize> = (0..strokes.len()).filter(|&i| !hit(&keys[i])).collect();
+    // A moving view (panning, zooming) can use nothing kept, and keeping
+    // this frame's lines would only cost a copy: stroke straight into `out`.
+    if missing.len() == strokes.len() && cache.values().any(|(v, _)| v != vp) {
+        cache.clear();
+        stroke_all(strokes, out);
+        // An empty entry marks the view, so a still next frame starts keeping.
+        cache.insert(0, (*vp, Vec::new()));
+        return;
+    }
+    let kept: usize = cache.values().map(|(_, v)| v.len()).sum();
+    out.reserve(kept);
+    // The lines to stroke afresh, each on its own, split over threads.
+    let fresh: Vec<Vec<Vertex>> = {
+        let todo: Vec<&Stroke> = missing.iter().map(|&i| &strokes[i]).collect();
+        stroke_each(&todo)
+    };
+    let mut fresh = missing.into_iter().zip(fresh).peekable();
+    let mut used = HashMap::new();
+    for (i, key) in keys.iter().enumerate() {
+        let vertices = match fresh.peek() {
+            Some((j, _)) if *j == i => fresh.next().map(|(_, v)| v).unwrap_or_default(),
+            _ => key
+                .and_then(|k| cache.remove(&k))
+                .map(|(_, v)| v)
+                .unwrap_or_default(),
+        };
+        out.extend_from_slice(&vertices);
+        if let Some(k) = key {
+            used.insert(*k, (*vp, vertices));
+        }
+    }
+    *cache = used;
+}
+
 /// Strokes every line, in order, splitting the work across threads when
 /// there is enough of it.
 fn stroke_all(strokes: &[Stroke], out: &mut Vec<Vertex>) {
@@ -438,6 +495,50 @@ fn stroke_all(strokes: &[Stroke], out: &mut Vec<Vertex>) {
     for part in parts {
         out.extend_from_slice(&part);
     }
+}
+
+/// Each stroke's triangles on their own, in order, split across threads
+/// when there is enough work.
+fn stroke_each(strokes: &[&Stroke]) -> Vec<Vec<Vertex>> {
+    let one = |&&(ref lines, width, style, color): &&Stroke| {
+        // About 14 corners a point; growing a big buffer step by step
+        // costs more than the stroking.
+        let n: usize = lines.iter().map(Vec::len).sum();
+        let mut part = Vec::with_capacity(n * 16);
+        for line in lines {
+            stroke_styled(line, width, style, color, &mut part);
+        }
+        part
+    };
+    let points: usize = strokes.iter().flat_map(|s| &s.0).map(Vec::len).sum();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    const POINTS_PER_THREAD: usize = 4096;
+    let threads = threads.min(points / POINTS_PER_THREAD).min(strokes.len());
+    if threads <= 1 {
+        return strokes.iter().map(one).collect();
+    }
+    // Contiguous runs of about equal points, so the order is kept.
+    let mut runs = Vec::with_capacity(threads);
+    let (mut start, mut seen) = (0, 0);
+    for (i, s) in strokes.iter().enumerate() {
+        seen += s.0.iter().map(Vec::len).sum::<usize>();
+        if seen * threads >= points * (runs.len() + 1) {
+            runs.push(&strokes[start..=i]);
+            start = i + 1;
+        }
+    }
+    if start < strokes.len() {
+        runs.push(&strokes[start..]);
+    }
+    std::thread::scope(|scope| {
+        let jobs: Vec<_> = runs
+            .into_iter()
+            .map(|run| scope.spawn(move || run.iter().map(one).collect::<Vec<_>>()))
+            .collect();
+        jobs.into_iter()
+            .flat_map(|j| j.join().unwrap_or_default())
+            .collect()
+    })
 }
 
 /// As [`build_scene`], reusing lines from `cache` where it can.
@@ -644,11 +745,27 @@ pub fn build_scene_cached(
         .chain((parametrics.iter().zip(swept)).map(|(p, l)| (l, p.width * scale, p.style, p.color)))
         .chain((implicits.iter().zip(traced)).map(|(i, l)| (l, i.width * scale, i.style, i.color)))
         .collect();
+    // Lines can share a key (the branches of one list row), so each also
+    // carries how many times its key came before.
+    let mut seen: HashMap<u64, u64> = HashMap::new();
+    let keys: Vec<Option<u64>> = (curves.iter().map(|c| c.key.map(|k| (0, k))))
+        .chain(parametrics.iter().map(|p| p.key.map(|k| (1, k))))
+        .chain(implicits.iter().map(|i| i.key.map(|k| (2, k))))
+        .zip(&strokes)
+        .map(|(key, (_, width, style, color))| {
+            key.map(|(kind, k)| {
+                let key = stroke_key(kind, k, *width, *style, *color);
+                let nth = seen.entry(key).or_default();
+                *nth += 1;
+                key ^ nth.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            })
+        })
+        .collect();
     // Slope marks go under every curve, and solutions over them.
     for field in fields {
         draw_marks(vp, scale, field, &mut out);
     }
-    stroke_all(&strokes, &mut out);
+    stroke_cached(&strokes, &keys, vp, &mut cache.strokes, &mut out);
     for field in fields {
         draw_solutions(vp, scale, field, &mut out);
     }

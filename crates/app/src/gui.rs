@@ -59,6 +59,9 @@ const BUTTON_ZOOM: f64 = 1.5;
 const CLICK_SLOP_PX: f64 = 4.0;
 /// How long the view must rest before fractals are drawn smoothed.
 const SMOOTH_AFTER: Duration = Duration::from_millis(150);
+/// A 3D change this soon after the last one is part of a run of changes
+/// (a slider dragged), so surfaces are drafted.
+const DRAFT_WITHIN: Duration = Duration::from_millis(300);
 
 /// How long the 3D camera takes to glide to a new view.
 const GLIDE_TIME: Duration = Duration::from_millis(350);
@@ -249,6 +252,10 @@ struct Running {
     drawn_view3: Option<View3>,
     /// When to draw fractals smoothed again, once the view has stopped.
     smooth_due: Option<Instant>,
+    /// The engine's generation last drawn in 3D, and when the 3D graph
+    /// last changed, for drafting meshes.
+    drawn_generation: u64,
+    last_change3: Option<Instant>,
 }
 
 /// A press on a 3D graph, until it is released.
@@ -574,6 +581,8 @@ impl Running {
             drawn_view: None,
             drawn_view3: None,
             smooth_due: None,
+            drawn_generation: 0,
+            last_change3: None,
         };
         let area = state.graph_area();
         state.viewport = Viewport::new(area.width as f64, area.height as f64);
@@ -1196,6 +1205,7 @@ impl Running {
             let changed = moving || self.dragging || self.drawn_view3 != Some(self.view3);
             self.drawn_view3 = Some(self.view3);
             self.draft_fractals(changed);
+            self.draft_meshes(changed);
             let view = frame.texture.create_view(&Default::default());
             let size = (self.config.width, self.config.height);
             let area = self.graph_area();
@@ -1241,6 +1251,10 @@ impl Running {
             );
             self.present(frame, start, scene_time, vertices);
             self.show_bounds(false);
+            if self.engine.has_draft_meshes() {
+                let due = Instant::now() + SMOOTH_AFTER;
+                self.smooth_due = Some(self.smooth_due.map_or(due, |d| d.max(due)));
+            }
             if moving {
                 self.window.request_redraw();
             }
@@ -1365,6 +1379,7 @@ impl Running {
         match value["type"].as_str() {
             Some("ready") => {
                 self.panel_ready = true;
+                crate::giac::warm_up();
                 self.place_panel();
                 let info = format!(
                     "{}, {}x MSAA",
@@ -1762,6 +1777,23 @@ impl Running {
         self.engine.fractal_draft = changed && smoothing;
         if self.engine.fractal_draft {
             self.smooth_due = Some(Instant::now() + SMOOTH_AFTER);
+        }
+    }
+
+    /// Surfaces are meshed coarsely while the graph keeps changing, frame
+    /// after frame: a slider dragged or playing, or the view zoomed. A single
+    /// change (a key typed) is meshed in full straight away.
+    fn draft_meshes(&mut self, view_changed: bool) {
+        let rows_changed = self.drawn_generation != self.engine.generation;
+        self.drawn_generation = self.engine.generation;
+        let now = Instant::now();
+        if view_changed || rows_changed {
+            self.engine.mesh_draft = self
+                .last_change3
+                .is_some_and(|t| now.duration_since(t) < DRAFT_WITHIN);
+            self.last_change3 = Some(now);
+        } else {
+            self.engine.mesh_draft = false;
         }
     }
 

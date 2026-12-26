@@ -146,6 +146,11 @@ fn at_point(body: &Sym, v: &str, a: &Sym, side: i8, st: &mut Steps) -> Option<An
     let x = name(v);
     let mut f = body.clone();
     for round in 0..5 {
+        // Each round of L'Hôpital can double the size of the top and the
+        // bottom; past the time budget, stop rather than run for minutes.
+        if super::out_of_time() {
+            return None;
+        }
         // Continuous here: put the point in.
         let (top, bottom) = num_den(&f);
         if let Some(val) = value_at(&f, v, a) {
