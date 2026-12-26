@@ -185,6 +185,23 @@ on the right. What you type is graphed as you type it:
   offer their roots. Every antiderivative is checked by differentiating
   it before it is shown. **Add to graph** puts the answer in a new row,
   and functions from other rows can be used.
+- **Curve analysis** (the Solve panel's **Curve analysis** chip, or
+  Ctrl+Alt+A on a row or document line): everything about a function's
+  graph at once, listed one finding per line with the working below in
+  sections that open when clicked. Domain (from the function as typed,
+  so (x² − 4)/(x − 2) keeps its hole) and range, symmetry and period,
+  intercepts, where it increases and decreases from a sign chart of f′,
+  local and absolute extrema (corners and cusps included), concavity and
+  inflection points from f″, vertical, horizontal and slant asymptotes
+  with their limits, and holes and jumps. Periodic functions are worked
+  over one period and written with k (sin x: zeros at x = kπ). Letters
+  with sliders take their slider values. An implicit curve such as
+  x³ + y³ = 6xy gets its symmetry, intercepts, dy/dx, horizontal and
+  vertical tangents, local tops and bottoms and singular points; with
+  |…| and symmetry it works in the first quadrant and reflects, and a
+  letter without a value stays in the answers (|xyⁿ| = x² + |y| has
+  horizontal tangents at (±4^{n/(2n−1)}/2, ±4^{1/(2n−1)})). A **+** beside
+  a line adds its points or asymptotes to the graph.
 - Solve also solves differential equations exactly, with steps:
   first order by direct integration, integrating factors, separating the
   variables, Bernoulli, exact (with an integrating factor if needed) and

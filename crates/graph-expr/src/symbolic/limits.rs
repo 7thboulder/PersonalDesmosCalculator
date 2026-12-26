@@ -495,6 +495,38 @@ pub(crate) fn end_value(f: &Sym, v: &str, at: Option<&Sym>, sign: i8, side: i8) 
     }
 }
 
+/// As [`end_value`], with the working that reaches the answer written into
+/// `st` when there is some (and it agrees with the answer).
+pub(crate) fn worked_end(
+    f: &Sym,
+    v: &str,
+    at: Option<&Sym>,
+    sign: i8,
+    side: i8,
+    st: &mut Steps,
+) -> End {
+    let end = end_value(f, v, at, sign, side);
+    if !st.on() || !matches!(end, End::Exact(_) | End::Infinite(_)) {
+        return end;
+    }
+    let mark = st.mark();
+    let got = match at {
+        Some(a) => at_point(f, v, a, side, st),
+        None => at_infinity(f, v, sign, st),
+    };
+    let same = match (&got, &end) {
+        (Some(Answer::Value(s)), End::Exact(e)) => {
+            (s.value() - e.value()).abs() <= 1e-9 * (1.0 + e.value().abs())
+        }
+        (Some(Answer::Infinite(a)), End::Infinite(b)) => a == b,
+        _ => false,
+    };
+    if !same {
+        st.undo(mark);
+    }
+    end
+}
+
 /// Limits the 0/0 working can't reach: a sum taken term by term, and
 /// b^e with e in x as e^{lim e ln b}, where xᵖ lnᵏx → 0 as x → 0⁺.
 fn by_parts(body: &Sym, v: &str, a: &Sym, side: i8, st: &mut Steps) -> Option<Answer> {

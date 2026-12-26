@@ -367,6 +367,7 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
         "result": report.result,
         "answer": report.answer,
         "error": report.error,
+        "summary": report.summary.iter().map(|l| json!({"label": l.label, "latex": l.latex, "row": l.row})).collect::<Vec<_>>(),
     })
 }
 
