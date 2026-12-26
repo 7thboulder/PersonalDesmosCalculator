@@ -15,6 +15,7 @@ mod gui;
 mod headless;
 mod interact;
 mod interact3;
+mod practice;
 mod python;
 mod solve;
 mod ui;
@@ -55,6 +56,7 @@ USAGE:
     graphcalc --dump-panel-html FILE [--mac]
                                        save the expression panel page, for testing
                                        it in a browser (--mac: as the Mac build has it)
+    graphcalc --practice               answer practice messages (JSON lines on stdin)
     graphcalc --export-desmos FILE     print a graph as Desmos's Calc.setState
                                        takes it (warnings go to stderr)
     graphcalc --check                  check a document's steps, read as JSON on
@@ -297,6 +299,28 @@ fn run(args: &[String]) -> Result<(), String> {
                 eprintln!("warning: {w}");
             }
             println!("{state}");
+            Ok(())
+        }
+        Some("--practice") => {
+            // Answers practice messages as the panel sends them, one JSON
+            // object a line on stdin, with the scripts the app would run.
+            let mut record = practice::empty();
+            for line in std::io::stdin().lines() {
+                let line = line.map_err(|e| e.to_string())?;
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let msg: serde_json::Value =
+                    serde_json::from_str(&line).map_err(|e| format!("bad JSON: {e}"))?;
+                let script = match msg["type"].as_str() {
+                    Some("practiceSave") => {
+                        record = practice::tidy(&msg["record"]);
+                        None
+                    }
+                    _ => practice::reply(&msg, &mut record),
+                };
+                println!("{}", script.unwrap_or_default());
+            }
             Ok(())
         }
         Some("--dump-panel-html") => {

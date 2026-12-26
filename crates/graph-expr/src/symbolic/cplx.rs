@@ -1312,7 +1312,7 @@ fn polynomial(c: &[Sym], v: &str, st: &mut Steps) -> Result<Roots, String> {
 /// a v^{2m} + b v^m + c = 0: a quadratic in u = v^m.
 fn quadratic_in_power(c: &[Sym], v: &str, st: &mut Steps) -> Option<Result<Roots, String>> {
     let d = c.len() - 1;
-    if d % 2 != 0 || d < 4 {
+    if !d.is_multiple_of(2) || d < 4 {
         return None;
     }
     let m = d / 2;
@@ -2279,7 +2279,13 @@ fn ser(s: &Sym, hi: i64, depth: usize) -> Option<Ser> {
                 Func::Sin | Func::Cos | Func::Sinh | Func::Cosh => {
                     let (u0, w) = split_constant(&u)?;
                     let hyper = matches!(f, Func::Sinh | Func::Cosh);
-                    let sign = |k: usize| if hyper || (k / 2) % 2 == 0 { 1 } else { -1 };
+                    let sign = |k: usize| {
+                        if hyper || (k / 2).is_multiple_of(2) {
+                            1
+                        } else {
+                            -1
+                        }
+                    };
                     let even = compose(&w, hi, &|k| {
                         if k % 2 == 0 {
                             div(n(sign(k)), factorial(k))
@@ -2782,7 +2788,7 @@ fn residues(f: &Sym, v: &str, sing: Singular, st: &mut Steps) -> Done {
     );
     if points.is_empty() {
         return Ok((
-            format!("\\text{{no singular points, so no residues}}"),
+            "\\text{no singular points, so no residues}".to_string(),
             None,
         ));
     }

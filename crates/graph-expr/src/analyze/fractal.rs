@@ -416,10 +416,7 @@ impl Env {
         }
         let mut problems = Problems::default();
         let step = self.lower(&rhs, &step_bindings, NO_FREE, &mut problems);
-        let start_val = match start {
-            Some(e) => Some(self.lower(e, &point, NO_FREE, &mut problems)),
-            None => None,
-        };
+        let start_val = start.map(|e| self.lower(e, &point, NO_FREE, &mut problems));
         row.missing = slider_names(&problems.missing);
         row.error = problems.first_message();
         if row.error.is_some() {

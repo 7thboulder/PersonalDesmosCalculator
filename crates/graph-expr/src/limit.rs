@@ -281,7 +281,10 @@ mod tests {
             std::f64::consts::PI.powi(2) / 6.0,
         );
         near("\\prod_{n=2}^{\\infty}\\left(1-\\frac{1}{n^2}\\right)", 0.5);
-        near("\\sum_{n=-\\infty}^{\\infty}e^{-n^2}", 1.7726372048266521);
+        near(
+            "\\sum_{n=-\\infty}^{\\infty}e^{-n^2}",
+            1.772_637_204_826_652,
+        );
         near("\\sum_{n=1}^{\\infty}\\frac{1}{n(n+1)}", 1.0);
         assert_eq!(
             value("\\sum_{n=1}^{\\infty}\\frac{1}{n}"),

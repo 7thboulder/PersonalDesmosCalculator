@@ -2281,6 +2281,7 @@
   root.querySelectorAll('#views button').forEach(function (b) {
     b.addEventListener('click', function () {
       if (b.dataset.view === 'daily') { if (window.daily) window.daily.open(); }
+      else if (b.dataset.view === 'practice') { if (window.practice) window.practice.open(); }
       else show(b.dataset.view === 'doc');
     });
   });

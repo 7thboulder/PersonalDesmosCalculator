@@ -1489,8 +1489,7 @@ fn analyze_rows_in(
     // Integrals without bounds become their antiderivatives.
     let all_latex: Vec<String> = rows
         .iter()
-        .filter(|r| r.latex.contains("\\int"))
-        .next()
+        .find(|r| r.latex.contains("\\int"))
         .map(|_| rows.iter().map(|r| r.latex.clone()).collect())
         .unwrap_or_default();
     let mut parsed: Vec<Option<Result<Statement, String>>> = written
@@ -6290,7 +6289,7 @@ impl Env {
                     ));
                     return Val::nan();
                 };
-                let has = |l: &[f64], x: f64| l.iter().any(|y| *y == x);
+                let has = |l: &[f64], x: f64| l.contains(&x);
                 let mut out: Vec<f64> = match f {
                     ShapeFn::Union => a.iter().chain(&b).copied().collect(),
                     ShapeFn::Intersect => a.iter().copied().filter(|x| has(&b, *x)).collect(),

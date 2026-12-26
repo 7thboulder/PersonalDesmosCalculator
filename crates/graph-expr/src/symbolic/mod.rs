@@ -3095,8 +3095,8 @@ pub(crate) fn split_top(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut depth = 0i32;
     let mut cur = String::new();
-    let mut chars = s.chars().peekable();
-    while let Some(c) = chars.next() {
+    let chars = s.chars().peekable();
+    for c in chars {
         match c {
             '{' | '(' | '[' => depth += 1,
             '}' | ')' | ']' => depth -= 1,
@@ -3231,7 +3231,7 @@ fn equation(l: Sym, r: Sym, v: &str, st: &mut Steps) -> Done {
         }
         within.sort_by(|a, b| a.value().total_cmp(&b.value()));
         if !within.is_empty() {
-            let list: Vec<String> = within.iter().map(|w| with_approx(w)).collect();
+            let list: Vec<String> = within.iter().map(with_approx).collect();
             st.push(
                 "The solutions from $0$ up to $2\\pi$ are".to_owned(),
                 format!("{xs}={}", list.join(",\\ ")),
