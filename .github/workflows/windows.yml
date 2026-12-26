@@ -75,6 +75,76 @@ jobs:
           name: giac-worker
           path: giac-build/giac-worker.exe
 
+  # The tests, side by side with the release build below (they don't need
+  # it): formatting, every crate's tests, Solve with the real Giac worker,
+  # and the Python tests with the Python the exe carries.
+  test:
+    runs-on: windows-latest
+    needs: giac
+    # The same as the build's, so the tests see the app it builds.
+    env:
+      GIAC_WORKER: ${{ github.workspace }}\giac-build\giac-worker.exe
+      GRAPHCALC_BUILD: ${{ github.run_number }}
+      GRAPHCALC_CHANNEL: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'main' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get the Giac worker
+        uses: actions/download-artifact@v4
+        with:
+          name: giac-worker
+          path: giac-build
+
+      - name: Cache cargo
+        # Keeps the dependencies only, not the workspace's own crates, which
+        # change with every push anyway.
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      - name: Run tests
+        run: cargo test --workspace
+
+      - name: Solve with Giac
+        # The same Solve the app runs, with the real worker: answers come
+        # back, read correctly and pass their numeric checks.
+        env:
+          GRAPHCALC_GIAC: ${{ github.workspace }}\giac-build\giac-worker.exe
+        run: cargo test -p app giac_answers -- --nocapture
+
+      - name: Cache the Python bundle
+        id: python-cache
+        uses: actions/cache@v4
+        with:
+          path: python.zip
+          key: python-windows-${{ hashFiles('python/pack.py') }}
+
+      - name: Set up Python for packing
+        if: steps.python-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Pack Python, numpy and scipy
+        if: steps.python-cache.outputs.cache-hit != 'true'
+        run: python python/pack.py x86_64-pc-windows-msvc python.zip
+
+      - name: Python Stop on Windows
+        # The Python tests (stop mid-sleep, mid-loop, mid-question; killed if
+        # ignored) with the Python the exe carries, unpacked the way the app
+        # unpacks it.
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force py-unpacked | Out-Null
+          tar -xf python.zip -C py-unpacked
+          $env:GRAPHCALC_PYTHON = (Resolve-Path py-unpacked/python/python.exe).Path
+          $env:GRAPHCALC_PYTHON_LOG = "$PWD\python-log.txt"
+          cargo test -p app --bin graphcalc python:: -- --nocapture
+          $code = $LASTEXITCODE
+          if (Test-Path python-log.txt) { Get-Content python-log.txt }
+          exit $code
+
   build:
     runs-on: windows-latest
     needs: giac
@@ -94,27 +164,7 @@ jobs:
           path: giac-build
 
       - name: Cache cargo
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: windows-cargo-${{ hashFiles('Cargo.lock') }}
-          restore-keys: windows-cargo-
-
-      - name: Check formatting
-        run: cargo fmt --all --check
-
-      - name: Run tests
-        run: cargo test --workspace
-
-      - name: Solve with Giac
-        # The same Solve the app runs, with the real worker: answers come
-        # back, read correctly and pass their numeric checks.
-        env:
-          GRAPHCALC_GIAC: ${{ github.workspace }}\giac-build\giac-worker.exe
-        run: cargo test -p app giac_answers -- --nocapture
+        uses: Swatinem/rust-cache@v2
 
       - name: Cache the Python bundle
         uses: actions/cache@v4
@@ -165,19 +215,6 @@ jobs:
             if ($p.ExitCode -ne 0 -or $out.error) { exit 1 }
           }
 
-      - name: Python Stop on Windows
-        # The Python tests (stop mid-sleep, mid-loop, mid-question; killed if
-        # ignored) with the Python the step above unpacked.
-        shell: pwsh
-        run: |
-          $py = Get-ChildItem "$env:LOCALAPPDATA\graphcalc" -Recurse -Filter python.exe | Select-Object -First 1
-          $env:GRAPHCALC_PYTHON = $py.FullName
-          $env:GRAPHCALC_PYTHON_LOG = "$PWD\python-log.txt"
-          cargo test -p app --bin graphcalc python:: -- --nocapture
-          $code = $LASTEXITCODE
-          if (Test-Path python-log.txt) { Get-Content python-log.txt }
-          exit $code
-
       - name: Offscreen render check
         # Runners have no GPU, so this exercises wgpu's software fallback (WARP).
         # graphcalc.exe is a GUI-subsystem app, so PowerShell does not wait for
@@ -217,7 +254,8 @@ jobs:
 
       - name: Slider benchmark
         # Simulates dragging a slider that nine curves depend on. On the
-        # software adapter only the app's own per-frame work is judged.
+        # software adapter only the app's own per-frame work is judged, so
+        # it draws just 10 frames and times all 600 slider positions alone.
         shell: pwsh
         run: |
           $p = Start-Process -FilePath ./target/release/graphcalc.exe `
@@ -228,7 +266,8 @@ jobs:
 
       - name: Implicit benchmark
         # Eleven implicit and shaded relations, alone and all at once, then a
-        # slider every one of them depends on. Judged the same way as above.
+        # slider every one of them depends on. Judged the same way as above,
+        # 10 frames each on the software adapter.
         shell: pwsh
         run: |
           $p = Start-Process -FilePath ./target/release/graphcalc.exe `
@@ -372,14 +411,7 @@ jobs:
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
       - name: Cache cargo
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: macos-cargo-${{ hashFiles('Cargo.lock') }}
-          restore-keys: macos-cargo-
+        uses: Swatinem/rust-cache@v2
 
       - name: Run tests
         run: cargo test --workspace
@@ -474,13 +506,18 @@ jobs:
   # Publishes the builds for the Update menu, once the Windows build has
   # passed. The Mac zip is added when the Mac build ran and passed; Windows
   # copies only ever take the .exe and Mac copies only the zip.
+  #
+  # A pull request's build also waits for its tests to pass. On main the
+  # merged pull request already passed them, so a failing test there shows
+  # as a red check but doesn't hold the build back from the Update menu.
   publish:
     runs-on: ubuntu-latest
-    needs: [build, build-mac]
+    needs: [build, build-mac, test]
     if: >-
       always() && needs.build.result == 'success' &&
       (github.event_name != 'pull_request' && github.ref == 'refs/heads/main' ||
-       github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+       github.event_name == 'pull_request' && needs.test.result == 'success' &&
+       github.event.pull_request.head.repo.full_name == github.repository)
     steps:
       - name: Get the Windows build
         uses: actions/download-artifact@v4
