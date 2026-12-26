@@ -19,11 +19,13 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
+mod chaos;
 mod curvefit;
 mod fractal;
 mod fractal3;
 mod statistics;
 mod tools;
+pub use chaos::{Lyapunov, SectionInput, SectionOut};
 pub use fractal::{reads as recurrence_reads, Fractal, Power, Recurrence};
 pub use fractal3::{reads3 as recurrence3_reads, Bulb, Recurrence3};
 pub use statistics::{set_random_seed, StatKind, StatOptions, StatsOut};
@@ -50,6 +52,8 @@ pub struct RowInput {
     /// The LaTeX of the starting values of the first two quantities (x or
     /// t, then y or a system's x) when the axes leave them off.
     pub start: [String; 2],
+    /// A differential equation's Poincaré section, when it is on.
+    pub section: Option<SectionInput>,
     /// Set when the row is a table instead of an expression.
     pub table: Option<Vec<ColumnInput>>,
     /// Set when the row is a matrix: the LaTeX of each cell, row by row.
@@ -183,6 +187,9 @@ pub enum Ode {
     /// `(x', y') = (f, g)`, each reading x, y and t as `Arg::X`, `Arg::Y`
     /// and `Arg::Z`.
     System { f: Program, g: Program },
+    /// `(x', y', z') = (f, g, h)`, each reading x, y, z and t as `Arg::X`,
+    /// `Arg::Y`, `Arg::Z` and `Arg::Extra(0)` (see [`Program::eval_n`]).
+    System3 { f: [Program; 3] },
 }
 
 impl Ode {
@@ -190,10 +197,43 @@ impl Ode {
     pub fn order(&self) -> usize {
         match self {
             Ode::Explicit { order, .. } | Ode::Implicit { order, .. } => *order,
-            Ode::System { .. } => 1,
+            Ode::System { .. } | Ode::System3 { .. } => 1,
         }
     }
+
+    /// The equation as a flow of its state (y, y', … or a system's x, y
+    /// and z) in its independent variable, for the chaos tools. None for
+    /// an equation not solved for its highest derivative.
+    pub fn flow(&self) -> Option<Box<crate::chaos::Flow<'_>>> {
+        Some(match self {
+            Ode::Explicit { order, f } => {
+                let order = *order;
+                Box::new(move |s: f64, z: &[f64], out: &mut [f64]| {
+                    out[..order - 1].copy_from_slice(&z[1..order]);
+                    out[order - 1] = f.eval_n(s, z);
+                    true
+                })
+            }
+            Ode::Implicit { .. } => return None,
+            Ode::System { f, g } => Box::new(move |t: f64, z: &[f64], out: &mut [f64]| {
+                out[0] = f.eval3(z[0], z[1], t);
+                out[1] = g.eval3(z[0], z[1], t);
+                true
+            }),
+            Ode::System3 { f } => Box::new(move |t: f64, z: &[f64], out: &mut [f64]| {
+                let rest = [z[1], z[2], t];
+                for (o, p) in out.iter_mut().zip(f) {
+                    *o = p.eval_n(z[0], &rest);
+                }
+                true
+            }),
+        })
+    }
 }
+
+/// How long a trajectory in space runs when the row doesn't say: t from
+/// 0 to 50, which goes round the Lorenz attractor about forty times.
+const ODE_TIME: (f64, f64) = (0.0, 50.0);
 
 /// Highest order of differential equation drawn.
 pub const MAX_ODE_ORDER: usize = 6;
@@ -212,6 +252,13 @@ const ODE_FREE: &[(&str, Arg)] = &[
 ];
 /// And of a system: x, y and t.
 const SYSTEM_FREE: &[(&str, Arg)] = &[("x", Arg::X), ("y", Arg::Y), ("t", Arg::Z)];
+/// And of a system in three unknowns: x, y, z and t.
+const SYSTEM3_FREE: &[(&str, Arg)] = &[
+    ("x", Arg::X),
+    ("y", Arg::Y),
+    ("z", Arg::Z),
+    ("t", Arg::Extra(0)),
+];
 
 /// How a relation compares its two sides.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -373,6 +420,14 @@ pub struct RowAnalysis {
     pub fractals: Vec<Fractal>,
     /// Lines through points in order, such as a cobweb diagram.
     pub paths: Vec<Vec<[f64; 2]>>,
+    /// Lines through points in space, such as a system's trajectory.
+    pub paths3: Vec<Vec<[f64; 3]>>,
+    /// Many small dots, such as the orbit of a map.
+    pub cloud: Vec<[f64; 2]>,
+    /// A differential equation's Poincaré section, when it is on.
+    pub section: Option<SectionOut>,
+    /// `lyapunov(f)`: a curve the engine works out for the view.
+    pub lyapunov: Option<Lyapunov>,
     /// A matrix value to show under the row.
     pub matrix: Option<Matrix>,
     /// Lines and shapes a matrix draws: its transformation view, or its
@@ -490,6 +545,10 @@ impl RowAnalysis {
             fit: None,
             fractals: Vec::new(),
             paths: Vec::new(),
+            paths3: Vec::new(),
+            cloud: Vec::new(),
+            section: None,
+            lyapunov: None,
             matrix: None,
             picture: Vec::new(),
             unit: None,
@@ -554,6 +613,9 @@ impl RowAnalysis {
             && self.points.is_empty()
             && self.fractals.is_empty()
             && self.paths.is_empty()
+            && self.paths3.is_empty()
+            && self.cloud.is_empty()
+            && self.lyapunov.is_none()
             && self.polygons.is_empty()
             && self.polygons3.is_empty()
             && self.boxes3.is_empty()
@@ -692,6 +754,7 @@ struct RowKey {
     derivs: Vec<String>,
     axes: Option<[usize; 2]>,
     start: [String; 2],
+    section: Option<SectionInput>,
     transform: Option<u64>,
     stats: StatOptions,
 }
@@ -704,6 +767,7 @@ impl RowKey {
             derivs: row.derivs.clone(),
             axes: row.axes,
             start: row.start.clone(),
+            section: row.section.clone(),
             transform: row.transform.map(f64::to_bits),
             stats: row.stats.clone(),
         }
@@ -2038,10 +2102,12 @@ fn into_3d(row: &mut RowAnalysis) {
     }
     row.moves = None;
     let flat = !(row.curves.is_empty()
-        && row.odes.is_empty()
+        && row.odes.iter().all(|o| matches!(o, Ode::System3 { .. }))
         && row.regions.is_empty()
         && row.fractals.is_empty()
         && row.paths.is_empty()
+        && row.cloud.is_empty()
+        && row.lyapunov.is_none()
         && row.polygons.is_empty()
         && row.columns.iter().all(|c| c.points.is_empty()));
     if !flat {
@@ -2054,6 +2120,8 @@ fn into_3d(row: &mut RowAnalysis) {
     row.regions.clear();
     row.fractals.clear();
     row.paths.clear();
+    row.cloud.clear();
+    row.lyapunov = None;
     row.polygons.clear();
     row.parameter = None;
     for column in &mut row.columns {
@@ -3077,8 +3145,11 @@ impl Env {
     fn other_row(&mut self, input: &RowInput, statement: &Statement) -> RowAnalysis {
         let id = input.id;
         if let Some(order) = ode_order(statement) {
-            if self.mode == Mode::ThreeD {
-                return RowAnalysis::error(id, "Differential equations are drawn in 2D graphs");
+            if self.mode == Mode::ThreeD && !is_system3_statement(statement) {
+                return RowAnalysis::error(
+                    id,
+                    "In 3D, differential equations are systems in x, y and z, like x'=y, y'=-x, z'=1",
+                );
             }
             return self.ode_row(input, statement, order);
         }
@@ -3139,7 +3210,39 @@ impl Env {
         let mut problems = Problems::default();
         let is_system =
             |e: &Expr| matches!(e, Expr::Point(a, b) if is_var(a, "x'") && is_var(b, "y'"));
-        if is_system(lhs) || is_system(rhs) {
+        if is_system3(lhs) || is_system3(rhs) {
+            let f = if is_system3(lhs) { rhs } else { lhs };
+            if ode_order(&Statement::Expr(f.clone())).is_some() {
+                return RowAnalysis::error(id, "x', y' and z' can't depend on x', y' or z'");
+            }
+            row.ode = Some(1);
+            let val = self.lower(f, &HashMap::new(), SYSTEM3_FREE, &mut problems);
+            row.missing = slider_names(&problems.missing);
+            row.error = problems.first_message();
+            for item in &val.items {
+                if row.error.is_some() {
+                    break;
+                }
+                let Item::Point3(a, b, c) = item else {
+                    row.error =
+                        Some("A system in x, y and z needs three slopes, like (y, -x, 1)".into());
+                    break;
+                };
+                match (
+                    Program::compile(a),
+                    Program::compile(b),
+                    Program::compile(c),
+                ) {
+                    (Ok(f), Ok(g), Ok(h)) => row.odes.push(Ode::System3 { f: [f, g, h] }),
+                    (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => row.error = Some(e),
+                }
+            }
+            row.ode_names = ["t", "x", "y", "z"].map(String::from).to_vec();
+            row.ode_axes = [1, 2];
+            if self.mode == Mode::ThreeD {
+                row.parameter = Some(self.parameter(input, "t", ODE_TIME));
+            }
+        } else if is_system(lhs) || is_system(rhs) {
             let f = if is_system(lhs) { rhs } else { lhs };
             if ode_order(&Statement::Expr(f.clone())).is_some() {
                 return RowAnalysis::error(id, "x' and y' can't depend on x' or y'");
@@ -3171,6 +3274,14 @@ impl Env {
             };
             if mentions_x(lhs) || mentions_x(rhs) {
                 return RowAnalysis::error(id, "x' belongs in a system, like (x', y') = (y, -x)");
+            }
+            let mentions_z = |e: &Expr| {
+                let mut found = false;
+                e.visit_names(&mut |n, _| found |= n.starts_with("z'"));
+                found
+            };
+            if mentions_z(lhs) || mentions_z(rhs) {
+                return RowAnalysis::error(id, "z' belongs in a system, like x'=y, y'=-x, z'=1");
             }
             if order > MAX_ODE_ORDER {
                 return RowAnalysis::error(
@@ -3218,6 +3329,7 @@ impl Env {
         row.ode_autonomous = row.odes.iter().all(|o| match o {
             Ode::Explicit { f, .. } | Ode::Implicit { f, .. } => !f.uses_x(),
             Ode::System { f, g } => !(f.uses_z() || g.uses_z()),
+            Ode::System3 { f } => !f.iter().any(|p| p.reads_extra(0)),
         });
         let m = row.ode_names.len();
         if let Some([a, b]) = input.axes {
@@ -3226,6 +3338,10 @@ impl Env {
             }
         }
         self.read_seeds(input, &mut row);
+        self.read_section(input, &mut row);
+        if self.mode == Mode::ThreeD {
+            self.trajectories_3d(&mut row);
+        }
         row
     }
 
@@ -3250,7 +3366,23 @@ impl Env {
                 None => Ok((e, val.constant())),
             }
         };
+        // In space, a system's starts are points (x, y, z).
+        let space = self.mode == Mode::ThreeD && row.ode_names.len() == 4;
+        let mut heights: Vec<f64> = Vec::new();
         let (seeds, at) = match value_of(self, latex) {
+            Ok((e, Some(Value::Point3(p)))) if space => {
+                heights.push(p[2]);
+                (e, vec![[p[0], p[1]]])
+            }
+            Ok((e, Some(Value::Points3(ps)))) if space => {
+                heights = ps.iter().map(|p| p[2]).collect();
+                (e, ps.iter().map(|p| [p[0], p[1]]).collect())
+            }
+            Ok(_) if space => {
+                row.seeds_error =
+                    Some("Starting points in space are written like (1, 1, 1)".into());
+                (Expr::List(Vec::new()), Vec::new())
+            }
             Ok((e, Some(Value::Point(x, y)))) => (e, vec![[x, y]]),
             Ok((e, Some(Value::Points(ps)))) => (e, ps),
             Ok((e, Some(Value::Numbers(ns)))) if ns.is_empty() => (e, Vec::new()),
@@ -3332,6 +3464,12 @@ impl Env {
                 Seed { at, drag, state }
             })
             .collect();
+        if space {
+            for (seed, z) in row.seeds.iter_mut().zip(heights) {
+                seed.state[3] = z;
+                seed.drag = None;
+            }
+        }
     }
 
     /// A row of a 3D graph that defines nothing: `z = f(x, y)` (either way
@@ -3558,6 +3696,9 @@ impl Env {
             }
             if curvefit::draws_row(*f) {
                 return self.curve_fit_row(input, *f, args);
+            }
+            if chaos::draws_row(*f) {
+                return self.chaos_row(id, *f, args);
             }
             if let ShapeFn::StatRow(r) = f {
                 return self.stat_row(input, *r, args);
@@ -6509,6 +6650,10 @@ impl Env {
                 problems.error(fractal::whole_row(f));
                 Val::nan()
             }
+            ShapeFn::Lyapunov | ShapeFn::Orbit => {
+                problems.error(format!("'{}' draws on a row of its own", chaos::name(f)));
+                Val::nan()
+            }
             ShapeFn::Dist(kind) => self.distribution(kind, args, problems),
             ShapeFn::Method(m) => self.method(m, args, problems),
             ShapeFn::Random => self.random(args, problems),
@@ -6981,7 +7126,7 @@ fn is_literal(e: &Expr) -> bool {
 pub(crate) fn ode_order(statement: &Statement) -> Option<usize> {
     let mut order: Option<usize> = None;
     let mut see = |name: &str, _: bool| {
-        if let Some(primes) = name.strip_prefix(['x', 'y']) {
+        if let Some(primes) = name.strip_prefix(['x', 'y', 'z']) {
             if !primes.is_empty() && primes.chars().all(|c| c == '\'') {
                 let n = if name.starts_with('y') {
                     primes.len()
@@ -7009,7 +7154,16 @@ fn is_system_statement(statement: &Statement) -> bool {
         return false;
     };
     let is = |e: &Expr| matches!(e, Expr::Point(p, q) if is_var(p, "x'") && is_var(q, "y'"));
-    is(a) || is(b)
+    is(a) || is(b) || is_system3(a) || is_system3(b)
+}
+
+fn is_system3_statement(statement: &Statement) -> bool {
+    matches!(statement, Statement::Relation(a, _, b) if is_system3(a) || is_system3(b))
+}
+
+/// `(x', y', z')`, the left side of a system in three unknowns.
+fn is_system3(e: &Expr) -> bool {
+    matches!(e, Expr::Point3(p, q, r) if is_var(p, "x'") && is_var(q, "y'") && is_var(r, "z'"))
 }
 
 fn is_var(e: &Expr, name: &str) -> bool {

@@ -720,6 +720,34 @@ button.icon:disabled { color: #bbb; cursor: default; }
 }
 .row .phase select:focus { outline: none; border-bottom-color: #2f72dc; }
 
+/* A differential equation's Poincaré section: every T, or where z = 27. */
+.row .section {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 0 0 8px 12px;
+  color: #666;
+  font-size: 13px;
+}
+.row.has-seeds .section { display: flex; }
+.row .section select, .row .section .sec-points {
+  font: inherit;
+  font-size: 14px;
+  color: #333;
+  border: none;
+  border-bottom: 1px solid #ccc;
+  background: transparent;
+  padding: 0 2px;
+}
+.row .section select:focus, .row .section .sec-points:focus { outline: none; border-bottom-color: #2f72dc; }
+.row .section .bound { min-width: 40px; border: none; border-bottom: 1px solid #ccc; padding: 0 2px; }
+.row .section .bound.mq-focused { border-bottom-color: #2f72dc; box-shadow: none; }
+.row .section:not(.on) .sec-field, .row .section:not(.on) .sec-count { display: none; }
+.row .section.bad .bound { border-bottom-color: #e0832e; }
+.row .section .sec-points { width: 4em; }
+.row .section .sec-note { color: #999; }
+
 /* ---- Points and lines toggles ---- */
 #style-menu .toggles { display: none; gap: 12px; margin: 6px 0 2px; }
 #style-menu.has-points .toggles { display: flex; }
@@ -1105,17 +1133,17 @@ button.icon:disabled { color: #bbb; cursor: default; }
 #style-menu.has-riemann .riemann-options, #style-menu.has-revolve .revolve-options { display: block; }
 #style-menu .riemann-options .styles button, #style-menu .revolve-options .styles button { width: auto; flex: 1; font: inherit; font-size: 12px; }
 #style-menu .revolve-options .revolve-at { width: 60px; }
-#calc-tools, #fractal-tools {
+#calc-tools, #fractal-tools, #chaos-tools {
   display: none; position: fixed; z-index: 21; top: 40px; left: 200px; padding: 4px 0;
   border: 1px solid #ccc; border-radius: 6px; background: #fff; box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18);
 }
-#calc-tools.open, #fractal-tools.open { display: block; }
-#calc-tools button, #fractal-tools button {
+#calc-tools.open, #fractal-tools.open, #chaos-tools.open { display: block; }
+#calc-tools button, #fractal-tools button, #chaos-tools button {
   display: block; width: 210px; padding: 7px 12px; border: 0; background: transparent;
   text-align: left; font-size: 14px; color: #333; cursor: pointer;
 }
-#calc-tools button:hover, #fractal-tools button:hover { background: #eef3fc; }
-#fractal-tools .tool-menu-head { font-size: 11px; color: #888; padding: 6px 12px 2px; border-top: 1px solid #eee; margin-top: 4px; }
+#calc-tools button:hover, #fractal-tools button:hover, #chaos-tools button:hover { background: #eef3fc; }
+#fractal-tools .tool-menu-head, #chaos-tools .tool-menu-head { font-size: 11px; color: #888; padding: 6px 12px 2px; border-top: 1px solid #eee; margin-top: 4px; }
 #style-menu .field-options { display: none; }
 #style-menu.has-field .field-options { display: block; }
 #style-menu .field-options .styles button { width: auto; flex: 1; font: inherit; font-size: 12px; }

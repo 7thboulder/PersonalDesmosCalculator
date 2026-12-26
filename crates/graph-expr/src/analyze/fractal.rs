@@ -328,7 +328,7 @@ impl Env {
     /// The function a row names, as in `cobweb(f, …)`, compiled with its
     /// parameters read as `Arg::X` and then `Arg::Y`. `None` when its body
     /// reads an undefined name (left in `problems`).
-    fn function_program(
+    pub(super) fn function_program(
         &mut self,
         f: &Expr,
         arity: usize,
