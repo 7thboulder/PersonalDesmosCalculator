@@ -2348,6 +2348,17 @@ impl Engine {
                         .iterations
                         .or(explicit)
                         .unwrap_or_else(auto_iterations);
+                    // mandelbrot() keeps its own quick shader while f32
+                    // still holds a pixel's offset, following an orbit
+                    // worked out with as many digits as the view needs.
+                    if matches!(f.fractal, Fractal::Mandelbrot { .. })
+                        && units_per_px > 1e-34
+                        && !f.style.converge
+                    {
+                        if let Some(e) = self.deep_escape(f, r, origin, units_per_px, size, n) {
+                            return Some(e);
+                        }
+                    }
                     self.perturbed(f, r, origin, units_per_px, size, n)
                 })
                 .collect();
@@ -2425,6 +2436,53 @@ impl Engine {
     /// digits as `units_per_px` needs, and its offset from `center`. The
     /// last one is kept while it stays in view, since trig and exp at a
     /// few hundred bits take a while.
+    /// mandelbrot() in an extreme zoom's view, drawn by the escape shader
+    /// around the many-digit orbit of the view's centre.
+    fn deep_escape(
+        &self,
+        f: &GraphFractal,
+        r: &graph_expr::Recurrence,
+        origin: [f64; 2],
+        units_per_px: f64,
+        size: (u32, u32),
+        iterations: u32,
+    ) -> Option<graph_render::Fractal> {
+        let anchor = self.anchor.as_ref()?;
+        let half = [size.0 as f64 / 2.0, size.1 as f64 / 2.0];
+        let center = [
+            origin[0] + half[0] * units_per_px,
+            origin[1] - half[1] * units_per_px,
+        ];
+        let half_world = [half[0] * units_per_px, half[1] * units_per_px];
+        // The escape shader's own bailout, so the orbit runs as far.
+        let (offset, orbits) = self.big_reference(
+            r,
+            anchor,
+            center,
+            half_world,
+            units_per_px,
+            iterations,
+            4096.0,
+            false,
+            true,
+        )?;
+        Some(graph_render::Fractal::Escape(graph_render::Escape {
+            orbits,
+            start_len: 0,
+            julia: false,
+            reference_px: [
+                (half[0] + offset[0] / units_per_px) as f32,
+                (half[1] - offset[1] / units_per_px) as f32,
+            ],
+            units_per_px: units_per_px as f32,
+            iterations,
+            color: f.color,
+            power: 2,
+            palette: f.style.palette.clone(),
+            aa: self.fractal_aa(),
+        }))
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn big_reference(
         &self,
@@ -2444,7 +2502,9 @@ impl Engine {
         for p in r.step.iter().chain(&r.start) {
             p.fingerprint().hash(&mut h);
         }
-        (iterations, bailout2.to_bits(), converge, bits).hash(&mut h);
+        // Not the number of steps, which changes with every frame of a
+        // zoom: an orbit worked out for more (or one that escaped) serves.
+        (bailout2.to_bits(), converge, bits).hash(&mut h);
         let key = h.finish();
         let mut cache = self.deep_orbit.lock().ok()?;
         let offset_of = |point: &deep::Anchor| {
@@ -2454,9 +2514,12 @@ impl Engine {
         if let Some(c) = cache.as_ref().filter(|c| c.key == key) {
             let o = offset_of(&c.point);
             let inside = o[0].abs() <= half_world[0] && o[1].abs() <= half_world[1];
+            let escaped = c.orbit.len() <= c.iterations as usize;
+            let enough = escaped || c.iterations >= iterations;
             let full = c.orbit.len() > iterations as usize;
-            if inside && (full || rebase || c.chosen) {
-                return Some((o, c.orbit.clone()));
+            if inside && enough && (full || rebase || c.chosen) {
+                let keep = c.orbit.len().min(iterations as usize + 1);
+                return Some((o, c.orbit[..keep].to_vec()));
             }
         }
         let mut eval = deep::BigEval::new(bits)?;
@@ -2466,10 +2529,13 @@ impl Engine {
             deep::candidate_offsets(half_world)
         };
         let start = std::time::Instant::now();
+        // A quarter more steps than asked, as zooming in asks a few more
+        // each frame and this one can then serve the frames that follow.
+        let ahead = iterations.saturating_add(iterations / 4);
         let mut best: Option<(deep::Anchor, Vec<[f32; 2]>)> = None;
         for o in offsets {
             let point = anchor.shifted([center[0] + o[0], center[1] + o[1]], bits);
-            let orbit = eval.orbit(r, &point, iterations, bailout2, converge);
+            let orbit = eval.orbit(r, &point, ahead, bailout2, converge);
             let full = orbit.len() > iterations as usize;
             if best.as_ref().is_none_or(|(_, b)| orbit.len() > b.len()) {
                 best = Some((point, orbit));
@@ -2484,9 +2550,11 @@ impl Engine {
             key,
             point,
             orbit: orbit.clone(),
+            iterations: ahead,
             chosen: true,
         });
-        Some((o, orbit))
+        let keep = orbit.len().min(iterations as usize + 1);
+        Some((o, orbit[..keep].to_vec()))
     }
 
     /// A typed fractal zoomed in past f32: the GPU follows each pixel's

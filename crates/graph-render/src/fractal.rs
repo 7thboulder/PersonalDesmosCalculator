@@ -251,7 +251,11 @@ pub fn skips(orbit: &[[f32; 2]], power: u32, far: f64) -> Option<(u32, Vec<[f32;
         ];
         for (j, run) in next.iter().enumerate() {
             let ok = 1 + (j + 1) * 2 * half < n - 1 && fits(run);
-            let r = if ok { (run.2 / std::f64::consts::SQRT_2) as f32 } else { -1.0 };
+            let r = if ok {
+                (run.2 / std::f64::consts::SQRT_2) as f32
+            } else {
+                -1.0
+            };
             table.push(run.0.map(|v| v as f32));
             table.push(run.1.map(|v| v as f32));
             table.push([r, 0.0]);
@@ -387,7 +391,7 @@ struct BifurcationPipelines {
 
 /// What a prepared fractal draws with.
 enum Prepared {
-    Escape(wgpu::BindGroup),
+    Escape((wgpu::TextureFormat, u32, u32, u32), wgpu::BindGroup),
     Perturbed(String, wgpu::BindGroup),
     Bifurcation(String, wgpu::BindGroup),
     Formula(String, wgpu::BindGroup),
@@ -395,7 +399,8 @@ enum Prepared {
 
 pub struct FractalRenderer {
     escape_layout: wgpu::BindGroupLayout,
-    escape: Option<(wgpu::TextureFormat, u32, u32, wgpu::RenderPipeline)>,
+    /// By target format, samples, smoothing and power.
+    escape: HashMap<(wgpu::TextureFormat, u32, u32, u32), wgpu::RenderPipeline>,
     count_layout: wgpu::BindGroupLayout,
     ink_layout: wgpu::BindGroupLayout,
     bifurcations: HashMap<String, BifurcationPipelines>,
@@ -447,7 +452,7 @@ impl FractalRenderer {
                     entry(2, fragment, uniform),
                 ],
             ),
-            escape: None,
+            escape: HashMap::new(),
             count_layout: layout(
                 "bifurcation count",
                 &[
@@ -489,16 +494,16 @@ impl FractalRenderer {
         for fractal in fractals {
             match fractal {
                 Fractal::Escape(e) => {
-                    if !matches!(&self.escape, Some((f, s, aa, _)) if *f == format && *s == samples && *aa == e.aa)
-                    {
+                    let key = (format, samples, e.aa, e.power.max(2));
+                    if !self.escape.contains_key(&key) {
                         let pipeline = self.render_pipeline(
                             gpu,
                             format,
                             samples,
                             &self.escape_layout,
-                            &smoothed(&escape_source(), e.aa),
+                            &smoothed(&escape_source(key.3), e.aa),
                         );
-                        self.escape = Some((format, samples, e.aa, pipeline));
+                        self.escape.insert(key, pipeline);
                     }
                     let crit_len = e.orbits.len() as u32 - e.start_len;
                     let uniforms = EscapeUniforms {
@@ -548,7 +553,7 @@ impl FractalRenderer {
                         }),
                         Some(bytemuck::bytes_of(&palette)),
                     );
-                    self.prepared.push(Prepared::Escape(bind));
+                    self.prepared.push(Prepared::Escape(key, bind));
                 }
                 Fractal::Perturbed(f) => {
                     let source = smoothed(
@@ -766,8 +771,8 @@ impl FractalRenderer {
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         for prepared in &self.prepared {
             let (pipeline, bind) = match prepared {
-                Prepared::Escape(bind) => match &self.escape {
-                    Some((_, _, _, pipeline)) => (pipeline, bind),
+                Prepared::Escape(key, bind) => match self.escape.get(key) {
+                    Some(pipeline) => (pipeline, bind),
                     None => continue,
                 },
                 Prepared::Bifurcation(body, bind) => match self.bifurcations.get(body) {
@@ -1026,7 +1031,16 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
     )
 }
 
-fn escape_source() -> String {
+fn escape_source(power: u32) -> String {
+    let bare = if std::env::var_os("GRAPHCALC_BARE").is_some() {
+        "{ let c = orbits[1] + d; var z = vec2<f32>(0.0); var n = 0u; loop { if (n >= u.iterations || dot(z, z) > BAILOUT) { break; } z = vec2<f32>(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y) + c; n += 1u; } return vec4<f32>(fract(f32(n) * 0.01), 0.0, 0.0, 1.0); }"
+    } else {
+        ""
+    };
+    escape_source_inner(power).replace("BARE_HOOK", bare)
+}
+
+fn escape_source_inner(power: u32) -> String {
     format!(
         r#"
 struct Uniforms {{
@@ -1053,6 +1067,8 @@ fn mul(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {{
 }}
 
 const BAILOUT: f32 = 4096.0;
+// Fixed when the shader is built, so z^2 + c compiles to its few products.
+const POWER: u32 = {power}u;
 
 // a to the power k, for a whole k from 0 up.
 fn cpow(a: vec2<f32>, k: u32) -> vec2<f32> {{
@@ -1084,6 +1100,7 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
     // This pixel's offset from the reference point, in world units; y
     // grows upwards on the graph.
     let d = (pos.xy - u.reference_px) * vec2<f32>(u.units_per_px, -u.units_per_px);
+    BARE_HOOK
     var dz = select(vec2<f32>(0.0), d, u.julia != 0u);
     let dc = select(d, vec2<f32>(0.0), u.julia != 0u);
     // Which orbit the pixel follows (it starts on the reference's and may
@@ -1139,10 +1156,10 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
             // again until it moves back onto the orbit's start.
             skipping = false;
         }}
-        der = f32(u.power) * mul(cpow(z, u.power - 1u), der) + one;
+        der = f32(POWER) * mul(cpow(z, POWER - 1u), der) + one;
         // (Z + dz)^d + c = Z^d + C + ((Z + dz)^d - Z^d) + dc, and Z^d + C
         // is the next step of the orbit.
-        dz = pdelta(orbits[base + m], dz, u.power) + dc;
+        dz = pdelta(orbits[base + m], dz, POWER) + dc;
         m += 1u;
         z = orbits[base + m] + dz;
         r2 = dot(z, z);
@@ -1157,7 +1174,7 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
             skipping = u.skip_levels > 0u;
         }}
     }}
-    let logd = log2(f32(u.power));
+    let logd = log2(f32(POWER));
     if (pal.flags.x != 0u) {{
         if (r2 <= BAILOUT) {{
             return ink(pal.interior, 1.0, u.linearize);
@@ -1383,10 +1400,58 @@ fn d_atan(a: vec2<f32>) -> vec2<f32> {
 }
 "#;
 
+/// `code` written for the delta helpers (`d_add`, `DT` …) rewritten to the
+/// plain-f32 copies the wide shader also carries (`f_add`, `FT` …).
+fn narrowed(code: &str) -> String {
+    let mut out = String::with_capacity(code.len());
+    let bytes = code.as_bytes();
+    let mut i = 0;
+    while i < code.len() {
+        let boundary = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+        let rest = &code[i..];
+        let swap = [
+            ("d_", "f_"),
+            ("d0()", "f0()"),
+            ("df(", "ff("),
+            ("dv(", "fv("),
+            ("DT", "FT"),
+            ("D2(", "F2("),
+            ("D2 ", "F2 "),
+        ]
+        .into_iter()
+        .find(|(from, _)| boundary && rest.starts_with(from));
+        match swap {
+            Some((from, to)) => {
+                out.push_str(to);
+                i += from.len();
+            }
+            None => {
+                let c = rest.chars().next().unwrap_or(' ');
+                out.push(c);
+                i += c.len_utf8();
+            }
+        }
+    }
+    out
+}
+
 fn perturbed_source(step_d: &str, start_d: &str, step_f: &str, wide: bool) -> String {
+    // The wide shader carries the step a second time in plain f32: once a
+    // pixel's offset has grown past what f32 holds, it carries on in that,
+    // which costs a fraction of the wide numbers' arithmetic.
+    let narrow = if wide {
+        format!(
+            "{helpers}\nstruct F2 {{ re: FT, im: FT }};\n\nfn step_g(x: f32, y: f32, z: f32, e0: f32, e1: f32, e2: f32, e3: f32,\n          dx: FT, dy: FT, dz: FT, de0: FT, de1: FT, de2: FT, de3: FT) -> F2 {{\n{body}}}\n",
+            helpers = narrowed(DIFF_F32),
+            body = narrowed(step_d),
+        )
+    } else {
+        String::new()
+    };
+    let wide_flag = wide as u32;
     // The plain step reads its own numbers.
     let step_f = step_f.replace("u.k[", "u.kf[");
-    format!(
+    let source = format!(
         r#"
 struct Uniforms {{
     reference: vec2<f32>,
@@ -1408,6 +1473,8 @@ struct Uniforms {{
 {prelude}
 {diff}
 struct D2 {{ re: DT, im: DT }};
+{narrow}
+const WIDE: u32 = {wide_flag}u;
 
 fn step_f(x: f32, y: f32, z: f32, e0: f32, e1: f32, e2: f32, e3: f32) -> vec2<f32> {{
 {step_f}}}
@@ -1445,6 +1512,7 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
     var moved_before = 1e30;
     var done = false;
     var plain = false;
+    NARROW_VARS
     loop {{
         if (n >= u.iterations) {{
             break;
@@ -1452,8 +1520,7 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
         if (m + 1u >= u.orbit_len) {{
             if (u.rebase != 0u && m > 0u) {{
                 // The reference escaped first: carry on from its start.
-                dzr = df(w.x);
-                dzi = df(w.y);
+                REBASE_HOOK
                 m = 0u;
             }} else {{
                 // Nothing to follow: finish in plain f32.
@@ -1466,16 +1533,11 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
         if (m > 0u) {{
             ZP = orbit[m - 1u];
         }}
-        let next = step_d(Z.x, Z.y, P.x, P.y, ZP.x, ZP.y, f32(m),
-            dzr, dzi, dcr, dci, dpr, dpi, df(f32(n) - f32(m)));
-        dpr = dzr;
-        dpi = dzi;
-        dzr = next.re;
-        dzi = next.im;
+        STEP_HOOK
         m += 1u;
         n += 1u;
         prev = w;
-        w = orbit[m] + vec2<f32>(dv(dzr), dv(dzi));
+        w = orbit[m] + OFFSET_HOOK;
         if (!(abs(w.x) < 3.0e38 && abs(w.y) < 3.0e38)) {{
             done = u.converge == 0u;
             r2 = 3.0e38;
@@ -1496,10 +1558,9 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
             break;
         }}
         // Nearer 0 than to the reference orbit: carry on from its start.
-        let dd = vec2<f32>(dv(dzr), dv(dzi));
+        let dd = OFFSET_HOOK;
         if (u.rebase != 0u && r2 < dot(dd, dd)) {{
-            dzr = df(w.x);
-            dzi = df(w.y);
+            REBASE_HOOK
             m = 0u;
         }}
     }}
@@ -1556,7 +1617,70 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {{
         prelude = graph_core::shader::PRELUDE,
         constants = crate::MAX_CONSTANTS / 4,
         diff = if wide { DIFF_WIDE } else { DIFF_F32 },
-    )
+    );
+    let wide_step = "let next = step_d(Z.x, Z.y, P.x, P.y, ZP.x, ZP.y, f32(m),
+            dzr, dzi, dcr, dci, dpr, dpi, df(f32(n) - f32(m)));
+        dpr = dzr;
+        dpi = dzi;
+        dzr = next.re;
+        dzi = next.im;";
+    if !wide {
+        return source
+            .replace("NARROW_VARS", "")
+            .replace("STEP_HOOK", wide_step)
+            .replace("OFFSET_HOOK", "vec2<f32>(dv(dzr), dv(dzi))")
+            .replace("REBASE_HOOK", "dzr = df(w.x);\n            dzi = df(w.y);");
+    }
+    source
+        .replace(
+            "NARROW_VARS",
+            "var narrow = false;
+    var fzr = 0.0;
+    var fzi = 0.0;
+    var fpr = 0.0;
+    var fpi = 0.0;
+    let fcr = dv(dcr);
+    let fci = dv(dci);",
+        )
+        .replace(
+            "STEP_HOOK",
+            &format!(
+                "if (narrow) {{
+            let next = step_g(Z.x, Z.y, P.x, P.y, ZP.x, ZP.y, f32(m),
+                fzr, fzi, fcr, fci, fpr, fpi, f32(n) - f32(m));
+            fpr = fzr;
+            fpi = fzi;
+            fzr = next.re;
+            fzi = next.im;
+        }} else {{
+            {wide_step}
+            // Past 2^-118 the offset is safe in f32 (and the view's own
+            // tiny dc is lost below its last digit anyway).
+            let ex = max(select(-1e9, dzr.y, dzr.x != 0.0), select(-1e9, dzi.y, dzi.x != 0.0));
+            if (ex > -118.0) {{
+                narrow = true;
+                fzr = dv(dzr);
+                fzi = dv(dzi);
+                fpr = dv(dpr);
+                fpi = dv(dpi);
+            }}
+        }}"
+            ),
+        )
+        .replace(
+            "OFFSET_HOOK",
+            "select(vec2<f32>(dv(dzr), dv(dzi)), vec2<f32>(fzr, fzi), narrow)",
+        )
+        .replace(
+            "REBASE_HOOK",
+            "if (narrow) {
+                fzr = w.x;
+                fzi = w.y;
+            } else {
+                dzr = df(w.x);
+                dzi = df(w.y);
+            }",
+        )
 }
 
 fn bifurcation_source(body: &str) -> String {
@@ -1671,7 +1795,7 @@ pub(crate) mod tests {
         let delta = "    return D2(dx, dy);\n";
         for aa in 1..=4 {
             for (name, source) in [
-                ("escape", escape_source()),
+                ("escape", escape_source(2)),
                 ("formula", formula_source(step, start)),
                 ("perturbed", perturbed_source(delta, delta, step, false)),
                 ("wide perturbed", perturbed_source(delta, delta, step, true)),

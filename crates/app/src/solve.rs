@@ -1073,6 +1073,18 @@ fn giac_hopeless(error: Option<&str>, latex: &str) -> bool {
     error.is_some_and(|e| {
         e.contains("can only take this many derivatives")
             || (e.contains("not on lists, points") && latex.contains("\\begin{matrix}"))
+            || many_derivatives(latex)
+    })
+}
+
+/// Whether `latex` asks for a derivative of order 100 or more, as f^{(2026)}.
+fn many_derivatives(latex: &str) -> bool {
+    latex.match_indices("^{(").any(|(at, _)| {
+        let digits: String = latex[at + 3..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        digits.parse::<u64>().is_ok_and(|n| n >= 100)
     })
 }
 
@@ -1247,6 +1259,23 @@ pub fn ode_start(v: &serde_json::Value) -> [String; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Derivatives in the thousands skip Giac, which would only wait out
+    /// its time limit writing each one out.
+    #[test]
+    fn many_derivatives_skip_giac() {
+        assert!(many_derivatives("\\frac{f^{(2026)}(1)}{f^{(2027)}(1)}"));
+        assert!(!many_derivatives("f^{(12)}(1)"));
+        assert!(!many_derivatives("x^{(2)}"));
+        assert!(giac_hopeless(
+            Some("f isn't defined as a function"),
+            "f^{(500)}(0)"
+        ));
+        assert!(!giac_hopeless(
+            Some("f isn't defined as a function"),
+            "f'(0)"
+        ));
+    }
 
     /// 𝓕{…}, ℋ{…} and the rest typed as symbols: Solve works out the inside.
     #[test]

@@ -885,8 +885,13 @@ pub const SUITE: &[(&str, &str)] = &[
 /// sample a pixel). Below 1e-14 a pixel goes by extreme zoom's anchor.
 /// `rows` are the graph's rows (LaTeX); none means mandelbrot().
 pub fn bench_fractal(rows: &[String], frames: u32) -> Result<(), String> {
-    const X: &str = "-0.743643887037158704752191506114774";
-    const Y: &str = "0.131825904205311970493132056385139";
+    // A point on the set's edge to 60 digits, in the seahorse valley, or
+    // GRAPHCALC_FRACTAL_AT=X,Y.
+    let at = std::env::var("GRAPHCALC_FRACTAL_AT").unwrap_or_else(|_| {
+        "-0.7436438870371587047521915061146980611600132784582211524365859,0.131825904205311970493132056385139".into()
+    });
+    let (x_text, y_text) = at.split_once(',').ok_or("GRAPHCALC_FRACTAL_AT=X,Y")?;
+    let (x_at, y_at) = (x_text.trim(), y_text.trim());
     let size = std::env::var("GRAPHCALC_SIZE").unwrap_or_default();
     let (width, height) = size
         .split_once('x')
@@ -945,8 +950,18 @@ pub fn bench_fractal(rows: &[String], frames: u32) -> Result<(), String> {
         grid_after: 0,
         shade_after: 0,
     };
-    let [x, y] = [X.parse::<f64>().unwrap_or(0.0), Y.parse::<f64>().unwrap_or(0.0)];
-    for depth in [4.0, 1e-2, 1e-4, 1e-6, 1e-9, 1e-13, 1e-20, 1e-30] {
+    let [x, y] = [
+        x_at.parse::<f64>().unwrap_or(0.0),
+        y_at.parse::<f64>().unwrap_or(0.0),
+    ];
+    // GRAPHCALC_DEPTHS=4,1e-6 picks the depths.
+    let depths: Vec<f64> = std::env::var("GRAPHCALC_DEPTHS")
+        .ok()
+        .map(|d| d.split(',').filter_map(|v| v.trim().parse().ok()).collect())
+        .filter(|d: &Vec<f64>| !d.is_empty())
+        .unwrap_or_else(|| vec![4.0, 1e-2, 1e-4, 1e-6, 1e-9, 1e-13, 1e-20, 1e-30]);
+    let first = depths[0];
+    for depth in depths.iter().copied() {
         let (mut cpu, mut total, mut worst) = (Duration::ZERO, Duration::ZERO, Duration::ZERO);
         for i in 0..frames {
             let w = depth * 0.95f64.powi(i as i32);
@@ -954,9 +969,16 @@ pub fn bench_fractal(rows: &[String], frames: u32) -> Result<(), String> {
             vp.units_per_px = w / width as f64;
             if vp.units_per_px < crate::deep::ANCHOR_BELOW {
                 // The anchor stays put while the view zooms, as in the window.
-                let keep = engine.anchor.as_ref().is_some_and(|a| a.bits() >= crate::deep::bits_for(vp.units_per_px));
+                let keep = engine
+                    .anchor
+                    .as_ref()
+                    .is_some_and(|a| a.bits() >= crate::deep::bits_for(vp.units_per_px));
                 if !keep {
-                    engine.anchor = crate::deep::Anchor::parse(X, Y, crate::deep::bits_for(vp.units_per_px));
+                    engine.anchor = crate::deep::Anchor::parse(
+                        x_at,
+                        y_at,
+                        crate::deep::bits_for(vp.units_per_px),
+                    );
                 }
                 vp.extreme = true;
                 vp.center = [0.0, 0.0];
@@ -965,8 +987,7 @@ pub fn bench_fractal(rows: &[String], frames: u32) -> Result<(), String> {
                 vp.center = [x, y];
             }
             let start = Instant::now();
-            let fractals =
-                engine.fractals(vp.to_world(0.0, 0.0), vp.units_per_px, (width, height));
+            let fractals = engine.fractals(vp.to_world(0.0, 0.0), vp.units_per_px, (width, height));
             let c = start.elapsed();
             renderer.draw_scene(
                 &gpu,
@@ -984,14 +1005,14 @@ pub fn bench_fractal(rows: &[String], frames: u32) -> Result<(), String> {
                 .map_err(|e| e.to_string())?;
             let t = start.elapsed();
             // The first frame builds the shaders.
-            if depth == 4.0 && i == 0 {
+            if depth == first && i == 0 {
                 continue;
             }
             cpu += c;
             total += t;
             worst = worst.max(t);
         }
-        let n = if depth == 4.0 { frames - 1 } else { frames }.max(1);
+        let n = if depth == first { frames - 1 } else { frames }.max(1);
         println!(
             "{:>8.0e} {:>8.2} {:>8.1} {:>8.1}",
             depth,

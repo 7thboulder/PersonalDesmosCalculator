@@ -408,10 +408,7 @@ fn stroke_cached(
     cache: &mut HashMap<u64, (Viewport, Vec<Vertex>)>,
     out: &mut Vec<Vertex>,
 ) {
-    let hit = |k: &Option<u64>| {
-        k.and_then(|k| cache.get(&k))
-            .is_some_and(|(v, _)| v == vp)
-    };
+    let hit = |k: &Option<u64>| k.and_then(|k| cache.get(&k)).is_some_and(|(v, _)| v == vp);
     let missing: Vec<usize> = (0..strokes.len()).filter(|&i| !hit(&keys[i])).collect();
     // A moving view (panning, zooming) can use nothing kept, and keeping
     // this frame's lines would only cost a copy: stroke straight into `out`.
@@ -543,7 +540,6 @@ fn stroke_each(strokes: &[&Stroke]) -> Vec<Vec<Vertex>> {
             .collect()
     })
 }
-
 
 /// As [`build_scene`], reusing lines from `cache` where it can.
 pub fn build_scene_cached(
