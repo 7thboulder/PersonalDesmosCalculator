@@ -358,6 +358,9 @@ impl ApplicationHandler<UserEvent> for App {
                     }
                     "s" => state.file_command("save"),
                     "o" => state.file_command("open"),
+                    // The command palette, in the panel.
+                    "p" if shift => state.open_palette(),
+                    "k" if !shift => state.open_palette(),
                     _ => {}
                 }
             }
@@ -2723,6 +2726,15 @@ impl Running {
                 serde_json::json!({ "error": format!("Could not add to {}: {e}", path.display()) }),
             ),
         }
+    }
+
+    /// Gives the panel the keyboard and opens its command palette, for
+    /// Ctrl+Shift+P or Ctrl+K pressed while the graph has the keyboard.
+    fn open_palette(&self) {
+        if let Some(webview) = &self.webview {
+            let _ = webview.focus();
+        }
+        self.run_script("window.palette && window.palette.open('')");
     }
 
     fn run_script(&self, js: &str) {
