@@ -19,6 +19,7 @@ pub mod limit;
 pub mod logic;
 pub mod matrix;
 pub mod parser;
+pub mod practice;
 pub mod recursion;
 pub mod series;
 pub mod special;
