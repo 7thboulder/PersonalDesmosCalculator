@@ -1944,3 +1944,58 @@ button.update-toggle.has-update::after {
 .color-swatches span { width: 22px; height: 22px; border-radius: 4px; border: 1px solid rgba(0,0,0,.2); }
 #style-menu .color-name { display: flex; align-items: center; gap: 6px; margin: 4px 0 2px; }
 #style-menu .color-latex { width: 90px; font: inherit; padding: 2px 4px; border: 1px solid #ccc; border-radius: 3px; }
+
+/* ---- GIF and video export (record.js) ---- */
+#record .box { width: 330px; }
+#record .rec-head { margin: 10px 0 4px; font: 600 11px "Segoe UI", Arial, sans-serif; color: #777; letter-spacing: 0.05em; text-transform: uppercase; }
+#record .seg { display: flex; }
+#record .seg button {
+  flex: 1;
+  padding: 4px 6px;
+  border: 1px solid #bbb;
+  border-left-width: 0;
+  background: #f7f7f7;
+  font: inherit;
+  cursor: pointer;
+}
+#record .seg button:first-child { border-left-width: 1px; border-radius: 4px 0 0 4px; }
+#record .seg button:last-child { border-radius: 0 4px 4px 0; }
+#record .seg button.on { background: #2f72dc; border-color: #2f72dc; color: #fff; }
+#record .rec-part { margin-top: 8px; }
+#record .rec-line { display: block; margin: 6px 0; }
+#record .rec-line input[type=text] { width: 64px; padding: 2px 4px; border: 1px solid #bbb; border-radius: 3px; font: inherit; }
+#record .rec-line select { font: inherit; padding: 1px 2px; max-width: 200px; }
+#record .rec-check { display: block; margin: 6px 0; }
+#record .rec-note { color: #666; line-height: 1.4; margin: 4px 0; }
+#record .rec-sub { color: #888; }
+#record .rec-error { color: #c0392b; margin: 6px 0 0; min-height: 0; }
+#record .rec-error:empty { display: none; }
+#record .rec-progress, #record .rec-done { display: none; }
+#record.working .rec-form, #record.finished .rec-form { display: none; }
+#record.working .rec-progress, #record.finished .rec-done { display: block; }
+#record .rec-bar { height: 8px; margin: 12px 0 6px; border-radius: 4px; background: #e6e6e6; overflow: hidden; }
+#record .rec-bar div { height: 100%; width: 0; background: #2f72dc; transition: width 0.1s; }
+#record .rec-count { color: #555; }
+#record .rec-saved { line-height: 1.4; overflow-wrap: anywhere; }
+#record .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+#record .buttons button { padding: 5px 14px; border: 1px solid #bbb; border-radius: 4px; background: #f4f4f4; cursor: pointer; }
+#record .buttons .go, #record .buttons .open-file { background: #2f72dc; border-color: #2f72dc; color: #fff; }
+#rec-pill {
+  display: none;
+  position: fixed;
+  left: 12px;
+  bottom: 44px;
+  z-index: 40;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px 5px 12px;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+  font: 600 12px "Segoe UI", Arial, sans-serif;
+  color: #333;
+}
+#rec-pill.open { display: flex; }
+#rec-pill .dot { width: 10px; height: 10px; border-radius: 50%; background: #e03c31; animation: rec-blink 1s steps(2, start) infinite; }
+@keyframes rec-blink { to { visibility: hidden; } }
+#rec-pill .rec-stop { padding: 3px 12px; border: 0; border-radius: 12px; background: #e03c31; color: #fff; font: inherit; cursor: pointer; }

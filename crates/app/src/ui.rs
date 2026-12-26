@@ -14,6 +14,7 @@ const UPDATE_SCRIPT: &str = include_str!("../ui/update.js");
 const GEOMETRY_SCRIPT: &str = include_str!("../ui/geometry.js");
 const FRACTAL_SCRIPT: &str = include_str!("../ui/fractal.js");
 const PYTHON_SCRIPT: &str = include_str!("../ui/script.js");
+const RECORD_SCRIPT: &str = include_str!("../ui/record.js");
 const MAC_SCRIPT: &str = include_str!("../ui/mac.js");
 const JQUERY: &str = include_str!("../ui/vendor/jquery.min.js");
 const MATHQUILL_JS: &str = include_str!("../ui/vendor/mathquill/mathquill.js");
@@ -52,6 +53,7 @@ pub fn panel_html_for(mac: bool) -> String {
         .replace("{{GEOMETRY_SCRIPT}}", GEOMETRY_SCRIPT)
         .replace("{{FRACTAL_SCRIPT}}", FRACTAL_SCRIPT)
         .replace("{{PYTHON_SCRIPT}}", PYTHON_SCRIPT)
+        .replace("{{RECORD_SCRIPT}}", RECORD_SCRIPT)
         .replace("{{SCRIPT}}", SCRIPT)
 }
 
@@ -105,6 +107,7 @@ mod tests {
             ("fractal.js", FRACTAL_SCRIPT),
             ("script.js", PYTHON_SCRIPT),
             ("mac.js", MAC_SCRIPT),
+            ("record.js", RECORD_SCRIPT),
         ] {
             let mut seen = std::collections::HashSet::new();
             for line in src.lines() {
@@ -136,6 +139,7 @@ mod tests {
             "{{DAILY_STYLE}}",
             "{{DAILY_SCRIPT}}",
             "{{UPDATE_SCRIPT}}",
+            "{{RECORD_SCRIPT}}",
         ] {
             assert!(!html.contains(name), "unfilled placeholder {name}");
         }

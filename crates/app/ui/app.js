@@ -4284,6 +4284,7 @@
     else if (b.dataset.file === 'csv') openCsv();
     else if (b.dataset.file === 'help') openHelp();
     else if (b.dataset.file === 'daily') { if (window.daily) window.daily.open(); }
+    else if (b.dataset.file === 'record') { if (window.recorder) window.recorder.open(); }
     else send({ type: b.dataset.file });
   });
   document.addEventListener('mousedown', function () { openDrawer(false); });
