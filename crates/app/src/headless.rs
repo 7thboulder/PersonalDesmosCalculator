@@ -424,6 +424,12 @@ const BENCH_ROWS: &[&str] = &[
 /// Frame budget at 60 frames per second.
 const BUDGET: Duration = Duration::from_micros(16_667);
 
+/// Frames a benchmark draws on a software or virtual adapter. Each one
+/// costs a few hundred milliseconds of per-pixel shading there that isn't
+/// judged, so a few are enough for the app's own times (the slider sweep
+/// still times every one of its positions without drawing).
+const SOFTWARE_FRAMES: u32 = 10;
+
 /// The implicit benchmark set: the graphs Phase 2 is judged on, from a
 /// plain conic to curves that fold across the whole view. Each is timed on
 /// its own, then all of them together.
@@ -473,6 +479,11 @@ pub fn bench_implicit(width: u32, height: u32, frames: u32) -> Result<(), String
     // say nothing about a real graphics card; there only the app's own work
     // is judged, and the per-pixel times are printed for information.
     let software = emulated_gpu(&gpu);
+    let frames = if software {
+        frames.min(SOFTWARE_FRAMES)
+    } else {
+        frames
+    };
     println!(
         "implicit benchmark on {} at {width}x{height}, {frames} frames each{}",
         gpu.describe(),
@@ -690,13 +701,22 @@ pub fn bench_sliders(width: u32, height: u32, frames: u32) -> Result<(), String>
     let mut text = TextAtlas::system();
     let mut engine = Engine::default();
     let mut latex: Vec<String> = BENCH_ROWS.iter().map(|s| s.to_string()).collect();
+    // A software rasterizer (WARP on CI runners, llvmpipe) draws on the
+    // CPU, so it draws only a few frames; every slider position is still
+    // timed below, without drawing.
+    let software = emulated_gpu(&gpu);
+    let drawn = if software {
+        frames.min(SOFTWARE_FRAMES)
+    } else {
+        frames
+    };
 
-    let mut times = Vec::with_capacity(frames as usize);
+    let mut times = Vec::with_capacity(drawn as usize);
     let (mut cpu, mut gpu_time) = (Duration::ZERO, Duration::ZERO);
-    let mut cpu_times = Vec::with_capacity(frames as usize);
+    let mut cpu_times = Vec::with_capacity(drawn as usize);
     let mut vertices_seen = 0;
-    for i in 0..frames {
-        let a = -10.0 + 20.0 * i as f64 / frames.max(2) as f64;
+    for i in 0..drawn {
+        let a = -10.0 + 20.0 * i as f64 / drawn.max(2) as f64;
         latex[0] = format!("a={a:.2}");
         let start = Instant::now();
         engine.update(&rows(&latex));
@@ -737,10 +757,9 @@ pub fn bench_sliders(width: u32, height: u32, frames: u32) -> Result<(), String>
     let avg = times.iter().sum::<Duration>() / times.len().max(1) as u32;
     let p95 = times[(times.len() * 95 / 100).min(times.len() - 1)];
     let max = *times.last().unwrap_or(&Duration::ZERO);
-    // A software adapter (WARP on CI runners, llvmpipe) rasterizes on the
-    // CPU, so its GPU time says nothing about a real graphics card. There the
-    // check is on the app's own work: analysis and scene building.
-    let software = emulated_gpu(&gpu);
+    // A software adapter rasterizes on the CPU, so its GPU time says
+    // nothing about a real graphics card. There the check is on the app's
+    // own work: analysis and scene building.
     if software {
         // The software rasterizer shares the CPU with the app, so analysis
         // and building are timed again on their own, with no frames being
@@ -768,14 +787,14 @@ pub fn bench_sliders(width: u32, height: u32, frames: u32) -> Result<(), String>
     let judged = if software { cpu_p95 } else { p95 };
     let pass = judged <= BUDGET;
     println!(
-        "slider benchmark on {}: {frames} frames at {width}x{height}, {} rows, up to {vertices_seen} vertices\n\
+        "slider benchmark on {}: {drawn} frames drawn at {width}x{height}, {frames} slider positions, {} rows, up to {vertices_seen} vertices\n\
          average {:.2} ms (analyze and build {:.2} ms, GPU {:.2} ms), 95th percentile {:.2} ms, \
          worst {:.2} ms (budget {:.2} ms)\n{}{}",
         gpu.describe(),
         BENCH_ROWS.len(),
         ms(avg),
-        ms(cpu / frames.max(1)),
-        ms(gpu_time / frames.max(1)),
+        ms(cpu / drawn.max(1)),
+        ms(gpu_time / drawn.max(1)),
         ms(p95),
         ms(max),
         ms(BUDGET),
