@@ -424,6 +424,29 @@ pub struct GraphPoints3 {
     pub size: f32,
 }
 
+/// A line through points in space, such as a system's trajectory.
+pub struct GraphPath3 {
+    pub row: u64,
+    pub points: Vec<[f64; 3]>,
+    pub color: [f32; 4],
+    pub width: f32,
+}
+
+/// `lyapunov(f)`: the Lyapunov exponent of x → f(r, x) for each r across
+/// the view, worked out for the view as it is drawn.
+pub struct GraphLyapunov {
+    pub row: u64,
+    pub program: graph_expr::Program,
+    pub start: f64,
+    pub color: [f32; 4],
+    pub width: f32,
+    pub style: LineStyle,
+}
+
+/// How big a section's or an orbit's dots are when the row doesn't say:
+/// thousands of them, so far smaller than a point's.
+const CLOUD_DOT: f32 = 2.5;
+
 /// A polygon's outline in a 3D graph (its fill is a surface).
 pub struct GraphPolygon3 {
     pub row: u64,
@@ -815,6 +838,8 @@ pub struct Engine {
     pub points3: Vec<GraphPoints3>,
     pub curves3: Vec<GraphCurve3>,
     pub polygons3: Vec<GraphPolygon3>,
+    pub paths3: Vec<GraphPath3>,
+    pub lyapunovs: Vec<GraphLyapunov>,
     pub fractals: Vec<GraphFractal>,
     /// Flat or 3D, as the panel last said.
     pub mode: Mode,
@@ -911,6 +936,7 @@ impl Engine {
                 seeds: r["seeds"].as_str().map(str::to_owned),
                 axes: crate::solve::ode_axes(&r["axes"]),
                 start: crate::solve::ode_start(&r["start"]),
+                section: section_input(&r["section"]),
                 derivs: r["derivs"]
                     .as_array()
                     .map_or(&[][..], Vec::as_slice)
@@ -1031,6 +1057,8 @@ impl Engine {
         self.points3.clear();
         self.curves3.clear();
         self.polygons3.clear();
+        self.paths3.clear();
+        self.lyapunovs.clear();
         self.fractals.clear();
         for (row, result) in rows.iter().zip(&results) {
             if row["hidden"].as_bool().unwrap_or(false)
@@ -1053,8 +1081,70 @@ impl Engine {
                     style,
                 });
             }
-            let starts: Vec<Vec<f64>> = result.seeds.iter().map(|s| s.state.clone()).collect();
-            for ode in &result.odes {
+            // With a section on, the dots replace the solution curves.
+            let starts: Vec<Vec<f64>> = match &result.section {
+                Some(_) => Vec::new(),
+                None => result.seeds.iter().map(|s| s.state.clone()).collect(),
+            };
+            let flat = self.mode == Mode::Flat;
+            let cloud_size = row["pointSize"]
+                .as_f64()
+                .map_or(CLOUD_DOT, |s| s.clamp(1.0, 40.0) as f32);
+            if let Some(section) = &result.section {
+                if flat {
+                    let [a, b] = result.ode_axes;
+                    let points: Vec<[f64; 2]> = section
+                        .points
+                        .iter()
+                        .filter_map(|q| Some([*q.get(a)?, *q.get(b)?]))
+                        .collect();
+                    let mut dots = GraphPoints::styled(result.id, points, row);
+                    dots.size = cloud_size;
+                    dots.dots = true;
+                    dots.line = None;
+                    self.points.push(dots);
+                } else {
+                    let points: Vec<[f64; 3]> = section
+                        .points
+                        .iter()
+                        .filter(|q| q.len() == 4)
+                        .map(|q| [q[1], q[2], q[3]])
+                        .collect();
+                    self.points3.push(GraphPoints3 {
+                        row: result.id,
+                        points,
+                        drag: None,
+                        color,
+                        size: cloud_size,
+                    });
+                }
+            }
+            for path in &result.paths3 {
+                self.paths3.push(GraphPath3 {
+                    row: result.id,
+                    points: path.clone(),
+                    color,
+                    width,
+                });
+            }
+            if !result.cloud.is_empty() {
+                let mut dots = GraphPoints::styled(result.id, result.cloud.clone(), row);
+                dots.size = cloud_size;
+                dots.dots = true;
+                dots.line = None;
+                self.points.push(dots);
+            }
+            if let Some(l) = &result.lyapunov {
+                self.lyapunovs.push(GraphLyapunov {
+                    row: result.id,
+                    program: l.program.clone(),
+                    start: l.start,
+                    color,
+                    width,
+                    style,
+                });
+            }
+            for ode in result.odes.iter().filter(|_| flat) {
                 self.odes.push(GraphOde {
                     ode: ode.clone(),
                     starts: starts.clone(),
@@ -1067,7 +1157,8 @@ impl Engine {
                 });
             }
             // Each initial point is a dot of its own, so it can be dragged.
-            for (i, seed) in result.seeds.iter().enumerate() {
+            // (In space, the starts are the row's 3D points.)
+            for (i, seed) in result.seeds.iter().enumerate().filter(|_| flat) {
                 let mut dot = GraphPoints::styled(result.id, vec![seed.at], row);
                 dot.dots = true;
                 dot.line = None;
@@ -1726,6 +1817,23 @@ impl Engine {
                 label: Some(shade.note.clone()),
             });
         }
+        let exponents: Vec<std::sync::Arc<Vec<Vec<[f64; 2]>>>> = self
+            .lyapunovs
+            .iter()
+            .map(|l| self.lyapunov_lines(l, vp))
+            .collect();
+        for (l, lines) in self.lyapunovs.iter().zip(&exponents) {
+            for line in lines.iter() {
+                points.push(Points {
+                    points: line,
+                    color: l.color,
+                    size: 0.0,
+                    style: PointStyle::Filled,
+                    dots: false,
+                    line: Some((l.width, l.style)),
+                });
+            }
+        }
         let fns: Vec<OdeFns> = self.odes.iter().map(|o| OdeFns::of(&o.ode)).collect();
         // A vector field's arrows read it at t = 0.
         let planes: Vec<Option<_>> = self
@@ -1818,6 +1926,74 @@ impl Engine {
         }
         let lines =
             std::sync::Arc::new(vector::streamlines(plane, vp, scale as f64, style.density));
+        cache.push((key, lines.clone()));
+        if cache.len() > 16 {
+            cache.remove(0);
+        }
+        lines
+    }
+
+    /// A `lyapunov(f)` row's curve over `vp`: the exponent at each pixel
+    /// column's r, broken where the orbit escapes. Kept while the view and
+    /// the function stay the same.
+    fn lyapunov_lines(
+        &self,
+        l: &GraphLyapunov,
+        vp: &Viewport,
+    ) -> std::sync::Arc<Vec<Vec<[f64; 2]>>> {
+        let (x0, x1) = vp.x_range();
+        let columns = (vp.width_px.max(1.0) as usize).clamp(2, 4000);
+        let mut key = mix(0x1a9u64, mix(l.program.fingerprint(), l.start.to_bits()));
+        for v in [x0, x1, columns as f64] {
+            key = mix(key, v.to_bits());
+        }
+        let mut cache = self.streamlines.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, lines)) = cache.iter().find(|(k, _)| *k == key) {
+            return lines.clone();
+        }
+        drop(cache);
+        let program = &l.program;
+        let rs: Vec<f64> = (0..=columns)
+            .map(|i| x0 + (x1 - x0) * i as f64 / columns as f64)
+            .collect();
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let chunk = rs.len().div_ceil(threads);
+        let values: Vec<f64> = std::thread::scope(|s| {
+            let jobs: Vec<_> = rs
+                .chunks(chunk.max(1))
+                .map(|part| {
+                    s.spawn(move || {
+                        part.iter()
+                            .map(|&r| {
+                                graph_expr::chaos::lyapunov(
+                                    &|x| program.eval2(r, x),
+                                    l.start,
+                                    graph_expr::chaos::LYAPUNOV_SETTLE,
+                                    graph_expr::chaos::LYAPUNOV_STEPS,
+                                )
+                            })
+                            .collect::<Vec<f64>>()
+                    })
+                })
+                .collect();
+            jobs.into_iter()
+                .flat_map(|j| j.join().unwrap_or_default())
+                .collect()
+        });
+        let mut lines: Vec<Vec<[f64; 2]>> = Vec::new();
+        let mut line = Vec::new();
+        for (&r, &v) in rs.iter().zip(&values) {
+            if v.is_finite() {
+                line.push([r, v]);
+            } else if !line.is_empty() {
+                lines.push(std::mem::take(&mut line));
+            }
+        }
+        if !line.is_empty() {
+            lines.push(line);
+        }
+        let lines = std::sync::Arc::new(lines);
+        let mut cache = self.streamlines.lock().unwrap_or_else(|e| e.into_inner());
         cache.push((key, lines.clone()));
         if cache.len() > 16 {
             cache.remove(0);
@@ -2065,6 +2241,11 @@ impl Engine {
             lines.reserve(parts.iter().map(Vec::len).sum());
             for part in parts {
                 lines.extend(part);
+            }
+            for p in &self.paths3 {
+                let width = p.width * scale * bold(p.row);
+                let color = p.color;
+                three::path_3d(view, &p.points, width, &|_| color, &mut lines);
             }
             for p in &self.polygons3 {
                 let width = p.width * scale * bold(p.row);
@@ -2771,6 +2952,7 @@ type Fn3<'a> = Box<dyn Fn(f64, f64, f64) -> f64 + Sync + 'a>;
 enum OdeFns<'a> {
     One(Fn1<'a>),
     Two(Fn3<'a>, Fn3<'a>),
+    Many(usize, Box<graph_expr::chaos::Flow<'a>>),
 }
 
 impl<'a> OdeFns<'a> {
@@ -2784,6 +2966,7 @@ impl<'a> OdeFns<'a> {
                 Box::new(move |t, x, y| f.eval3(x, y, t)),
                 Box::new(move |t, x, y| g.eval3(x, y, t)),
             ),
+            Ode::System3 { .. } => OdeFns::Many(3, ode.flow().expect("a system is a flow")),
         }
     }
 
@@ -2801,6 +2984,10 @@ impl<'a> OdeFns<'a> {
                 f: f.as_ref(),
                 g: g.as_ref(),
                 autonomous: !(pf.uses_z() || pg.uses_z()),
+            },
+            (OdeFns::Many(n, f), _) => Equation::Flow {
+                n: *n,
+                f: f.as_ref(),
             },
             _ => unreachable!("made by OdeFns::of"),
         }
@@ -2943,6 +3130,19 @@ fn check_rows(inputs: &[RowInput], steps: &[bool]) -> Vec<Option<Value>> {
 }
 
 /// A calculus tool row's menu settings.
+/// A differential equation's Poincaré section, as the panel sends it:
+/// `{"every": true, "latex": "2\\pi", "points": "2000"}`, or nothing when off.
+fn section_input(v: &Value) -> Option<graph_expr::SectionInput> {
+    if !v.is_object() {
+        return None;
+    }
+    Some(graph_expr::SectionInput {
+        every: v["every"].as_bool().unwrap_or(false),
+        latex: v["latex"].as_str().unwrap_or("").to_owned(),
+        points: v["points"].as_str().unwrap_or("").to_owned(),
+    })
+}
+
 fn tool_options(tool: &Value) -> graph_expr::ToolOptions {
     graph_expr::ToolOptions {
         method: tool["method"].as_str().map(str::to_owned),
@@ -3195,15 +3395,23 @@ fn row_json(r: &RowAnalysis, defined: &HashMap<&str, u64>, degrees: bool) -> Val
             "names": r.ode_names,
             "axes": r.ode_axes,
             "autonomous": r.ode_autonomous,
+            // A system drawn in space: its starts are 3D points and there
+            // are no axes to choose.
+            "space": r.parameter.is_some(),
             // Where each start is, so changing the axes can keep it.
             "states": r.seeds_fixed.then(|| r.seeds.iter().map(|s| &s.state).collect::<Vec<_>>()),
             "error": r.seeds_error,
             "derivsError": r.derivs_error,
         })),
+        "section": r.section.as_ref().map(|s| json!({
+            "error": s.error,
+            "count": s.points.len(),
+        })),
         "parameter": r.parameter.as_ref().map(|p| json!({
             "name": p.name,
             "latex": name_latex(p.name),
             "default": match p.name {
+                _ if r.ode.is_some() => ["0", "50"],
                 "theta" if degrees => ["0", "2160"],
                 "theta" => ["0", "12\\pi"],
                 _ => ["0", "1"],
@@ -3313,6 +3521,53 @@ mod tests {
             .expect("div F shades the plane");
         // div (x², y) = 2x + 1, about 20 across most of a ±13 view.
         assert!(heat.complex && heat.line_px > 5.0, "{}", heat.line_px);
+    }
+
+    #[test]
+    fn chaos_rows_draw_sections_orbits_and_exponents() {
+        let lorenz = "x'=10\\left(y-x\\right),y'=x\\left(28-z\\right)-y,z'=xy-\\frac{8}{3}z";
+        let mut engine = Engine::default();
+        let reply = engine.update(&json!([
+            {"id": 1, "latex": lorenz, "seeds": "\\left(1,1\\right)", "derivs": ["", "27"],
+             "section": {"every": false, "latex": "z=27", "points": "200"}},
+            {"id": 2, "latex": "P\\left(x,y\\right)=\\left(1-1.4x^{2}+y,0.3x\\right)", "hidden": true},
+            {"id": 3, "latex": "\\operatorname{orbit}\\left(P,\\left(0,0\\right),1000\\right)"},
+            {"id": 4, "latex": "f\\left(r,x\\right)=rx\\left(1-x\\right)"},
+            {"id": 5, "latex": "\\operatorname{lyapunov}\\left(f\\right)"},
+        ]));
+        assert_eq!(reply[0]["section"]["count"], 200, "{}", reply[0]);
+        assert_eq!(reply[0]["ode"]["space"], false);
+        // The section's dots replace the solution curves.
+        assert!(engine.odes.iter().all(|o| o.starts.is_empty()));
+        let dots: Vec<&GraphPoints> = engine.points.iter().filter(|p| p.row == 1).collect();
+        assert!(dots
+            .iter()
+            .any(|p| p.points.len() == 200 && p.size == CLOUD_DOT));
+        let orbit: Vec<&GraphPoints> = engine.points.iter().filter(|p| p.row == 3).collect();
+        assert_eq!(orbit.len(), 1);
+        assert_eq!(orbit[0].points.len(), 1001);
+        assert_eq!(engine.lyapunovs.len(), 1);
+        let mut vp = Viewport::new(400.0, 300.0);
+        vp.center = [3.0, 0.0];
+        vp.units_per_px = 2.0 / 400.0;
+        let lines = engine.lyapunov_lines(&engine.lyapunovs[0], &vp);
+        let at4 = lines.iter().flatten().last().unwrap();
+        assert!(
+            (at4[0] - 4.0).abs() < 1e-9 && (at4[1] - 2f64.ln()).abs() < 0.05,
+            "{at4:?}"
+        );
+
+        // In 3D the system's path is drawn through space.
+        let mut engine = Engine::default();
+        engine.mode = Mode::ThreeD;
+        let reply =
+            engine.update(&json!([{"id": 1, "latex": lorenz, "seeds": "\\left(1,1,1\\right)"}]));
+        assert_eq!(reply[0]["error"], Value::Null, "{}", reply[0]);
+        assert_eq!(reply[0]["ode"]["space"], true);
+        assert_eq!(reply[0]["parameter"]["default"][1], "50");
+        assert_eq!(engine.paths3.len(), 1);
+        assert_eq!(engine.points3.len(), 1);
+        assert!(engine.odes.is_empty());
     }
 
     #[test]

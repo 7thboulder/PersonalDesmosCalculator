@@ -537,6 +537,11 @@ impl Program {
         self.run(x, at(0), at(1), &mut locals)
     }
 
+    /// True when the program reads the further value `Arg::Extra(k)`.
+    pub fn reads_extra(&self, k: u8) -> bool {
+        self.reads(&|a| a == Arg::Extra(k))
+    }
+
     /// True when the program reads z, so it is a relation in space.
     pub fn uses_z(&self) -> bool {
         self.reads(&|a| a == Arg::Z)
