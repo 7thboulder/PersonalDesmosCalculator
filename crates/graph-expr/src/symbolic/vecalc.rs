@@ -1499,7 +1499,7 @@ fn classify(h: &[Vec<Sym>]) -> &'static str {
 
 /// Exact-looking roots of a system: Newton's method from a grid of starts,
 /// each answer made exact where it can be, and kept only if it checks.
-fn roots_of(eqs: &[Sym], vars: &[String], extra: &[String]) -> Vec<Vec<Sym>> {
+pub(super) fn roots_of(eqs: &[Sym], vars: &[String], extra: &[String]) -> Vec<Vec<Sym>> {
     let all: Vec<String> = vars.iter().chain(extra).cloned().collect();
     let k = all.len();
     let jac: Vec<Vec<Sym>> = eqs
@@ -1568,7 +1568,7 @@ fn roots_of(eqs: &[Sym], vars: &[String], extra: &[String]) -> Vec<Vec<Sym>> {
 }
 
 /// A number as an exact value when one is close enough.
-fn exact(v: f64) -> Sym {
+pub(super) fn exact(v: f64) -> Sym {
     if v.abs() < 1e-10 {
         return n(0);
     }

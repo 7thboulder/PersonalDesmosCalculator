@@ -1501,10 +1501,18 @@
     close.addEventListener('click', function () { closeSolve(line); });
     head.appendChild(close);
     box.appendChild(head);
+    var summary = r.summary || [];
+    if (summary.length && window.solveSummaryTable) box.appendChild(window.solveSummaryTable(summary, null));
     var list = document.createElement('ol');
     list.className = 'dsolve-steps';
     (r.steps || []).forEach(function (st) {
       var li = document.createElement('li');
+      if (st.note && st.note.indexOf('\u00a7 ') === 0) {
+        li.className = 'dsolve-heading';
+        li.textContent = st.note.slice(2);
+        list.appendChild(li);
+        return;
+      }
       if (st.note) {
         var note = document.createElement('div');
         note.className = 'note';
@@ -1515,7 +1523,7 @@
       list.appendChild(li);
     });
     if (list.firstChild) box.appendChild(list);
-    if (r.result) box.appendChild(staticBlock('dsolve-result', r.result));
+    if (r.result && !summary.length) box.appendChild(staticBlock('dsolve-result', r.result));
     if (r.error) {
       var err = document.createElement('div');
       err.className = 'dsolve-error';
@@ -1535,7 +1543,10 @@
     var steps = (r.steps || []).map(function (s) { return s.latex; });
     // The answer, unless the last step already ends with it.
     var last = steps[steps.length - 1] || '';
-    if (r.result && last.slice(relationAt(last) + 1) !== r.result && last !== r.result) {
+    if (r.summary && r.summary.length) {
+      // Curve analysis: its findings, one line each, after the working.
+      r.summary.forEach(function (l) { steps.push(l.latex); });
+    } else if (r.result && last.slice(relationAt(last) + 1) !== r.result && last !== r.result) {
       steps.push(r.result);
     }
     steps.forEach(function (latex) {
@@ -2239,6 +2250,8 @@
       }
     } else if (ctrl && e.altKey && !e.shiftKey && k === 's') {
       solveLine(currentLine(), null);
+    } else if (ctrl && e.altKey && !e.shiftKey && k === 'a') {
+      solveLine(currentLine(), 'analyze');
     } else if (ctrl && e.shiftKey && !e.altKey && k === 'g') {
       graphLine(currentLine());
     }

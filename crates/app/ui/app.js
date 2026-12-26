@@ -2468,6 +2468,43 @@
     return div;
   }
 
+  // A step note that starts with this is a section heading.
+  var HEADING = '\u00a7 ';
+
+  // The findings of a report that lists several (curve analysis): label,
+  // maths, and a + button for the ones the graph can draw.
+  function summaryTable(lines, add) {
+    var box = document.createElement('div');
+    box.className = 'steps-summary';
+    lines.forEach(function (l) {
+      var item = document.createElement('div');
+      item.className = 'summary-item';
+      var label = document.createElement('div');
+      label.className = 'summary-label';
+      label.textContent = l.label;
+      item.appendChild(label);
+      var body = document.createElement('div');
+      body.className = 'summary-math';
+      var span = document.createElement('span');
+      body.appendChild(span);
+      MQ.StaticMath(span).latex(l.latex);
+      if (l.row && add) {
+        var b = document.createElement('button');
+        b.className = 'summary-add';
+        b.textContent = '+';
+        b.title = 'Add to the graph';
+        b.addEventListener('mousedown', function (e) { e.preventDefault(); });
+        b.addEventListener('click', function () { add(l.row); });
+        body.appendChild(b);
+      }
+      item.appendChild(body);
+      box.appendChild(item);
+    });
+    return box;
+  }
+  window.solveSummaryTable = summaryTable;
+  window.solveHeading = HEADING;
+
   function showSteps(row, r) {
     row.el.classList.remove('solving');
     var box = row.stepsEl;
@@ -2499,10 +2536,36 @@
     stale.appendChild(again);
     box.appendChild(stale);
 
+    // Curve analysis: the findings first, one per line, each with a + that
+    // adds what it can draw to the graph; the working below, in sections
+    // that open when clicked.
+    var summary = r.summary || [];
+    if (summary.length) box.appendChild(summaryTable(summary, function (latex) {
+      addRow(latex, indexOf(row) + 1);
+      sendRows();
+    }));
     var list = document.createElement('ol');
-    list.className = 'steps-list';
+    list.className = 'steps-list' + (summary.length ? ' sectioned' : '');
+    var section = null;
     (r.steps || []).forEach(function (st) {
       var li = document.createElement('li');
+      if (st.note && st.note.indexOf(HEADING) === 0) {
+        li.className = 'step-heading' + (summary.length ? ' shut' : '');
+        li.textContent = st.note.slice(HEADING.length);
+        li.title = 'Show or hide this part of the working';
+        var items = [];
+        li.addEventListener('click', function () {
+          var shut = li.classList.toggle('shut');
+          items.forEach(function (it) { it.classList.toggle('hidden', shut); });
+        });
+        section = items;
+        list.appendChild(li);
+        return;
+      }
+      if (section) {
+        section.push(li);
+        if (summary.length) li.classList.add('hidden');
+      }
       if (st.note) {
         var note = document.createElement('div');
         note.className = 'step-note';
@@ -2514,7 +2577,7 @@
     });
     box.appendChild(list);
 
-    if (r.result) {
+    if (r.result && !summary.length) {
       var res = mathBlock('steps-result', r.result);
       if (r.answer) {
         var add = document.createElement('button');
@@ -3932,6 +3995,9 @@
       focusRow(Math.max(0, activeIndex()));
     } else if (ctrl && e.altKey && k === 's') {
       requestSolve(row, null);
+    } else if (ctrl && e.altKey && k === 'a') {
+      // Curve analysis of the row: domain, extrema, asymptotes and the rest.
+      requestSolve(row, 'analyze');
     } else if (ctrl && e.altKey && k === 'k') {
       showKeypad(!keypad.classList.contains('open'));
     } else if (ctrl && e.shiftKey && !e.altKey && k === 'd') {

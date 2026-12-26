@@ -36,7 +36,7 @@ fn with_k(at: &Sym, k: &str, i: i128) -> Sym {
     at.subs_var(k, &n(i))
 }
 
-fn tidy_value(s: &Sym) -> Sym {
+pub(super) fn tidy_value(s: &Sym) -> Sym {
     let first = nice(&expand(s));
     if first.size() > 120 {
         return first;
@@ -73,7 +73,7 @@ fn kind_at(f: &Sym, f2: &Sym, v: &str, x: f64) -> Kind {
 
 /// The largest and smallest values `f` takes on a wide sample of points,
 /// to tell an overall maximum from a merely local one.
-fn sampled_range(f: &Sym, v: &str) -> (f64, f64) {
+pub(super) fn sampled_range(f: &Sym, v: &str) -> (f64, f64) {
     let mut lo = f64::INFINITY;
     let mut hi = f64::NEG_INFINITY;
     let mut take = |x: f64| {
