@@ -7,7 +7,7 @@ use super::latex::{latex, name};
 use super::poly;
 use super::sym::*;
 use super::trigint;
-use super::{out_of_time, Steps};
+use super::{nice, out_of_time, Steps};
 
 /// `\int_a^b u\,dx`.
 pub fn di(u: &Sym, v: &str, a: &str, b: &str) -> String {
@@ -119,6 +119,9 @@ pub(super) fn integ(e: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Sy
     if let Some(r) = odd_power(e, v, st, depth) {
         return Some(r);
     }
+    if let Some(r) = gaussian_moment(e, v, st, depth) {
+        return Some(r);
+    }
     if let Some(r) = exp_trig(e, v, st) {
         return Some(r);
     }
@@ -141,6 +144,9 @@ pub(super) fn integ(e: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Sy
         return Some(r);
     }
     if let Some(r) = derivative_of_part(e, v, st) {
+        return Some(r);
+    }
+    if let Some(r) = quadratic_power(e, v, st) {
         return Some(r);
     }
     if let Some(r) = rational(e, v, st, depth) {
@@ -1183,4 +1189,123 @@ mod tests {
         check(div(powi(x.clone(), 3), sub(powi(x.clone(), 2), n(4))));
         check(div(n(1), mul2(x.clone(), powi(add2(x.clone(), n(1)), 2))));
     }
+}
+
+
+/// xᵏe^{ax²} for k ≥ 1, by parts with u = xᵏ⁻¹ and dv = x e^{ax²} dx:
+/// ∫xᵏe^{ax²} = xᵏ⁻¹e^{ax²}/(2a) − (k−1)/(2a) ∫xᵏ⁻²e^{ax²}, down to
+/// x e^{ax²} (a power of e) or e^{ax²} (erf).
+fn gaussian_moment(e: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Sym> {
+    let mut k: i128 = 0;
+    let mut a: Option<Sym> = None;
+    for f in e.factors() {
+        match &f {
+            Sym::Var(x) if x == v => k += 1,
+            Sym::Pow(b, p) if matches!(&**b, Sym::Var(x) if x == v) => {
+                let q = p.as_q().filter(|q| q.is_int() && q.n > 0 && q.n < 40)?;
+                k += q.n;
+            }
+            Sym::Pow(b, p) if **b == var("e") => {
+                let c = poly::coeffs(p, v)?;
+                if c.len() != 3 || !c[1].is_zero() || !c[0].is_zero() || !c[2].is_constant() || a.is_some() {
+                    return None;
+                }
+                a = Some(c[2].clone());
+            }
+            _ => return None,
+        }
+    }
+    let a = a?;
+    if k < 2 {
+        return None;
+    }
+    let x = var(v);
+    let g = exp(mul2(a.clone(), powi(x.clone(), 2)));
+    let two_a = mul2(n(2), a.clone());
+    let first = div(mul2(powi(x.clone(), k - 1), g.clone()), two_a.clone());
+    let lower = if k == 2 { g.clone() } else { mul2(powi(x.clone(), k - 2), g.clone()) };
+    let coef = div(n(k - 1), two_a);
+    st.push(
+        format!(
+            "By parts with $u={}$ and $dv={}e^{{{}}}\\ d{}$, so $v=\\frac{{e^{{{}}}}}{{{}}}$",
+            latex(&powi(x.clone(), k - 1)),
+            name(v),
+            latex(&mul2(a.clone(), powi(x.clone(), 2))),
+            name(v),
+            latex(&mul2(a.clone(), powi(x.clone(), 2))),
+            latex(&mul2(n(2), a.clone())),
+        ),
+        format!(
+            "{}={}-{}{}",
+            ii(e, v),
+            latex(&first),
+            paren(&coef),
+            ii(&lower, v)
+        ),
+    );
+    let rest = integ(&lower, v, st, depth + 1)?;
+    Some(sub(first, mul2(coef, rest)))
+}
+
+/// 1/(ax² + c)ⁿ with a, c > 0 and n ≥ 2, by the reduction formula
+/// Iₙ = x/(2k(n−1)(x²+k)ⁿ⁻¹) + (2n−3)/(2k(n−1)) Iₙ₋₁ with k = c/a,
+/// down to I₁ = arctan(x/√k)/√k: one step per use, and no nesting of
+/// substitutions deep enough to run out of room.
+fn quadratic_power(e: &Sym, v: &str, st: &mut Steps) -> Option<Sym> {
+    let Sym::Pow(b, p) = e else { return None };
+    let q = p.as_q().filter(|q| q.is_int() && q.n <= -2 && q.n >= -12)?;
+    let c = poly::rational(&poly::coeffs(b, v)?)?;
+    if c.len() != 3 || !c[1].is_zero() || c[0].n <= 0 || c[2].n <= 0 {
+        return None;
+    }
+    let big_n = -q.n;
+    let k = c[0].div(c[2])?;
+    let x = var(v);
+    let kk = Sym::Num(k);
+    let base = add2(powi(x.clone(), 2), kk.clone());
+    let scale = nice(&pow(Sym::Num(c[2]), n(-big_n)));
+    let i_of = |m: i128| ii(&pow(base.clone(), n(-m)), v);
+    let mark = st.mark();
+    if !scale.is_int(1) {
+        st.push(
+            format!("Take ${}$ out of the bracket", latex(&Sym::Num(c[2]))),
+            format!("{}={}{}", ii(e, v), paren(&scale), i_of(big_n)),
+        );
+    }
+    let rk = sqrt(kk.clone());
+    let mut acc = nice(&div(func(Func::Atan, div(x.clone(), rk.clone())), rk.clone()));
+    // Build Iₙ from I₁ upward; show the steps from the top down.
+    let mut lines = Vec::new();
+    for m in 2..=big_n {
+        let d = mul2(n(2 * (m - 1)), kk.clone());
+        let first = div(x.clone(), mul2(d.clone(), pow(base.clone(), n(m - 1))));
+        let coef = nice(&div(n(2 * m - 3), d));
+        lines.push((
+            m,
+            format!("{}={}+{}{}", i_of(m), latex(&first), paren(&coef), i_of(m - 1)),
+        ));
+        acc = nice(&add2(first, mul2(coef, acc)));
+    }
+    for (i, (m, l)) in lines.into_iter().rev().enumerate() {
+        let note = if i == 0 {
+            format!(
+                "Reduction formula: $\\int\\frac{{d{x}}}{{({x}^2+k)^n}}=\\frac{{{x}}}{{2k(n-1)({x}^2+k)^{{n-1}}}}+\\frac{{2n-3}}{{2k(n-1)}}\\int\\frac{{d{x}}}{{({x}^2+k)^{{n-1}}}}$, with $n={m}$",
+                x = name(v)
+            )
+        } else {
+            format!("The reduction formula again, with $n={m}$")
+        };
+        st.push(note, l);
+    }
+    st.push(
+        "The integral of 1/(x² + k) is arctan(x/√k)/√k",
+        format!("{}={}", i_of(1), latex(&div(func(Func::Atan, div(x.clone(), rk.clone())), rk))),
+    );
+    let out = nice(&mul2(scale, acc));
+    if !trigint::same_derivative(&out, e, v) {
+        st.undo(mark);
+        return None;
+    }
+    st.push("Put the pieces together", format!("{}={}", ii(e, v), latex(&out)));
+    Some(out)
 }

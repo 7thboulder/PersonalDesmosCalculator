@@ -388,6 +388,11 @@ pub(crate) enum End {
 /// None) from `side`: exactly when the working finds it and the engine's
 /// numeric limit agrees, else the engine's number.
 pub(crate) fn end_value(f: &Sym, v: &str, at: Option<&Sym>, sign: i8, side: i8) -> End {
+    if at.is_none() {
+        if let Some(value) = erf_terms_at_infinity(f, v, sign) {
+            return End::Exact(value);
+        }
+    }
     let point = match at {
         Some(a) => format!("{}^{{{}}}", latex(a), if side > 0 { "+" } else { "-" }),
         None if sign > 0 => "\\infty".into(),
@@ -727,4 +732,74 @@ fn repeated_lhopital(top: &Sym, bottom: &Sym, v: &str, a: &Sym, st: &mut Steps) 
         return Some(value);
     }
     None
+}
+
+
+/// At ±∞, a sum over one denominator holding erf(ax) (as the antiderivative
+/// of x²e^{−x²} does): taken term by term, erf(ax) → ±1, and each other
+/// term must die away (a power of x times e^{−x²}). The limit, or None.
+fn erf_terms_at_infinity(f: &Sym, v: &str, sign: i8) -> Option<Sym> {
+    let mut has_erf = false;
+    let mut has_atan = false;
+    super::trigint::walk(f, &mut |t| match t {
+        Sym::Fn(Func::Erf | Func::Erfc, a) if a.has(v) => has_erf = true,
+        Sym::Fn(Func::Atan, a) if a.has(v) => has_atan = true,
+        _ => {}
+    });
+    if !has_erf && !has_atan {
+        return None;
+    }
+    let (top, bottom) = num_den(f);
+    let mut total = Vec::new();
+    for t in expand(&top).terms() {
+        let term = nice(&div(t, bottom.clone()));
+        let swapped = super::tidy::map(&term, &|u| match u {
+            Sym::Fn(g @ (Func::Erf | Func::Erfc | Func::Atan), a) => {
+                let c = poly::coeffs(a, v)?;
+                if c.len() != 2 || !c[1].is_constant() || c[1].value() == 0.0 {
+                    return None;
+                }
+                let dir = c[1].value().signum() * f64::from(sign);
+                Some(match (g, dir > 0.0) {
+                    (Func::Atan, true) => div(var("pi"), n(2)),
+                    (Func::Atan, false) => div(var("pi"), n(-2)),
+                    (Func::Erf, true) => n(1),
+                    (Func::Erf, false) => n(-1),
+                    (_, true) => n(0),
+                    (_, false) => n(2),
+                })
+            }
+            _ => None,
+        });
+        let swapped = nice(&swapped);
+        if swapped.has(v) {
+            // A rational part: its limit is read off the top degrees.
+            let (p, q) = num_den(&swapped);
+            if let (Some(pc), Some(qc)) = (poly::coeffs(&expand(&p), v), poly::coeffs(&expand(&q), v)) {
+                if pc.iter().chain(qc.iter()).all(|c| !c.has(v)) && !qc.is_empty() {
+                    if pc.len() < qc.len() {
+                        continue;
+                    }
+                    if pc.len() == qc.len() {
+                        total.push(div(pc[pc.len() - 1].clone(), qc[qc.len() - 1].clone()));
+                        continue;
+                    }
+                    return None;
+                }
+            }
+            // Otherwise it must die away: tiny and shrinking far out.
+            let at = |x: f64| swapped.eval(&|nm: &str| (nm == v).then_some(f64::from(sign) * x));
+            let (a, b) = (at(20.0), at(40.0));
+            if !(a.is_finite() && b.is_finite() && b.abs() < 1e-30 && b.abs() <= a.abs()) {
+                return None;
+            }
+        } else {
+            total.push(swapped);
+        }
+    }
+    let value = nice(&add(total));
+    let far_at = if has_atan { 1e7 } else { 6.0 };
+    let far = f.eval(&|nm: &str| (nm == v).then_some(f64::from(sign) * far_at));
+    let tol = if has_atan { 1e-5 } else { 1e-6 };
+    (far.is_finite() && (far - value.value()).abs() < tol * (1.0 + value.value().abs())).then_some(value)
 }
