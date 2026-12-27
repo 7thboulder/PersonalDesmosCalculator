@@ -5,6 +5,20 @@ The app shows this list under Updates → Changelog. CI adds an entry for any
 pull request missing here (tools/changelog.py), and entries can be edited
 by hand.
 
+## #108 · 2026-12-27 · Live PDE simulation: heat, waves and any u_t = … row play out on the graph
+- The right side can read u, u_x … u_xxxx, u_y … u_yyyy, u_xy, ∇²u, x, y, t and sliders.
+- Condition rows (the same ones Solve uses): `u(x,0)=f` start (0 without one), `u_t(x,0)=g` starting speed, `u(a,t)=…` held end (can move with t), `u_x(a,t)=…` slope, `u(-π,t)=u(π,t)` joined ends. An axis with no ends runs -10..10 with free ends.
+- u(x,t) draws as a moving curve; u(x,y,t) as a blue–red color map in 2D and a moving surface in 3D.
+- Simulations wait for **Play**. Under the row: Play/pause, ⟲ back to the start, speed 0.05×–100×, the time, and a **time slider** from the start to a typed end (10 by default) that goes to any moment. Going back restores the nearest saved state (200 per line, 40 per plane) and…
+- Moving a slider in the equation works out the same moment again under the new value. A second row for the same start, speed or end is marked as unused. Graphs open with simulations paused.
+
+## #104 · 2026-12-27 · Add a command palette (Ctrl+Shift+P)
+- **Commands:** everything in the + menu, each calculus tool and fractal, 2D/3D/Geometry, the geometry tools (in geometry mode), My graphs, open/save/import/export/CSV, undo/redo, Solve, keypad, help tabs, reference, updates, daily problems, and the document's own commands (live…
+- **Settings:** every option in the wrench menu, with its current value (On/Off/Current): grid, axes, polar, degrees, log axes, 3D views, spin, clip to box, the normal distribution helper, fractal smoothing, the Python rounding option, plus the update settings, the daily…
+- **Symbols:** Greek letters, Desmos's typed words (sqrt, sum, int, abs, floor…), and every typing shortcut (;pd, ;R, your own). Enter types the symbol at the cursor. Templates put the cursor in the first box, as when you type them.
+- **Functions:** the function list from the help box, typed in as its example.
+- **Reference:** jump to any section, or "Search the reference for …".
+
 ## #110 · 2026-12-26 · Cut the slowdowns across the app, including fractal zooming
 - Cuts every slowdown from the slowdown list, plus fractal zooming. Each case is now within 20x of the least work it can do (fractals within 30x). Before, after and floor for each case: Speedups and how close each is to its floor.
 - **Documents**: layout writes first, then reads; cached LaTeX; undo compares strings. 600 lines: 119 → 6.4 ms a key (a bare text box in the same page: 5.6 ms).
