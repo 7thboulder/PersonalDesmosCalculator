@@ -980,12 +980,46 @@ impl Parser {
                     e = Expr::Filter(Box::new(e), Box::new(mask));
                     continue;
                 }
+                // `L[3...]`: from the third element to the last.
+                if let Some(start) = self.open_range() {
+                    let end = Expr::Call(Builtin::Length, vec![e.clone()]);
+                    e = Expr::Index(
+                        Box::new(e),
+                        Box::new(Expr::Range(Box::new(start), None, Box::new(end))),
+                    );
+                    continue;
+                }
                 let index = match self.list()? {
                     Expr::List(mut items) if items.len() == 1 => items.remove(0),
                     other => other,
                 };
                 e = Expr::Index(Box::new(e), Box::new(index));
             } else if self.eat(&Tok::Dot) {
+                // `T.p`, `T.pleft`, `T.conf(0.95).lower`, `T.null(2).p`:
+                // values read off a test or an interval.
+                if let Some((prop, len)) = self.test_prop() {
+                    use crate::ast::TestProp;
+                    self.pos += len;
+                    // `T.conf(c).lower`: the bound of the interval at level c.
+                    if let Expr::Shape(ShapeFn::TestValue(TestProp::Conf), parts) = &e {
+                        if matches!(prop, TestProp::Lower | TestProp::Upper) {
+                            e = Expr::Shape(ShapeFn::TestValue(prop), parts.clone());
+                            continue;
+                        }
+                    }
+                    if matches!(prop, TestProp::Null | TestProp::Conf) {
+                        let args = self.paren_args()?;
+                        if args.len() != 1 {
+                            return Err("Try T.null(v), or T.conf(0.95).lower".into());
+                        }
+                        let mut all = vec![e];
+                        all.extend(args);
+                        e = Expr::Shape(ShapeFn::TestValue(prop), all);
+                    } else {
+                        e = Expr::Shape(ShapeFn::TestValue(prop), vec![e]);
+                    }
+                    continue;
+                }
                 e = match self.next() {
                     Some(Tok::Letter(l)) if l == "x" => Expr::Coord(Box::new(e), Coord::X),
                     Some(Tok::Letter(l)) if l == "y" => Expr::Coord(Box::new(e), Coord::Y),
@@ -1042,6 +1076,43 @@ impl Parser {
                 return Ok(e);
             }
         }
+    }
+
+    /// A test value's name right after a '.', as letters or an operator
+    /// name, with how many tokens it takes (the longest name that fits).
+    fn test_prop(&self) -> Option<(crate::ast::TestProp, usize)> {
+        use crate::ast::TestProp;
+        if let Some(Tok::OpName(n)) = self.peek() {
+            return TestProp::from_name(n).map(|p| (p, 1));
+        }
+        let mut word = String::new();
+        let mut best = None;
+        for (i, t) in self.toks[self.pos..].iter().enumerate().take(8) {
+            match t {
+                Tok::Letter(l) if l.len() == 1 => word.push_str(l),
+                _ => break,
+            }
+            let len = i + 1;
+            if let Some(p) = TestProp::from_name(&word) {
+                best = Some((p, len));
+            }
+        }
+        // A lone .x, .y, .z stays a coordinate; .p is a test's p-value
+        // only, since points have no .p.
+        best
+    }
+
+    /// The start of `L[3...]`, with the closing bracket eaten. None (and
+    /// nothing eaten) for anything else.
+    fn open_range(&mut self) -> Option<Expr> {
+        let start = self.pos;
+        if let Ok(first) = self.expr() {
+            if self.eat(&Tok::Dots) && self.eat(&Tok::RBracket) {
+                return Some(first);
+            }
+        }
+        self.pos = start;
+        None
     }
 
     /// The condition in `L[L > 0]`, as `{L > 0: 1}`, with the closing
@@ -1657,6 +1728,39 @@ impl Parser {
     }
 
     fn function(&mut self, name: &str) -> Result<Expr, String> {
+        // Desmos 3D's sphere(C, r): the surface over u and v from 0 to 1.
+        if name == "sphere" {
+            if self.peek() != Some(&Tok::LParen) {
+                return Err("Try sphere(C, r), with C the centre".into());
+            }
+            let args = self.paren_args()?;
+            let [centre, r] = args.as_slice() else {
+                return Err("Try sphere(C, r), with C the centre".into());
+            };
+            let (cx, cy, cz) = match centre {
+                Expr::Point(a, b) => ((**a).clone(), (**b).clone(), Expr::Num(0.0)),
+                Expr::Point3(a, b, c) => ((**a).clone(), (**b).clone(), (**c).clone()),
+                c => (
+                    Expr::Coord(Box::new(c.clone()), Coord::X),
+                    Expr::Coord(Box::new(c.clone()), Coord::Y),
+                    Expr::Coord(Box::new(c.clone()), Coord::Z),
+                ),
+            };
+            let pi = || Expr::Var("pi".into());
+            let mul = |a: Expr, b: Expr| Expr::bin(Expr::Mul, a, b);
+            let polar = mul(pi(), Expr::Var("u".into()));
+            let around = mul(mul(Expr::Num(2.0), pi()), Expr::Var("v".into()));
+            let call = |b: Builtin, e: &Expr| Expr::Call(b, vec![e.clone()]);
+            let sin_u = call(Builtin::Sin, &polar);
+            let x = mul(r.clone(), mul(sin_u.clone(), call(Builtin::Cos, &around)));
+            let y = mul(r.clone(), mul(sin_u, call(Builtin::Sin, &around)));
+            let z = mul(r.clone(), call(Builtin::Cos, &polar));
+            return Ok(Expr::Point3(
+                Box::new(Expr::bin(Expr::Add, cx, x)),
+                Box::new(Expr::bin(Expr::Add, cy, y)),
+                Box::new(Expr::bin(Expr::Add, cz, z)),
+            ));
+        }
         if let Some(shape) = ShapeFn::from_name(name) {
             if self.peek() != Some(&Tok::LParen) {
                 return Err(format!("Function '{name}' needs parentheses"));

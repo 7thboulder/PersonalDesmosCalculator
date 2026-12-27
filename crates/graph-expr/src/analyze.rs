@@ -1537,6 +1537,103 @@ pub fn analyze_mode(rows: &[RowInput], cache: &mut Cache, mode: Mode) -> Vec<Row
 /// Desmos's degree mode: trig functions take degrees, inverse ones give
 /// degrees, and θ in polar rows is in degrees. A cache must not be shared
 /// between the two.
+/// Finds rows like `f(0) = 1` that give a recursive function's base
+/// cases, puts each into its function's definition as a first branch,
+/// `f(n) = {n = 0: 1, …}`, and takes the row out. Returns their ids.
+fn base_cases(parsed: &mut [Option<Result<Statement, String>>], rows: &[RowInput]) -> HashSet<u64> {
+    let mut found = HashSet::new();
+    // Functions defined by rows, with their parameters.
+    let mut defs: HashMap<String, (usize, Vec<String>)> = HashMap::new();
+    for (i, p) in parsed.iter().enumerate() {
+        if let Some(Ok(Statement::Relation(Expr::Apply(name, params), Relation::Eq, _))) = p {
+            let names: Option<Vec<String>> = params
+                .iter()
+                .map(|a| match a {
+                    Expr::Var(v) => Some(v.clone()),
+                    _ => None,
+                })
+                .collect();
+            if let Some(names) = names {
+                defs.insert(name.clone(), (i, names));
+            }
+        }
+    }
+    if defs.is_empty() {
+        return found;
+    }
+    // Which defined functions each body calls.
+    let calls: HashMap<String, HashSet<String>> = defs
+        .iter()
+        .map(|(name, (i, _))| {
+            let mut out = HashSet::new();
+            if let Some(Ok(Statement::Relation(_, _, body))) = &parsed[*i] {
+                body.visit_names(&mut |n, _| {
+                    if defs.contains_key(n) {
+                        out.insert(n.to_owned());
+                    }
+                });
+            }
+            (name.clone(), out)
+        })
+        .collect();
+    let recursive = |name: &str| {
+        let mut seen = HashSet::new();
+        let mut todo: Vec<&str> = calls[name].iter().map(String::as_str).collect();
+        while let Some(n) = todo.pop() {
+            if n == name {
+                return true;
+            }
+            if seen.insert(n) {
+                todo.extend(calls[n].iter().map(String::as_str));
+            }
+        }
+        false
+    };
+    let mut bases: HashMap<String, Vec<(Vec<Expr>, Expr)>> = HashMap::new();
+    for (i, p) in parsed.iter_mut().enumerate() {
+        let Some(Ok(Statement::Relation(Expr::Apply(name, args), Relation::Eq, value))) = p else {
+            continue;
+        };
+        let Some((_, params)) = defs.get(name.as_str()) else {
+            continue;
+        };
+        let literal = args.iter().all(|a| a.as_literal().is_some());
+        if !literal || args.len() != params.len() || !recursive(name) {
+            continue;
+        }
+        bases
+            .entry(name.clone())
+            .or_default()
+            .push((args.clone(), value.clone()));
+        found.insert(rows[i].id);
+        *p = None;
+    }
+    for (name, cases) in bases {
+        let (i, params) = &defs[&name];
+        if let Some(Ok(Statement::Relation(_, _, body))) = &mut parsed[*i] {
+            let is = |p: &str, a: Expr| Condition {
+                operands: vec![Expr::Var(p.to_owned()), a],
+                relations: vec![Relation::Eq],
+            };
+            let mut branches = Vec::new();
+            for (args, value) in cases {
+                // Several parameters: every one must match, so the value
+                // nests a branch per parameter after the first.
+                let mut args = args.into_iter();
+                let first = args.next().expect("one argument at least");
+                let mut v = value;
+                let rest: Vec<(String, Expr)> = params.iter().skip(1).cloned().zip(args).collect();
+                for (p, a) in rest.into_iter().rev() {
+                    v = Expr::Piecewise(vec![(is(&p, a), v)], Some(Box::new(body.clone())));
+                }
+                branches.push((is(&params[0], first), v));
+            }
+            *body = Expr::Piecewise(branches, Some(Box::new(body.clone())));
+        }
+    }
+    found
+}
+
 pub fn analyze_angles(
     rows: &[RowInput],
     cache: &mut Cache,
@@ -1551,8 +1648,8 @@ pub fn analyze_angles(
         rewritten = rows
             .iter()
             .map(|r| match crate::colors::as_point(&r.latex) {
-                Some((latex, hsv)) => {
-                    color_rows.insert(r.id, hsv);
+                Some((latex, space)) => {
+                    color_rows.insert(r.id, space);
                     RowInput { latex, ..r.clone() }
                 }
                 None => r.clone(),
@@ -1564,8 +1661,8 @@ pub fn analyze_angles(
     };
     let mut out = analyze_rows_in(rows, cache, mode, degrees, &color_rows);
     for row in &mut out {
-        if let Some(&hsv) = color_rows.get(&row.id) {
-            crate::colors::finish(row, hsv);
+        if let Some(&space) = color_rows.get(&row.id) {
+            crate::colors::finish(row, space);
         }
     }
     out
@@ -1576,7 +1673,7 @@ fn analyze_rows_in(
     cache: &mut Cache,
     mode: Mode,
     degrees: bool,
-    color_rows: &HashMap<u64, bool>,
+    color_rows: &HashMap<u64, crate::colors::Space>,
 ) -> Vec<RowAnalysis> {
     // Statements (∀n∈ℕ: …, 3 ∈ A, A ⊆ B) show true or false; they define
     // nothing and draw nothing.
@@ -1592,7 +1689,9 @@ fn analyze_rows_in(
                 && r.matrix.is_none()
                 && !r.latex.trim().is_empty()
                 && !statements.contains_key(&r.id))
-            .then(|| crate::parser::parse_with_units(&r.latex))
+            .then(|| {
+                crate::lexer::with_graph_times(|| crate::parser::parse_with_units(&r.latex))
+            })
         })
         .collect();
     // Units are checked as written, then become plain SI numbers.
@@ -1635,6 +1734,11 @@ fn analyze_rows_in(
         .iter()
         .map(|r| r.table.as_deref().map(Table::read))
         .collect();
+
+    // `f(0) = 1` beside a recursive `f(n) = … f(n-1) …` is a base case, as
+    // Desmos's "Add base case" makes: it joins f's definition, and its own
+    // row shows nothing.
+    let base_rows = base_cases(&mut parsed, rows);
 
     // Special functions written as letters, Γ(x) or J_n(x), are calls
     // wherever the graph doesn't define the name itself.
@@ -2046,6 +2150,7 @@ fn analyze_rows_in(
             }
             let mut out = match (parsed, def) {
                 _ if table.is_some() => env.table_row(row.id, &table.expect("checked")),
+                _ if base_rows.contains(&row.id) => RowAnalysis::new(row.id, RowKind::NotYet),
                 (None, _) => RowAnalysis::new(row.id, RowKind::Empty),
                 (Some(Err(e)), _) if e == crate::dots::SYMBOLIC => {
                     // Dots of unknown length, such as an n-fold integral: fine
@@ -2060,6 +2165,13 @@ fn analyze_rows_in(
                 }
                 (Some(Ok(Statement::Expr(e))), None) if env.is_action(&e) => {
                     env.action_row(row.id, &e)
+                }
+                // `T = ttest(L)`: the test's own row, which T.p and the
+                // rest read, as in Desmos.
+                (Some(Ok(_)), Some(Ok(Def::Var(_, Expr::Shape(ShapeFn::StatRow(r), args)))))
+                    if !matches!(r, crate::ast::StatRow::Histogram | crate::ast::StatRow::Dotplot | crate::ast::StatRow::Boxplot) =>
+                {
+                    env.stat_row(row, r, &args)
                 }
                 (Some(Ok(_)), Some(Ok(Def::Var(name, expr)))) => {
                     point = Some(expr.clone());
@@ -5585,6 +5697,15 @@ impl Env {
                 (BinOp::Add | BinOp::Sub, _, _) => {
                     return Err("Points can't be added to numbers".into())
                 }
+                // `p · q`: the dot product, as in Desmos.
+                (BinOp::Mul, Point(a, b), Point(c, d)) => {
+                    Num(bin(BinOp::Add, op2(a, c), op2(b, d)))
+                }
+                (BinOp::Mul, Point3(a, b, c), Point3(d, e, f)) => Num(bin(
+                    BinOp::Add,
+                    bin(BinOp::Add, op2(a, d), op2(b, e)),
+                    op2(c, f),
+                )),
                 (BinOp::Mul, _, _) => return Err("Points can't be multiplied together".into()),
                 (BinOp::Div, _, _) => return Err("Can't divide by a point".into()),
                 (BinOp::Pow, p @ Point3(..), d) => {
@@ -6071,6 +6192,74 @@ impl Env {
                 problems.error(fractal::whole_row(*f));
                 Val::nan()
             }
+            // segment, vector, distance and midpoint of 3D points, as in
+            // Desmos 3D. A segment or vector is the curve A + t(B − A).
+            Expr::Shape(
+                f @ (ShapeFn::Geo(crate::geometry::GeoFn::Segment)
+                | ShapeFn::Geo(crate::geometry::GeoFn::Vector)
+                | ShapeFn::Distance
+                | ShapeFn::Midpoint),
+                args,
+            ) if self.mode == Mode::ThreeD
+                && (args.len() == 2 || (args.len() == 1 && *f == ShapeFn::Geo(crate::geometry::GeoFn::Vector)))
+                && args.iter().all(|a| {
+                    let mut quiet = Problems::default();
+                    let v = self.lower_with(a, bindings, free, depth, &mut quiet, visiting);
+                    !v.list && matches!(v.items.as_slice(), [Item::Point3(..)])
+                }) =>
+            {
+                let mut ends: Vec<[Low; 3]> = args
+                    .iter()
+                    .map(|a| match go!(a).items.remove(0) {
+                        Item::Point3(x, y, z) => [x, y, z],
+                        _ => unreachable!("checked above"),
+                    })
+                    .collect();
+                if ends.len() == 1 {
+                    ends.insert(0, [Low::Const(0.0), Low::Const(0.0), Low::Const(0.0)]);
+                }
+                let (a, b) = (ends[0].clone(), ends[1].clone());
+                let sub = |i: usize| bin(BinOp::Sub, b[i].clone(), a[i].clone());
+                match f {
+                    ShapeFn::Distance => {
+                        let sq = |i: usize| bin(BinOp::Mul, sub(i), sub(i));
+                        let sum = bin(BinOp::Add, bin(BinOp::Add, sq(0), sq(1)), sq(2));
+                        Val::num(Low::Call(Builtin::Sqrt, vec![sum]))
+                    }
+                    ShapeFn::Midpoint => {
+                        let mid = |i: usize| {
+                            bin(BinOp::Div, bin(BinOp::Add, a[i].clone(), b[i].clone()), Low::Const(2.0))
+                        };
+                        Val {
+                            items: vec![Item::Point3(mid(0), mid(1), mid(2))],
+                            list: false,
+                        }
+                    }
+                    _ => {
+                        let t = go!(&Expr::Var("t".into()));
+                        let Some(Item::Num(t)) = t.items.into_iter().next() else {
+                            return Val::nan();
+                        };
+                        let at = |i: usize| {
+                            bin(BinOp::Add, a[i].clone(), bin(BinOp::Mul, t.clone(), sub(i)))
+                        };
+                        Val {
+                            items: vec![Item::Point3(at(0), at(1), at(2))],
+                            list: false,
+                        }
+                    }
+                }
+            }
+            Expr::Shape(ShapeFn::TestValue(prop), parts) => match self.test_call(*prop, parts) {
+                Ok(call) => {
+                    let values: Vec<Val> = call.args().map(|a| go!(a)).collect();
+                    self.test_value(*prop, &call, values, problems)
+                }
+                Err(e) => {
+                    problems.error(e);
+                    Val::nan()
+                }
+            },
             Expr::Shape(f, args) => {
                 let args: Vec<Val> = args.iter().map(|a| go!(a)).collect();
                 self.shape(*f, args, problems)
@@ -6078,6 +6267,32 @@ impl Env {
             Expr::Update(..) | Expr::Actions(_) => {
                 problems.error("An action can only be run, not used in a calculation");
                 Val::nan()
+            }
+            // `a × b`: the cross product of two 3D points, and plain
+            // multiplication of anything else.
+            Expr::Apply(name, args)
+                if name == crate::parser::CROSS
+                    && args.len() == 2
+                    && !self.funcs.contains_key(name) =>
+            {
+                let (a, b) = (go!(&args[0]), go!(&args[1]));
+                let both3 = |v: &Val| v.items.iter().all(|i| matches!(i, Item::Point3(..)));
+                if both3(&a) && both3(&b) && !a.items.is_empty() && !b.items.is_empty() {
+                    self.broadcast(&[a, b], problems, |items| match (items[0], items[1]) {
+                        (Item::Point3(a1, a2, a3), Item::Point3(b1, b2, b3)) => {
+                            let m = |x: &Low, y: &Low| bin(BinOp::Mul, x.clone(), y.clone());
+                            let d = |x: Low, y: Low| bin(BinOp::Sub, x, y);
+                            Ok(Item::Point3(
+                                d(m(a2, b3), m(a3, b2)),
+                                d(m(a3, b1), m(a1, b3)),
+                                d(m(a1, b2), m(a2, b1)),
+                            ))
+                        }
+                        _ => Err("× takes two 3D points".into()),
+                    })
+                } else {
+                    self.arithmetic(BinOp::Mul, a, b, problems)
+                }
             }
             Expr::Apply(name, args) => {
                 let is_function = self.funcs.contains_key(name) && !bindings.contains_key(name);
@@ -6808,6 +7023,11 @@ impl Env {
                 problems.error(format!("'{}' draws on a row of its own", r.name()));
                 Val::nan()
             }
+            // Read in `lower`, from the test's own expressions.
+            ShapeFn::TestValue(_) => {
+                problems.error("Try T.p, T.score or T.conf(0.95).lower, with T a test");
+                Val::nan()
+            }
             ShapeFn::Taylor
             | ShapeFn::Riemann
             | ShapeFn::Secant
@@ -7014,6 +7234,21 @@ impl Env {
             });
         }
         let args: Vec<Val> = args.into_iter().map(|v| self.numeric(v)).collect();
+        // |p|: how far the point is from the origin, as in Desmos.
+        if f == Builtin::Abs
+            && args.len() == 1
+            && args[0].items.iter().any(|i| matches!(i, Item::Point(..) | Item::Point3(..)))
+        {
+            return self.broadcast(&args, problems, |items| {
+                let sq = |x: &Low| bin(BinOp::Mul, x.clone(), x.clone());
+                let sum = match items[0] {
+                    Item::Point(a, b) => bin(BinOp::Add, sq(a), sq(b)),
+                    Item::Point3(a, b, c) => bin(BinOp::Add, bin(BinOp::Add, sq(a), sq(b)), sq(c)),
+                    _ => return Err("|...| takes numbers or points, not both at once".into()),
+                };
+                Ok(Item::Num(Low::Call(Builtin::Sqrt, vec![sum])))
+            });
+        }
         if f == Builtin::Length {
             // Counts points and polygons as well as numbers.
             let n: usize = args.iter().map(|v| v.items.len()).sum();

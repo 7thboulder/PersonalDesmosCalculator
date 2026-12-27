@@ -132,9 +132,52 @@ pub enum ShapeFn {
     /// Rows that show a statistics table or plot: `histogram(L)`,
     /// `ttest(L, μ₀)`, `stats(L)` and the like. Each is a whole row.
     StatRow(StatRow),
+    /// A value read off a test or interval, as in Desmos: `T.p`,
+    /// `T.score`, `T.conf(0.95).lower`. The first argument is the test.
+    TestValue(TestProp),
     /// Geometry, as in desmos.com/geometry: `segment(A, B)`, `circle(C, r)`,
     /// `intersection(l, m)` and the rest.
     Geo(crate::geometry::GeoFn),
+}
+
+/// What can be read off a test or an interval after a '.'.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TestProp {
+    P,
+    PLeft,
+    PRight,
+    Score,
+    Dof,
+    StdErr,
+    Estimate,
+    /// `.lower` and `.upper` of an interval, or of `T.conf(c)`: then the
+    /// level is the second argument.
+    Lower,
+    Upper,
+    /// `T.null(v)`: the same test with another null hypothesis, and
+    /// `T.conf(c)`: its interval at level c. Not numbers; only what comes
+    /// after another '.' reads them.
+    Null,
+    Conf,
+}
+
+impl TestProp {
+    pub fn from_name(name: &str) -> Option<TestProp> {
+        Some(match name {
+            "p" => TestProp::P,
+            "pleft" => TestProp::PLeft,
+            "pright" => TestProp::PRight,
+            "score" => TestProp::Score,
+            "dof" => TestProp::Dof,
+            "stderr" => TestProp::StdErr,
+            "estimate" => TestProp::Estimate,
+            "lower" => TestProp::Lower,
+            "upper" => TestProp::Upper,
+            "null" => TestProp::Null,
+            "conf" => TestProp::Conf,
+            _ => return None,
+        })
+    }
 }
 
 /// What can follow a distribution after a '.'.
@@ -143,6 +186,8 @@ pub enum Method {
     Pdf,
     Cdf,
     Random,
+    /// `D.inversecdf(p)`: the value with probability p below it.
+    InverseCdf,
 }
 
 /// The statistics functions that take a row of their own.
@@ -175,6 +220,7 @@ pub const STAT_ROWS: &[(&str, StatRow)] = &[
     ("ittest", StatRow::ITTest),
     ("ztest", StatRow::ZTest),
     ("proptest", StatRow::PropTest),
+    ("zproptest", StatRow::PropTest),
     ("twoproptest", StatRow::TwoPropTest),
     ("chisqgof", StatRow::ChisqGof),
     ("chisqtest", StatRow::ChisqTest),
@@ -201,6 +247,7 @@ impl Method {
             "pdf" => Method::Pdf,
             "cdf" => Method::Cdf,
             "random" => Method::Random,
+            "inversecdf" => Method::InverseCdf,
             _ => return None,
         })
     }
@@ -210,6 +257,7 @@ impl Method {
             Method::Pdf => "pdf",
             Method::Cdf => "cdf",
             Method::Random => "random",
+            Method::InverseCdf => "inversecdf",
         }
     }
 }
@@ -217,7 +265,8 @@ impl Method {
 impl ShapeFn {
     pub fn from_name(name: &str) -> Option<ShapeFn> {
         Some(match name {
-            "polygon" => ShapeFn::Polygon,
+            // Desmos 3D's triangle(A, B, C) is a filled polygon.
+            "polygon" | "triangle" => ShapeFn::Polygon,
             "join" => ShapeFn::Join,
             "sort" => ShapeFn::Sort,
             "unique" => ShapeFn::Unique,
@@ -246,7 +295,8 @@ impl ShapeFn {
             "qpow" => ShapeFn::QPow,
             "random" => ShapeFn::Random,
             "shuffle" => ShapeFn::Shuffle,
-            "freq" => ShapeFn::Freq,
+            // Desmos's name is repeat(values, counts).
+            "freq" | "repeat" => ShapeFn::Freq,
             other => {
                 if let Some(g) = crate::geometry::GeoFn::from_name(other) {
                     return Some(ShapeFn::Geo(g));

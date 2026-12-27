@@ -196,6 +196,11 @@ impl Env {
     /// `D.pdf(x)`, `D.cdf(x)`, `D.cdf(a, b)` and `D.random(n, seed)`.
     pub(super) fn method(&self, m: Method, mut args: Vec<Val>, problems: &mut Problems) -> Val {
         let base = args.remove(0);
+        // `L.random(n)` and `[1, 2, 3].random()` draw from a list.
+        if m == Method::Random && dist_of(&base).is_none() {
+            args.insert(0, base);
+            return self.random(args, problems);
+        }
         let Some((kind, params)) = dist_of(&base) else {
             problems.error(format!(
                 ".{} follows a distribution, such as normaldist(0, 1).{}(x)",
@@ -239,6 +244,16 @@ impl Env {
                         }
                     }
                     Ok(call(op, rest))
+                })
+            }
+            Method::InverseCdf => {
+                if args.len() != 1 {
+                    problems.error("Try D.inversecdf(p), with p from 0 to 1");
+                    return Val::nan();
+                }
+                self.broadcast(&args, problems, |items| match items[0] {
+                    Item::Num(p) => Ok(call(DistOp::Quantile, vec![p.clone()])),
+                    _ => Err("D.inversecdf(p) takes a number".into()),
                 })
             }
             Method::Random => {
@@ -692,6 +707,14 @@ impl Env {
                     .push(vec![[b.boxes[1][1], offset], [b.whiskers[1], offset]]);
                 row.points = b.outliers.iter().map(|x| [*x, offset]).collect();
             }
+            // Two lists: the two-sample test, as Desmos's ttest(A, B).
+            StatRow::TTest
+                if args.len() == 2
+                    && matches!(self.constant(&args[1], problems), Some(Value::Numbers(v)) if v.len() > 1) =>
+            {
+                let (a, b) = (list!(&args[0]), list!(&args[1]));
+                table_kind(row, stats::ittest(&a, &b, opts.tail)?);
+            }
             StatRow::TTest => {
                 let (l, mu) = match args {
                     [l] => (l, None),
@@ -719,12 +742,15 @@ impl Env {
                 table_kind(row, stats::ztest(&v, mu, sigma, opts.tail)?);
             }
             StatRow::PropTest => {
-                let [x, n, p] = args else {
-                    return Err(usage("x, n, p_0") + ": x successes in n trials");
+                // p₀ is 0.5 when left out, as in Desmos's zproptest(x, n).
+                let (x, n, p) = match args {
+                    [x, n] => (x, n, None),
+                    [x, n, p] => (x, n, Some(p)),
+                    _ => return Err(usage("x, n, p_0") + ": x successes in n trials"),
                 };
                 let x = number!(Some(x), None, "The successes");
                 let n = number!(Some(n), None, "The trials");
-                let p = number!(Some(p), None, "p₀");
+                let p = number!(p, Some(0.5), "p₀");
                 table_kind(row, stats::proptest(x, n, p, opts.tail)?);
             }
             StatRow::TwoPropTest => {
@@ -738,10 +764,17 @@ impl Env {
                 table_kind(row, stats::twoproptest(x1, n1, x2, n2, opts.tail)?);
             }
             StatRow::ChisqGof => {
-                let [o, e] = args else {
-                    return Err(usage("O, E") + ": observed, then expected counts");
+                // Expected counts left out are all the same, as in Desmos.
+                let (o, e) = match args {
+                    [o] => {
+                        let o = list!(o);
+                        let even = o.iter().sum::<f64>() / o.len().max(1) as f64;
+                        let e = vec![even; o.len()];
+                        (o, e)
+                    }
+                    [o, e] => (list!(o), list!(e)),
+                    _ => return Err(usage("O, E") + ": observed, then expected counts"),
                 };
-                let (o, e) = (list!(o), list!(e));
                 table_kind(row, stats::chisq_gof(&o, &e)?);
             }
             StatRow::ChisqTest => {
@@ -912,4 +945,246 @@ fn shade_under(d: &Dist, lo: f64, hi: f64) -> Option<Vec<[f64; 2]>> {
     outline.push([hi, 0.0]);
     outline.push([lo, 0.0]);
     Some(outline)
+}
+
+/// A test or interval row as values: which one, its arguments' numbers.
+pub(super) struct TestCall {
+    row: StatRow,
+    args: Vec<Expr>,
+    /// For `.conf(c).lower`: the level's expression.
+    level: Option<Expr>,
+}
+
+impl TestCall {
+    pub(super) fn args(&self) -> impl Iterator<Item = &Expr> {
+        self.args.iter().chain(self.level.as_ref())
+    }
+}
+
+/// Where a null hypothesis value sits among a test's arguments.
+fn null_slot(r: StatRow) -> Option<usize> {
+    match r {
+        StatRow::TTest | StatRow::ZTest => Some(1),
+        StatRow::PropTest => Some(2),
+        _ => None,
+    }
+}
+
+impl Env {
+    /// Finds the test that `T.p` and the rest read: written in place, or
+    /// a row's name for it, perhaps with `.null(v)` on it.
+    fn test_of(&self, e: &Expr, depth: usize) -> Result<(StatRow, Vec<Expr>), String> {
+        const NOT_A_TEST: &str = "Only a test such as ttest(L) or an interval such as tinterval(L) has .p, .score and the like";
+        if depth > 20 {
+            return Err(NOT_A_TEST.into());
+        }
+        match e {
+            Expr::Var(n) => match self.vars.get(n) {
+                Some(body) => self.test_of(body, depth + 1),
+                None => Err(NOT_A_TEST.into()),
+            },
+            Expr::Shape(ShapeFn::StatRow(r), args) if !matches!(
+                r,
+                StatRow::Stats | StatRow::Histogram | StatRow::Dotplot | StatRow::Boxplot
+            ) => Ok((*r, args.clone())),
+            Expr::Shape(ShapeFn::TestValue(crate::ast::TestProp::Null), parts) if parts.len() == 2 => {
+                let (r, mut args) = self.test_of(&parts[0], depth + 1)?;
+                let Some(slot) = null_slot(r) else {
+                    return Err(format!("{} has no null value to change", r.name()));
+                };
+                // ttest(L) and proptest(x, n) leave theirs out.
+                while args.len() < slot {
+                    args.push(Expr::Num(f64::NAN));
+                }
+                if r == StatRow::PropTest && args.len() == 2 {
+                    args.push(parts[1].clone());
+                } else if args.len() == slot {
+                    args.push(parts[1].clone());
+                } else {
+                    args[slot] = parts[1].clone();
+                }
+                Ok((r, args))
+            }
+            _ => Err(NOT_A_TEST.into()),
+        }
+    }
+
+    pub(super) fn test_call(&self, prop: crate::ast::TestProp, parts: &[Expr]) -> Result<TestCall, String> {
+        let (row, args) = self.test_of(&parts[0], 0)?;
+        let level = match prop {
+            crate::ast::TestProp::Lower | crate::ast::TestProp::Upper if parts.len() == 2 => {
+                Some(parts[1].clone())
+            }
+            _ => None,
+        };
+        Ok(TestCall { row, args, level })
+    }
+
+    /// The value `prop` reads off the test, from its arguments' values (in
+    /// `TestCall::args` order).
+    pub(super) fn test_value(
+        &self,
+        prop: crate::ast::TestProp,
+        call: &TestCall,
+        values: Vec<Val>,
+        problems: &mut Problems,
+    ) -> Val {
+        match self.test_number(prop, call, values) {
+            Ok(v) => Val::num(Low::Const(v)),
+            Err(e) => {
+                problems.error(e);
+                Val::nan()
+            }
+        }
+    }
+
+    fn test_number(
+        &self,
+        prop: crate::ast::TestProp,
+        call: &TestCall,
+        mut values: Vec<Val>,
+    ) -> Result<f64, String> {
+        use crate::ast::TestProp as P;
+        let level = match call.level {
+            Some(_) => {
+                let v = values.pop().expect("the level");
+                match consts(&v).as_deref() {
+                    Some([c]) => Some(*c),
+                    _ => return Err("The confidence level must be one number, such as 0.95".into()),
+                }
+            }
+            None => None,
+        };
+        let mut nums: Vec<Vec<f64>> = Vec::new();
+        for v in &values {
+            match consts(v) {
+                Some(n) => nums.push(n),
+                None => return Err("A test's data can't depend on x or y".into()),
+            }
+        }
+        let one = |i: usize, default: Option<f64>| -> Result<f64, String> {
+            match nums.get(i).map(Vec::as_slice) {
+                Some([v]) if !v.is_nan() => Ok(*v),
+                Some([v]) if v.is_nan() && default.is_some() => Ok(default.unwrap()),
+                None => default.ok_or_else(|| "This test needs more numbers".to_string()),
+                _ => Err("This needs a single number".into()),
+            }
+        };
+        let list = |i: usize| -> Result<&[f64], String> {
+            nums.get(i).map(Vec::as_slice).ok_or_else(|| "This test needs a list".into())
+        };
+        let r = call.row;
+        // Two lists in ttest(A, B) is the two-sample test, as in Desmos.
+        let r = if r == StatRow::TTest && nums.len() == 2 && nums[1].len() > 1 {
+            StatRow::ITTest
+        } else {
+            r
+        };
+        let interval = |c: f64| -> Result<stats::Table, String> {
+            match r {
+                StatRow::TTest => stats::tinterval(list(0)?, c),
+                StatRow::ITTest => stats::ittinterval(list(0)?, list(1)?, c),
+                StatRow::ZTest => stats::zinterval(list(0)?, one(2, None)?, c),
+                StatRow::PropTest => stats::propinterval(one(0, None)?, one(1, None)?, c),
+                StatRow::TwoPropTest => stats::twopropinterval(
+                    one(0, None)?,
+                    one(1, None)?,
+                    one(2, None)?,
+                    one(3, None)?,
+                    c,
+                ),
+                StatRow::TInterval => stats::tinterval(list(0)?, c),
+                StatRow::ITTInterval => stats::ittinterval(list(0)?, list(1)?, c),
+                StatRow::ZInterval => stats::zinterval(list(0)?, one(1, None)?, c),
+                StatRow::PropInterval => stats::propinterval(one(0, None)?, one(1, None)?, c),
+                StatRow::TwoPropInterval => stats::twopropinterval(
+                    one(0, None)?,
+                    one(1, None)?,
+                    one(2, None)?,
+                    one(3, None)?,
+                    c,
+                ),
+                _ => Err(format!("{} has no confidence interval", r.name())),
+            }
+        };
+        let is_interval = matches!(
+            r,
+            StatRow::TInterval
+                | StatRow::ITTInterval
+                | StatRow::ZInterval
+                | StatRow::PropInterval
+                | StatRow::TwoPropInterval
+        );
+        // An interval's own level is its last argument.
+        let own_level = |n: usize| one(n, Some(0.95));
+        let find = |t: &stats::Table, name: &str| {
+            t.rows
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, v)| *v)
+                .ok_or_else(|| format!("This test has no {name}"))
+        };
+        match prop {
+            P::Lower | P::Upper => {
+                let c = match level {
+                    Some(c) => c,
+                    None if is_interval => own_level(match r {
+                        StatRow::TInterval => 1,
+                        StatRow::ITTInterval | StatRow::ZInterval | StatRow::PropInterval => 2,
+                        _ => 4,
+                    })?,
+                    None => return Err("Try T.conf(0.95).lower for the interval's bounds".into()),
+                };
+                let t = interval(c)?;
+                find(&t, if prop == P::Lower { "\\text{lower}" } else { "\\text{upper}" })
+            }
+            P::Estimate => {
+                let t = interval(0.95)?;
+                Ok((find(&t, "\\text{lower}")? + find(&t, "\\text{upper}")?) / 2.0)
+            }
+            P::Null | P::Conf => Err("Add what to read, such as .p or .lower".into()),
+            _ => {
+                let table = |tail: Tail| -> Result<stats::Table, String> {
+                    match r {
+                        StatRow::TTest => stats::ttest(list(0)?, one(1, Some(0.0))?, tail),
+                        StatRow::ITTest => stats::ittest(list(0)?, list(1)?, tail),
+                        StatRow::ZTest => stats::ztest(list(0)?, one(1, Some(0.0))?, one(2, None)?, tail),
+                        StatRow::PropTest => {
+                            stats::proptest(one(0, None)?, one(1, None)?, one(2, Some(0.5))?, tail)
+                        }
+                        StatRow::TwoPropTest => stats::twoproptest(
+                            one(0, None)?,
+                            one(1, None)?,
+                            one(2, None)?,
+                            one(3, None)?,
+                            tail,
+                        ),
+                        StatRow::ChisqGof => {
+                            let o = list(0)?;
+                            let e = match nums.get(1) {
+                                Some(e) => e.clone(),
+                                None => vec![o.iter().sum::<f64>() / o.len() as f64; o.len()],
+                            };
+                            stats::chisq_gof(o, &e)
+                        }
+                        StatRow::ChisqTest => stats::chisq_test(&nums),
+                        _ => Err(format!("{} is an interval: try .lower or .upper", r.name())),
+                    }
+                };
+                let tail = match prop {
+                    P::PLeft => Tail::Less,
+                    P::PRight => Tail::Greater,
+                    _ => Tail::NotEqual,
+                };
+                let t = table(tail)?;
+                match prop {
+                    P::P | P::PLeft | P::PRight => find(&t, "p"),
+                    P::Score => t.rows.first().map(|(_, v)| *v).ok_or_else(|| "No score".into()),
+                    P::Dof => find(&t, "\\text{df}"),
+                    P::StdErr => find(&t, "\\text{SE}"),
+                    _ => unreachable!(),
+                }
+            }
+        }
+    }
 }
