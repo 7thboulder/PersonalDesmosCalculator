@@ -3289,16 +3289,24 @@ fn finish_smoke_test(state: Option<&Running>, path: &std::path::Path) -> Result<
                 (Some(a), Some(b)) if b > a => (tail.len() - 1) as f64 / (*b - *a).as_secs_f64(),
                 _ => 0.0,
             };
+            // Where the graph is on the screen, so the CI step can check
+            // its screenshot of it isn't blank.
+            let area = s.graph_area();
+            let at = s.window.inner_position().unwrap_or_default();
+            let (left, top) = (at.x + area.x as i32, at.y + area.y as i32);
             (
                 s.panel_ready && s.frames > 0 && s.engine.drawn() > 0,
                 format!(
                     "adapter: {}\nframes rendered: {}\npanel ready: {}\nrows from panel: {:?}\n\
-                     curves drawn: {}\nframes per second while a slider plays: {fps:.1}\n",
+                     curves drawn: {}\nframes per second while a slider plays: {fps:.1}\n\
+                     graph on screen: {left},{top},{},{}\n",
                     s.gpu.describe(),
                     s.frames,
                     s.panel_ready,
                     s.engine.latex,
                     s.engine.drawn(),
+                    left + area.width as i32,
+                    top + area.height as i32,
                 ),
             )
         }

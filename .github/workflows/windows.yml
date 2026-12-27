@@ -304,28 +304,7 @@ jobs:
           Add-Type -ReferencedAssemblies $refs -TypeDefinition @'
           using System;
           using System.Drawing;
-          using System.Runtime.InteropServices;
           public static class Ink {
-              [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
-              [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
-              [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
-              [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-              delegate bool Each(IntPtr h, IntPtr p);
-              [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr p);
-              // The process's largest visible top-level window (its main
-              // window handle can read 0 for the app's window).
-              public static R Largest(int pid) {
-                  R best = new R();
-                  EnumWindows((h, _) => {
-                      uint owner; GetWindowThreadProcessId(h, out owner);
-                      R r;
-                      if (owner == pid && IsWindowVisible(h) && GetWindowRect(h, out r) &&
-                          (long)(r.Rt - r.L) * (r.B - r.T) > (long)(best.Rt - best.L) * (best.B - best.T))
-                          best = r;
-                      return true;
-                  }, IntPtr.Zero);
-                  return best;
-              }
               // Pixels in the area that are coloured (a curve) and that
               // are not near white (curves, grid lines, axes, labels).
               public static int[] Count(Bitmap bmp, Rectangle a) {
@@ -351,22 +330,6 @@ jobs:
           }
           Start-Sleep -Seconds 14
           $shot = Shot 'window.png'
-          # The graph is the window's right side (the expression list is
-          # 380 px on the left). A white graph, as once seen on a real PC
-          # with every engine check passing, has nothing coloured there.
-          $r = [Ink]::Largest($p.Id)
-          $graph = $null
-          if ($r.Rt -gt $r.L) {
-            $w = $r.Rt - $r.L; $h = $r.B - $r.T
-            $area = [System.Drawing.Rectangle]::FromLTRB(
-              [Math]::Max(0, $r.L + [int]($w * 0.55)), [Math]::Max(0, $r.T + [int]($h * 0.2)),
-              [Math]::Min($shot.Width, $r.Rt - 10), [Math]::Min($shot.Height, $r.B - [int]($h * 0.1)))
-            if ($area.Width -gt 50 -and $area.Height -gt 50) {
-              $graph = [Ink]::Count($shot, $area)
-              "graph area $area : $($graph[0]) coloured pixels, $($graph[1]) not white"
-            }
-          }
-          if ($null -eq $graph) { "graph area: window not found on screen at 14 s ($($r.L),$($r.T),$($r.Rt),$($r.B))" }
           if (-not $p.WaitForExit(60000)) {
             $p.Refresh()
             Shot 'window-hung.png'
@@ -384,8 +347,20 @@ jobs:
           }
           Get-Content smoke.txt
           if ($p.ExitCode -ne 0) { exit 1 }
-          if ($null -eq $graph -or $graph[0] -lt 40 -or $graph[1] -lt 300) {
-            "BLANK GRAPH: the window's graph area shows no curve in window.png, though the engine says it drew."
+          # The app says where its graph is on the screen. A white graph, as
+          # once seen on a real PC with every engine check passing, has
+          # nothing coloured there in the 14 s screenshot.
+          $m = Select-String -Path smoke.txt -Pattern 'graph on screen: (-?\d+),(-?\d+),(-?\d+),(-?\d+)'
+          if (-not $m) { "no graph position in smoke.txt"; exit 1 }
+          $v = $m.Matches[0].Groups | Select-Object -Skip 1 | ForEach-Object { [int]$_.Value }
+          $area = [System.Drawing.Rectangle]::FromLTRB(
+            [Math]::Max(0, $v[0] + 10), [Math]::Max(0, $v[1] + 40),
+            [Math]::Min($shot.Width, $v[2] - 10), [Math]::Min($shot.Height, $v[3] - 10))
+          if ($area.Width -lt 50 -or $area.Height -lt 50) { "graph is off the screen: $area"; exit 1 }
+          $graph = [Ink]::Count($shot, $area)
+          "graph area $area : $($graph[0]) coloured pixels, $($graph[1]) not white"
+          if ($graph[0] -lt 40 -or $graph[1] -lt 300) {
+            "BLANK GRAPH: the graph shows no curve in window.png, though the engine says it drew."
             exit 1
           }
 
