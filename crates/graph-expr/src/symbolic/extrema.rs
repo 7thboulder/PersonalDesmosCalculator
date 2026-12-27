@@ -44,7 +44,16 @@ pub(super) fn tidy_value(s: &Sym) -> Sym {
     // The final pass knows cos(π − a) = −cos a and trig of arctan.
     let mut quiet = Steps::new();
     let done = tidy::final_form(&first, &mut quiet);
-    if (done.value() - first.value()).abs() <= 1e-9 * (1.0 + first.value().abs()) {
+    // With letters left (the k of a family of points), compare at a
+    // sample value of each.
+    let at = |e: &Sym| {
+        let mut e = e.clone();
+        for name in first.names() {
+            e = e.subs_var(&name, &Sym::Real(1.37));
+        }
+        e.value()
+    };
+    if (at(&done) - at(&first)).abs() <= 1e-9 * (1.0 + at(&first).abs()) {
         done
     } else {
         first
@@ -59,7 +68,13 @@ fn kind_at(f: &Sym, f2: &Sym, v: &str, x: f64) -> Kind {
     if d2.is_finite() && d2.abs() > 1e-9 * scale {
         return if d2 < 0.0 { Kind::Max } else { Kind::Min };
     }
-    let here = f.at(v, x);
+    let mut here = f.at(v, x);
+    if !here.is_finite() {
+        // Rounding can step just outside the domain at the point itself
+        // (arcsin(1 + ε)): use where f joins up from both sides.
+        let e = 1e-9 * (1.0 + x.abs());
+        here = 0.5 * (f.at(v, x - e) + f.at(v, x + e));
+    }
     let h = 1e-4 * (1.0 + x.abs());
     let (l, r) = (f.at(v, x - h), f.at(v, x + h));
     if l < here && r < here {
@@ -104,9 +119,19 @@ fn by_kind(at: &Sym, k: &str, f: &Sym, f2: &Sym, v: &str) -> Vec<(Sym, Kind)> {
         let x = at.value();
         return vec![(at.clone(), kind_at(f, f2, v, x))];
     }
-    let kinds: Vec<Kind> = (0..4)
+    // From the first member inside the row's set, as {x > π/4}.
+    let inside =
+        |x: f64| super::sets::domain_of(v).is_none_or(|d| d.domain.contains(x).unwrap_or(true));
+    let i0 = (-50..=50)
+        .find(|i| inside(with_k(at, k, *i).value()))
+        .unwrap_or(0);
+    let mut kinds: Vec<Kind> = (i0..i0 + 4)
         .map(|i| kind_at(f, f2, v, with_k(at, k, i).value()))
         .collect();
+    if i0.rem_euclid(2) == 1 {
+        kinds.swap(0, 1);
+        kinds.swap(2, 3);
+    }
     if kinds.iter().all(|c| *c == kinds[0]) {
         return vec![(at.clone(), kinds[0])];
     }
@@ -116,6 +141,80 @@ fn by_kind(at: &Sym, k: &str, f: &Sym, f2: &Sym, v: &str) -> Vec<(Sym, Kind)> {
         return vec![(even, kinds[0]), (odd, kinds[1])];
     }
     vec![(at.clone(), Kind::Neither)]
+}
+
+/// sin, cos and tan of u + mπk for the integer letter k: whole turns
+/// dropped, and a half turn as a sign (−1)^k.
+pub(super) fn drop_turns(s: &Sym, k: &str) -> Sym {
+    let inner = match s {
+        Sym::Add(xs) => add(xs.iter().map(|x| drop_turns(x, k)).collect()),
+        Sym::Mul(xs) => mul(xs.iter().map(|x| drop_turns(x, k)).collect()),
+        Sym::Pow(a, b) => pow(drop_turns(a, k), drop_turns(b, k)),
+        Sym::Fn(g, a) => func(*g, nice(&expand(&drop_turns(a, k)))),
+        other => other.clone(),
+    };
+    // An odd function of (−1)^k c is (−1)^k times its value at c.
+    let sign = pow(n(-1), var(k));
+    if let Sym::Fn(g @ (Func::Asin | Func::Atan | Func::Sin | Func::Tan), a) = &inner {
+        if let Sym::Mul(fs) = &**a {
+            if let Some(i) = fs.iter().position(|f| *f == sign) {
+                let rest: Vec<Sym> = fs
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, _)| *j != i)
+                    .map(|(_, f)| f.clone())
+                    .collect();
+                return mul(vec![sign, func(*g, mul(rest))]);
+            }
+        }
+        if **a == sign {
+            return mul(vec![sign, func(*g, n(1))]);
+        }
+    }
+    let Sym::Fn(g @ (Func::Sin | Func::Cos | Func::Tan), a) = &inner else {
+        return inner;
+    };
+    let arg = expand(a);
+    let mut m: i128 = 0;
+    let mut rest = Vec::new();
+    for t in arg.terms() {
+        let (c, r) = split_coef(&t);
+        let whole = c.as_q().filter(|q| q.d == 1).map(|q| q.n);
+        match whole {
+            Some(w) if t.has(k) && r == mul(vec![var(k), pi()]) => m += w,
+            _ if t.has(k) => return inner,
+            _ => rest.push(t),
+        }
+    }
+    if m == 0 {
+        return inner;
+    }
+    let base = func(*g, add(rest));
+    if *g == Func::Tan || m % 2 == 0 {
+        base
+    } else {
+        mul(vec![pow(n(-1), var(k)), base])
+    }
+}
+
+/// `x = 2πk + π/4` as typed in the answer, with the k that the row's set
+/// allows when it cuts the family off on one side (k ≥ 1 for x > π/4).
+fn family(x: &str, at: &Sym, k: &str, v: &str) -> String {
+    let shown = format!("{x}={}", latex(at));
+    let Some(d) = super::sets::domain_of(v) else {
+        return shown;
+    };
+    if !at.has(k) {
+        return shown;
+    }
+    let inside: Vec<i128> = (-60..=60)
+        .filter(|i| d.domain.contains(with_k(at, k, *i).value()).unwrap_or(true))
+        .collect();
+    match (inside.first(), inside.last()) {
+        (Some(&lo), Some(&hi)) if lo > -60 && hi == 60 => format!("{shown},\\ {k}\\ge {lo}"),
+        (Some(&lo), Some(&hi)) if lo == -60 && hi < 60 => format!("{shown},\\ {k}\\le {hi}"),
+        _ => shown,
+    }
 }
 
 /// The value of `f` at a critical point: the same for every k when the
@@ -130,7 +229,7 @@ fn value_at(f: &Sym, v: &str, at: &Sym, k: &str) -> Option<(Sym, f64)> {
         for i in 1..4 {
             let y = f.at(v, with_k(at, k, i).value());
             if (y - x).abs() > 1e-9 * (1.0 + x.abs()) {
-                let general = tidy_value(&f.subs_var(v, at));
+                let general = tidy_value(&drop_turns(&f.subs_var(v, at), k));
                 return Some((general, x));
             }
         }
@@ -173,6 +272,76 @@ pub(crate) fn extrema(f: &Sym, v: &str, fname: &str, want: Want, st: &mut Steps)
         }
     };
     let k = integer_name(v);
+    // Squaring both sides can add roots that don't make f′ zero: check
+    // each one in f′ itself.
+    let zero_at = |x: f64| {
+        let y = d.at(v, x);
+        y.is_finite() && y.abs() <= 1e-6 * (1.0 + f.at(v, x).abs())
+    };
+    let mut dropped = 0;
+    let mut roots: Vec<Sym> = roots
+        .into_iter()
+        .filter(|r| {
+            let xs: Vec<f64> = if r.has(k) {
+                (0..3).map(|i| with_k(r, k, i).value()).collect()
+            } else {
+                vec![r.value()]
+            };
+            let ok = xs.iter().all(|x| !x.is_finite() || zero_at(*x));
+            if !ok {
+                dropped += 1;
+            }
+            if !ok && dropped <= 3 {
+                st.push(
+                    format!(
+                        "${x}={}$ doesn't make ${fl}'$ zero (it came from squaring), so drop it",
+                        latex(r)
+                    ),
+                    "",
+                );
+            }
+            ok
+        })
+        .collect();
+    if dropped > 3 {
+        st.push(
+            format!(
+                "{} more solutions from squaring don't make ${fl}'$ zero either",
+                dropped - 3
+            ),
+            "",
+        );
+    }
+    // Corners: where f′ is undefined but f is defined on both sides.
+    for c in super::curve::undefined_points(&d, v) {
+        let x0 = with_k(&c, k, 0).value();
+        let h = 1e-6 * (1.0 + x0.abs());
+        let defined = |x: f64| f.at(v, x).is_finite();
+        // Right at the point, rounding can put arcsin's input at 1 + ε (NaN
+        // with some maths libraries), so a point where f joins up from both
+        // sides counts as defined too.
+        let joins =
+            || (f.at(v, x0 - h) - f.at(v, x0 + h)).abs() < 1e-3 * (1.0 + f.at(v, x0 - h).abs());
+        if x0.is_finite()
+            && (defined(x0) || joins())
+            && defined(x0 - h)
+            && defined(x0 + h)
+            && !roots
+                .iter()
+                .any(|r| (with_k(r, k, 0).value() - x0).abs() < 1e-9)
+        {
+            st.push(
+                format!(
+                    "${fl}'$ is undefined at ${x}={}$, where ${fl}$ is defined: a critical point too",
+                    latex(&c)
+                ),
+                "",
+            );
+            roots.push(c);
+        }
+    }
+    // Only the points in the row's set, as {x > π/4}.
+    let roots = super::sets::restrict(roots, v, st);
     let f2 = nice(&expand(&diff::derivative(&d, v)));
     if !roots.is_empty() {
         st.push(
@@ -197,6 +366,12 @@ pub(crate) fn extrema(f: &Sym, v: &str, fname: &str, want: Want, st: &mut Steps)
                 Kind::Min if d2.abs() > 1e-12 => format!(
                     "${fl}''$ is positive there ($\\approx {}$), so a local minimum",
                     short(d2)
+                ),
+                Kind::Max if !d2.is_finite() => format!(
+                    "${fl}'$ is undefined there (a corner), and ${fl}$ is smaller on both sides: a local maximum"
+                ),
+                Kind::Min if !d2.is_finite() => format!(
+                    "${fl}'$ is undefined there (a corner), and ${fl}$ is larger on both sides: a local minimum"
                 ),
                 Kind::Max => format!(
                     "${fl}''$ is zero there, but ${fl}$ is smaller on both sides: a local maximum"
@@ -255,7 +430,7 @@ pub(crate) fn extrema(f: &Sym, v: &str, fname: &str, want: Want, st: &mut Steps)
         points
             .iter()
             .filter(|q| q.kind == p.kind && (q.number - p.number).abs() <= tol(p.number))
-            .map(|q| format!("{x}={}", latex(&q.at)))
+            .map(|q| family(&x, &q.at, k, v))
             .take(5)
             .collect::<Vec<_>>()
             .join("\\text{ or }")
@@ -331,9 +506,9 @@ pub(crate) fn extrema(f: &Sym, v: &str, fname: &str, want: Want, st: &mut Steps)
                 Kind::Neither => "critical point",
             };
             parts.push(format!(
-                "\\text{{{what} }}{}\\text{{ at }}{x}={}",
+                "\\text{{{what} }}{}\\text{{ at }}{}",
                 latex(&p.value),
-                latex(&p.at)
+                family(&x, &p.at, k, v)
             ));
         }
     }
@@ -410,4 +585,26 @@ pub(crate) fn on_interval(f: &Sym, v: &str, a: &Sym, b: &Sym, want: Want, st: &m
     );
     st.push("So", result.clone());
     Ok((result, Some(latex(&val))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn corner_where_rounding_leaves_the_domain() {
+        // sin x / x − 2|x| is 0/0 at x = 0 in floating point but joins up
+        // at 1 from both sides, so x = 0 is still a maximum (as arcsin of
+        // 1 + ε is at a corner on some maths libraries).
+        let x = var("x");
+        let f = sub(
+            div(func(Func::Sin, x.clone()), x.clone()),
+            mul2(n(2), func(Func::Abs, x.clone())),
+        );
+        assert!(f.at("x", 0.0).is_nan());
+        assert!(matches!(
+            kind_at(&f, &num_f64(f64::NAN), "x", 0.0),
+            Kind::Max
+        ));
+    }
 }

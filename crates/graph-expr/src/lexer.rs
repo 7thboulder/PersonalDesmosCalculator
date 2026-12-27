@@ -415,7 +415,40 @@ pub fn tokenize(src: &str) -> Result<Vec<Tok>, String> {
             },
         }
     }
-    Ok(epsilon_delta(toks))
+    Ok(epsilon_delta(degrees(toks)))
+}
+
+/// x^{\\circ} (the degree sign) is x·π/180, as in Desmos: sin(30°) = 1/2.
+fn degrees(toks: Vec<Tok>) -> Vec<Tok> {
+    let circ = |t: Option<&Tok>| matches!(t, Some(Tok::Unsupported(n)) if n == "circ");
+    let mut out = Vec::with_capacity(toks.len());
+    let mut i = 0;
+    while i < toks.len() {
+        let used = match (toks.get(i), toks.get(i + 1)) {
+            (Some(Tok::Caret), Some(Tok::LBrace))
+                if circ(toks.get(i + 2)) && toks.get(i + 3) == Some(&Tok::RBrace) =>
+            {
+                4
+            }
+            (Some(Tok::Caret), _) if circ(toks.get(i + 1)) => 2,
+            _ => 0,
+        };
+        if used > 0 {
+            out.extend([
+                Tok::Mul,
+                Tok::LParen,
+                Tok::Letter("pi".into()),
+                Tok::Div,
+                Tok::Num(180.0),
+                Tok::RParen,
+            ]);
+            i += used;
+            continue;
+        }
+        out.push(toks[i].clone());
+        i += 1;
+    }
+    out
 }
 
 /// Typing epsilondelta in MathQuill gives ε then δ (each Greek name is

@@ -370,8 +370,29 @@ fn at_infinity(body: &Sym, v: &str, sign: i8, st: &mut Steps) -> Option<Answer> 
     let mut f = body.clone();
     for _ in 0..4 {
         let (t, b) = num_den(&f);
-        let (tv, bv) = (t.at(v, far), b.at(v, far));
-        if b.has(v) && tv.abs() > 1e6 && bv.abs() > 1e6 {
+        let bv = b.at(v, far);
+        // ln x grows without bound too, only slowly: still growing
+        // further out.
+        let grows = |g: &Sym, at: f64| {
+            let (g1, g2, g3) = (g.at(v, at / 1e4), g.at(v, at), g.at(v, at * 1e4));
+            g2.abs() > 1e6
+                || (g1.is_finite()
+                    && g3.is_finite()
+                    && g2.abs() > g1.abs() + 1.0
+                    && g3.abs() > g2.abs() + 1.0)
+        };
+        let settled = {
+            let (g1, g2) = (t.at(v, far), t.at(v, far * 1e2));
+            g1.is_finite() && (g2 - g1).abs() < 1e-3 * (1.0 + g1.abs())
+        };
+        if b.has(v) && t.has(v) && settled && bv.abs() > 1e6 {
+            st.push(
+                "The top settles on a fixed value while the bottom grows without bound",
+                "",
+            );
+            return Some(Answer::Value(n_zero()));
+        }
+        if b.has(v) && grows(&t, far) && grows(&b, far) {
             let (dt, db) = (nice(&derivative(&t, v)), nice(&derivative(&b, v)));
             st.push(
                 "Both the top and the bottom grow without bound ($\\frac{\\infty}{\\infty}$), so use L'Hôpital's rule",

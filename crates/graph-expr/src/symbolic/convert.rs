@@ -748,6 +748,12 @@ fn convert(e: &Expr, defs: &Defs, depth: usize) -> Result<Sym, String> {
                     if params.len() != args.len() {
                         return Err(format!("{name} takes {} arguments", params.len()));
                     }
+                    // A piecewise function at numbers: the piece whose
+                    // condition holds there (kept out of line so this
+                    // recursive function's stack frame stays small).
+                    if let Some(r) = piece_at(name, params, &args, body, defs, depth) {
+                        return r;
+                    }
                     let body = convert(body, defs, depth + 1)?;
                     substitute(&body, params, &args)
                 }
@@ -1360,4 +1366,63 @@ pub(crate) fn recognized_limit(f: &Sym, v: &str, a: f64) -> Option<Sym> {
         super::identify(x)?
     };
     ((exact.value() - x).abs() < 1e-8 * (1.0 + x.abs())).then_some(exact)
+}
+
+/// A defined piecewise function `name` at constant `args`: the piece whose
+/// condition holds there, or `None` when `body` isn't piecewise or an
+/// argument isn't a number.
+#[inline(never)]
+fn piece_at(
+    name: &str,
+    params: &[String],
+    args: &[Sym],
+    body: &Expr,
+    defs: &Defs,
+    depth: usize,
+) -> Option<Result<Sym, String>> {
+    let Expr::Piecewise(branches, otherwise) = body else {
+        return None;
+    };
+    if !args.iter().all(|a| a.is_constant()) {
+        return None;
+    }
+    Some((|| {
+        let at = |e: &Expr| -> Result<f64, String> {
+            Ok(substitute(&convert(e, defs, depth + 1)?, params, args).value())
+        };
+        for (cond, value) in branches {
+            let mut holds = true;
+            for (k, rel) in cond.relations.iter().enumerate() {
+                let (l, r) = (at(&cond.operands[k])?, at(&cond.operands[k + 1])?);
+                let tol = 1e-12 * (1.0 + l.abs() + r.abs());
+                holds &= match rel {
+                    Relation::Eq => (l - r).abs() <= tol,
+                    Relation::Lt => l < r - tol,
+                    Relation::Gt => l > r + tol,
+                    Relation::Le => l <= r + tol,
+                    Relation::Ge => l >= r - tol,
+                };
+            }
+            if holds {
+                let v = convert(value, defs, depth + 1)?;
+                let point: Vec<String> = args.iter().map(super::latex::latex).collect();
+                note(
+                    format!(
+                        "At $({})$ the piece of ${}$ that holds is the one for which its condition is true",
+                        point.join(","),
+                        super::latex::name(name)
+                    ),
+                    format!("{}={}", super::latex::name(name), super::latex::latex(&v)),
+                );
+                return Ok(substitute(&v, params, args));
+            }
+        }
+        match otherwise {
+            Some(o) => {
+                let v = convert(o, defs, depth + 1)?;
+                Ok(substitute(&v, params, args))
+            }
+            None => Err(format!("{name} is undefined there")),
+        }
+    })())
 }

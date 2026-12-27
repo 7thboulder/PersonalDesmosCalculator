@@ -298,8 +298,13 @@ fn derivatives_info(toks: Vec<Tok>) -> (Vec<Tok>, Option<(String, bool)>) {
     // A Greek letter can be the unknown too, as θ in θ'' = -sin θ.
     let unknown = |t: Option<&Tok>| match t {
         // t too, as in (t')² = 2x⁹t' − x⁴ (bare t' is an error otherwise).
+        // Any other single Latin letter too, as A in A' = A(1 − A), but
+        // not e, i or the d of dx.
         Some(Tok::Letter(l))
-            if l == "x" || l == "y" || l == "z" || l == "t" || greek_unknown(l) =>
+            if greek_unknown(l)
+                || (l.len() == 1
+                    && l.chars().all(|c| c.is_ascii_alphabetic())
+                    && !matches!(l.as_str(), "e" | "i" | "d")) =>
         {
             Some(l.clone())
         }
@@ -330,7 +335,12 @@ fn derivatives_info(toks: Vec<Tok>) -> (Vec<Tok>, Option<(String, bool)>) {
                 j += 1;
                 let (top, used) = power(&toks, j).unwrap_or((1, 0));
                 j += used;
-                let v = unknown(toks.get(j))?;
+                // dA/dt, but df/dt stays the derivative of a function f.
+                let v = unknown(toks.get(j)).filter(|l| {
+                    matches!(l.as_str(), "x" | "y" | "z" | "t")
+                        || greek_unknown(l)
+                        || l.chars().all(|c| c.is_ascii_uppercase())
+                })?;
                 j += 1;
                 if toks.get(j) != Some(&Tok::RBrace) || toks.get(j + 1) != Some(&Tok::LBrace) {
                     return None;

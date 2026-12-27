@@ -195,7 +195,7 @@ fn final_form_within(value: &Sym, st: &mut Steps, wrap: &dyn Fn(&Sym) -> Sym) ->
         (exact_twelfths, shorter),
         (reciprocal_trig, shorter),
         (undo_inverse, shorter),
-        (log_roots, shorter),
+        (log_roots, |old, new| len(new) <= len(old)),
         (cancel_common, shorter),
         (gamma_rules, shorter),
         (arctan_rule, |_, _| true),
@@ -341,14 +341,28 @@ fn eighths(s: &Sym) -> Option<Sym> {
 }
 
 fn log_roots(s: &Sym) -> Option<(Sym, String)> {
-    let mut logs = false;
-    super::trigint::walk(s, &mut |t| logs |= log_root(t).is_some());
-    logs.then(|| {
-        (
-            nice(&map(s, &log_root)),
-            "Clear the root from the bottom of the log and write what is inside as a square: $\\frac{\\sqrt{2}+1}{\\sqrt{2}-1}=(\\sqrt{2}+1)^2$, so its log is $2\\ln(\\sqrt{2}+1)$".into(),
-        )
-    })
+    let mut first: Option<(Sym, Sym)> = None;
+    super::trigint::walk(s, &mut |t| {
+        if first.is_none() {
+            if let Some(r) = log_root(t) {
+                first = Some((t.clone(), r));
+            }
+        }
+    });
+    let (was, now) = first?;
+    let note = match &was {
+        Sym::Fn(_, a) if matches!(&now, Sym::Mul(_)) => format!(
+            "Clear any root from the bottom of the log and write what is inside as a square: ${}={}$",
+            latex(&Sym::Fn(Func::Ln, a.clone())),
+            latex(&now)
+        ),
+        _ => format!(
+            "Clear the root from the bottom of the log: ${}={}$",
+            latex(&was),
+            latex(&now)
+        ),
+    };
+    Some((nice(&map(s, &log_root)), note))
 }
 
 fn arctan_rule(s: &Sym) -> Option<(Sym, String)> {
@@ -530,7 +544,7 @@ pub fn cancel_poly(s: &Sym) -> Option<(Sym, String)> {
         let mut other = Vec::new();
         for f in side.factors() {
             if f.has(v)
-                && poly::coeffs(&f, v)
+                && poly::coeffs_upto(&f, v, 4000)
                     .and_then(|c| poly::rational(&c))
                     .is_some()
             {
@@ -543,16 +557,17 @@ pub fn cancel_poly(s: &Sym) -> Option<(Sym, String)> {
     };
     let (pt, ot) = split(&top);
     let (pb, ob) = split(&bottom);
-    let qt = poly::rational(&poly::coeffs(&pt, v)?)?;
-    let qb = poly::rational(&poly::coeffs(&pb, v)?)?;
+    let qt = poly::rational(&poly::coeffs_upto(&pt, v, 4000)?)?;
+    let qb = poly::rational(&poly::coeffs_upto(&pb, v, 4000)?)?;
     let g = poly::gcd_poly(&qt, &qb)?;
     if poly::deg(&g) == 0 {
         return None;
     }
     let (rt, _) = poly::divmod(&qt, &g)?;
     let (rb, _) = poly::divmod(&qb, &g)?;
-    let gs = poly::factor(&g)
-        .map(|f| f.to_sym(v))
+    let gs = (poly::deg(&g) <= 40)
+        .then(|| poly::factor(&g).map(|f| f.to_sym(v)))
+        .flatten()
         .unwrap_or_else(|| poly::build(&poly::to_sym(&g), v));
     let mut up = ot;
     up.push(poly::build(&poly::to_sym(&rt), v));
@@ -944,13 +959,40 @@ fn factor_rule(s: &Sym) -> Option<(Sym, String)> {
 /// a ln p + b ln q − c ln r as one log: 2 ln 2 + 2 ln 5 − 2 ln 6 = 2 ln(5/3).
 fn combine_logs(s: &Sym) -> Option<(Sym, String)> {
     let terms = s.terms();
-    let mut logs: Vec<(Q, Sym)> = Vec::new();
+    // Each log term as q·K·ln a, with K a constant that isn't a plain
+    // number (as √2), so √2 ln p − √2 ln q combine too.
+    let mut found: Vec<(Q, Sym, Sym, Sym)> = Vec::new();
     let mut rest = Vec::new();
     for t in &terms {
         let (c, r) = split_coef(t);
-        match (c.as_q(), &r) {
-            (Some(q), Sym::Fn(Func::Ln, a)) => logs.push((q, (**a).clone())),
+        let parts = r.factors();
+        let logs_in: Vec<&Sym> = parts
+            .iter()
+            .filter(|f| matches!(f, Sym::Fn(Func::Ln, _)))
+            .collect();
+        let others: Vec<Sym> = parts
+            .iter()
+            .filter(|f| !matches!(f, Sym::Fn(Func::Ln, _)))
+            .cloned()
+            .collect();
+        match (c.as_q(), logs_in.as_slice()) {
+            (Some(q), [Sym::Fn(_, a)]) if others.iter().all(|o| o.is_constant()) => {
+                found.push((q, mul(others), (**a).clone(), t.clone()))
+            }
             _ => rest.push(t.clone()),
+        }
+    }
+    // The biggest group with one K.
+    let key = found
+        .iter()
+        .map(|(_, k, _, _)| k.clone())
+        .max_by_key(|k| found.iter().filter(|(_, j, _, _)| j == k).count())?;
+    let mut logs: Vec<(Q, Sym)> = Vec::new();
+    for (q, k, a, t) in found {
+        if k == key {
+            logs.push((q, a));
+        } else {
+            rest.push(t);
         }
     }
     if logs.len() < 2 {
@@ -1002,10 +1044,18 @@ fn combine_logs(s: &Sym) -> Option<(Sym, String)> {
     }
     // Built by hand: the usual constructor would split ln(5/3) again.
     let log = Sym::Fn(Func::Ln, Box::new(inside));
-    let one = if g == Q::ONE {
+    let one = if g == Q::ONE && key.is_one() {
         log
-    } else {
+    } else if key.is_one() {
         Sym::Mul(vec![Sym::Num(g), log])
+    } else {
+        let mut fs = vec![];
+        if g != Q::ONE {
+            fs.push(Sym::Num(g));
+        }
+        fs.extend(key.factors());
+        fs.push(log);
+        Sym::Mul(fs)
     };
     rest.push(one.clone());
     let out = if rest.len() == 1 { one } else { Sym::Add(rest) };

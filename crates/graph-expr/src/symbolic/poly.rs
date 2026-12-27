@@ -6,6 +6,12 @@ use super::sym::*;
 /// The coefficients of `s` as a polynomial in `v`, lowest power first,
 /// when it is one. Coefficients may contain other letters.
 pub fn coeffs(s: &Sym, v: &str) -> Option<Vec<Sym>> {
+    coeffs_upto(s, v, 200)
+}
+
+/// [`coeffs`] for degrees up to `most`, for the few places that only
+/// divide (cancelling x²⁰²⁷ − 1 from top and bottom).
+pub fn coeffs_upto(s: &Sym, v: &str, most: i128) -> Option<Vec<Sym>> {
     let s = expand(s);
     let mut out: Vec<Vec<Sym>> = Vec::new();
     for t in s.terms() {
@@ -16,7 +22,7 @@ pub fn coeffs(s: &Sym, v: &str) -> Option<Vec<Sym>> {
                 Sym::Var(name) if name == v => k += 1,
                 Sym::Pow(b, e) if matches!(&**b, Sym::Var(name) if name == v) => {
                     let q = e.as_q()?;
-                    if !q.is_int() || q.n < 0 || q.n > 200 {
+                    if !q.is_int() || q.n < 0 || q.n > most {
                         return None;
                     }
                     k += q.n as usize;

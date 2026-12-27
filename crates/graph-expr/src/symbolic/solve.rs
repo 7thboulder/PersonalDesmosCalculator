@@ -188,7 +188,65 @@ fn zero(f: Sym, v: &str, st: &mut Steps, depth: usize) -> Outcome {
     if let Some(out) = double_angles(&f, v, st, depth) {
         return out;
     }
+    if let Some(out) = sin_cos_products(&f, v, st, depth) {
+        return out;
+    }
     numeric(&f, v, st)
+}
+
+/// 2 sin u cos u = sin 2u: a product of sin u and cos u of the same u
+/// becomes one sine, so 1 − 2 sin x cos x = 0 is 1 − sin 2x = 0.
+fn sin_cos_products(f: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Outcome> {
+    fn join(s: &Sym, v: &str) -> Sym {
+        match s {
+            Sym::Add(xs) => add(xs.iter().map(|x| join(x, v)).collect()),
+            Sym::Mul(xs) => {
+                let xs: Vec<Sym> = xs.iter().map(|x| join(x, v)).collect();
+                let sin_at = xs
+                    .iter()
+                    .position(|x| matches!(x, Sym::Fn(Func::Sin, a) if a.has(v)));
+                if let Some(i) = sin_at {
+                    let Sym::Fn(_, a) = &xs[i] else {
+                        unreachable!()
+                    };
+                    let cos = func(Func::Cos, (**a).clone());
+                    if let Some(j) = xs.iter().position(|x| *x == cos) {
+                        let mut rest: Vec<Sym> = xs
+                            .iter()
+                            .enumerate()
+                            .filter(|(k, _)| *k != i && *k != j)
+                            .map(|(_, x)| x.clone())
+                            .collect();
+                        rest.push(frac(1, 2));
+                        rest.push(func(Func::Sin, mul2(n(2), (**a).clone())));
+                        return mul(rest);
+                    }
+                }
+                mul(xs)
+            }
+            Sym::Pow(a, b) => pow(join(a, v), (**b).clone()),
+            other => other.clone(),
+        }
+    }
+    if depth > 6 {
+        return None;
+    }
+    let g = expand(&join(f, v));
+    if g == *f {
+        return None;
+    }
+    let mark = st.mark();
+    st.push(
+        "Use the double-angle formula $2\\sin u\\cos u=\\sin 2u$",
+        eq(&g, &n(0)),
+    );
+    let out = solve(g, n(0), v, st, depth + 1);
+    if matches!(&out, Outcome::Roots(r) if !r.is_empty() && r.iter().all(|x| !matches!(x, Sym::Real(_))))
+    {
+        return Some(out);
+    }
+    st.undo(mark);
+    None
 }
 
 /// a sin u + b cos u = 0: divide by cos u, so tan u = −b/a.
@@ -1419,12 +1477,41 @@ fn numeric(f: &Sym, v: &str, st: &mut Steps) -> Outcome {
                 roots.push(r);
             }
         }
+        // A zero the curve only touches (1 − sin 2x at π/4): |g| dips to
+        // a minimum of 0 without a change of sign.
+        let next = g(x + h);
+        if prev.is_finite()
+            && y.is_finite()
+            && next.is_finite()
+            && y != 0.0
+            && prev.signum() == y.signum()
+            && next.signum() == y.signum()
+            && y.abs() <= prev.abs()
+            && y.abs() <= next.abs()
+            && y.abs() < 1e-3
+        {
+            let (mut a, mut b) = (x - h, x + h);
+            for _ in 0..200 {
+                let m1 = a + (b - a) / 3.0;
+                let m2 = b - (b - a) / 3.0;
+                if g(m1).abs() < g(m2).abs() {
+                    b = m2
+                } else {
+                    a = m1
+                }
+            }
+            let r = 0.5 * (a + b);
+            if g(r).abs() < 1e-12 && !roots.iter().any(|w| (w - r).abs() < 1e-7) {
+                roots.push(r);
+            }
+        }
         prev = y;
         if roots.len() > 40 {
             break;
         }
     }
-    roots.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    roots.sort_by(|a, b| a.total_cmp(b));
+    roots.dedup_by(|a, b| (*a - *b).abs() < 1e-7);
     if roots.is_empty() {
         st.push(
             "There's no exact method here, and no solutions turned up between -100 and 100",
