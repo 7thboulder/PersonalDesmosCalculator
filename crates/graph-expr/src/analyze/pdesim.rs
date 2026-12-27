@@ -235,6 +235,17 @@ fn parse_row(latex: &str) -> Option<Statement> {
     statement.ok()
 }
 
+/// A row read as the rest of the analysis reads it: special functions
+/// written with letters are calls, and in degree mode trig takes degrees.
+fn prepared(env: &Env, latex: &str, defined: &HashSet<String>) -> Option<Statement> {
+    let mut statement = parse_row(latex)?;
+    special_calls(&mut statement, defined);
+    if env.degrees {
+        degree_calls(&mut statement);
+    }
+    Some(statement)
+}
+
 /// The unknown whose time derivative `l = r` sets, when it is one.
 fn time_unknown(l: &Expr, r: &Expr, defined: &HashSet<String>, env: &Env) -> Option<String> {
     let mut found = None;
@@ -305,11 +316,13 @@ pub(super) fn rows(env: &mut Env, rows: &[RowInput]) -> HashMap<u64, RowAnalysis
         return out;
     }
     let none = HashSet::new();
+    let all_defined = defined_names(rows, u64::MAX);
     for row in candidates {
         if out.contains_key(&row.id) {
             continue;
         }
-        let Some(Statement::Relation(l, Relation::Eq, r)) = parse_row(&row.latex) else {
+        let Some(Statement::Relation(l, Relation::Eq, r)) = prepared(env, &row.latex, &all_defined)
+        else {
             continue;
         };
         if time_unknown(&l, &r, &none, env).is_none() {
@@ -332,7 +345,7 @@ pub(super) fn rows(env: &mut Env, rows: &[RowInput]) -> HashMap<u64, RowAnalysis
             continue;
         }
         let others: Vec<&RowInput> = rows.iter().filter(|o| o.id != row.id).collect();
-        match read(env, &l, &r, &unknown, &others) {
+        match read(env, &l, &r, &unknown, &others, &all_defined) {
             Ok((sim, notes, missing)) => {
                 let mut a = RowAnalysis::new(row.id, RowKind::Curve);
                 a.missing = missing;
@@ -410,6 +423,7 @@ fn read(
     r: &Expr,
     unknown: &str,
     others: &[&RowInput],
+    defined: &HashSet<String>,
 ) -> Result<(PdeSim, Vec<(u64, String)>, Vec<String>), Failure> {
     let shown = crate::symbolic::latex::name(unknown);
     let mut missing = Vec::new();
@@ -521,7 +535,7 @@ fn read(
     let mut notes = Vec::new();
     for o in others {
         let Some(Statement::Relation(Expr::Apply(f, args), Relation::Eq, rhs)) =
-            parse_row(&o.latex)
+            prepared(env, &o.latex, defined)
         else {
             continue;
         };

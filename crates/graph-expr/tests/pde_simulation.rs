@@ -135,3 +135,39 @@ fn a_second_row_for_the_same_thing_says_it_is_not_used() {
         .unwrap()
         .contains("already gives the starting shape"));
 }
+
+#[test]
+fn degree_mode_and_special_functions_reach_the_simulation() {
+    let inputs: Vec<RowInput> = ["u_{t}=u_{xx}", "u\\left(x,0\\right)=\\sin\\left(x\\right)"]
+        .iter()
+        .enumerate()
+        .map(|(i, l)| RowInput {
+            id: i as u64 + 1,
+            latex: (*l).to_owned(),
+            ..Default::default()
+        })
+        .collect();
+    let out = graph_expr::analyze_angles(
+        &inputs,
+        &mut graph_expr::Cache::default(),
+        graph_expr::Mode::Flat,
+        true,
+    );
+    let s = out[0].pde.clone().expect("a simulation");
+    // sin 90° = 1, as every other row reads it in degree mode.
+    assert!(
+        (s.start.eval(90.0) - 1.0).abs() < 1e-12,
+        "{}",
+        s.start.eval(90.0)
+    );
+    // Γ written as a letter is the gamma function here too.
+    let (s, _) = sim(&[
+        "u_{t}=u_{xx}",
+        "u\\left(x,0\\right)=\\Gamma\\left(x\\right)",
+    ]);
+    assert!(
+        (s.start.eval(5.0) - 24.0).abs() < 1e-9,
+        "{}",
+        s.start.eval(5.0)
+    );
+}
