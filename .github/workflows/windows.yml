@@ -182,6 +182,16 @@ jobs:
         shell: pwsh
         run: if (-not (Test-Path python.zip)) { python python/pack.py x86_64-pc-windows-msvc python.zip }
 
+      - name: Bring the changelog up to date
+        # The app's Changelog shows CHANGELOG.md; this adds any merged pull
+        # request missing from it (and, for a pull request build, that one).
+        # A failure here keeps the file as committed and the build goes on.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: python3 tools/changelog.py ${PR:+--pr "$PR"} || python tools/changelog.py ${PR:+--pr "$PR"} || true
+
       - name: Build release exe
         env:
           PYTHON_ZIP: ${{ github.workspace }}\python.zip
@@ -279,19 +289,41 @@ jobs:
       - name: Window smoke test
         # Opens the real window, adds a slider through the panel and plays it,
         # screenshots the desktop while it runs, and fails unless the panel
-        # reached the engine and curves were drawn.
+        # reached the engine and curves were drawn. The app closes itself
+        # after 20 s; if it hasn't a minute later it has hung, so the step
+        # says what it can about the hang (a second screenshot, whether the
+        # window still answers, how busy it is) and fails instead of waiting
+        # out the job's 6 hours.
+        timeout-minutes: 3
         shell: pwsh
         run: |
           $p = Start-Process -FilePath ./target/release/graphcalc.exe `
             -ArgumentList '--smoke-test','20','smoke.txt' -PassThru
-          Start-Sleep -Seconds 14
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          $g = [System.Drawing.Graphics]::FromImage($bmp)
-          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-          $bmp.Save("$PWD/window.png")
-          $p.WaitForExit()
+          function Shot($file) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("$PWD/$file")
+          }
+          Start-Sleep -Seconds 14
+          Shot 'window.png'
+          if (-not $p.WaitForExit(60000)) {
+            $p.Refresh()
+            Shot 'window-hung.png'
+            $cpu = $p.TotalProcessorTime.TotalSeconds
+            Start-Sleep -Seconds 5
+            $p.Refresh()
+            "HUNG: the app was still open 74 s after starting (it closes itself at 20 s)."
+            "window answering: $($p.Responding); window title: '$($p.MainWindowTitle)'"
+            "CPU used: {0:N1} s in all, {1:N1} s in the last 5 s (near 5 = busy loop, near 0 = waiting or deadlocked)" -f `
+              $p.TotalProcessorTime.TotalSeconds, ($p.TotalProcessorTime.TotalSeconds - $cpu)
+            "threads: $($p.Threads.Count)"
+            if (Test-Path smoke.txt) { Get-Content smoke.txt } else { "no smoke.txt (written only when the app finishes)" }
+            Stop-Process -Id $p.Id -Force
+            exit 1
+          }
           Get-Content smoke.txt
           if ($p.ExitCode -ne 0) { exit 1 }
 
@@ -314,6 +346,7 @@ jobs:
             render.png
             block.png
             window.png
+            window-hung.png
             smoke.txt
             bench.txt
             bench-implicit.txt
@@ -435,6 +468,16 @@ jobs:
       - name: Pack Python, numpy and scipy (Apple chips)
         run: test -f python-mac.zip || python3 python/pack.py aarch64-apple-darwin python-mac.zip
 
+      - name: Bring the changelog up to date
+        # The app's Changelog shows CHANGELOG.md; this adds any merged pull
+        # request missing from it (and, for a pull request build, that one).
+        # A failure here keeps the file as committed and the build goes on.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: python3 tools/changelog.py ${PR:+--pr "$PR"} || python tools/changelog.py ${PR:+--pr "$PR"} || true
+
       - name: Build release programs
         # Python goes in the Apple-chip half only; Intel Macs say scripts
         # aren't part of their build.
@@ -473,6 +516,7 @@ jobs:
         # Opens the real window as a person would (through the .app), adds a
         # slider through the panel and plays it, screenshots the screen,
         # and fails unless the panel reached the engine and curves were drawn.
+        timeout-minutes: 3
         run: |
           "dist/Graphing Calculator.app/Contents/MacOS/graphcalc" --smoke-test 20 "$PWD/smoke.txt" &
           pid=$!

@@ -4718,7 +4718,10 @@
     else if (b.dataset.file === 'csv') openCsv();
     else if (b.dataset.file === 'help') openHelp();
     else if (b.dataset.file === 'daily') { if (window.daily) window.daily.open(); }
+    else if (b.dataset.file === 'palette') { if (window.palette) window.palette.open(''); }
     else if (b.dataset.file === 'practice') { if (window.practice) window.practice.open(); }
+    else if (b.dataset.file === 'changelog') { if (window.changelog) window.changelog.open(); }
+    else if (b.dataset.file === 'record') { if (window.recorder) window.recorder.open(); }
     else send({ type: b.dataset.file });
   });
   document.addEventListener('mousedown', function () { openDrawer(false); });
@@ -5358,7 +5361,9 @@
     removeRow: removeRow, setActive: setActive, leaveDown: leaveDown,
     applyStyle: applyStyle, paintRow: paintRow, markGenerated: markGenerated,
     isLoading: function () { return loading; },
-    mode: function () { return currentMode; }
+    mode: function () { return currentMode; },
+    // For the command palette (palette.js).
+    functionReference: FUNCTION_REFERENCE, openHelp: openHelp
   };
   document.getElementById('block-done').addEventListener('click', function () {
     if (window.doc) window.doc.show(true);

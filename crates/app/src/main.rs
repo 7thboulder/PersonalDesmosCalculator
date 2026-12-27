@@ -18,6 +18,7 @@ mod interact3;
 mod pdesim;
 mod practice;
 mod python;
+mod record;
 mod solve;
 mod ui;
 mod update;
@@ -31,6 +32,10 @@ USAGE:
     graphcalc --render-png FILE [WxH] [LATEX...] [--select=N] [--hover=X,Y] [--3d]
                                        graph the LaTeX rows (default y=sin x)
                                        offscreen to a PNG and exit
+    graphcalc --record OUT.gif|OUT.mp4 [WxH] [LATEX...] [--open=FILE] [--motion=JSON]
+              [--seconds=N] [--fps=N] [--3d] [--view=X,Y,W] [--deep-view=X,Y,W]
+                                       export an animation offscreen: a slider
+                                       sweep, a 3D spin or a zoom (see record.rs)
     graphcalc --bench [WxH] [FRAMES]   time a simulated slider drag (analyze,
                                        build and GPU render per frame) against
                                        the 60 fps budget
@@ -104,6 +109,18 @@ fn run(args: &[String]) -> Result<(), String> {
                 _ => (1200, 800),
             };
             headless::render_png(path, w, h, rest)
+        }
+        Some("--record") => {
+            let path = args.get(1).ok_or("--record needs a file name")?;
+            let mut rest = &args[2..];
+            let (w, h) = match rest.first().map(|s| parse_size(s)) {
+                Some(Ok(size)) => {
+                    rest = &rest[1..];
+                    size
+                }
+                _ => (800, 600),
+            };
+            record::record_cli(path, w, h, rest)
         }
         Some("--analyze") => {
             let mut input = String::new();

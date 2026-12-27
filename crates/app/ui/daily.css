@@ -44,6 +44,14 @@ body.daily-view #doc-bar .doc-status { visibility: hidden; }
 #daily button.primary:hover:not(:disabled) { background: #2863a0; }
 #daily-status { min-height: 18px; margin-top: 8px; font-size: 12px; color: #666; }
 #daily-status.error { color: #b3261e; }
+#daily-next { margin-top: 8px; font-size: 12px; color: #666; }
+#daily-next:empty { display: none; }
+/* New problems came while another view was showing. */
+#views button.daily-new { position: relative; }
+#views button.daily-new::after {
+  content: ''; position: absolute; top: 3px; right: 3px;
+  width: 7px; height: 7px; border-radius: 50%; background: #d93025;
+}
 
 .daily-empty { padding: 40px 0; text-align: center; color: #777; }
 .daily-day { margin: 16px 0 28px; }
