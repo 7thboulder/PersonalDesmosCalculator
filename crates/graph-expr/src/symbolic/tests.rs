@@ -228,8 +228,12 @@ fn harder_integrals() {
     assert!(
         result("\\int\\frac{1}{2+\\cos x}dx", None).contains("\\tan\\left(\\frac{x}{2}\\right)")
     );
-    let r = run("\\int e^{-x^2}dx", &[], None);
-    assert!(r.error.unwrap().contains("elementary"));
+    // The Gaussian has no elementary antiderivative, so Solve gives it
+    // with erf.
+    assert_eq!(
+        result("\\int e^{-x^2}dx", None),
+        "\\frac{\\sqrt{\\pi }\\operatorname{erf}\\left(x\\right)}{2}+C"
+    );
 }
 
 #[test]
