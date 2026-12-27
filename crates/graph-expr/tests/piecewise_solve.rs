@@ -119,3 +119,18 @@ fn recurrences_are_left_to_the_recurrence_solver() {
     let r = run(fact, &[], None);
     assert_ne!(r.op, "piecewise");
 }
+
+#[test]
+fn curve_analysis_of_a_piecewise_row_is_not_an_integral() {
+    for latex in [
+        "y=\\left\\{x<0:-x,x^2\\right\\}",
+        "f\\left(x\\right)=\\left\\{x<0:-x,x^2\\right\\}",
+    ] {
+        let r = run(latex, &[], Some("analyze"));
+        assert!(
+            r.error.as_deref().unwrap_or("").contains("Curve analysis"),
+            "{latex}: {r:?}"
+        );
+        assert!(r.result.is_none(), "{latex}: {:?}", r.result);
+    }
+}

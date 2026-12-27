@@ -135,6 +135,8 @@
   }
 
   function check(card) {
+    // One mark at a time: Enter pressed twice is one try.
+    if (card.state.checking) return;
     var latex = card.field.latex().trim();
     if (!latex) { card.state.feedback = { problem: 'Type an answer first.' }; drawCard(card); return; }
     card.state.checking = true;
@@ -264,6 +266,10 @@
     var p = c.problem;
     var el = c.el;
     if (!el) return;
+    // Redrawing makes a new answer box; the keyboard stays in it, so a
+    // wrong answer can be fixed straight away.
+    var active = document.activeElement;
+    var hadFocus = !!(active && active !== document.body && el.contains(active));
     el.textContent = '';
     var top = div('daily-problem-top', el);
     var badge = document.createElement('span');
@@ -370,6 +376,7 @@
     }
     el.classList.toggle('practice-right', !!c.state.solved);
     el.classList.toggle('practice-missed', !!(c.attempt && c.attempt.status === 'missed'));
+    if (hadFocus && !c.state.solved) c.field.focus();
   }
 
   // "≈ 0.7854" after an exact answer that isn't a plain number.

@@ -2040,7 +2040,18 @@
           showReroll(row);
           sendRows();
         },
-        enter: function () { addRow('', indexOf(row) + 1).field.focus(); },
+        enter: function () {
+          var i = indexOf(row);
+          var next = rows[i + 1];
+          // The list's empty last row is already there to type into, as in
+          // Desmos: Enter moves to it rather than adding a second one.
+          if (row.field.latex() !== '' && !row.inFolder && next && i + 1 === rows.length - 1 &&
+              !next.kind && !next.inFolder && next.field.latex() === '') {
+            next.field.focus();
+            return;
+          }
+          addRow('', i + 1).field.focus();
+        },
         upOutOf: function () { focusRow(indexOf(row) - 1, true, true); },
         downOutOf: function () { leaveDown(row); },
         deleteOutOf: function (dir) {
