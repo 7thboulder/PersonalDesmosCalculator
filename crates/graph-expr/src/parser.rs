@@ -92,23 +92,42 @@ pub fn parse_with_units(latex: &str) -> Result<Statement, String> {
             statement = Statement::Expr(Expr::Actions(actions));
         }
     }
-    // `x' = f, y' = g` is a system, as `(x', y') = (f, g)`.
+    // `x' = f, y' = g` is a system, as `(x', y') = (f, g)`, and
+    // `x' = f, y' = g, z' = h` one in three unknowns, `(x', y', z') = (f, g, h)`.
     if let Statement::Relation(Expr::Var(a), Relation::Eq, f) = &statement {
-        if (a == "x'" || a == "y'") && p.eat(&Tok::Comma) {
-            let Statement::Relation(Expr::Var(b), Relation::Eq, g) = p.statement()? else {
-                return Err(SYSTEM_HINT.into());
+        if (a == "x'" || a == "y'" || a == "z'") && p.peek() == Some(&Tok::Comma) {
+            let mut parts: Vec<(String, Expr)> = vec![(a.clone(), f.clone())];
+            while p.eat(&Tok::Comma) {
+                let Statement::Relation(Expr::Var(b), Relation::Eq, g) = p.statement()? else {
+                    return Err(SYSTEM_HINT.into());
+                };
+                parts.push((b, g));
+            }
+            let find = |name: &str| {
+                parts
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .map(|(_, e)| e.clone())
             };
-            let (f, g) = match (a.as_str(), b.as_str()) {
-                ("x'", "y'") => (f.clone(), g),
-                ("y'", "x'") => (g, f.clone()),
+            let names: Vec<&str> = parts.iter().map(|(n, _)| n.as_str()).collect();
+            let v = |n: &str| Expr::Var(n.into());
+            let distinct = names
+                .iter()
+                .enumerate()
+                .all(|(i, n)| !names[..i].contains(n));
+            statement = match (parts.len(), find("x'"), find("y'"), find("z'")) {
+                (2, Some(f), Some(g), None) if distinct => Statement::Relation(
+                    Expr::bin(Expr::Point, v("x'"), v("y'")),
+                    Relation::Eq,
+                    Expr::bin(Expr::Point, f, g),
+                ),
+                (3, Some(f), Some(g), Some(h)) if distinct => Statement::Relation(
+                    Expr::Point3(Box::new(v("x'")), Box::new(v("y'")), Box::new(v("z'"))),
+                    Relation::Eq,
+                    Expr::Point3(Box::new(f), Box::new(g), Box::new(h)),
+                ),
                 _ => return Err(SYSTEM_HINT.into()),
             };
-            let v = |n: &str| Expr::Var(n.into());
-            statement = Statement::Relation(
-                Expr::bin(Expr::Point, v("x'"), v("y'")),
-                Relation::Eq,
-                Expr::bin(Expr::Point, f, g),
-            );
         }
     }
     // `5 m/s · 3 h \text{in km}` shows the answer in km.
@@ -219,7 +238,8 @@ pub fn parse_statement(latex: &str) -> Option<Result<Prop, String>> {
     }))
 }
 
-const SYSTEM_HINT: &str = "A system is written x'=f, y'=g or (x',y')=(f,g)";
+const SYSTEM_HINT: &str =
+    "A system is written x'=f, y'=g or (x',y')=(f,g), and in three unknowns x'=f, y'=g, z'=h";
 
 /// Reads derivatives in differential equations as names of their own:
 /// `y'`, `y''` and `\frac{dy}{dx}`, `\frac{d^2y}{dx^2}` become `y'` and
@@ -254,7 +274,9 @@ fn derivatives_info(toks: Vec<Tok>) -> (Vec<Tok>, Option<(String, bool)>) {
     };
     // A Greek letter can be the unknown too, as θ in θ'' = -sin θ.
     let unknown = |t: Option<&Tok>| match t {
-        Some(Tok::Letter(l)) if l == "x" || l == "y" || greek_unknown(l) => Some(l.clone()),
+        Some(Tok::Letter(l)) if l == "x" || l == "y" || l == "z" || greek_unknown(l) => {
+            Some(l.clone())
+        }
         _ => None,
     };
     let mut out = Vec::with_capacity(toks.len());

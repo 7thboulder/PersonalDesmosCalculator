@@ -7,6 +7,7 @@
 <style>{{STYLE}}</style>
 <style>{{DOC_STYLE}}</style>
 <style>{{DAILY_STYLE}}</style>
+<style>{{PRACTICE_STYLE}}</style>
 </head>
 <body>
 <div id="panel">
@@ -54,6 +55,7 @@
     <button data-file="exportDesmos">Export to Desmos&hellip;</button>
     <button data-file="record">Export GIF or video&hellip;</button>
     <button data-file="daily">Daily problems&hellip;</button>
+    <button data-file="practice">Practice&hellip;</button>
     <button data-file="help">Functions and shortcuts<span class="key">Ctrl+/</span></button>
   </div>
 </div>
@@ -212,7 +214,7 @@
   <div id="doc-bar">
     <button id="doc-side-toggle" class="icon" title="Documents">&#x2630;</button>
     <div id="views">
-      <button data-view="graph" title="Graphing calculator (Ctrl+Alt+G)">Graph</button><button data-view="doc" class="on" title="Math document (Ctrl+Alt+D)">Document</button><button data-view="daily" title="Daily problems from dailyintegral.com">Daily</button>
+      <button data-view="graph" title="Graphing calculator (Ctrl+Alt+G)">Graph</button><button data-view="doc" class="on" title="Math document (Ctrl+Alt+D)">Document</button><button data-view="daily" title="Daily problems from dailyintegral.com">Daily</button><button data-view="practice" title="Practice problems like the daily ones, with a record of what you miss">Practice</button>
     </div>
     <span class="doc-status"></span>
     <span class="spacer"></span>
@@ -263,6 +265,36 @@
         <div id="daily-status"></div>
       </div>
       <div id="daily-days"></div>
+      <div id="practice">
+        <div id="practice-head">
+          <h1>Practice</h1>
+          <p class="daily-sub">New problems like the daily ones, with fresh numbers every time. Answers can be
+            exact or decimal and are marked to 4 decimal places. Everything you try goes in your record.</p>
+          <div class="daily-actions">
+            <select id="practice-kind" title="Which kind of problem">
+              <option value="">Any kind</option>
+              <option value="integral">Integrals</option>
+              <option value="derivative">Derivatives</option>
+              <option value="differential">Differential equations</option>
+            </select>
+            <select id="practice-level" title="How hard">
+              <option value="">Any level</option>
+              <option value="BEGINNER">Beginner</option>
+              <option value="EASY">Easy</option>
+              <option value="MEDIUM">Medium</option>
+              <option value="HARD">Hard</option>
+            </select>
+            <button id="practice-new" class="primary" title="A new problem (Ctrl+Enter)">New problem</button>
+            <button id="practice-set" title="Ten problems, one of each kind and level the daily problems have">Set of 10</button>
+            <label title="Serve more of the kinds of problem you miss"><input type="checkbox" id="practice-focus"> Focus on what I miss</label>
+            <span class="grow"></span>
+            <button id="practice-record-btn" title="Your record: how you do on each topic, and the problems you missed">Record</button>
+          </div>
+          <div id="practice-status"></div>
+        </div>
+        <div id="practice-body"></div>
+        <div id="practice-record"></div>
+      </div>
     </div>
     <div id="daily-pick" class="overlay">
       <div class="box">
@@ -334,6 +366,7 @@
         <tr><td>Ctrl+L, or the dot by a line</td><td>Make the line live: it computes, and its value shows on the right</td></tr>
         <tr><td>Ctrl+Shift+L</td><td>Make the whole group of steps live (or typeset again)</td></tr>
         <tr><td>Ctrl+Alt+S</td><td>Solve the line, with steps; Insert steps writes them below</td></tr>
+        <tr><td>Ctrl+Alt+A</td><td>Curve analysis of the line</td></tr>
         <tr><td>Ctrl+Shift+G, or a live line's <b>Graph</b> button</td><td>Graph the line in a graph block under it; drag to pan, scroll to zoom</td></tr>
         <tr><td>Shift+Enter on a graph, or double-click it</td><td>Open the graph in the graph view; Done brings its changes back</td></tr>
         <tr><td>F9, or <b>Check steps</b></td><td>Check every group of steps: a line that doesn't follow from the one above is underlined in red, with the reason</td></tr>
@@ -366,6 +399,21 @@
   <button data-add="script"><span class="glyph">py</span> python script</button>
   <button data-add="calculus"><span class="glyph">&#x222B;</span> calculus tool &#x25B8;</button>
   <button data-add="fractal"><span class="glyph">&#x2744;</span> fractal &#x25B8;</button>
+  <button data-add="chaos"><span class="glyph">&#x221E;</span> chaos &#x25B8;</button>
+</div>
+<div id="chaos-tools" class="tool-menu" title="">
+  <div class="tool-menu-head">Maps</div>
+  <button data-tool="cobweb">Logistic map cobweb</button>
+  <button data-tool="bifurcation">Bifurcation diagram + Lyapunov exponent</button>
+  <button data-tool="henon">H&eacute;non map orbit</button>
+  <button data-tool="standard">Standard map (many orbits)</button>
+  <div class="tool-menu-head">Differential equations</div>
+  <button data-tool="lorenz">Lorenz attractor (x against z)</button>
+  <button data-tool="lorenzSection">Lorenz Poincar&eacute; section (z = 27)</button>
+  <button data-tool="duffing">Forced Duffing oscillator, Poincar&eacute; section</button>
+  <div class="tool-menu-head">3D</div>
+  <button data-tool="lorenz3">Lorenz attractor (3D)</button>
+  <button data-tool="rossler3">R&ouml;ssler attractor (3D)</button>
 </div>
 <div id="fractal-tools" class="tool-menu" title="">
   <button data-tool="mandelbrot">Mandelbrot set</button>
@@ -483,6 +531,7 @@
       <tr><td>Ctrl+Alt+K</td><td>Show or hide the keypad</td></tr>
       <tr><td>Ctrl+Alt+R</td><td>Reference: trig identities, derivatives, integrals and special functions</td></tr>
       <tr><td>Ctrl+Alt+S, or the row's <b>Solve</b> button</td><td>Solve, simplify, factor, differentiate or integrate the current expression, with the working</td></tr>
+      <tr><td>Ctrl+Alt+A</td><td>Curve analysis of the current expression: domain, range, intercepts, extrema, concavity, inflection points and asymptotes (or tangents of an implicit curve)</td></tr>
       <tr><td>Ctrl+Z / Ctrl+Y</td><td>Undo / redo</td></tr>
       <tr><td>Ctrl+S / Ctrl+Shift+S / Ctrl+O</td><td>Save / save as / open</td></tr>
       <tr><td>Enter, Up, Down</td><td>New expression, move between rows</td></tr>
@@ -599,6 +648,7 @@
 <script>{{DOC_SCRIPT}}</script>
 <script>{{REFERENCE_SCRIPT}}</script>
 <script>{{DAILY_SCRIPT}}</script>
+<script>{{PRACTICE_SCRIPT}}</script>
 <script>{{UPDATE_SCRIPT}}</script>
 <script>{{GEOMETRY_SCRIPT}}</script>
 <script>{{PYTHON_SCRIPT}}</script>

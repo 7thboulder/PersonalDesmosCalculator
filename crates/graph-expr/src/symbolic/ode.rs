@@ -1469,10 +1469,11 @@ fn separable(f: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -> Opti
         "Put the sides together, with one constant for both",
         eq_latex(&gl, &rhs),
     );
-    Some(explicit(gl, rhs, dep, &[c], st).unwrap_or_else(|(l, r)| Sol::Implicit(l, r))).map(|s| {
-        let _ = &yv;
-        s
-    })
+    Some(explicit(gl, rhs, dep, &[c], st).unwrap_or_else(|(l, r)| Sol::Implicit(l, r))).inspect(
+        |_s| {
+            let _ = &yv;
+        },
+    )
 }
 
 /// Solves l = r for y when Solve can, folding constants together.
@@ -1769,7 +1770,7 @@ fn exact(m: &Sym, nn: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -
 
 /// y' = F(y/x): y = vx makes it separable.
 fn homogeneous(f: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -> Option<Sol> {
-    if f.has(x) == false || free_of_dep(f, dep) {
+    if !f.has(x) || free_of_dep(f, dep) {
         return None;
     }
     // F(tx, ty) = F(x, y).
@@ -1926,7 +1927,7 @@ fn linear_combination(f: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps
         gl.clone(),
         rhs.clone(),
         v,
-        &[k.clone()],
+        std::slice::from_ref(&k),
         &mut Steps::quiet(),
     ) {
         Ok(Sol::Explicit(vs)) => {

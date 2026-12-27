@@ -446,9 +446,7 @@ fn undo_inverse(s: &Sym) -> Option<(Sym, String)> {
         }
         let v = t.value();
         let guess = super::recognize(v)?;
-        if guess.as_q().is_none() {
-            return None;
-        }
+        guess.as_q()?;
         let back = hyperbolic_as_exp(&func(g, guess.clone()));
         let zero = nice(&expand(&sub(back, hyperbolic_as_exp(a))));
         zero.is_zero().then_some(guess)

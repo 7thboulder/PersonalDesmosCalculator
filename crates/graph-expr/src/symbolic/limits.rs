@@ -146,6 +146,11 @@ fn at_point(body: &Sym, v: &str, a: &Sym, side: i8, st: &mut Steps) -> Option<An
     let x = name(v);
     let mut f = body.clone();
     for round in 0..5 {
+        // Each round of L'Hôpital can double the size of the top and the
+        // bottom; past the time budget, stop rather than run for minutes.
+        if super::out_of_time() {
+            return None;
+        }
         // Continuous here: put the point in.
         let (top, bottom) = num_den(&f);
         if let Some(val) = value_at(&f, v, a) {
@@ -488,6 +493,38 @@ pub(crate) fn end_value(f: &Sym, v: &str, at: Option<&Sym>, sign: i8, side: i8) 
         },
         _ => End::None,
     }
+}
+
+/// As [`end_value`], with the working that reaches the answer written into
+/// `st` when there is some (and it agrees with the answer).
+pub(crate) fn worked_end(
+    f: &Sym,
+    v: &str,
+    at: Option<&Sym>,
+    sign: i8,
+    side: i8,
+    st: &mut Steps,
+) -> End {
+    let end = end_value(f, v, at, sign, side);
+    if !st.on() || !matches!(end, End::Exact(_) | End::Infinite(_)) {
+        return end;
+    }
+    let mark = st.mark();
+    let got = match at {
+        Some(a) => at_point(f, v, a, side, st),
+        None => at_infinity(f, v, sign, st),
+    };
+    let same = match (&got, &end) {
+        (Some(Answer::Value(s)), End::Exact(e)) => {
+            (s.value() - e.value()).abs() <= 1e-9 * (1.0 + e.value().abs())
+        }
+        (Some(Answer::Infinite(a)), End::Infinite(b)) => a == b,
+        _ => false,
+    };
+    if !same {
+        st.undo(mark);
+    }
+    end
 }
 
 /// Limits the 0/0 working can't reach: a sum taken term by term, and

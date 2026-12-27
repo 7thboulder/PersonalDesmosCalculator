@@ -165,7 +165,7 @@
       'ln log exp min max round sign sgn mod mean median total length ' +
       'gcd lcm nCr nPr for with of and or rgb hsv cdf pdf signum polygon join sort unique distance midpoint real imag conj arg Re Im Arg Log Res ' +
       'det inv transpose rref trace rank eigenvalues eigenvectors identity ' +
-      'mandelbrot julia cobweb bifurcation lim ' +
+      'mandelbrot julia cobweb bifurcation lyapunov orbit lim ' +
       // Geometry, as desmos.com/geometry names its functions.
       'segment line ray vector circle arc angle directedangle parallel perpendicular ' +
       'anglebisector intersection glider area perimeter vertices segments angles ' +
@@ -444,6 +444,7 @@
           seeds: r.seeds, derivs: r.derivs,
           axes: r.axes || undefined,
           start: r.start[0] || r.start[1] ? r.start : undefined,
+          section: r.section || undefined,
           stats: statsSent(r),
           // Made by the Python script above; the next run replaces it.
           generated: r.generated || undefined
@@ -1525,7 +1526,8 @@
       if (!row.seedsShown) {
         row.seedsShown = true;
         if (row.seeds == null) {
-          row.seeds = '\\left(0,1\\right)';
+          // In space, a start is a point (x, y, z).
+          row.seeds = ode.space ? '\\left(1,1,1\\right)' : '\\left(0,1\\right)';
           setTimeout(sendRows, 0);
         }
         row.settingSeeds = true;
@@ -1537,6 +1539,7 @@
       seedsEl.title = ode.error || '';
       showPhaseAxes(row, ode);
       showDerivs(row, ode);
+      showSection(row, ode, r.section);
       var derivsEl = el.querySelector('.derivs');
       derivsEl.classList.toggle('bad', !!ode.derivsError);
       derivsEl.title = ode.derivsError || '';
@@ -1577,7 +1580,7 @@
   function showPhaseAxes(row, ode) {
     var names = ode.names || [];
     var box = row.el.querySelector('.phase');
-    box.style.display = names.length > 2 && !ode.field ? '' : 'none';
+    box.style.display = names.length > 2 && !ode.field && !ode.space ? '' : 'none';
     var key = names.join('|');
     var selects = [box.querySelector('.ax-h'), box.querySelector('.ax-v')];
     if (row.axesKey !== key) {
@@ -1654,6 +1657,8 @@
     names.forEach(function (n, k) {
       if (axes.indexOf(k) >= 0) return;
       if (k === 0 && ode.autonomous) return;
+      // In space the start gives x, y and z: only t₀ can be left off.
+      if (ode.space && k > 0) return;
       shown.push(k);
     });
     var key = names.join('|') + '/' + shown.join(',');
@@ -1689,6 +1694,72 @@
       row.settingSeeds = false;
       row.derivFields.push(mf);
     });
+  }
+
+  // A Poincaré section instead of the solution curves: dots where each
+  // solution is every period T of the independent variable (for a forced
+  // equation), or where it crosses a surface such as z = 27 upward.
+  function showSection(row, ode, result) {
+    var box = row.el.querySelector('.section');
+    box.style.display = ode.field ? 'none' : '';
+    var mode = box.querySelector('.sec-mode');
+    var names = ode.names || [];
+    if (!row.sectionField) {
+      row.sectionField = MQ.MathField(box.querySelector('.sec-field'), Object.assign({}, MATH_OPTIONS, {
+        handlers: {
+          edit: function () {
+            if (row.settingSeeds || !row.section) return;
+            row.section.latex = row.sectionField.latex();
+            sendRows();
+          },
+          enter: function () { row.field.focus(); }
+        }
+      }));
+      var points = box.querySelector('.sec-points');
+      mode.addEventListener('change', function () {
+        var names = (row.result && row.result.ode && row.result.ode.names) || [];
+        if (!mode.value) {
+          row.section = null;
+        } else {
+          var every = mode.value === 'every';
+          var old = row.section;
+          var guess = every ? '2\\pi' :
+            (names.length === 4 ? 'z=27' : (names[names.length - 1] || 'y') + '=0');
+          row.section = {
+            every: every,
+            latex: old && old.every === every ? old.latex : guess,
+            points: old ? old.points : ''
+          };
+        }
+        row.sectionKey = '';
+        sendRows();
+        showSection(row, (row.result && row.result.ode) || ode, null);
+      });
+      points.addEventListener('input', function () {
+        if (!row.section) return;
+        row.section.points = points.value.trim();
+        sendRows();
+      });
+      points.addEventListener('keydown', function (e) { e.stopPropagation(); });
+    }
+    var sec = row.section;
+    var key = sec ? (sec.every ? 'every' : 'where') + '|' + sec.latex + '|' + sec.points : '';
+    if (row.sectionKey !== key) {
+      row.sectionKey = key;
+      mode.value = sec ? (sec.every ? 'every' : 'where') : '';
+      row.settingSeeds = true;
+      row.sectionField.latex(sec ? sec.latex : '');
+      row.settingSeeds = false;
+      box.querySelector('.sec-points').value = sec ? sec.points : '';
+    }
+    box.classList.toggle('on', !!sec);
+    var unit = names[0] ? quantityText(names[0]) : 't';
+    box.querySelector('.sec-in').textContent = sec && sec.every ? ' in ' + unit : '';
+    var bad = !!(result && result.error);
+    box.classList.toggle('bad', bad);
+    if (!box.dataset.title) box.dataset.title = box.title;
+    box.title = bad ? result.error : box.dataset.title;
+    box.querySelector('.sec-note').textContent = result && !bad ? result.count + ' dots' : '';
   }
 
   function sliderButton(row, latex, names, label) {
@@ -1731,6 +1802,13 @@
       '<span class="derivs"></span></div>' +
       '<div class="phase" title="Choose what each axis shows, as angle against angular velocity for a pendulum">' +
       'horizontal <select class="ax-h"></select> vertical <select class="ax-v"></select></div>' +
+      '<div class="section" title="A Poincar\u00e9 section: a dot where each solution is every period of a forced equation, or each time it crosses a surface such as z = 27">' +
+      '<select class="sec-mode"><option value="">solution curves</option>' +
+      '<option value="every">Poincar\u00e9 section, every</option>' +
+      '<option value="where">Poincar\u00e9 section, where</option></select>' +
+      '<span class="bound sec-field"></span><span class="sec-in"></span>' +
+      '<span class="sec-count">points <input class="sec-points" size="5" placeholder="2000"></span>' +
+      '<span class="sec-note"></span></div>' +
       '<div class="check"><span class="check-reason"></span> <button class="show-fix">Show correct step</button>' +
       '<span class="fix-math"></span></div>' +
       '<div class="slice" title="Move the plane that shows this number across space">' +
@@ -1773,6 +1851,9 @@
       derivs: [],
       start: ['', ''],
       axes: null,
+      section: null,
+      sectionField: null,
+      sectionKey: '',
       derivFields: [],
       derivsKey: '',
       axesKey: '',
@@ -1838,9 +1919,9 @@
         }
       });
     };
-    row.domainMin = MQ.MathField(el.querySelector('.dmin'), domainOptions());
-    row.domainMax = MQ.MathField(el.querySelector('.dmax'), domainOptions());
-    row.seedsField = MQ.MathField(el.querySelector('.seeds-field'), Object.assign({}, MATH_OPTIONS, {
+    row.domainMin = lazyCell(el.querySelector('.dmin'), domainOptions());
+    row.domainMax = lazyCell(el.querySelector('.dmax'), domainOptions());
+    row.seedsField = lazyCell(el.querySelector('.seeds-field'), Object.assign({}, MATH_OPTIONS, {
       handlers: {
         edit: function () {
           if (row.settingSeeds) return;
@@ -1983,10 +2064,10 @@
         }
       });
     };
-    row.cdfMin = MQ.MathField(el.querySelector('.st-min'), fieldOptions('cdf'));
-    row.cdfMax = MQ.MathField(el.querySelector('.st-max'), fieldOptions('cdf'));
-    row.offsetField = MQ.MathField(el.querySelector('.st-offset'), fieldOptions('offset'));
-    row.heightField = MQ.MathField(el.querySelector('.st-bh'), fieldOptions('boxHeight'));
+    row.cdfMin = lazyCell(el.querySelector('.st-min'), fieldOptions('cdf'));
+    row.cdfMax = lazyCell(el.querySelector('.st-max'), fieldOptions('cdf'));
+    row.offsetField = lazyCell(el.querySelector('.st-offset'), fieldOptions('offset'));
+    row.heightField = lazyCell(el.querySelector('.st-bh'), fieldOptions('boxHeight'));
     el.querySelectorAll('button').forEach(function (b) {
       b.addEventListener('mousedown', function (e) { e.preventDefault(); });
     });
@@ -2468,6 +2549,43 @@
     return div;
   }
 
+  // A step note that starts with this is a section heading.
+  var HEADING = '\u00a7 ';
+
+  // The findings of a report that lists several (curve analysis): label,
+  // maths, and a + button for the ones the graph can draw.
+  function summaryTable(lines, add) {
+    var box = document.createElement('div');
+    box.className = 'steps-summary';
+    lines.forEach(function (l) {
+      var item = document.createElement('div');
+      item.className = 'summary-item';
+      var label = document.createElement('div');
+      label.className = 'summary-label';
+      label.textContent = l.label;
+      item.appendChild(label);
+      var body = document.createElement('div');
+      body.className = 'summary-math';
+      var span = document.createElement('span');
+      body.appendChild(span);
+      MQ.StaticMath(span).latex(l.latex);
+      if (l.row && add) {
+        var b = document.createElement('button');
+        b.className = 'summary-add';
+        b.textContent = '+';
+        b.title = 'Add to the graph';
+        b.addEventListener('mousedown', function (e) { e.preventDefault(); });
+        b.addEventListener('click', function () { add(l.row); });
+        body.appendChild(b);
+      }
+      item.appendChild(body);
+      box.appendChild(item);
+    });
+    return box;
+  }
+  window.solveSummaryTable = summaryTable;
+  window.solveHeading = HEADING;
+
   function showSteps(row, r) {
     row.el.classList.remove('solving');
     var box = row.stepsEl;
@@ -2499,10 +2617,36 @@
     stale.appendChild(again);
     box.appendChild(stale);
 
+    // Curve analysis: the findings first, one per line, each with a + that
+    // adds what it can draw to the graph; the working below, in sections
+    // that open when clicked.
+    var summary = r.summary || [];
+    if (summary.length) box.appendChild(summaryTable(summary, function (latex) {
+      addRow(latex, indexOf(row) + 1);
+      sendRows();
+    }));
     var list = document.createElement('ol');
-    list.className = 'steps-list';
+    list.className = 'steps-list' + (summary.length ? ' sectioned' : '');
+    var section = null;
     (r.steps || []).forEach(function (st) {
       var li = document.createElement('li');
+      if (st.note && st.note.indexOf(HEADING) === 0) {
+        li.className = 'step-heading' + (summary.length ? ' shut' : '');
+        li.textContent = st.note.slice(HEADING.length);
+        li.title = 'Show or hide this part of the working';
+        var items = [];
+        li.addEventListener('click', function () {
+          var shut = li.classList.toggle('shut');
+          items.forEach(function (it) { it.classList.toggle('hidden', shut); });
+        });
+        section = items;
+        list.appendChild(li);
+        return;
+      }
+      if (section) {
+        section.push(li);
+        if (summary.length) li.classList.add('hidden');
+      }
       if (st.note) {
         var note = document.createElement('div');
         note.className = 'step-note';
@@ -2514,7 +2658,7 @@
     });
     box.appendChild(list);
 
-    if (r.result) {
+    if (r.result && !summary.length) {
       var res = mathBlock('steps-result', r.result);
       if (r.answer) {
         var add = document.createElement('button');
@@ -2820,17 +2964,79 @@
     });
   }
 
+  // A field that stays plain text until it is edited: a table cell, or one
+  // of the boxes a row keeps hidden until it needs them (domain, through
+  // points, statistics bounds). Making a MathQuill field took about half a
+  // millisecond each, so a pasted table of thousands of numbers took seconds
+  // to show, and every row made eight. A field holding a plain number shows
+  // it as text; anything else, and any field that is focused, clicked or
+  // moved into, becomes a real one.
+  var PLAIN_CELL = /^-?(\d+\.?\d*|\.\d+)?$/;
+  function lazyCell(span, options) {
+    var mq = null, latex = '';
+    span.classList.add('lazy-cell');
+    var upgrade = function () {
+      if (mq) return mq;
+      span.textContent = '';
+      span.classList.remove('lazy-cell');
+      mq = MQ.MathField(span, options);
+      if (latex) mq.latex(latex);
+      return mq;
+    };
+    var cell = {
+      latex: function (v) {
+        if (!arguments.length) return mq ? mq.latex() : latex;
+        if (mq) { mq.latex(v); return cell; }
+        latex = String(v == null ? '' : v);
+        if (PLAIN_CELL.test(latex)) span.textContent = latex.replace(/^-/, '\u2212');
+        else upgrade();
+        return cell;
+      },
+      el: function () { return mq ? mq.el() : span; },
+      upgrade: upgrade
+    };
+    span.addEventListener('mousedown', function (e) {
+      if (mq) return;
+      e.preventDefault();
+      e.stopPropagation();
+      cell.focus();
+    });
+    ['focus', 'blur', 'moveToLeftEnd', 'moveToRightEnd', 'write', 'cmd', 'typedText',
+      'keystroke', 'select', 'clearSelection', 'reflow'].forEach(function (name) {
+      cell[name] = function () {
+        var f = upgrade();
+        var out = f[name].apply(f, arguments);
+        return out === f ? cell : out;
+      };
+    });
+    return cell;
+  }
+
+  // A computed column's value, typeset only once it has one.
+  function lazyValue(span) {
+    var mq = null;
+    return {
+      latex: function (v) {
+        if (!arguments.length) return mq ? mq.latex() : '';
+        if (!mq && !v) return this;
+        if (!mq) mq = MQ.StaticMath(span);
+        mq.latex(v);
+        return this;
+      }
+    };
+  }
+
   function addCell(t, c) {
     var ri = c.cells.length;
     var box = document.createElement('div');
     box.className = 'cell';
     box.innerHTML = '<span class="cell-field"></span><span class="cell-value"></span>';
     c.el.appendChild(box);
-    var field = MQ.MathField(box.querySelector('.cell-field'), cellOptions(t, c, function () {
+    var field = lazyCell(box.querySelector('.cell-field'), cellOptions(t, c, function () {
       return c.cells.indexOf(field);
     }));
     c.cells.push(field);
-    c.values.push(MQ.StaticMath(box.querySelector('.cell-value')));
+    c.values.push(lazyValue(box.querySelector('.cell-value')));
     box.addEventListener('mousedown', function (e) {
       if (!e.target.closest('.mq-editable-field')) { e.preventDefault(); field.focus(); }
     });
@@ -3463,7 +3669,7 @@
     ['GEOMETRY', named('polygon distance midpoint segment line ray vector circle arc angle intersection parallel perpendicular glider area reflect rotate translate dilate')],
     ['COMPLEX', named('real imag conj arg')],
     ['MATRICES', named('det inv transpose rref trace rank eigenvalues eigenvectors identity')],
-    ['FRACTALS', named('mandelbrot julia cobweb bifurcation')],
+    ['FRACTALS AND CHAOS', named('mandelbrot julia cobweb bifurcation lyapunov orbit')],
     ['CALCULUS TOOLS', named('taylor riemann secant newton revolve')]
   ];
 
@@ -3932,6 +4138,9 @@
       focusRow(Math.max(0, activeIndex()));
     } else if (ctrl && e.altKey && k === 's') {
       requestSolve(row, null);
+    } else if (ctrl && e.altKey && k === 'a') {
+      // Curve analysis of the row: domain, extrema, asymptotes and the rest.
+      requestSolve(row, 'analyze');
     } else if (ctrl && e.altKey && k === 'k') {
       showKeypad(!keypad.classList.contains('open'));
     } else if (ctrl && e.shiftKey && !e.altKey && k === 'd') {
@@ -3983,8 +4192,9 @@
     } else if (b.dataset.add === 'matrix') {
       matrixFocus(addMatrix(at), 0, 0);
       sendRows();
-    } else if (b.dataset.add === 'calculus' || b.dataset.add === 'fractal') {
-      var tools = b.dataset.add === 'fractal' ? fractalTools : calcTools;
+    } else if (b.dataset.add === 'calculus' || b.dataset.add === 'fractal' || b.dataset.add === 'chaos') {
+      var tools = b.dataset.add === 'fractal' ? fractalTools :
+        b.dataset.add === 'chaos' ? chaosTools : calcTools;
       tools.style.top = box.top + 'px';
       tools.style.left = (box.right + 4) + 'px';
       tools.classList.add('open');
@@ -3996,6 +4206,7 @@
     addMenu.classList.remove('open');
     calcTools.classList.remove('open');
     fractalTools.classList.remove('open');
+    chaosTools.classList.remove('open');
   });
 
   // ---- Calculus tools ---------------------------------------------------------
@@ -4005,6 +4216,58 @@
   // other braces the sliders.
   var calcTools = document.getElementById('calc-tools');
   var fractalTools = document.getElementById('fractal-tools');
+  var chaosTools = document.getElementById('chaos-tools');
+  // Chaos: maps whose orbits wander, and differential equations whose
+  // solutions do, with the plots that show it. `last` sets the last row's
+  // initial points, axes and Poincaré section.
+  var LORENZ = "x'=10\\left(y-x\\right),y'=x\\left(28-z\\right)-y,z'=xy-\\frac{8}{3}z";
+  var CHAOS_TOOLS = {
+    cobweb: {
+      rows: ['{a}=3.7', '{f}\\left(x\\right)={a}x\\left(1-x\\right)', 'y=x', '{x}=0.2',
+        '\\operatorname{cobweb}\\left({f},{x},40\\right)'],
+      sliders: { a: [0, 4, null], x: [0, 1, null] }
+    },
+    bifurcation: {
+      rows: ['{f}\\left(r,x\\right)=rx\\left(1-x\\right)', '\\operatorname{bifurcation}\\left({f},0.5\\right)',
+        '\\operatorname{lyapunov}\\left({f}\\right)']
+    },
+    henon: {
+      rows: ['{a}=1.4', '{b}=0.3', '{p}\\left(x,y\\right)=\\left(1-{a}x^{2}+y,{b}x\\right)',
+        '\\operatorname{orbit}\\left({p},\\left(0,0\\right),20000\\right)'],
+      hide: [2],
+      sliders: { a: [0, 1.5, null], b: [-0.5, 0.5, null] }
+    },
+    standard: {
+      rows: ['{d}=0.97', '{p}\\left(x,y\\right)=\\left(\\operatorname{mod}\\left(x+y+{d}\\sin x,2\\pi\\right),\\operatorname{mod}\\left(y+{d}\\sin x,2\\pi\\right)\\right)',
+        '\\operatorname{orbit}\\left({p},\\left[\\left(\\pi,0.1j\\right)\\operatorname{for}j=\\left[1...62\\right]\\right],800\\right)'],
+      hide: [1],
+      sliders: { d: [0, 3, null] }
+    },
+    lorenz: {
+      rows: [LORENZ],
+      last: { seeds: '\\left(1,1\\right)', axes: [1, 3], derivs: ['1', ''] }
+    },
+    lorenzSection: {
+      rows: [LORENZ],
+      last: { seeds: '\\left(1,1\\right)', derivs: ['', '27'],
+        section: { every: false, latex: 'z=27', points: '3000' } }
+    },
+    duffing: {
+      rows: ["y''=-0.3y'+y-y^{3}+0.5\\cos\\left(1.2x\\right)"],
+      last: { seeds: '\\left(1,0\\right)', axes: [1, 2],
+        section: { every: true, latex: '\\frac{2\\pi}{1.2}', points: '5000' } }
+    },
+    lorenz3: {
+      threeD: true, bounds: { xmin: '-25', xmax: '25', ymin: '-30', ymax: '30', zmin: '0', zmax: '55' },
+      rows: [LORENZ],
+      last: { seeds: '\\left(1,1,1\\right)' }
+    },
+    rossler3: {
+      threeD: true, bounds: { xmin: '-12', xmax: '12', ymin: '-12', ymax: '12', zmin: '0', zmax: '24' },
+      rows: ["x'=-y-z,y'=x+0.2y,z'=0.2+z\\left(x-5.7\\right)"],
+      last: { seeds: '\\left(1,1,0\\right)', domain: ['0', '200'] }
+    }
+  };
   // Fractals typed as recurrences: with no row defining c, c is each point
   // of the plane; with c defined, z starts at each point.
   var FRACTAL_TOOLS = {
@@ -4118,6 +4381,13 @@
   }
   calcTools.addEventListener('mousedown', function (e) { e.stopPropagation(); });
   fractalTools.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+  chaosTools.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+  chaosTools.addEventListener('click', function (e) {
+    var b = e.target.closest('button');
+    if (!b) return;
+    chaosTools.classList.remove('open');
+    if (CHAOS_TOOLS[b.dataset.tool]) insertTool(CHAOS_TOOLS[b.dataset.tool]);
+  });
   fractalTools.addEventListener('click', function (e) {
     var b = e.target.closest('button');
     if (!b) return;
@@ -4154,6 +4424,11 @@
     spec.rows.forEach(function (template, i) {
       var latex = template.replace(/\{([a-z])\}/g, function (m, k) { return names[k]; });
       var row = addRow(latex, at + i);
+      // A map of the plane F(x, y) = (…, …) would draw as a vector field.
+      if (spec.hide && spec.hide.indexOf(i) >= 0) {
+        row.hidden = true;
+        paintRow(row);
+      }
       var slider = /^\{([a-z])\}=/.exec(template);
       if (slider && spec.sliders && spec.sliders[slider[1]]) {
         var s = spec.sliders[slider[1]];
@@ -4162,6 +4437,14 @@
       last = row;
     });
     if (spec.tool && last) last.toolOptions = JSON.parse(JSON.stringify(spec.tool));
+    if (spec.last && last) {
+      var more = JSON.parse(JSON.stringify(spec.last));
+      if (more.seeds) last.seeds = more.seeds;
+      if (more.axes) last.axes = more.axes;
+      if (more.derivs) last.derivs = more.derivs;
+      if (more.section) last.section = more.section;
+      if (more.domain) last.domain = more.domain;
+    }
     loading = false;
     renumber();
     sendRows();
@@ -4170,6 +4453,7 @@
       ['x', 'y', 'z'].forEach(function (a) { bounds[a + 'min'] = '-' + r; bounds[a + 'max'] = r; });
       send({ type: 'bounds3', bounds: bounds });
     }
+    if (spec.bounds) send({ type: 'bounds3', bounds: spec.bounds });
     if (last) last.field.focus();
   }
   list.addEventListener('mousedown', function (e) {
@@ -4284,6 +4568,7 @@
     else if (b.dataset.file === 'csv') openCsv();
     else if (b.dataset.file === 'help') openHelp();
     else if (b.dataset.file === 'daily') { if (window.daily) window.daily.open(); }
+    else if (b.dataset.file === 'practice') { if (window.practice) window.practice.open(); }
     else if (b.dataset.file === 'record') { if (window.recorder) window.recorder.open(); }
     else send({ type: b.dataset.file });
   });
@@ -4341,7 +4626,9 @@
     (saved || []).filter(function (s) { return s.ticker; }).slice(0, 1).forEach(function (s) {
       addTicker(s.latex || '', s.ticker.step || '0');
     });
-    (saved || []).filter(function (s) { return !s.ticker; }).forEach(function (s, i) {
+    // Brackets in every row are sized together once all rows are in,
+    // still while loading, so sizing them sends nothing.
+    MQ.deferReflows(function () { (saved || []).filter(function (s) { return !s.ticker; }).forEach(function (s, i) {
       if (s.folder && typeof s.folder === 'object') {
         addFolder(i, s.folder.title || '', { collapsed: s.folder.collapsed, hidden: s.hidden });
         return;
@@ -4381,17 +4668,28 @@
       if (typeof s.seeds === 'string') row.seeds = s.seeds;
       if (Array.isArray(s.derivs)) row.derivs = s.derivs.map(String);
       if (Array.isArray(s.axes) && s.axes.length === 2) row.axes = s.axes.map(Number);
+      if (s.section && typeof s.section === 'object') {
+        row.section = {
+          every: !!s.section.every,
+          latex: String(s.section.latex || ''),
+          points: String(s.section.points || '')
+        };
+      }
       if (Array.isArray(s.start)) row.start = [String(s.start[0] || ''), String(s.start[1] || '')];
       if (s.stats && typeof s.stats === 'object') row.stats = s.stats;
       if (s.generated) markGenerated(row);
       paintRow(row);
-    });
+    }); });
     if (rows.length === 0) addRow('', 0);
     // Colors carry on after the last one used, as in Desmos.
     nextColor = rows.length;
     loading = false;
     renumber();
-    focusRow(0);
+    // Focus typesets a shortened long list in full (seconds for thousands
+    // of points), so the first row that isn't one takes it.
+    var first = 0;
+    while (first < rows.length - 1 && typeof rows[first].big === 'string') first++;
+    if (typeof rows[first].big !== 'string') focusRow(first);
     sendRows();
   }
 

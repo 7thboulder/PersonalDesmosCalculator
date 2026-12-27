@@ -85,19 +85,11 @@ fn chain(e: &Expr) -> Option<(String, Vec<String>)> {
 /// (an ordinary differential equation, or a derivative of a defined
 /// function), and Err when it is a PDE Solve can't read.
 pub fn read(source: &str, others: &[String]) -> Option<Result<Pde, String>> {
-    let Ok(Statement::Relation(l, Relation::Eq, r)) = crate::parse(source) else {
-        return None;
-    };
+    let (l, r, mut found) = candidates(source)?;
+    // Reading the other rows costs far more than the checks above, and the
+    // graph asks about every row with a subscript on every key.
     let all = Defs::from_rows(others);
-    let mut found: Vec<(String, Vec<String>)> = Vec::new();
-    let mut look = |e: &Expr| match e {
-        Expr::Derivative(..) => found.extend(chain(e)),
-        Expr::Var(v) => found.extend(subscripted(v).map(|(b, vs)| (b.to_owned(), vs))),
-        _ => {}
-    };
-    l.walk(&mut look);
-    r.walk(&mut look);
-    found.retain(|(u, _)| !independent(u) && !all.is_var(u));
+    found.retain(|(u, _)| !all.is_var(u));
     let unknown = found.first()?.0.clone();
     let mut vars: Vec<String> = found.iter().flat_map(|(_, v)| v.clone()).collect();
     vars.sort();
@@ -112,6 +104,32 @@ pub fn read(source: &str, others: &[String]) -> Option<Result<Pde, String>> {
         }
     }
     Some(build(&l, &r, unknown, vars, &found, others))
+}
+
+/// The sides of an equation and the derivatives of unknowns in it
+/// (∂u/∂t, u_{xx}), when there are any; `None` for anything that can't be
+/// a PDE, without looking at other rows.
+fn candidates(source: &str) -> Option<(Expr, Expr, Vec<(String, Vec<String>)>)> {
+    let Ok(Statement::Relation(l, Relation::Eq, r)) = crate::parse(source) else {
+        return None;
+    };
+    let mut found: Vec<(String, Vec<String>)> = Vec::new();
+    let mut look = |e: &Expr| match e {
+        Expr::Derivative(..) => found.extend(chain(e)),
+        Expr::Var(v) => found.extend(subscripted(v).map(|(b, vs)| (b.to_owned(), vs))),
+        _ => {}
+    };
+    l.walk(&mut look);
+    r.walk(&mut look);
+    found.retain(|(u, _)| !independent(u));
+    // Two variables at least, before any are ruled out as defined names.
+    let mut vars: Vec<&String> = found.iter().flat_map(|(_, v)| v).collect();
+    vars.sort();
+    vars.dedup();
+    if vars.len() < 2 {
+        return None;
+    }
+    Some((l, r, found))
 }
 
 fn build(
@@ -1585,7 +1603,7 @@ pub fn graph_notes(rows: &[String]) -> Vec<Option<String>> {
     let mut notes = vec![None; rows.len()];
     let mut unknowns = Vec::new();
     for (i, row) in rows.iter().enumerate() {
-        if !row.contains("partial") && !row.contains('_') {
+        if !row.contains("partial") && !row.contains('_') || candidates(row).is_none() {
             continue;
         }
         let others: Vec<String> = rows
