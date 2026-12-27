@@ -35,7 +35,22 @@ mod macos;
 mod windows;
 #[cfg(target_os = "macos")]
 use macos as platform;
-use platform::{dialogs, documents_dir, open_file, pdf, show_error};
+use platform::{dialogs, documents_dir, open_file, pdf};
+
+/// Set while the smoke test runs: errors are kept for its report instead of
+/// opening a message box, which nobody would close on a test machine.
+static SMOKE_ERRORS: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);
+
+fn show_error(message: &str) {
+    if let Ok(mut kept) = SMOKE_ERRORS.lock() {
+        if let Some(list) = kept.as_mut() {
+            eprintln!("error: {message}");
+            list.push(message.to_owned());
+            return;
+        }
+    }
+    platform::show_error(message);
+}
 #[cfg(windows)]
 use windows as platform;
 
@@ -115,6 +130,11 @@ const DAILY_PAGE_TIMEOUT: Duration = Duration::from_secs(25);
 const DAILY_HINT_WAIT: Duration = Duration::from_secs(6);
 
 pub fn run(options: Options) -> Result<(), String> {
+    if options.smoke_test.is_some() {
+        if let Ok(mut kept) = SMOKE_ERRORS.lock() {
+            *kept = Some(Vec::new());
+        }
+    }
     let event_loop = EventLoop::<UserEvent>::with_user_event()
         .build()
         .map_err(|e| format!("could not start the event loop: {e}"))?;
@@ -3140,6 +3160,17 @@ fn finish_smoke_test(state: Option<&Running>, path: &std::path::Path) -> Result<
                 ),
             )
         }
+    };
+    let errors = SMOKE_ERRORS
+        .lock()
+        .ok()
+        .and_then(|k| k.clone())
+        .unwrap_or_default();
+    let ok = ok && errors.is_empty();
+    let report = if errors.is_empty() {
+        report
+    } else {
+        format!("{report}errors shown:\n{}\n", errors.join("\n---\n"))
     };
     let report = format!(
         "{}\n{report}",

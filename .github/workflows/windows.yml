@@ -279,8 +279,11 @@ jobs:
       - name: Window smoke test
         # Opens the real window, adds a slider through the panel and plays it,
         # screenshots the desktop while it runs, and fails unless the panel
-        # reached the engine and curves were drawn.
+        # reached the engine and curves were drawn. A window that never
+        # closes fails after 2 minutes; the report goes into an annotation,
+        # which can be read without the logs.
         shell: pwsh
+        timeout-minutes: 4
         run: |
           $p = Start-Process -FilePath ./target/release/graphcalc.exe `
             -ArgumentList '--smoke-test','20','smoke.txt' -PassThru
@@ -291,9 +294,18 @@ jobs:
           $g = [System.Drawing.Graphics]::FromImage($bmp)
           $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
           $bmp.Save("$PWD/window.png")
-          $p.WaitForExit()
+          if (-not $p.WaitForExit(120000)) {
+            $titles = (Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { "$($_.ProcessName): $($_.MainWindowTitle)" }) -join '; '
+            $p | Stop-Process -Force
+            Write-Output "::error title=Smoke test hung::graphcalc did not exit in 2 minutes. Windows open: $titles"
+            exit 1
+          }
           Get-Content smoke.txt
-          if ($p.ExitCode -ne 0) { exit 1 }
+          if ($p.ExitCode -ne 0) {
+            $report = ((Get-Content smoke.txt -ErrorAction SilentlyContinue) -join ' | ')
+            Write-Output "::error title=Smoke test failed::$report"
+            exit 1
+          }
 
       - name: Report exe size
         shell: pwsh
