@@ -6,6 +6,7 @@ pub mod ast;
 pub mod builtins;
 pub mod calculus;
 pub mod cas;
+pub mod chaos;
 pub mod check;
 pub mod colors;
 pub mod compile;
@@ -19,6 +20,7 @@ pub mod limit;
 pub mod logic;
 pub mod matrix;
 pub mod parser;
+pub mod practice;
 pub mod recursion;
 pub mod series;
 pub mod special;
@@ -32,9 +34,10 @@ pub use analyze::pdesim::{self, PdeSim};
 pub use analyze::{
     analyze, analyze_angles, analyze_cached, analyze_mode, recurrence3_reads, recurrence_reads,
     set_random_seed, Axis, Bulb, Cache, ColumnAnalysis, ColumnInput, Compare, ComplexPlot, Curve,
-    Curve3, Fit, Fractal, Implicit3, Mode, Move, NewValue, Ode, ParamSurface, Parameter,
-    Parametric, Power, Recurrence, Recurrence3, Region, RowAnalysis, RowInput, RowKind, Seed,
-    StatKind, StatOptions, StatsOut, Surface, ToolOptions, Value, MAX_ODE_ORDER, RIEMANN_METHODS,
+    Curve3, Fit, Fractal, Implicit3, Lyapunov, Mode, Move, NewValue, Ode, ParamSurface, Parameter,
+    Parametric, Power, Recurrence, Recurrence3, Region, RowAnalysis, RowInput, RowKind,
+    SectionInput, SectionOut, Seed, StatKind, StatOptions, StatsOut, Surface, ToolOptions, Value,
+    MAX_ODE_ORDER, RIEMANN_METHODS,
 };
 pub use compile::Program;
 pub use interval::Interval;

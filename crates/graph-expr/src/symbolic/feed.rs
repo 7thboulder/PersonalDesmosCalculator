@@ -864,42 +864,6 @@ fn replace_call(latex: &str, k: usize, at: &Expr, value: &str) -> Option<String>
     done.then_some(out)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_other_letters() {
-        let l = letters_of("x''=-9x", &[]).unwrap();
-        assert_eq!(
-            (l.unknown.as_str(), l.var.as_str(), l.calls),
-            ("x", "t", false)
-        );
-        assert_eq!(standard_form("x''=-9x", &l), "y''=-9y");
-        let l = letters_of("2f'(x)+f(x)=x^{2}", &[]).unwrap();
-        assert_eq!(
-            (l.unknown.as_str(), l.var.as_str(), l.calls),
-            ("f", "x", true)
-        );
-        assert_eq!(standard_form("2f'(x)+f(x)=x^{2}", &l), "2y'+y=x^{2}");
-        assert_eq!(calls_in_standard_form("f(5)+f'(1)", &l), "y(5)+y'(1)");
-        assert!(letters_of("y''=-y", &[]).is_none());
-        assert!(letters_of("x'=-y+\\cos(t)", &[]).is_none());
-    }
-
-    #[test]
-    fn replaces_calls() {
-        let at = match crate::parse("\\frac{\\pi}{12}").unwrap() {
-            Statement::Expr(e) => e,
-            _ => unreachable!(),
-        };
-        assert_eq!(
-            replace_call("2y\\left(\\frac{\\pi}{12}\\right)+1", 0, &at, "(3)").unwrap(),
-            "2(3)+1"
-        );
-    }
-}
-
 /// `Σ_{n=K}^{∞} y^{(n)} = g`: the operator D^K/(1 − D) applied to y, so
 /// multiplying through by 1 − D leaves D^K y = g − g′, an ordinary
 /// differential equation. The new row and its working; an error when
@@ -1565,4 +1529,40 @@ pub fn relate_functions(source: &str, others: &[String]) -> Option<(String, Vec<
         return Some((new_source, rest, step));
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_other_letters() {
+        let l = letters_of("x''=-9x", &[]).unwrap();
+        assert_eq!(
+            (l.unknown.as_str(), l.var.as_str(), l.calls),
+            ("x", "t", false)
+        );
+        assert_eq!(standard_form("x''=-9x", &l), "y''=-9y");
+        let l = letters_of("2f'(x)+f(x)=x^{2}", &[]).unwrap();
+        assert_eq!(
+            (l.unknown.as_str(), l.var.as_str(), l.calls),
+            ("f", "x", true)
+        );
+        assert_eq!(standard_form("2f'(x)+f(x)=x^{2}", &l), "2y'+y=x^{2}");
+        assert_eq!(calls_in_standard_form("f(5)+f'(1)", &l), "y(5)+y'(1)");
+        assert!(letters_of("y''=-y", &[]).is_none());
+        assert!(letters_of("x'=-y+\\cos(t)", &[]).is_none());
+    }
+
+    #[test]
+    fn replaces_calls() {
+        let at = match crate::parse("\\frac{\\pi}{12}").unwrap() {
+            Statement::Expr(e) => e,
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            replace_call("2y\\left(\\frac{\\pi}{12}\\right)+1", 0, &at, "(3)").unwrap(),
+            "2(3)+1"
+        );
+    }
 }

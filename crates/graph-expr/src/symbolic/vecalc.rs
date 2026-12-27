@@ -243,7 +243,7 @@ impl<'a> Ctx<'a> {
                 self.vector = true;
                 match self.ev(&args[0])? {
                     V::S(f) => {
-                        let vars = self.vars_of(&args[0], &[f.clone()]);
+                        let vars = self.vars_of(&args[0], std::slice::from_ref(&f));
                         V::S(laplacian(&f, &vars))
                     }
                     V::Vc(c) => {
@@ -254,7 +254,7 @@ impl<'a> Ctx<'a> {
             }
             E::Apply(op, args) if op == "grad" && args.len() == 1 => {
                 let f = self.scalar(&args[0])?;
-                let vars = self.vars_of(&args[0], &[f.clone()]);
+                let vars = self.vars_of(&args[0], std::slice::from_ref(&f));
                 self.vector = true;
                 if vars.len() == 3 {
                     self.three = true;
@@ -1311,7 +1311,10 @@ fn potential_op(c: &[Sym], vars: &[String], st: &mut Steps) -> Result<(String, S
             "0".into(),
         )),
         Some(phi) => {
-            st.push("Check: the gradient of φ is F", format!("\\nabla\\phi=F"));
+            st.push(
+                "Check: the gradient of φ is F",
+                "\\nabla\\phi=F".to_string(),
+            );
             Ok((
                 format!(
                     "\\text{{conservative,}}\\ \\phi\\left({}\\right)={}+C",
@@ -1499,7 +1502,7 @@ fn classify(h: &[Vec<Sym>]) -> &'static str {
 
 /// Exact-looking roots of a system: Newton's method from a grid of starts,
 /// each answer made exact where it can be, and kept only if it checks.
-fn roots_of(eqs: &[Sym], vars: &[String], extra: &[String]) -> Vec<Vec<Sym>> {
+pub(super) fn roots_of(eqs: &[Sym], vars: &[String], extra: &[String]) -> Vec<Vec<Sym>> {
     let all: Vec<String> = vars.iter().chain(extra).cloned().collect();
     let k = all.len();
     let jac: Vec<Vec<Sym>> = eqs
@@ -1568,7 +1571,7 @@ fn roots_of(eqs: &[Sym], vars: &[String], extra: &[String]) -> Vec<Vec<Sym>> {
 }
 
 /// A number as an exact value when one is close enough.
-fn exact(v: f64) -> Sym {
+pub(super) fn exact(v: f64) -> Sym {
     if v.abs() < 1e-10 {
         return n(0);
     }
@@ -1924,7 +1927,7 @@ fn directional(source: &str, others: &[String], defs: &Defs) -> Option<Report> {
         }
         e => {
             let f = ctx.scalar(e).ok()?;
-            let vars = default_vars(&[f.clone()]);
+            let vars = default_vars(std::slice::from_ref(&f));
             (f, None, vars)
         }
     };
@@ -2049,10 +2052,9 @@ fn integral_head(source: &str) -> Option<(usize, String, String)> {
         (2, r)
     } else if let Some(r) = s.strip_prefix("\\oint") {
         (1, r)
-    } else if let Some(r) = s.strip_prefix("\\int") {
-        (1, r)
     } else {
-        return None;
+        let r = s.strip_prefix("\\int")?;
+        (1, r)
     };
     let rest = rest.trim_start().strip_prefix('_')?;
     let (sub_text, rest) = group(rest)?;
@@ -2262,30 +2264,28 @@ fn double(g: &Sym, ranges: &[(String, Sym, Sym)], st: &mut Steps) -> Sym {
     let (u, a, b) = &ranges[0];
     let (v, c, d) = &ranges[1];
     let (inner, ok) = definite(g, u, a, b);
-    if ok {
-        if inner.names().iter().all(|n| n == v || is_constant_name(n)) {
+    if ok && inner.names().iter().all(|n| n == v || is_constant_name(n)) {
+        st.push(
+            format!(
+                "Integrate in ${}$ from ${}$ to ${}$",
+                name(u),
+                latex(a),
+                latex(b)
+            ),
+            latex(&inner),
+        );
+        let (outer, ok2) = definite(&inner, v, c, d);
+        if ok2 {
             st.push(
                 format!(
-                    "Integrate in ${}$ from ${}$ to ${}$",
-                    name(u),
-                    latex(a),
-                    latex(b)
+                    "Then in ${}$ from ${}$ to ${}$",
+                    name(v),
+                    latex(c),
+                    latex(d)
                 ),
-                latex(&inner),
+                latex(&outer),
             );
-            let (outer, ok2) = definite(&inner, v, c, d);
-            if ok2 {
-                st.push(
-                    format!(
-                        "Then in ${}$ from ${}$ to ${}$",
-                        name(v),
-                        latex(c),
-                        latex(d)
-                    ),
-                    latex(&outer),
-                );
-                return outer;
-            }
+            return outer;
         }
     }
     let value = simpson2(g, ranges);

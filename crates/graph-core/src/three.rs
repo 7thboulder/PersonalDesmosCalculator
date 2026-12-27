@@ -1122,7 +1122,13 @@ pub fn points_3d(
 }
 
 /// Samples along a curve in 3D.
-const CURVE_SAMPLES: usize = 2000;
+/// A 3D curve is sampled at this many even steps of t, and each step is
+/// halved again (up to three times, as fine as 2000 steps) where the curve
+/// strays from a straight line by more than [`CURVE_BEND`].
+const CURVE_SAMPLES: usize = 250;
+const CURVE_HALVINGS: u32 = 3;
+/// In box units (the box is 2 across): about a quarter of a pixel.
+const CURVE_BEND: f64 = 1e-3;
 
 /// The curve `t -> (x(t), y(t), z(t))` for t over `domain`, `width`
 /// pixels wide. The GPU trims it to the box; stretches far outside the box
@@ -1143,20 +1149,59 @@ pub fn curve_3d(
         return;
     }
     let limit = view.height_limit();
-    let near = |b: &[f64; 3]| b.iter().all(|v| v.abs() <= limit);
-    let mut last: Option<[f64; 3]> = None;
-    for k in 0..=CURVE_SAMPLES {
-        let t = lo + (hi - lo) * k as f64 / CURVE_SAMPLES as f64;
+    let at = |t: f64| {
         let b = view.to_box([x(t), y(t), z(t)]);
-        let here = (b.iter().all(|v| v.is_finite()) && near(&b)).then_some(b);
-        if let (Some(a), Some(b)) = (last, here) {
+        (b.iter().all(|v| v.is_finite() && v.abs() <= limit)).then_some(b)
+    };
+    // Joins each point to the last one drawn, with a round joint.
+    let mut last: Option<[f64; 3]> = None;
+    let mut joint: Option<[f64; 3]> = None;
+    let mut push = |p: Option<[f64; 3]>, out: &mut Vec<LineVertex>| {
+        if let Some(j) = joint.take() {
+            disc(j, width, color, out);
+        }
+        if let (Some(a), Some(b)) = (last, p) {
             segment(a, b, width, color, out);
-            // Round joints keep a thick curve whole where it bends.
-            if k < CURVE_SAMPLES {
-                disc(b, width, color, out);
+            joint = Some(b);
+        }
+        last = p;
+    };
+    #[allow(clippy::too_many_arguments)]
+    fn refine(
+        at: &dyn Fn(f64) -> Option<[f64; 3]>,
+        (ta, pa): (f64, Option<[f64; 3]>),
+        (tb, pb): (f64, Option<[f64; 3]>),
+        halvings: u32,
+        push: &mut dyn FnMut(Option<[f64; 3]>, &mut Vec<LineVertex>),
+        out: &mut Vec<LineVertex>,
+    ) {
+        if halvings > 0 {
+            let tm = 0.5 * (ta + tb);
+            let pm = at(tm);
+            let bends = match (pa, pm, pb) {
+                (Some(a), Some(m), Some(b)) => {
+                    let off = [0, 1, 2].map(|i| m[i] - 0.5 * (a[i] + b[i]));
+                    off.iter().map(|v| v * v).sum::<f64>() > CURVE_BEND * CURVE_BEND
+                }
+                // Where the curve starts or stops being defined.
+                (None, None, None) => false,
+                _ => true,
+            };
+            if bends {
+                refine(at, (ta, pa), (tm, pm), halvings - 1, push, out);
+                refine(at, (tm, pm), (tb, pb), halvings - 1, push, out);
+                return;
             }
         }
-        last = here;
+        push(pb, out);
+    }
+    let mut prev = (lo, at(lo));
+    push(prev.1, out);
+    for k in 1..=CURVE_SAMPLES {
+        let t = lo + (hi - lo) * k as f64 / CURVE_SAMPLES as f64;
+        let next = (t, at(t));
+        refine(&at, prev, next, CURVE_HALVINGS, &mut push, out);
+        prev = next;
     }
 }
 

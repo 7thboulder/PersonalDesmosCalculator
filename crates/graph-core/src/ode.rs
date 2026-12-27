@@ -27,6 +27,8 @@ const MAX_ROOTS: usize = 4;
 
 type Fn1<'a> = &'a (dyn Fn(f64, &[f64]) -> f64 + Sync);
 type Fn3<'a> = &'a (dyn Fn(f64, f64, f64) -> f64 + Sync);
+/// d/ds of a state at s, into the last argument; false where undefined.
+pub type FlowFn<'a> = &'a (dyn Fn(f64, &[f64], &mut [f64]) -> bool + Sync);
 
 /// A differential equation to draw.
 #[derive(Clone, Copy)]
@@ -43,6 +45,9 @@ pub enum Equation<'a> {
         g: Fn3<'a>,
         autonomous: bool,
     },
+    /// A system in `n` unknowns, such as x, y and z in t: drawn only
+    /// through phase plots, with any two of t and the unknowns on the axes.
+    Flow { n: usize, f: FlowFn<'a> },
 }
 
 impl Equation<'_> {
@@ -52,6 +57,7 @@ impl Equation<'_> {
         match *self {
             Equation::Explicit { order, .. } | Equation::Implicit { order, .. } => order + 1,
             Equation::System { .. } => 2,
+            Equation::Flow { n, .. } => n,
         }
     }
 }
@@ -268,6 +274,8 @@ pub fn solutions(eq: &Equation, start: &[f64], vp: &Viewport) -> Vec<Vec<[f64; 2
                 })
                 .collect()
         }
+        // Drawn through phase_solutions, which has every quantity.
+        Equation::Flow { .. } => Vec::new(),
         Equation::System { f, g, .. } => {
             let (u, v) = (f(0.0, start[0], start[1]), g(0.0, start[0], start[1]));
             if !(u.is_finite() && v.is_finite()) {
@@ -565,6 +573,7 @@ impl Equation<'_> {
         match *self {
             Equation::Explicit { order, .. } | Equation::Implicit { order, .. } => order + 1,
             Equation::System { .. } => 3,
+            Equation::Flow { n, .. } => n + 1,
         }
     }
 
@@ -572,7 +581,7 @@ impl Equation<'_> {
     pub fn default_axes(&self) -> Axes {
         match *self {
             Equation::Explicit { .. } | Equation::Implicit { .. } => [0, 1],
-            Equation::System { .. } => [1, 2],
+            Equation::System { .. } | Equation::Flow { .. } => [1, 2],
         }
     }
 
@@ -610,6 +619,14 @@ impl Equation<'_> {
                 })
                 .collect()
             }
+            Equation::Flow { f, .. } => {
+                let mut d = vec![1.0; n];
+                if f(z[0], &z[1..], &mut d[1..]) && d.iter().all(|v| v.is_finite()) {
+                    vec![d]
+                } else {
+                    Vec::new()
+                }
+            }
             Equation::System { f, g, .. } => {
                 let d = vec![1.0, f(z[0], z[1], z[2]), g(z[0], z[1], z[2])];
                 if d.iter().all(|v| v.is_finite()) {
@@ -636,7 +653,7 @@ pub fn phase_field_marks(
     scale: f64,
 ) -> Vec<[[f64; 2]; 2]> {
     let vp = &linear(vp);
-    if axes == eq.default_axes() && !matches!(eq, Equation::System { .. }) {
+    if axes == eq.default_axes() && !matches!(eq, Equation::System { .. } | Equation::Flow { .. }) {
         return field_marks(eq, vp, scale);
     }
     let m = eq.quantities();
@@ -706,7 +723,7 @@ pub fn phase_solutions(
             Equation::System { .. } if start[0] == 0.0 => {
                 return solutions(eq, &start[1..], vp);
             }
-            Equation::System { .. } => {}
+            Equation::System { .. } | Equation::Flow { .. } => {}
             _ => return solutions(eq, start, vp),
         }
     }

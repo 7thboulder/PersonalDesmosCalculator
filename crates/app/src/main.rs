@@ -16,6 +16,7 @@ mod headless;
 mod interact;
 mod interact3;
 mod pdesim;
+mod practice;
 mod python;
 mod solve;
 mod ui;
@@ -56,6 +57,7 @@ USAGE:
     graphcalc --dump-panel-html FILE [--mac]
                                        save the expression panel page, for testing
                                        it in a browser (--mac: as the Mac build has it)
+    graphcalc --practice               answer practice messages (JSON lines on stdin)
     graphcalc --export-desmos FILE     print a graph as Desmos's Calc.setState
                                        takes it (warnings go to stderr)
     graphcalc --check                  check a document's steps, read as JSON on
@@ -260,6 +262,16 @@ fn run(args: &[String]) -> Result<(), String> {
             };
             headless::bench_suite(frames)
         }
+        Some("--bench-fractal") => {
+            // --bench-fractal [FRAMES] [LATEX...]
+            let frames = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(10);
+            let skip = if args.get(1).is_some_and(|n| n.parse::<u32>().is_ok()) {
+                2
+            } else {
+                1
+            };
+            headless::bench_fractal(&args[skip.min(args.len())..], frames)
+        }
         Some("--bench-suite-3d") => {
             let frames = match args.get(1) {
                 Some(n) => n.parse().map_err(|_| format!("bad frame count: {n}"))?,
@@ -288,6 +300,28 @@ fn run(args: &[String]) -> Result<(), String> {
                 eprintln!("warning: {w}");
             }
             println!("{state}");
+            Ok(())
+        }
+        Some("--practice") => {
+            // Answers practice messages as the panel sends them, one JSON
+            // object a line on stdin, with the scripts the app would run.
+            let mut record = practice::empty();
+            for line in std::io::stdin().lines() {
+                let line = line.map_err(|e| e.to_string())?;
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let msg: serde_json::Value =
+                    serde_json::from_str(&line).map_err(|e| format!("bad JSON: {e}"))?;
+                let script = match msg["type"].as_str() {
+                    Some("practiceSave") => {
+                        record = practice::tidy(&msg["record"]);
+                        None
+                    }
+                    _ => practice::reply(&msg, &mut record),
+                };
+                println!("{}", script.unwrap_or_default());
+            }
             Ok(())
         }
         Some("--dump-panel-html") => {

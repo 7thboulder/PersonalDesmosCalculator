@@ -59,6 +59,9 @@ const BUTTON_ZOOM: f64 = 1.5;
 const CLICK_SLOP_PX: f64 = 4.0;
 /// How long the view must rest before fractals are drawn smoothed.
 const SMOOTH_AFTER: Duration = Duration::from_millis(150);
+/// A 3D change this soon after the last one is part of a run of changes
+/// (a slider dragged), so surfaces are drafted.
+const DRAFT_WITHIN: Duration = Duration::from_millis(300);
 
 /// How long the 3D camera takes to glide to a new view.
 const GLIDE_TIME: Duration = Duration::from_millis(350);
@@ -218,6 +221,8 @@ struct Running {
     block_edit: Option<BlockEdit>,
     /// The daily problems archive, as `daily.json` holds it.
     daily: serde_json::Value,
+    /// The practice record, as `practice.json` holds it.
+    practice: serde_json::Value,
     /// The hidden panel going through the site's pages, while fetching.
     daily_fetch: Option<DailyFetch>,
     /// Whether the archive's "fetch when the app opens" has had its turn.
@@ -251,6 +256,10 @@ struct Running {
     sim_shown: (String, Option<Instant>),
     /// When to draw fractals smoothed again, once the view has stopped.
     smooth_due: Option<Instant>,
+    /// The engine's generation last drawn in 3D, and when the 3D graph
+    /// last changed, for drafting meshes.
+    drawn_generation: u64,
+    last_change3: Option<Instant>,
 }
 
 /// A press on a 3D graph, until it is released.
@@ -560,6 +569,7 @@ impl Running {
             docs,
             block_edit: None,
             daily: daily::read(),
+            practice: crate::practice::read(),
             daily_fetch: None,
             daily_opened: false,
             restart: false,
@@ -577,6 +587,8 @@ impl Running {
             drawn_view3: None,
             sim_shown: (String::new(), None),
             smooth_due: None,
+            drawn_generation: 0,
+            last_change3: None,
         };
         let area = state.graph_area();
         state.viewport = Viewport::new(area.width as f64, area.height as f64);
@@ -1199,6 +1211,7 @@ impl Running {
             let changed = moving || self.dragging || self.drawn_view3 != Some(self.view3);
             self.drawn_view3 = Some(self.view3);
             self.draft_fractals(changed);
+            self.draft_meshes(changed);
             let view = frame.texture.create_view(&Default::default());
             let size = (self.config.width, self.config.height);
             let area = self.graph_area();
@@ -1245,6 +1258,10 @@ impl Running {
             self.present(frame, start, scene_time, vertices);
             self.show_bounds(false);
             self.show_sims();
+            if self.engine.has_draft_meshes() {
+                let due = Instant::now() + SMOOTH_AFTER;
+                self.smooth_due = Some(self.smooth_due.map_or(due, |d| d.max(due)));
+            }
             if moving || self.engine.animating() {
                 self.window.request_redraw();
             }
@@ -1388,6 +1405,7 @@ impl Running {
         match value["type"].as_str() {
             Some("ready") => {
                 self.panel_ready = true;
+                crate::giac::warm_up();
                 self.place_panel();
                 let info = format!(
                     "{}, {}x MSAA",
@@ -1625,7 +1643,19 @@ impl Running {
                     format!("window.daily.solved({reply})")
                 });
             }
-            Some("dailyNewDoc") => self.daily_new_doc(&value["doc"]),
+            Some("practiceInit" | "practiceSave") => {
+                if let Some(script) = crate::practice::reply(&value, &mut self.practice) {
+                    self.run_script(&script);
+                }
+            }
+            Some(t) if t.starts_with("practice") => {
+                // Making a problem or marking an answer runs the engine.
+                let msg = value.clone();
+                self.in_background(move || {
+                    crate::practice::reply(&msg, &mut serde_json::Value::Null).unwrap_or_default()
+                });
+            }
+            Some("dailyNewDoc") => self.daily_new_doc(&value["doc"], value["folder"].as_str()),
             Some("dailyAppend") => self.daily_append(&value),
             Some("deleteGraph") => self.ask_delete_graph(),
             Some("deleteGraphConfirmed") => self.delete_graph(value["path"].as_str()),
@@ -1790,6 +1820,23 @@ impl Running {
         self.engine.fractal_draft = changed && smoothing;
         if self.engine.fractal_draft {
             self.smooth_due = Some(Instant::now() + SMOOTH_AFTER);
+        }
+    }
+
+    /// Surfaces are meshed coarsely while the graph keeps changing, frame
+    /// after frame: a slider dragged or playing, or the view zoomed. A single
+    /// change (a key typed) is meshed in full straight away.
+    fn draft_meshes(&mut self, view_changed: bool) {
+        let rows_changed = self.drawn_generation != self.engine.generation;
+        self.drawn_generation = self.engine.generation;
+        let now = Instant::now();
+        if view_changed || rows_changed {
+            self.engine.mesh_draft = self
+                .last_change3
+                .is_some_and(|t| now.duration_since(t) < DRAFT_WITHIN);
+            self.last_change3 = Some(now);
+        } else {
+            self.engine.mesh_draft = false;
         }
     }
 
@@ -2698,9 +2745,14 @@ impl Running {
 
     /// A whole day as a new document, in the library's Daily Integrals
     /// folder, opened in the Document view.
-    fn daily_new_doc(&mut self, doc: &serde_json::Value) {
+    fn daily_new_doc(&mut self, doc: &serde_json::Value, folder: Option<&str>) {
         let title = doc["title"].as_str().unwrap_or_default();
-        let dir = self.library().join("Daily Integrals");
+        // Practice problems go in their own folder.
+        let folder = match folder {
+            Some("Practice") => "Practice",
+            _ => "Daily Integrals",
+        };
+        let dir = self.library().join(folder);
         let path = docs::free_path(&dir, title, None);
         let written = docs::to_file(doc).and_then(|text| docs::write(&path, &text));
         match written {
