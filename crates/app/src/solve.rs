@@ -1877,6 +1877,31 @@ mod tests {
     }
 
     #[test]
+    fn letter_functions_stay_unknowns_in_odes() {
+        // S, H and C are also the Fresnel integrals and the step, but an
+        // equation in S(t) is still an equation for S.
+        let ask = |latex: &str| {
+            let rows = json!([{ "id": 1, "latex": latex }]);
+            reply(&rows, 1, latex, None)["result"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        assert_eq!(
+            ask("S'\\left(t\\right)=-S\\left(t\\right)"),
+            "S\\left(t\\right)=\\frac{C}{e^{t}}"
+        );
+        assert_eq!(
+            ask("H'\\left(t\\right)=2H\\left(t\\right)"),
+            "H\\left(t\\right)=Ce^{2t}"
+        );
+        assert_eq!(
+            ask("u''\\left(t\\right)+u\\left(t\\right)=0"),
+            "u\\left(t\\right)=C_{1}\\cos\\left(t\\right)+C_{2}\\sin\\left(t\\right)"
+        );
+    }
+
+    #[test]
     fn checks_documents_steps() {
         let r = check_reply(&json!({
             "seq": 7,

@@ -203,6 +203,15 @@ pub enum Func {
     EllipticPi(Order),
     /// Jacobi sn, cn, dn as functions of u, with m = k².
     Jacobi(JacobiKind, Order),
+    /// The Dirac delta δ⁽ⁿ⁾, n the number of derivatives.
+    Dirac(u8),
+    /// The Heaviside step H(x), ½ at 0.
+    Heaviside,
+    /// The Fresnel integrals S(x) and C(x).
+    FresnelS,
+    FresnelC,
+    /// Γ(s, x) (upper, true) or γ(s, x) as functions of x, s a fraction.
+    GammaInc(Order, bool),
 }
 
 /// Which Jacobi elliptic function.
@@ -363,6 +372,12 @@ impl Func {
                     JacobiKind::Dn => dn,
                 }
             }
+            Func::Dirac(_) => crate::special::dirac(x),
+            Func::Heaviside => crate::special::heaviside(x),
+            Func::FresnelS => crate::special::fresnel(x).0,
+            Func::FresnelC => crate::special::fresnel(x).1,
+            Func::GammaInc(s, true) => crate::special::gamma_upper(s.value(), x),
+            Func::GammaInc(s, false) => crate::special::gamma_lower(s.value(), x),
         }
     }
 
@@ -393,6 +408,9 @@ impl Func {
                 | Func::EllipticPiInc(..)
                 | Func::EllipticPi(_)
                 | Func::Jacobi(..)
+                | Func::FresnelS
+                | Func::FresnelC
+                | Func::GammaInc(..)
         )
     }
 
@@ -1478,6 +1496,19 @@ pub fn func(f: Func, a: Sym) -> Sym {
                 _ => raw(a),
             }
         }
+        // H of a number is 0, ½ or 1; δ of a number other than 0 is 0.
+        Func::Heaviside if a.is_constant() && a.value().is_finite() && !a.has("i") => {
+            let v = a.value();
+            if v > 0.0 {
+                n(1)
+            } else if v < 0.0 {
+                n(0)
+            } else {
+                frac(1, 2)
+            }
+        }
+        Func::Dirac(_) if a.is_constant() && a.value().is_finite() && a.value() != 0.0 => n(0),
+        Func::FresnelS | Func::FresnelC if a.is_zero() => n(0),
         f if f.special() => special_value(f, &a).unwrap_or_else(|| raw(a)),
         _ => raw(a),
     }

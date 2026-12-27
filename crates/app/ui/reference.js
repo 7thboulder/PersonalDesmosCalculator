@@ -568,7 +568,7 @@
       { m: [Lp(F(sin('bt'), 't')), '=', fn('arctan', F('b', 's'))], n: 's > 0' },
       { m: [Lp(ln('t')), '=', '-' + F('\\gamma+' + ln('s'), 's')], n: 's > 0; γ ≈ 0.5772156649 is the Euler–Mascheroni constant' },
       { m: [Lp(erf(R('t'))), '=', F('1', 's' + R('s+1'))], n: 's > 0' }] },
-    { h: 'Unit step and delta', k: 'heaviside unit step dirac delta impulse switch piecewise', n: 'u(t − c) is 0 for t < c and 1 for t ≥ c (also written u_c(t) or H(t − c)); type it in a row as {t≥c:1,0}. δ is the Dirac delta, an impulse at t = c; c ≥ 0', items: [
+    { h: 'Unit step and delta', k: 'heaviside unit step dirac delta impulse switch piecewise', n: 'u(t − c) is 0 for t < c and 1 for t > c (also written u_c(t) or H(t − c)); type u(t − c) or H(t − c). δ(t − c) is the Dirac delta, an impulse at t = c; c ≥ 0. Laplace integrals start just below 0, so an impulse at t = 0 counts whole', items: [
       { m: [Lp(u('t-c')), '=', F(E('-cs'), 's')], n: 's > 0' },
       { m: [Lp(u('t-c') + 'f' + P('t-c')), '=', E('-cs') + Fs], n: 'Second shifting theorem: delay f by c' },
       { m: [Lp(u('t-c') + gt), '=', E('-cs') + Lp('g' + P('t+c'))], n: 'The form to use when g is not written in t − c' },
@@ -902,7 +902,52 @@
       { m: [op('Bi') + P('x'), '=', F('1', '\\pi') + DI('0', inf, B('e^{-' + F('t^3', '3') + '+xt}+' + sin(F('t^3', '3') + '+xt')))], n: 'The definition' },
       { m: ['y\'\'', '=', 'xy'], n: 'Airy’s equation: y = Ai(x) and Bi(x) solve it' },
       { m: [op('Ai') + P('0'), '=', F('1', '3^{\\frac{2}{3}}' + Gam(F('2', '3')))] },
-      { m: [op('Bi') + P('0'), '=', F('1', '3^{\\frac{1}{6}}' + Gam(F('2', '3')))] }] }
+      { m: [op('Bi') + P('0'), '=', F('1', '3^{\\frac{1}{6}}' + Gam(F('2', '3')))] }] },
+    { h: 'Dirac delta δ(x)', type: 'delta(x) types δ(x); δ\'(x) for its derivative', domain: 'An impulse at x = 0: rows draw it as an arrow as tall as its weight, and integrals pick out its weight. δ(x) on its own is 0 away from 0', k: 'dirac delta impulse unit sifting distribution generalized spike', items: [
+      { m: [DI('-\\infty', inf, dl('x'), 'x'), '=', '1'], n: 'All its weight sits at x = 0' },
+      { m: [DI('a', 'b', 'f' + P('x') + dl('x-c'), 'x'), '=', 'f' + P('c')], n: 'The sifting property, for a < c < b (an impulse exactly at a bound counts half)' },
+      { m: [dl('kx'), '=', F(dl('x'), A('k'))], n: 'Scaling, k ≠ 0' },
+      { m: [dl('g' + P('x')), '=', '\\sum_i' + F(dl('x-x_i'), A("g'" + P('x_i')))], n: 'Over the simple zeros xᵢ of g' },
+      { m: [DI('a', 'b', 'f' + P('x') + "\\delta '" + P('x-c'), 'x'), '=', "-f'" + P('c')], n: 'Each derivative on δ moves to f with a minus sign' },
+      { m: [dx('H' + P('x')), '=', dl('x')], n: 'The step’s slope is the impulse' },
+      { m: [dl('x'), '=', '\\lim_{\\varepsilon\\to 0^+}' + F('1', '\\varepsilon' + R('\\pi')) + 'e^{-x^2/\\varepsilon^2}'], n: 'As a limit of ever narrower Gaussians' }] },
+    { h: 'Heaviside step H(x)', type: 'H(x) or u(x) (u when no row uses u otherwise)', domain: 'Every x: 0 for x < 0, 1 for x > 0 and ½ at 0', k: 'heaviside unit step switch u', items: [
+      { m: ['H' + P('x'), '=', DI('-\\infty', 'x', dl('t'))], n: 'The definition' },
+      { m: ['H' + P('x-a') + '-H' + P('x-b'), '=', T('1 for a < x < b')], n: 'A box that switches on at a and off at b' },
+      { m: [DI('0', 'b', 'H' + P('x-a') + 'f' + P('x'), 'x'), '=', DI('a', 'b', 'f' + P('x'), 'x')], n: 'For 0 < a < b: the step cuts the interval' },
+      { m: [I('H' + P('x-a') + 'f' + P('x')), '=', 'H' + P('x-a') + P('F' + P('x') + '-F' + P('a')) + C], n: 'F an antiderivative of f' },
+      { m: ['H' + P('x'), '=', F('1+' + sgn('x'), '2')] }] },
+    { h: 'Kronecker delta δₘₙ', type: 'δ_{mn} (two one-character subscripts) or delta(m, n)', domain: 'Any m, n', k: 'kronecker delta identity index', items: [
+      { m: ['\\delta_{mn}', '=', T('1 if m = n, else 0')], n: 'The definition' },
+      { m: ['\\sum_{m}a_m\\delta_{mn}', '=', 'a_n'], n: 'A sum over m picks out one term' },
+      { m: [DI('-\\pi', '\\pi', sin('mx') + sin('nx'), 'x'), '=', '\\pi\\delta_{mn}'], n: 'Orthogonality of sines, m, n ≥ 1' }] },
+    { h: 'sinc, rect and tri', type: 'sinc(x), rect(x), tri(x)', domain: 'Every x', k: 'sinc rect box triangle signal fourier', items: [
+      { m: [op('sinc') + P('x'), '=', F(sin('x'), 'x')], n: 'Unnormalized; 1 at x = 0' },
+      { m: [DI('-\\infty', inf, op('sinc') + P('x'), 'x'), '=', '\\pi'] },
+      { m: [op('rect') + P('x'), '=', 'H' + P('x+' + half) + '-H' + P('x-' + half)], n: '1 for |x| < ½, ½ at the edges' },
+      { m: [op('tri') + P('x'), '=', op('max') + P('1-' + A('x') + ',0')], n: 'The box convolved with itself' },
+      { m: [DI('-\\infty', inf, op('rect') + P('x') + 'e^{-i\\omega x}', 'x'), '=', F(sin(F('\\omega', '2')), F('\\omega', '2'))], n: 'The box transforms to a sinc' }] },
+    { h: 'Fresnel integrals S(x), C(x)', type: 'S(x), C(x)', domain: 'Every x', k: 'fresnel clothoid euler spiral diffraction cornu', items: [
+      { m: ['S' + P('x'), '=', DI('0', 'x', sin(F('\\pi t^2', '2')))], n: 'The definition' },
+      { m: ['C' + P('x'), '=', DI('0', 'x', cos(F('\\pi t^2', '2')))], n: 'The definition' },
+      { m: ['\\lim_{x\\to\\infty}S' + P('x'), '=', '\\lim_{x\\to\\infty}C' + P('x'), '=', half] },
+      { m: [P('C' + P('t') + ',S' + P('t'))], n: 'The Euler spiral: its curvature grows in step with arc length' },
+      { m: [dx('S' + P('x')), '=', sin(F('\\pi x^2', '2'))] }] },
+    { h: 'Incomplete gamma functions Γ(s, x), γ(s, x)', type: 'Gamma(s, x), gamma(s, x)', domain: 'x ≥ 0; γ needs s > 0, Γ takes any s (x > 0 when s ≤ 0)', k: 'incomplete gamma upper lower regularized', items: [
+      { m: [Gam('s,x'), '=', DI('x', inf, 't^{s-1}e^{-t}')], n: 'Upper' },
+      { m: ['\\gamma' + P('s,x'), '=', DI('0', 'x', 't^{s-1}e^{-t}')], n: 'Lower' },
+      { m: [Gam('s,x') + '+\\gamma' + P('s,x'), '=', Gam('s')] },
+      { m: [Gam('n,x'), '=', P('n-1') + '!e^{-x}\\sum_{k=0}^{n-1}' + F('x^k', 'k!')], n: 'n a positive integer; Solve writes these out' },
+      { m: [Gam(half + ',x'), '=', R('\\pi') + op('erfc') + P(R('x'))] },
+      { m: [dx(Gam('s,x')), '=', '-x^{s-1}e^{-x}'] }] },
+    { h: 'Orthogonal polynomials', type: 'P_n(x), T_n(x), U_n(x), hermite(n, x), laguerre(n, x)', domain: 'Whole-number degree n ≥ 0; Solve writes them out as polynomials', k: 'legendre chebyshev hermite laguerre orthogonal polynomial recurrence', items: [
+      { m: ['P_n' + P('x'), '=', F('1', '2^nn!') + F('d^n', 'dx^n') + P('x^2-1') + '^n'], n: 'Legendre (Rodrigues’ formula)' },
+      { m: [P('n+1') + 'P_{n+1}' + P('x'), '=', P('2n+1') + 'xP_n' + P('x') + '-nP_{n-1}' + P('x')] },
+      { m: [DI('-1', '1', 'P_m' + P('x') + 'P_n' + P('x'), 'x'), '=', F('2', '2n+1') + '\\delta_{mn}'] },
+      { m: ['T_n' + P(cos('\\theta')), '=', cos('n\\theta')], n: 'Chebyshev, first kind; T_{n+1} = 2xTₙ − T_{n−1}' },
+      { m: ['U_n' + P(cos('\\theta')), '=', F(sin(P('n+1') + '\\theta'), sin('\\theta'))], n: 'Chebyshev, second kind' },
+      { m: [op('hermite') + P('n,x'), '=', P('-1') + '^ne^{x^2}' + F('d^n', 'dx^n') + 'e^{-x^2}'], n: 'Hermite (physicists’), Hₙ; H with a subscript is the Struve function' },
+      { m: [op('laguerre') + P('n,x'), '=', F('e^x', 'n!') + F('d^n', 'dx^n') + P('e^{-x}x^n')], n: 'Laguerre Lₙ' }] }
   ];
 
   // Statistics: the formulas behind the statistics functions, as a course

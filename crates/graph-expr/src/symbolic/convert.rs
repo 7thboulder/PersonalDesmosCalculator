@@ -611,6 +611,15 @@ fn convert(e: &Expr, defs: &Defs, depth: usize) -> Result<Sym, String> {
     Ok(match e {
         Expr::Num(v) => num_f64(*v),
         Expr::Var(v) if v == "infty" => return Err("Solve can't use ∞ here".into()),
+        // δ_{mn}: the Kronecker delta.
+        Expr::Var(v)
+            if !defs.is_var(v)
+                && !defs.is_var("delta")
+                && crate::analyze::kronecker_parts(v).is_some() =>
+        {
+            let (m, k) = crate::analyze::kronecker_parts(v).unwrap();
+            call(Builtin::Kronecker, vec![c(&m)?, c(&k)?])?
+        }
         // H_5 with only H_n = … written is H at 5.
         Expr::Var(v) if !defs.is_var(v) => {
             match crate::subscripts::as_call(v, &|n| defs.funcs.contains_key(n)) {
@@ -744,6 +753,10 @@ fn convert(e: &Expr, defs: &Defs, depth: usize) -> Result<Sym, String> {
                 }
                 None => match letter_call(name, &args, defs) {
                     Some(special) => special?,
+                    // u(t − c), the unit step, when nothing defines u.
+                    None if name == "u" && args.len() == 1 && !defs.is_var("u") => {
+                        func(Func::Heaviside, args.into_iter().next().unwrap())
+                    }
                     // a(x+1) is a times x+1 when a is not a function.
                     None if name.ends_with('_') => return Err(crate::subscripts::undefined(name)),
                     None if args.len() == 1 => mul2(var(name), args.into_iter().next().unwrap()),
@@ -763,6 +776,16 @@ fn convert(e: &Expr, defs: &Defs, depth: usize) -> Result<Sym, String> {
         Expr::Derivative(v, body) => {
             let body = bare_function(body, defs)?;
             super::diff::derivative(&c(&body)?, v)
+        }
+        // δ'(x), and H'(x) = δ(x), when no row defines δ or H.
+        Expr::Prime(name, k, args)
+            if args.len() == 1
+                && (name == "delta" || name == "H")
+                && defs.function(name).is_none()
+                && !defs.is_var(name) =>
+        {
+            let order = *k as usize - usize::from(name == "H");
+            func(Func::Dirac(order.min(20) as u8), c(&args[0])?)
         }
         Expr::Prime(name, k, args) => {
             let Some((params, body)) = defs.function(name) else {
@@ -1054,6 +1077,79 @@ fn call(f: Builtin, mut args: Vec<Sym>) -> Result<Sym, String> {
             let nn = Order::of(args[0].as_q().unwrap()).unwrap();
             Ok(func(Func::EllipticPiInc(nn, m), args.swap_remove(1)))
         }
+        B::Dirac if args.len() == 1 => unary(Func::Dirac(0), &mut args),
+        B::Dirac
+            if args.len() == 2
+                && args[1]
+                    .as_q()
+                    .is_some_and(|q| q.is_int() && (0..=20).contains(&q.n)) =>
+        {
+            let k = args.pop().unwrap().as_q().unwrap().n as u8;
+            Ok(func(Func::Dirac(k), args.pop().unwrap()))
+        }
+        B::Heaviside => unary(Func::Heaviside, &mut args),
+        B::FresnelS => unary(Func::FresnelS, &mut args),
+        B::FresnelC => unary(Func::FresnelC, &mut args),
+        // sinc x = sin(x)/x.
+        B::Sinc => {
+            let x = one(&mut args)?;
+            Ok(div(func(Func::Sin, x.clone()), x))
+        }
+        // rect x = H(x + ½) − H(x − ½), tri x = (1 − |x|) rect(x/2).
+        B::Rect => {
+            let x = one(&mut args)?;
+            Ok(sub(
+                func(Func::Heaviside, add2(x.clone(), frac(1, 2))),
+                func(Func::Heaviside, sub(x, frac(1, 2))),
+            ))
+        }
+        B::Tri => {
+            let x = one(&mut args)?;
+            Ok(mul2(
+                sub(n(1), func(Func::Abs, x.clone())),
+                sub(
+                    func(Func::Heaviside, add2(x.clone(), n(1))),
+                    func(Func::Heaviside, sub(x, n(1))),
+                ),
+            ))
+        }
+        B::Kronecker if args.len() == 2 => {
+            let (a, b) = (args[0].clone(), args[1].clone());
+            if a == b {
+                return Ok(n(1));
+            }
+            match (a.as_q(), b.as_q()) {
+                (Some(p), Some(q)) => Ok(n(i128::from(p == q))),
+                _ => Err("Solve works out δ_{mn} only once m and n are numbers".into()),
+            }
+        }
+        B::GammaUpper | B::GammaLower
+            if args.len() == 2
+                && args[0]
+                    .as_q()
+                    .is_some_and(|q| q.n.abs() < 1000 && q.d < 1000) =>
+        {
+            let x = args.pop().unwrap();
+            let s = args.pop().unwrap().as_q().unwrap();
+            Ok(incomplete_gamma(s, x, f == B::GammaUpper))
+        }
+        B::Legendre | B::ChebyshevT | B::ChebyshevU | B::Hermite | B::Laguerre
+            if args.len() == 2 =>
+        {
+            let x = args.pop().unwrap();
+            let degree = args
+                .pop()
+                .unwrap()
+                .as_q()
+                .filter(|q| q.is_int() && (0..=60).contains(&q.n))
+                .ok_or_else(|| {
+                    format!(
+                        "Solve writes out {} only for a whole-number degree up to 60",
+                        f.name()
+                    )
+                })?;
+            Ok(orthogonal(f, degree.n as usize, &x))
+        }
         other => {
             // Whole-number functions of numbers still work: gcd(12, 18).
             if args.iter().all(Sym::is_constant) {
@@ -1071,6 +1167,69 @@ fn call(f: Builtin, mut args: Vec<Sym>) -> Result<Sym, String> {
             Err(format!("Solve can't do algebra with {} yet", other.name()))
         }
     }
+}
+
+/// Γ(s, x) or γ(s, x) with s a fraction: elementary for whole s > 0,
+/// Γ(n, x) = (n−1)! e^{−x} Σ_{k<n} xᵏ/k!, and through erf at s = ½.
+fn incomplete_gamma(s: Q, x: Sym, upper: bool) -> Sym {
+    if s.is_int() && (1..=12).contains(&s.n) {
+        let terms: Vec<Sym> = (0..s.n)
+            .map(|k| {
+                let fact: i128 = (1..=k).product::<i128>().max(1);
+                div(powi(x.clone(), k), n(fact))
+            })
+            .collect();
+        let fact: i128 = (1..s.n).product::<i128>().max(1);
+        let tail = mul(vec![n(fact), exp(neg(x.clone())), add(terms)]);
+        return if upper { tail } else { sub(n(fact), tail) };
+    }
+    if s == Q::new(1, 2).unwrap() {
+        let f = if upper { Func::Erfc } else { Func::Erf };
+        return mul2(sqrt(pi()), func(f, sqrt(x)));
+    }
+    func(Func::GammaInc(Order::of(s).unwrap(), upper), x)
+}
+
+/// The orthogonal polynomial `f` of degree `deg` in x, written out by its
+/// three-term recurrence.
+fn orthogonal(f: Builtin, deg: usize, x: &Sym) -> Sym {
+    use Builtin as B;
+    let x = x.clone();
+    let p1 = match f {
+        B::ChebyshevU | B::Hermite => mul2(n(2), x.clone()),
+        B::Laguerre => sub(n(1), x.clone()),
+        _ => x.clone(),
+    };
+    if deg == 0 {
+        return n(1);
+    }
+    let (mut a, mut b) = (n(1), expand(&p1));
+    for k in 1..deg {
+        let k = k as i128;
+        let next = match f {
+            B::Legendre => div(
+                sub(
+                    mul(vec![n(2 * k + 1), x.clone(), b.clone()]),
+                    mul2(n(k), a.clone()),
+                ),
+                n(k + 1),
+            ),
+            B::ChebyshevT | B::ChebyshevU => sub(mul(vec![n(2), x.clone(), b.clone()]), a.clone()),
+            B::Hermite => sub(
+                mul(vec![n(2), x.clone(), b.clone()]),
+                mul2(n(2 * k), a.clone()),
+            ),
+            _ => div(
+                sub(
+                    mul2(sub(n(2 * k + 1), x.clone()), b.clone()),
+                    mul2(n(k), a.clone()),
+                ),
+                n(k + 1),
+            ),
+        };
+        (a, b) = (b, expand(&next));
+    }
+    b
 }
 
 /// m = k² for a modulus k whose square is a fraction, such as 1/√2.
@@ -1118,6 +1277,10 @@ fn is_special(f: Builtin) -> bool {
             | B::JacobiSn
             | B::JacobiCn
             | B::JacobiDn
+            | B::FresnelS
+            | B::FresnelC
+            | B::GammaUpper
+            | B::GammaLower
     )
 }
 

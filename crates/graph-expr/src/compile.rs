@@ -12,6 +12,10 @@ pub enum Accum {
     Integral,
     Sum,
     Product,
+    /// The impulses of a Dirac delta δ⁽ⁿ⁾(g) inside an integral, n the
+    /// order: the body is `Call(Dirac, [g, c])`, and each zero r of g
+    /// between the bounds adds (−1)ⁿ c⁽ⁿ⁾(r) / (|g'(r)| g'(r)ⁿ).
+    Dirac(u8),
 }
 
 /// Most terms an infinite sum looks at for each point of a graph.
@@ -34,12 +38,273 @@ pub fn accumulate(
     }
     match how {
         Accum::Integral => integrate(f, lo, hi),
+        // Worked out by `dirac_sum`, which reads two functions.
+        Accum::Dirac(_) => f64::NAN,
         Accum::Sum => crate::series::sum(&mut term, lo, hi, terms).map_or(f64::NAN, |o| o.number()),
         Accum::Product => {
             crate::series::product(&mut term, lo, hi, terms).map_or(f64::NAN, |o| o.number())
         }
     }
 }
+/// How many points `dirac_sum` looks at for the zeros of a delta's
+/// argument.
+const DIRAC_SAMPLES: usize = 4096;
+
+/// The integral of δ⁽ⁿ⁾(g(t)) c(t) from `lo` to `hi`: `f(0, t)` is g(t)
+/// and `f(1, t)` is c(t). A zero at an end counts half, and the sum
+/// changes sign when the bounds run backwards.
+pub fn dirac_sum(f: &mut dyn FnMut(usize, f64) -> f64, lo: f64, hi: f64, order: u8) -> f64 {
+    if lo.is_nan() || hi.is_nan() {
+        return f64::NAN;
+    }
+    if lo == hi {
+        return 0.0;
+    }
+    let (lo, hi, sign) = if lo < hi {
+        (lo, hi, 1.0)
+    } else {
+        (hi, lo, -1.0)
+    };
+    match impulses(f, lo, hi, order) {
+        Some(found) => {
+            sign * found
+                .iter()
+                .map(|&(r, w)| if r <= lo || r >= hi { 0.5 * w } else { w })
+                .sum::<f64>()
+        }
+        None => f64::NAN,
+    }
+}
+
+/// Where δ⁽ⁿ⁾(g(t)) c(t) has its impulses for lo ≤ t ≤ hi, and the weight
+/// of each: (−1)ⁿ c⁽ⁿ⁾(r) / (|g'(r)| g'(r)ⁿ) at each zero r of g. None
+/// when g only touches 0, as in δ(x²), which has no weight.
+pub fn impulses(
+    f: &mut dyn FnMut(usize, f64) -> f64,
+    lo: f64,
+    hi: f64,
+    order: u8,
+) -> Option<Vec<(f64, f64)>> {
+    // Infinite bounds are looked over through t = tan u.
+    let finite = lo.is_finite() && hi.is_finite();
+    let (ua, ub) = if finite {
+        (lo, hi)
+    } else {
+        (lo.atan(), hi.atan())
+    };
+    let at = |u: f64| if finite { u } else { u.tan() };
+    let mut roots: Vec<f64> = Vec::new();
+    let push = |r: f64, roots: &mut Vec<f64>| {
+        if !roots
+            .iter()
+            .any(|q| (q - r).abs() <= 1e-9 * (1.0 + r.abs()))
+        {
+            roots.push(r);
+        }
+    };
+    let mut prev: Option<(f64, f64)> = None;
+    for i in 0..=DIRAC_SAMPLES {
+        let t = if i == 0 {
+            lo
+        } else if i == DIRAC_SAMPLES {
+            hi
+        } else {
+            at(ua + (ub - ua) * i as f64 / DIRAC_SAMPLES as f64)
+        };
+        if !t.is_finite() {
+            prev = None;
+            continue;
+        }
+        let g = f(0, t);
+        if g == 0.0 {
+            push(t, &mut roots);
+        } else if let Some((pt, pg)) = prev {
+            if g.is_finite() && pg.is_finite() && pg != 0.0 && (g < 0.0) != (pg < 0.0) {
+                // Bisect to the crossing; a jump (a pole) is not a zero.
+                let (mut a, mut b, mut ga) = (pt, t, pg);
+                for _ in 0..200 {
+                    let m = 0.5 * (a + b);
+                    if m <= a || m >= b {
+                        break;
+                    }
+                    let gm = f(0, m);
+                    if gm == 0.0 {
+                        a = m;
+                        b = m;
+                        break;
+                    }
+                    if (gm < 0.0) == (ga < 0.0) {
+                        a = m;
+                        ga = gm;
+                    } else {
+                        b = m;
+                    }
+                }
+                let r = 0.5 * (a + b);
+                let scale = pg.abs().max(g.abs());
+                if f(0, r).abs() <= 1e-6 * scale.max(1e-300) || a == b {
+                    push(r, &mut roots);
+                }
+            }
+        }
+        prev = g.is_finite().then_some((t, g));
+    }
+    let mut found = Vec::new();
+    for r in roots {
+        let h = 1e-3 * (1.0 + r.abs());
+        let slope = (8.0 * (f(0, r + h) - f(0, r - h)) - (f(0, r + 2.0 * h) - f(0, r - 2.0 * h)))
+            / (12.0 * h);
+        if slope == 0.0 || !slope.is_finite() {
+            return None;
+        }
+        let c = match order {
+            0 => f(1, r),
+            n => {
+                // The n-th derivative of c at r, by central differences.
+                let n = n as i32;
+                if n > 4 {
+                    return None;
+                }
+                let mut diff = |h: f64| {
+                    let mut d = 0.0;
+                    for k in 0..=n {
+                        let binom = (1..=k).fold(1.0, |acc, i| acc * (n - i + 1) as f64 / i as f64);
+                        let s = if k % 2 == 0 { 1.0 } else { -1.0 };
+                        d += s * binom * f(1, r + (n as f64 / 2.0 - k as f64) * h);
+                    }
+                    d / h.powi(n)
+                };
+                // Richardson: two step sizes cancel the h² error.
+                let h = 2e-2 * (1.0 + r.abs());
+                let d = (4.0 * diff(0.5 * h) - diff(h)) / 3.0;
+                if n % 2 == 1 {
+                    -d / slope.powi(n)
+                } else {
+                    d / slope.powi(n)
+                }
+            }
+        };
+        found.push((r, c / slope.abs()));
+    }
+    Some(found)
+}
+
+/// The Dirac deltas in `body` whose argument reads what `test` looks
+/// for, outside integrals inside it: each call once.
+fn dirac_calls(body: &Low, test: &dyn Fn(&Low) -> bool, out: &mut Vec<Low>) {
+    match body {
+        Low::Call(Builtin::Dirac, args) if !args.is_empty() && test(&args[0]) => {
+            if !out.contains(body) {
+                out.push(body.clone());
+            }
+        }
+        Low::Neg(a) => dirac_calls(a, test, out),
+        Low::Bin(_, a, b) => {
+            dirac_calls(a, test, out);
+            dirac_calls(b, test, out);
+        }
+        Low::Call(_, args) | Low::Recur(_, _, args) | Low::SelfCall(_, args) => {
+            args.iter().for_each(|a| dirac_calls(a, test, out))
+        }
+        Low::Select(c, a, b) => {
+            dirac_calls(c, test, out);
+            dirac_calls(a, test, out);
+            dirac_calls(b, test, out);
+        }
+        Low::Const(_) | Low::Arg(_) | Low::Hole(_) | Low::Integral { .. } => {}
+    }
+}
+
+/// `body` with each node `with` gives a replacement for replaced.
+fn replace_nodes(body: &Low, with: &dyn Fn(&Low) -> Option<Low>) -> Low {
+    if let Some(l) = with(body) {
+        return l;
+    }
+    let b = |l: &Low| Box::new(replace_nodes(l, with));
+    let all = |args: &[Low]| args.iter().map(|a| replace_nodes(a, with)).collect();
+    match body {
+        Low::Neg(a) => Low::Neg(b(a)),
+        Low::Bin(op, x, y) => Low::Bin(*op, b(x), b(y)),
+        Low::Call(f, args) => Low::Call(*f, all(args)),
+        Low::Select(c, x, y) => Low::Select(b(c), b(x), b(y)),
+        Low::Recur(r, i, args) => Low::Recur(Arc::clone(r), *i, all(args)),
+        Low::SelfCall(i, args) => Low::SelfCall(*i, all(args)),
+        other => other.clone(),
+    }
+}
+
+/// One impulse family of an expression with deltas in it: δ⁽ⁿ⁾(g) times
+/// the coefficient c.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DiracPart {
+    pub g: Low,
+    pub coef: Low,
+    pub order: u8,
+}
+
+/// Splits `body` into its ordinary part, every delta (of an argument
+/// `test` accepts) set to 0, and its impulses. The coefficient of each
+/// delta is what the body gains when that delta alone is 1, which is
+/// exact when the body is linear in its deltas, as a sum of terms
+/// c(t)·δ(g(t)) is.
+pub fn dirac_parts(body: &Low, test: &dyn Fn(&Low) -> bool) -> (Low, Vec<DiracPart>) {
+    let mut deltas = Vec::new();
+    dirac_calls(body, test, &mut deltas);
+    if deltas.is_empty() {
+        return (body.clone(), Vec::new());
+    }
+    let set = |one: Option<&Low>| {
+        replace_nodes(body, &|l| {
+            deltas
+                .contains(l)
+                .then(|| Low::Const(if Some(l) == one { 1.0 } else { 0.0 }))
+        })
+    };
+    let smooth = set(None);
+    let parts = deltas
+        .iter()
+        .map(|d| {
+            let Low::Call(_, args) = d else {
+                unreachable!()
+            };
+            let order = match args.get(1) {
+                Some(Low::Const(n)) if *n >= 0.0 && n.fract() == 0.0 && *n < 8.0 => *n as u8,
+                _ => 0,
+            };
+            DiracPart {
+                g: args[0].clone(),
+                coef: Low::Bin(BinOp::Sub, Box::new(set(Some(d))), Box::new(smooth.clone())),
+                order,
+            }
+        })
+        .collect();
+    (smooth, parts)
+}
+
+/// The integral of `body` over `Hole(hole)` from `lo` to `hi`, with each
+/// Dirac delta of the variable worked out as its impulses.
+pub fn integral(hole: u32, body: Low, lo: Low, hi: Low) -> Low {
+    let (smooth, parts) = dirac_parts(&body, &|g| g.uses_hole(hole));
+    let mut total = Low::Integral {
+        how: Accum::Integral,
+        hole,
+        body: Box::new(smooth),
+        lo: Box::new(lo.clone()),
+        hi: Box::new(hi.clone()),
+    };
+    for p in parts {
+        let spikes = Low::Integral {
+            how: Accum::Dirac(p.order),
+            hole,
+            body: Box::new(Low::Call(Builtin::Dirac, vec![p.g, p.coef])),
+            lo: Box::new(lo.clone()),
+            hi: Box::new(hi.clone()),
+        };
+        total = Low::Bin(BinOp::Add, Box::new(total), Box::new(spikes));
+    }
+    total
+}
+
 use crate::interval::Interval;
 use crate::recursion::Recursion;
 use std::sync::Arc;
@@ -306,6 +571,22 @@ impl Low {
                 let open = body.reads_outside(&[hole]);
                 if let (Low::Const(a), Low::Const(b), false) = (&lo, &hi, open) {
                     let inner = body.fill(hole, &Low::Arg(Arg::Local(0))).fold();
+                    if let (Accum::Dirac(order), Low::Call(Builtin::Dirac, parts)) = (how, &inner) {
+                        let progs: Result<Vec<Program>, String> =
+                            parts.iter().map(|p| Program::compile_at(p, 1)).collect();
+                        if let Ok(progs) = progs {
+                            let mut locals = [f64::NAN; SLOTS];
+                            return Low::Const(dirac_sum(
+                                &mut |which, t| {
+                                    locals[0] = t;
+                                    progs[which].run(f64::NAN, f64::NAN, f64::NAN, &mut locals)
+                                },
+                                *a,
+                                *b,
+                                order,
+                            ));
+                        }
+                    }
                     // Slot 0 holds this integral's variable, so integrals
                     // inside it start at slot 1.
                     if let Ok(p) = Program::compile_at(&inner, 1) {
@@ -591,6 +872,28 @@ impl Program {
                     top -= 2;
                     stack[top - 1] = select(stack[top - 1], stack[top], stack[top + 1]);
                 }
+                Op::Integral {
+                    how: Accum::Dirac(order),
+                    sub,
+                    slot,
+                } => {
+                    top -= 1;
+                    let (lo, hi) = (stack[top - 1], stack[top]);
+                    let (g, c) = (&self.subs[sub as usize], &self.subs[sub as usize + 1]);
+                    let slot = slot as usize;
+                    let saved = locals[slot];
+                    let value = dirac_sum(
+                        &mut |which, t| {
+                            locals[slot] = t;
+                            if which == 0 { g } else { c }.run(x, y, z, locals)
+                        },
+                        lo,
+                        hi,
+                        order,
+                    );
+                    locals[slot] = saved;
+                    stack[top - 1] = value;
+                }
                 Op::Integral { how, sub, slot } => {
                     top -= 1;
                     let (lo, hi) = (stack[top - 1], stack[top]);
@@ -679,10 +982,22 @@ impl Program {
                 let dl = self.emit(lo, slot)?;
                 let dh = self.emit(hi, slot)?;
                 let inner = body.fill(*hole, &Low::Arg(Arg::Local(slot)));
-                self.subs.push(Program::compile_at(&inner, slot + 1)?);
+                let sub = match (how, &inner) {
+                    // A delta's argument and coefficient, one after the other.
+                    (Accum::Dirac(_), Low::Call(Builtin::Dirac, parts)) if parts.len() == 2 => {
+                        self.subs.push(Program::compile_at(&parts[0], slot + 1)?);
+                        self.subs.push(Program::compile_at(&parts[1], slot + 1)?);
+                        self.subs.len() - 2
+                    }
+                    (Accum::Dirac(_), _) => return Err("A delta's impulses lost their form".into()),
+                    _ => {
+                        self.subs.push(Program::compile_at(&inner, slot + 1)?);
+                        self.subs.len() - 1
+                    }
+                };
                 self.ops.push(Op::Integral {
                     how: *how,
-                    sub: (self.subs.len() - 1) as u16,
+                    sub: sub as u16,
                     slot,
                 });
                 dl.max(dh + 1)

@@ -178,9 +178,12 @@
       'normaldist tdist binomialdist poissondist uniformdist chisqdist fdist expdist geodist ' +
       'gammadist betadist pdf cdf ' +
       // Special functions, beyond Desmos. Γ, ψ, ζ, B, W, K, E, F, Π, the
-      // Bessel J_n, Y_n, I_n, K_n and Struve H_n, L_n are letters, so they
-      // need no name here; sn, cn, dn are the Jacobi elliptic functions.
+      // Bessel J_n, Y_n, I_n, K_n, Struve H_n, L_n, Legendre P_n and
+      // Chebyshev T_n, U_n, the delta δ, step H, Fresnel S, C and the
+      // incomplete Γ(s,x), γ(s,x) are letters, so they need no name here;
+      // sn, cn, dn are the Jacobi elliptic functions.
       'erf erfc erfi Si Ci Ei li Li Ai Bi sn cn dn div curl proj comp grad ' +
+      'sinc rect tri hermite laguerre ' +
       // Calculus tools; epsilondelta types as ε then δ, which the engine joins.
       'taylor riemann secant newton revolve ' +
       // Curves through a list of points.
@@ -2040,7 +2043,18 @@
           showReroll(row);
           sendRows();
         },
-        enter: function () { addRow('', indexOf(row) + 1).field.focus(); },
+        enter: function () {
+          var i = indexOf(row);
+          var next = rows[i + 1];
+          // The list's empty last row is already there to type into, as in
+          // Desmos: Enter moves to it rather than adding a second one.
+          if (row.field.latex() !== '' && !row.inFolder && next && i + 1 === rows.length - 1 &&
+              !next.kind && !next.inFolder && next.field.latex() === '') {
+            next.field.focus();
+            return;
+          }
+          addRow('', i + 1).field.focus();
+        },
         upOutOf: function () { focusRow(indexOf(row) - 1, true, true); },
         downOutOf: function () { leaveDown(row); },
         deleteOutOf: function (dir) {

@@ -104,7 +104,57 @@ pub enum Axis {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Curve {
     pub axis: Axis,
+    /// The curve with every Dirac delta in it set to 0.
     pub program: Program,
+    /// The impulses its deltas add, drawn as arrows.
+    pub spikes: Vec<Spike>,
+}
+
+/// The impulses of `weight · δ⁽ⁿ⁾(at)` in a curve: an arrow at each zero
+/// of `at`, as tall as the weight there over |at'|. Both programs read
+/// the curve's variable.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spike {
+    pub at: Program,
+    pub weight: Program,
+    pub order: u8,
+}
+
+/// A curve along `axis`, its deltas taken out as spikes.
+fn curve(axis: Axis, low: &Low) -> Result<Curve, String> {
+    let (smooth, parts) = crate::compile::dirac_parts(low, &|g| g.uses(Arg::X));
+    let spikes = parts
+        .into_iter()
+        .map(|p| {
+            Ok(Spike {
+                at: Program::compile(&p.g)?,
+                weight: Program::compile(&p.coef)?,
+                order: p.order,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(Curve {
+        axis,
+        program: Program::compile(&smooth)?,
+        spikes,
+    })
+}
+
+/// Every curve of `val`, one per list element.
+fn curves_of(val: &Val, axis: Axis, error: &mut Option<String>) -> Vec<Curve> {
+    let mut out = Vec::new();
+    for item in &val.items {
+        if let Item::Num(low) = item {
+            match curve(axis, low) {
+                Ok(c) => out.push(c),
+                Err(e) => {
+                    *error = Some(e);
+                    return Vec::new();
+                }
+            }
+        }
+    }
+    out
 }
 
 /// A curve traced by a parameter: `(cos t, sin t)` or `r = 1 + cos θ`.
@@ -1630,6 +1680,12 @@ fn analyze_rows_in(
                 Statement::Chain(c) => c.operands.iter_mut().for_each(fix),
             }
         }
+        // u(t − c) is the unit step only while no row uses u otherwise,
+        // as a parametric surface's u or an unknown function does.
+        let mut defined = defined;
+        if mode == Mode::ThreeD || parsed.iter().flatten().flatten().any(uses_u_otherwise) {
+            defined.insert("u".to_owned());
+        }
         for statement in parsed.iter_mut().flatten().flatten() {
             special_calls(statement, &defined);
             if degrees {
@@ -2352,6 +2408,26 @@ fn vector_ops(e: Expr, params: &HashMap<String, usize>) -> Expr {
 
 fn special_expr(e: Expr, skip: &dyn Fn(&str) -> bool) -> Expr {
     units::rewrite(e, &mut |e| match e {
+        // δ_{mn}: the Kronecker delta of two one-character subscripts.
+        Expr::Var(name) if !skip(&name) && !skip("delta") => match kronecker_parts(&name) {
+            Some((m, n)) => Ok(Expr::Call(Builtin::Kronecker, vec![m, n])),
+            None => Err(Expr::Var(name)),
+        },
+        // δ'(x), δ''(x): derivatives of the delta, and H'(x) = δ(x).
+        Expr::Prime(name, order, mut args)
+            if args.len() == 1 && (name == "delta" || name == "H") && !skip(&name) =>
+        {
+            let arg = special_expr(args.pop().unwrap(), skip);
+            let order = order as f64 - if name == "H" { 1.0 } else { 0.0 };
+            Ok(Expr::Call(Builtin::Dirac, vec![arg, Expr::Num(order)]))
+        }
+        // u(t − c): the unit step, when nothing else in the graph uses u.
+        Expr::Apply(name, mut args) if name == "u" && args.len() == 1 && !skip("u") => {
+            Ok(Expr::Call(
+                Builtin::Heaviside,
+                vec![special_expr(args.pop().unwrap(), skip)],
+            ))
+        }
         Expr::Apply(name, args) if !skip(&name) => {
             let lower = |args: Vec<Expr>| -> Vec<Expr> {
                 args.into_iter().map(|a| special_expr(a, skip)).collect()
@@ -2381,6 +2457,50 @@ fn special_expr(e: Expr, skip: &dyn Fn(&str) -> bool) -> Expr {
         }
         e => Err(e),
     })
+}
+
+/// δ_{mn} read as the Kronecker delta's two indices: a subscript of two
+/// characters, each a letter or a digit, as in δ_{ij}, δ_{n1} or δ_{12}.
+pub(crate) fn kronecker_parts(name: &str) -> Option<(Expr, Expr)> {
+    let sub = name.strip_prefix("delta_")?;
+    let mut chars = sub.chars();
+    let (a, b) = (chars.next()?, chars.next()?);
+    if chars.next().is_some() || !a.is_ascii_alphanumeric() || !b.is_ascii_alphanumeric() {
+        return None;
+    }
+    let side = |c: char| match c.to_digit(10) {
+        Some(d) => Expr::Num(d as f64),
+        None => Expr::Var(c.to_string()),
+    };
+    Some((side(a), side(b)))
+}
+
+/// Whether a statement uses `u` other than as the step u(t − c): as a
+/// variable, a function of more than one argument or a derivative.
+pub(crate) fn uses_u_otherwise(statement: &Statement) -> bool {
+    let mut found = false;
+    let mut look = |e: &Expr| {
+        e.walk(&mut |e| match e {
+            Expr::Var(n) | Expr::Prime(n, ..) if n == "u" => found = true,
+            Expr::Apply(n, args) if n == "u" && args.len() != 1 => found = true,
+            _ => {}
+        })
+    };
+    // u(0) = 1 is a condition on an unknown u.
+    let condition = matches!(
+        statement,
+        Statement::Relation(Expr::Apply(n, _), ..) | Statement::Regression(Expr::Apply(n, _), _)
+            if n == "u"
+    );
+    match statement {
+        Statement::Expr(e) => look(e),
+        Statement::Relation(a, _, b) | Statement::Regression(a, b) => {
+            look(a);
+            look(b);
+        }
+        Statement::Chain(c) => c.operands.iter().for_each(&mut look),
+    }
+    found || condition
 }
 
 /// The functions `body` calls by name.
@@ -3055,6 +3175,22 @@ impl Env {
                 self.geo_row(&mut row, &value);
             }
             Err(e) => {
+                // `H_n = …` with no n of its own defines H at any
+                // subscript, so it is a definition, not a missing n: only
+                // its other letters can be missing.
+                let indexed = crate::subscripts::indexed(name).and_then(|(key, param)| {
+                    let f = self.funcs.get(&key)?;
+                    (f.params == [param.clone()]).then(|| (param, Rc::clone(f)))
+                });
+                if let Some((param, f)) = indexed {
+                    let bindings: HashMap<String, Val> =
+                        [(param, Val::num(Low::Const(1.0)))].into_iter().collect();
+                    let mut problems = Problems::default();
+                    self.lower(&f.body, &bindings, PARAM_ONLY, &mut problems);
+                    row.missing = slider_names(&problems.missing);
+                    row.error = problems.first_message();
+                    return row;
+                }
                 row.error = Some(e);
                 row.missing = self.missing_in(expr);
             }
@@ -3112,10 +3248,7 @@ impl Env {
         row.missing = slider_names(&problems.missing);
         row.error = problems.first_message();
         if row.error.is_none() && graph_param && !val.has_points() {
-            row.curves = compile_all(&val, &mut row.error, |low| Curve {
-                axis: Axis::X,
-                program: low,
-            });
+            row.curves = curves_of(&val, Axis::X, &mut row.error);
         }
         row
     }
@@ -3922,7 +4055,7 @@ impl Env {
             ));
         }
         if row.error.is_none() {
-            row.curves = compile_all(&val, &mut row.error, |program| Curve { axis, program });
+            row.curves = curves_of(&val, axis, &mut row.error);
         }
         row
     }
@@ -5766,6 +5899,11 @@ impl Env {
                     .filter(|_| !bindings.contains_key(name))
                     .cloned()
                 else {
+                    // A cached value must be worked out again once f is
+                    // defined.
+                    if !bindings.contains_key(name) {
+                        self.record(Read::Missing(name.clone()));
+                    }
                     problems.error(format!(
                         "'{name}' is not a function, so {name}' has no meaning"
                     ));
@@ -5922,15 +6060,9 @@ impl Env {
                 let body = self.lower_with(body, &inner, free, depth, problems, visiting);
                 self.broadcast(&[lo, hi, body], problems, |items| {
                     match (items[0], items[1], items[2]) {
-                        (Item::Num(a), Item::Num(b), Item::Num(f)) => {
-                            Ok(Item::Num(Low::Integral {
-                                how: crate::compile::Accum::Integral,
-                                hole,
-                                body: Box::new(f.clone()),
-                                lo: Box::new(a.clone()),
-                                hi: Box::new(b.clone()),
-                            }))
-                        }
+                        (Item::Num(a), Item::Num(b), Item::Num(f)) => Ok(Item::Num(
+                            crate::compile::integral(hole, f.clone(), a.clone(), b.clone()),
+                        )),
                         _ => Err("Integrals of points aren't supported".into()),
                     }
                 })
@@ -6042,31 +6174,34 @@ impl Env {
                         problems.used.extend(used);
                         return v;
                     }
-                    let before = (problems.errors.len(), problems.missing.len());
-                    let used_before = problems.used.len();
                     self.recording.push(Vec::new());
                     // The result is remembered by what it read, its own
                     // definition included.
                     self.record(Read::Func(name.clone(), Rc::clone(&f)));
                     // Inside the function body only its parameters (and the
-                    // caller's graph variables) are in scope.
-                    let v = self.lower_with(body, &lowered, free, depth + 1, problems, visiting);
+                    // caller's graph variables) are in scope. Its problems
+                    // are gathered apart: the caller may already hold the
+                    // same message, and a call that had one must not be
+                    // remembered as clean.
+                    let mut inner = Problems::default();
+                    let v = self.lower_with(body, &lowered, free, depth + 1, &mut inner, visiting);
                     // A parameter named x or y stands for its argument, whose
                     // own graph variables were counted as it was read: f(t)
                     // with f(x) = x² reads t, not x.
-                    let mut i = used_before;
-                    while i < problems.used.len() {
-                        if params.iter().any(|p| p == problems.used[i]) {
-                            problems.used.remove(i);
-                        } else {
-                            i += 1;
-                        }
+                    inner.used.retain(|u| !params.iter().any(|p| p == u));
+                    let clean = inner.errors.is_empty() && inner.missing.is_empty();
+                    let used = inner.used.clone();
+                    for e in inner.errors {
+                        problems.error(e);
                     }
+                    for m in &inner.missing {
+                        problems.missing(m);
+                    }
+                    problems.used.extend(inner.used);
                     let deps = self.recording.pop().unwrap_or_default();
                     self.record_all(&deps);
                     if let (Some(k), Some(any)) = (key, any) {
-                        if (problems.errors.len(), problems.missing.len()) == before {
-                            let used = problems.used[used_before..].to_vec();
+                        if clean {
                             let k = if used.is_empty() { any } else { k };
                             self.remember_call(k, v.clone(), used, deps);
                         }
@@ -6846,10 +6981,7 @@ impl Env {
             let val = self.lower(rhs, &bindings, &[("x", Arg::X)], &mut problems);
             if problems.first_message().is_none() && !val.list && !val.has_points() {
                 let mut error = None;
-                row.curves = compile_all(&val, &mut error, |program| Curve {
-                    axis: Axis::X,
-                    program,
-                });
+                row.curves = curves_of(&val, Axis::X, &mut error);
             }
         }
         row.fit = Some(fit);
@@ -7052,7 +7184,9 @@ impl Env {
                 }
             };
         }
-        if self.funcs.contains_key(name) {
+        if let Some(f) = self.funcs.get(name).cloned() {
+            // Worked out again if f stops being a function.
+            self.record(Read::Func(name.to_owned(), f));
             problems.error(format!("'{name}' is a function; give it an argument"));
             return Val::nan();
         }

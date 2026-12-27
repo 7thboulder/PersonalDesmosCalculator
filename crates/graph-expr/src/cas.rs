@@ -472,12 +472,25 @@ impl Writer<'_> {
                     all.push(order);
                     all.push(self.expr(&args[0])?);
                     format!("{}({})", giac_bessel(b)?, all.join(","))
+                } else if name == "u" && args.len() == 1 && !self.vars.contains("u") {
+                    // u(t − c): the unit step.
+                    format!("Heaviside({})", self.expr(&args[0])?)
                 } else if args.len() == 1 {
                     // a(x+1) is a product when a isn't a function.
                     format!("({}*{})", self.names.var(name), self.expr(&args[0])?)
                 } else {
                     return Err(format!("'{name}' is not defined"));
                 }
+            }
+            // δ⁽ᵏ⁾(x) and H'(x) = δ(x), when no row defines δ or H.
+            Expr::Prime(name, k, args)
+                if (name == "delta" || name == "H")
+                    && args.len() == 1
+                    && !self.funcs.contains(name)
+                    && !self.vars.contains(name) =>
+            {
+                let order = *k - u32::from(name == "H");
+                format!("Dirac({},{order})", self.expr(&args[0])?)
             }
             Expr::Prime(name, k, args) => {
                 format!(
@@ -580,6 +593,20 @@ impl Writer<'_> {
             AiryAi => one("Airy_Ai"),
             AiryBi => one("Airy_Bi"),
             BesselJ | BesselY | BesselI | BesselK => format!("{}({a})", giac_bessel(f)?),
+            Dirac => one("Dirac"),
+            Heaviside => one("Heaviside"),
+            Sinc => one("sinc"),
+            Rect => format!("(Heaviside(({a})+1/2)-Heaviside(({a})-1/2))"),
+            Tri => format!("((1-abs({a}))*(Heaviside(({a})+1)-Heaviside(({a})-1)))"),
+            Legendre => one("legendre"),
+            Hermite => one("hermite"),
+            ChebyshevT => one("tchebyshev1"),
+            ChebyshevU => one("tchebyshev2"),
+            GammaLower => one("igamma"),
+            GammaUpper => {
+                let s = self.expr(&args[0])?;
+                format!("(Gamma({s})-igamma({a}))")
+            }
             other => return Err(format!("Giac can't work with {} yet", other.name())),
         })
     }
@@ -591,6 +618,9 @@ fn giac_bessel(b: Builtin) -> Result<&'static str, String> {
         Builtin::BesselY => "BesselY",
         Builtin::BesselI => "BesselI",
         Builtin::BesselK => "BesselK",
+        Builtin::Legendre => "legendre",
+        Builtin::ChebyshevT => "tchebyshev1",
+        Builtin::ChebyshevU => "tchebyshev2",
         other => return Err(format!("Giac can't work with {} yet", other.name())),
     })
 }
@@ -1581,7 +1611,7 @@ impl Printer<'_> {
             }
             "factorial" => self.latex(&G::Fact(Box::new(args[0].clone())))?,
             "comb" => format!("\\binom{{{}}}{{{}}}", arg(0)?, arg(1)?),
-            "Heaviside" => wrap("\\operatorname{H}")?,
+            "Heaviside" => wrap("H")?,
             "Dirac" => wrap("\\delta")?,
             "order_size" => return Err("order_size".into()),
             "rootof" | "piecewise" | "when" | "ifte" | "integrate" | "sum" | "limit" => {

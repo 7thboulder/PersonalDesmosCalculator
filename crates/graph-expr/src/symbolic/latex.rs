@@ -104,6 +104,12 @@ pub fn func_name(f: Func) -> &'static str {
             super::sym::JacobiKind::Cn => "\\operatorname{cn}",
             super::sym::JacobiKind::Dn => "\\operatorname{dn}",
         },
+        Func::Dirac(_) => "\\delta",
+        Func::Heaviside => "H",
+        Func::FresnelS => "S",
+        Func::FresnelC => "C",
+        Func::GammaInc(_, true) => "\\Gamma",
+        Func::GammaInc(_, false) => "\\gamma",
     }
 }
 
@@ -132,6 +138,9 @@ pub fn func_head(f: Func) -> String {
             };
             format!("{letter}_{{{}}}", order(o))
         }
+        // δ', δ'', then δ⁽ⁿ⁾.
+        Func::Dirac(k @ 1..=2) => format!("\\delta {}", "'".repeat(k as usize)),
+        Func::Dirac(k @ 3..) => format!("\\delta^{{\\left({k}\\right)}}"),
         f => func_name(f).to_owned(),
     }
 }
@@ -146,6 +155,7 @@ pub fn func_args(f: Func, arg: &str) -> String {
             format!("{arg},{}", k(m))
         }
         Func::EllipticPiInc(nn, m) => format!("{},{arg},{}", write(&Sym::Num(nn.q())).0, k(m)),
+        Func::GammaInc(s, _) => format!("{},{arg}", write(&Sym::Num(s.q())).0),
         _ => arg.to_owned(),
     }
 }

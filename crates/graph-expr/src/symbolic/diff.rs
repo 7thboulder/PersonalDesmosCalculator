@@ -176,6 +176,23 @@ pub fn outer(f: Func, u: &Sym) -> Sym {
                 BesselKind::StruveH | BesselKind::StruveL => unreachable!(),
             }
         }
+        // A step's slope is an impulse: H' = δ, and δ⁽ⁿ⁾' = δ⁽ⁿ⁺¹⁾.
+        Func::Heaviside => func(Func::Dirac(0), u),
+        Func::Dirac(k) => func(Func::Dirac(k.saturating_add(1)), u),
+        Func::FresnelS => func(Func::Sin, mul(vec![div(pi(), n(2)), powi(u, 2)])),
+        Func::FresnelC => func(Func::Cos, mul(vec![div(pi(), n(2)), powi(u, 2)])),
+        // d/dx Γ(s, x) = −x^{s−1}e^{−x}, and γ gains what Γ loses.
+        Func::GammaInc(s, upper) => {
+            let slope = mul2(
+                pow(u.clone(), Sym::Num(s.q().sub(Q::ONE).unwrap_or(Q::ZERO))),
+                exp(neg(u)),
+            );
+            if upper {
+                neg(slope)
+            } else {
+                slope
+            }
+        }
         // No closed form for the derivative in the functions Solve knows.
         Func::Zeta | Func::AiryAi | Func::AiryBi => Sym::Real(f64::NAN),
     }
