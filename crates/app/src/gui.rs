@@ -532,6 +532,11 @@ impl Running {
         // layer, which needs no transparency.
         #[cfg(target_os = "macos")]
         let _ = options.opaque_window;
+        // The smoke test checks a screenshot of the graph, so nothing (such
+        // as the runner's console) may cover it.
+        if options.smoke_test.is_some() {
+            attributes = attributes.with_window_level(winit::window::WindowLevel::AlwaysOnTop);
+        }
         let window = Arc::new(
             event_loop
                 .create_window(attributes)
