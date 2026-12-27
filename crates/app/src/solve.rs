@@ -2830,7 +2830,7 @@ mod tests {
         );
         assert_eq!(
             result_of(&r),
-            "\\maxf=\\frac{1}{e}\\text{at}x=\\sqrt{e}",
+            "\\maxf=\\frac{1}{e}\\approx0.367879441171\\text{at}x=\\sqrt{e}",
             "{r:#}"
         );
         // Daily 12-19: a cos t + b sin t peaks at √(a² + b²) = 540.
