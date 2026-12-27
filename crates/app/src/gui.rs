@@ -517,7 +517,11 @@ impl Running {
         let ipc_proxy = proxy.clone();
         let webview = WebViewBuilder::new()
             .with_bounds(panel_bounds(&window, false, false, docs.panel_width))
-            .with_html(crate::ui::panel_html())
+            // Served from a custom protocol rather than with_html: WebView2's
+            // NavigateToString stops near 1.5 MB of page (an error box at
+            // startup), and the inlined panel has grown past that.
+            .with_custom_protocol(PANEL_SCHEME.into(), |_, _| panel_response())
+            .with_url(PANEL_URL)
             .with_devtools(cfg!(debug_assertions))
             .with_ipc_handler(move |request| {
                 let _ = ipc_proxy.send_event(UserEvent::Ipc(request.body().clone()));
@@ -2794,6 +2798,22 @@ impl Running {
             let _ = webview.evaluate_script(js);
         }
     }
+}
+
+/// The scheme and address the panel page is served from (on Windows,
+/// WebView2 shows it as http://graphcalc.localhost/).
+const PANEL_SCHEME: &str = "graphcalc";
+const PANEL_URL: &str = "graphcalc://localhost/";
+
+/// The panel page, answered for every request to [`PANEL_SCHEME`]: it is one
+/// page with everything inlined, so there is nothing else to serve.
+fn panel_response() -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
+    static PAGE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    let page = PAGE.get_or_init(|| crate::ui::panel_html().into_bytes());
+    wry::http::Response::builder()
+        .header(wry::http::header::CONTENT_TYPE, "text/html; charset=utf-8")
+        .body(std::borrow::Cow::Borrowed(page.as_slice()))
+        .expect("a fixed header is valid")
 }
 
 /// The panel's place in the window: the left strip beside the graph (wider,

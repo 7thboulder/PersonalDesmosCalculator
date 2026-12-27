@@ -154,7 +154,8 @@ mod tests {
             assert!(!html.contains(name), "unfilled placeholder {name}");
         }
         assert!(!html.contains("__SYMBOLA_WOFF2__"));
-        // WebView2 refuses inline pages over 2 MB.
+        // Served through a custom protocol (gui.rs), so WebView2's limit on
+        // inline pages no longer applies; this only keeps the page in check.
         assert!(html.len() < 2_000_000, "panel is {} bytes", html.len());
     }
 }
