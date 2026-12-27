@@ -2111,3 +2111,13 @@ button.update-toggle.has-update::after {
 #rec-pill .dot { width: 10px; height: 10px; border-radius: 50%; background: #e03c31; animation: rec-blink 1s steps(2, start) infinite; }
 @keyframes rec-blink { to { visibility: hidden; } }
 #rec-pill .rec-stop { padding: 3px 12px; border: 0; border-radius: 12px; background: #e03c31; color: #fff; font: inherit; cursor: pointer; }
+
+/* Alt+Shift+M: the row being moved with the arrow keys. */
+.row.moving { outline: 2px dashed #2f72dc; outline-offset: -2px; }
+#style-menu .label-more { display: flex; gap: 6px; align-items: center; width: 100%; margin-top: 4px; }
+#style-menu .label-more select { font: 12px "Segoe UI", Arial, sans-serif; padding: 1px 2px; }
+#style-menu.has-label .label-options { flex-wrap: wrap; }
+
+/* Axis arrows and labels in the wrench menu. */
+#settings-menu .axis-ends select { font: inherit; font-size: 12px; }
+#settings-menu .axis-ends .axis-label { width: 56px; font: inherit; font-size: 12px; padding: 1px 4px; }

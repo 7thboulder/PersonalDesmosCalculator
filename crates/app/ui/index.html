@@ -65,6 +65,10 @@
   </div>
 </div>
 <div id="settings-menu">
+  <div class="set-head range-head">Range</div>
+  <div class="bound-line"><span class="step-field" data-bound="xmin"></span><span class="bound-name">&le; x &le;</span><span class="step-field" data-bound="xmax"></span></div>
+  <div class="bound-line"><span class="step-field" data-bound="ymin"></span><span class="bound-name">&le; y &le;</span><span class="step-field" data-bound="ymax"></span></div>
+  <div class="normal-buttons zoom-buttons flat-only"><button data-zoom="zoomFit" title="Zoom to fit the points drawn (Alt+Shift+Z)">Zoom fit</button><button data-zoom="zoomSquare" title="Make x and y units the same size">Zoom square</button></div>
   <div class="three-only">
     <div class="set-head">View</div>
     <div class="facings" title="Look at the box from here">
@@ -72,9 +76,6 @@
     </div>
     <label title="Turn the box slowly round, to see its shape"><input type="checkbox" class="spin-box"> Spin</label>
     <div class="sub spin-line"><input type="range" class="spin-speed" min="0.25" max="3" step="0.25" value="1"><span class="spin-value">1&times;</span></div>
-    <div class="set-head range-head">Range</div>
-    <div class="bound-line"><span class="step-field" data-bound="xmin"></span><span class="bound-name">&le; x &le;</span><span class="step-field" data-bound="xmax"></span></div>
-    <div class="bound-line"><span class="step-field" data-bound="ymin"></span><span class="bound-name">&le; y &le;</span><span class="step-field" data-bound="ymax"></span></div>
     <div class="bound-line"><span class="step-field" data-bound="zmin"></span><span class="bound-name">&le; z &le;</span><span class="step-field" data-bound="zmax"></span></div>
     <div class="set-note">Shift+scroll stretches z alone; Alt+scroll x and y.</div>
     <label title="Off: graphs run out past the box into an open world with a grid floor, fading into the distance (Ctrl+Shift+B)"><input type="checkbox" data-set="clipToBox"> Clip to box</label>
@@ -93,10 +94,12 @@
   <div class="sub scale-kinds flat-only" data-axis-scale="xAxisScale" title="How the x axis is spaced"><button data-scale="linear">Linear</button><button data-scale="logarithmic">Logarithmic</button></div>
   <div class="sub step-line flat-only"><span class="step-name">Step</span><span class="step-field" data-axis="xStep"></span><span class="step-by">&sigma; (normal distribution)</span></div>
   <div class="sub step-line flat-only"><span class="step-name">Center</span><span class="step-field" data-axis="xCenter"></span><span class="step-by">&mu; (normal distribution)</span></div>
+  <div class="sub step-line flat-only axis-ends"><span class="step-name">Arrows</span><select data-set-choice="xAxisArrowMode"><option value="NONE">None</option><option value="POSITIVE">Positive end</option><option value="BOTH">Both ends</option></select><span class="step-name">Label</span><input type="text" class="axis-label" spellcheck="false" data-set-text="xAxisLabel" placeholder="x"></div>
   <label><input type="checkbox" data-set="showYAxis"> Y-Axis</label>
   <label class="sub"><input type="checkbox" data-set="yAxisNumbers"> Numbers</label>
   <div class="sub scale-kinds flat-only" data-axis-scale="yAxisScale" title="How the y axis is spaced"><button data-scale="linear">Linear</button><button data-scale="logarithmic">Logarithmic</button></div>
   <div class="sub step-line flat-only"><span class="step-name">Step</span><span class="step-field" data-axis="yStep"></span><span class="step-by">auto (peak &divide; 4)</span></div>
+  <div class="sub step-line flat-only axis-ends"><span class="step-name">Arrows</span><select data-set-choice="yAxisArrowMode"><option value="NONE">None</option><option value="POSITIVE">Positive end</option><option value="BOTH">Both ends</option></select><span class="step-name">Label</span><input type="text" class="axis-label" spellcheck="false" data-set-text="yAxisLabel" placeholder="y"></div>
   <label class="three-only"><input type="checkbox" data-set="showZAxis"> Z-Axis</label>
   <label class="sub three-only"><input type="checkbox" data-set="zAxisNumbers"> Numbers</label>
   <div class="normal flat-only">
@@ -116,6 +119,8 @@
       <div class="normal-buttons"><button data-normal-action="fit">Zoom to fit</button><button data-normal-action="curve">Add curve</button></div>
     </div>
   </div>
+  <label title="Thicker lines and bigger numbers, for showing on a projector"><input type="checkbox" data-set="projectorMode"> Projector mode</label>
+  <label title="No panning or zooming the graph (Desmos's Lock viewport)"><input type="checkbox" data-set="lockViewport"> Lock viewport</label>
   <div class="angle-kinds">
     <button data-degrees="false">Radians</button><button data-degrees="true">Degrees</button>
   </div>
@@ -386,7 +391,18 @@
         <tr><td>Shift+Enter in text</td><td>Line break inside the paragraph</td></tr>
         <tr><td>Up, Down, Left, Right</td><td>Move between lines</td></tr>
         <tr><td>Backspace on an empty line</td><td>Delete it (text and headings turn back into math first)</td></tr>
-        <tr><td>Ctrl+Z / Ctrl+Y</td><td>Undo / redo</td></tr>
+        <tr><td>Ctrl+Alt+F, or type <b>folder</b></td><td>Add a folder</td></tr>
+      <tr><td>Type <b>note</b> or <b>ticker</b> in an empty row</td><td>Turn it into a note or a ticker</td></tr>
+      <tr><td>Ctrl+Shift+C</td><td>Duplicate the current expression</td></tr>
+      <tr><td>Ctrl+Shift+L</td><td>Clear every expression (undo brings them back)</td></tr>
+      <tr><td>Ctrl+Shift+O</td><td>Open the current row's style menu</td></tr>
+      <tr><td>Alt+Shift+M, then Up / Down</td><td>Move the current row; Enter or Esc ends</td></tr>
+      <tr><td>Alt+Up / Alt+Down</td><td>Close or open the current folder; with Shift, every folder</td></tr>
+      <tr><td>Alt+Shift+Z</td><td>Zoom to fit what is drawn</td></tr>
+      <tr><td>Alt+K</td><td>Show or hide the keypad</td></tr>
+      <tr><td>Ctrl+Alt+G</td><td>Graph settings (the wrench)</td></tr>
+      <tr><td>Ctrl+Alt+H</td><td>Help</td></tr>
+      <tr><td>Ctrl+Z / Ctrl+Y</td><td>Undo / redo</td></tr>
         <tr><td>Ctrl+N / Ctrl+O / Ctrl+Shift+S</td><td>New / open / save a copy</td></tr>
         <tr><td>Ctrl+S</td><td>Save now (documents also save as you type)</td></tr>
         <tr><td>Ctrl+P</td><td>Export a PDF</td></tr>
@@ -510,10 +526,22 @@
     <button data-point="open" title="Open point"><svg viewBox="0 0 40 10"><circle cx="20" cy="5" r="3.2" fill="#fff" stroke="currentColor" stroke-width="1.6"/></svg></button>
     <button data-point="cross" title="Cross"><svg viewBox="0 0 40 10"><path d="M16.5 1.5l7 7M23.5 1.5l-7 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
   </div>
+  <div class="styles">
+    <button data-point="square" title="Square"><svg viewBox="0 0 40 10"><rect x="16.5" y="1.5" width="7" height="7" fill="currentColor"/></svg></button>
+    <button data-point="plus" title="Plus"><svg viewBox="0 0 40 10"><path d="M20 1v8M16 5h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+    <button data-point="triangle" title="Triangle"><svg viewBox="0 0 40 10"><path d="M20 1l4.5 8h-9z" fill="currentColor"/></svg></button>
+    <button data-point="diamond" title="Diamond"><svg viewBox="0 0 40 10"><path d="M20 0.5l4.5 4.5-4.5 4.5-4.5-4.5z" fill="currentColor"/></svg></button>
+    <button data-point="star" title="Star"><svg viewBox="0 0 40 10"><path d="M20 0.3l1.3 3.2 3.4.2-2.6 2.2.9 3.3L20 7.4l-3 1.8.9-3.3-2.6-2.2 3.4-.2z" fill="currentColor"/></svg></button>
+  </div>
   <label>Point size <input class="point-size" type="range" min="2" max="20" step="1"></label>
   <div class="label-options">
     <label class="toggle" title="Show a label beside the point"><input type="checkbox" class="show-label"> Label</label>
     <input class="label-text" placeholder="its coordinates" title="Write ${a} to show a value, as in Desmos">
+    <div class="label-more">
+      <select class="label-size" title="Label size"><option value="small">Small</option><option value="">Medium</option><option value="large">Large</option></select>
+      <select class="label-place" title="Where the label goes"><option value="">Default</option><option value="above">Above</option><option value="below">Below</option><option value="left">Left</option><option value="right">Right</option><option value="center">Centre</option></select>
+      <label class="toggle" title="Show the point itself (off: only its label)"><input type="checkbox" class="show-point"> Point</label>
+    </div>
   </div>
   <label class="drag-options">Drag <select class="drag-mode" title="How the point may be dragged">
     <option value="">Auto</option><option value="XY">Both ways</option><option value="X">Across only</option>

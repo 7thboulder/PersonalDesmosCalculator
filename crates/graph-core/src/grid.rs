@@ -48,6 +48,18 @@ pub struct GridSettings {
     /// Fractals' samples per pixel along each side (1 to 4): more blend
     /// detail finer than a pixel instead of showing it as grain.
     pub fractal_quality: u32,
+    /// Desmos's projector mode: thicker lines, bigger numbers.
+    pub projector: bool,
+    /// Desmos's "Lock viewport": no panning or zooming (and no turning the
+    /// 3D box).
+    pub lock_viewport: bool,
+    /// Arrows on the axes' ends: 0 none, 1 the positive end, 2 both, as
+    /// Desmos's xAxisArrowMode NONE, POSITIVE and BOTH.
+    pub x_arrows: u8,
+    pub y_arrows: u8,
+    /// Text at the axes' ends, as Desmos's axis labels.
+    pub x_label: String,
+    pub y_label: String,
 }
 
 /// The wrench menu's axis steps, as typed: LaTeX that may name slider
@@ -217,6 +229,12 @@ impl Default for GridSettings {
             round_script_data: false,
             extreme_zoom: false,
             fractal_quality: 2,
+            projector: false,
+            lock_viewport: false,
+            x_arrows: 0,
+            y_arrows: 0,
+            x_label: String::new(),
+            y_label: String::new(),
         }
     }
 }

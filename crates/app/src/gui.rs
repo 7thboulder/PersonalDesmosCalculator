@@ -861,6 +861,9 @@ impl Running {
             // Dragging turns the box; with Shift held it slides.
             let (dx, dy) = (position.x - previous.x, position.y - previous.y);
             self.glide = None;
+            if self.engine.grid.lock_viewport {
+                return;
+            }
             if self.modifiers.shift_key() {
                 self.view3.pan_px(dx, dy);
             } else {
@@ -879,7 +882,7 @@ impl Running {
         } else {
             CursorIcon::Default
         });
-        if effect == Effect::Pan {
+        if effect == Effect::Pan && !self.engine.grid.lock_viewport {
             if let (true, Some(previous)) = (self.dragging, previous) {
                 self.viewport
                     .pan_px(position.x - previous.x, position.y - previous.y);
@@ -994,6 +997,10 @@ impl Running {
     }
 
     fn zoom(&mut self, factor: f64) {
+        // Desmos's "Lock viewport" setting.
+        if self.engine.grid.lock_viewport {
+            return;
+        }
         if self.three_d() {
             // About the box's centre, not toward the mouse. Shift zooms z
             // alone, Alt x and y alone. A 3D fractal is the exception: the
@@ -1197,11 +1204,11 @@ impl Running {
     /// Shows the box's range in the wrench menu's fields while it is open:
     /// at once when `now`, or else no more often than `BOUNDS_INTERVAL`.
     fn show_bounds(&mut self, now: bool) {
-        if !self.three_d() || !self.settings_open || !self.panel_ready {
+        if !self.settings_open || !self.panel_ready {
             self.bounds_due = None;
             return;
         }
-        let bounds = self.view3.bounds();
+        let bounds = self.bounds_now();
         if !now && self.bounds_shown == Some(bounds) {
             return;
         }
@@ -1221,9 +1228,52 @@ impl Running {
         self.run_script(&format!("window.engine.bounds3({json})"));
     }
 
+    /// What the view shows along each axis: the 3D box's range, or the
+    /// flat graph's edges (z left at 0 to 0).
+    fn bounds_now(&self) -> [[f64; 2]; 3] {
+        if self.three_d() {
+            return self.view3.bounds();
+        }
+        let vp = &self.viewport;
+        let a = vp.to_world(0.0, vp.height_px);
+        let b = vp.to_world(vp.width_px, 0.0);
+        [[a[0], b[0]], [a[1], b[1]], [0.0, 0.0]]
+    }
+
+    /// The flat graph's x and y range typed in the wrench menu, as Desmos's
+    /// graph settings take them: each axis shows exactly that range.
+    fn set_bounds_2d(&mut self, typed: &serde_json::Value) {
+        if self.viewport.any_log() {
+            return;
+        }
+        let read = |key: &str| typed[key].as_str().and_then(interact3::constant);
+        let now = self.bounds_now();
+        let x = match (read("xmin"), read("xmax")) {
+            (Some(lo), Some(hi)) if lo < hi => [lo, hi],
+            _ => now[0],
+        };
+        let y = match (read("ymin"), read("ymax")) {
+            (Some(lo), Some(hi)) if lo < hi => [lo, hi],
+            _ => now[1],
+        };
+        if [x, y] == [now[0], now[1]] {
+            return;
+        }
+        let vp = &mut self.viewport;
+        self.engine.anchor = None;
+        vp.center = [(x[0] + x[1]) / 2.0, (y[0] + y[1]) / 2.0];
+        vp.units_per_px = (x[1] - x[0]) / vp.width_px;
+        vp.y_scale = (y[1] - y[0]) / vp.height_px / vp.units_per_px;
+        self.bounds_shown = Some(self.bounds_now());
+        self.window.request_redraw();
+    }
+
     /// The wrench menu's range fields, as typed: each axis whose low and
     /// high are numbers, low below high, shows that range.
     fn set_bounds_3d(&mut self, typed: &serde_json::Value) {
+        if !self.three_d() {
+            return self.set_bounds_2d(typed);
+        }
         let mut changed = false;
         for (axis, name) in ["x", "y", "z"].iter().enumerate() {
             let read = |end: &str| {
@@ -1329,6 +1379,7 @@ impl Running {
             return;
         }
         self.interact.scale = scale as f64;
+        self.show_bounds(false);
         let changed = self.dragging || self.drawn_view != Some(self.viewport);
         self.drawn_view = Some(self.viewport);
         self.draft_fractals(changed);
@@ -1792,6 +1843,15 @@ impl Running {
             }
             // The wrench menu's "Zoom to fit" for the normal helper.
             Some("fitNormal") => self.fit_normal(),
+            // Desmos's Zoom Fit (Shift+Alt+Z): every point and polygon in view.
+            Some("zoomFit") => self.zoom_fit(),
+            // Desmos's Zoom Square: one unit as tall as it is wide.
+            Some("zoomSquare") => {
+                if !self.three_d() {
+                    self.viewport.y_scale = 1.0;
+                    self.window.request_redraw();
+                }
+            }
             // The wrench menu.
             Some("settings") => {
                 let settings = files::settings_from(&value["settings"]);
@@ -2217,6 +2277,30 @@ impl Running {
             vp.center = [vp.center[0] + at[0], vp.center[1] + at[1]];
         }
         vp
+    }
+
+    fn zoom_fit(&mut self) {
+        if self.three_d() || self.viewport.any_log() {
+            return;
+        }
+        let Some([x0, x1, y0, y1]) = self.engine.data_bounds() else {
+            return;
+        };
+        let area = self.graph_area();
+        let (w, h) = (area.width as f64, area.height as f64);
+        // A margin round the data, and some size for a single point.
+        let (dx, dy) = ((x1 - x0).max(1e-9), (y1 - y0).max(1e-9));
+        let (dx, dy) = if dx < 1e-6 && dy < 1e-6 {
+            (2.0, 2.0)
+        } else {
+            (dx, dy)
+        };
+        let (dx, dy) = (dx.max(dy * 1e-3), dy.max(dx * 1e-3));
+        self.engine.anchor = None;
+        self.viewport.center = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];
+        self.viewport.units_per_px = dx * 1.2 / w;
+        self.viewport.y_scale = (dy * 1.2 / h) / self.viewport.units_per_px;
+        self.window.request_redraw();
     }
 
     fn fit_normal(&mut self) {

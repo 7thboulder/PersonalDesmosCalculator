@@ -877,6 +877,40 @@ impl Field for RegionField<'_> {
     }
 }
 
+impl Engine {
+    /// The smallest box round every flat point and polygon drawn, for Zoom
+    /// Fit: x from, x to, y from, y to.
+    pub fn data_bounds(&self) -> Option<[f64; 4]> {
+        let mut b = [
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        let mut any = false;
+        let mut add = |p: &[f64; 2]| {
+            if p[0].is_finite() && p[1].is_finite() {
+                b = [
+                    b[0].min(p[0]),
+                    b[1].max(p[0]),
+                    b[2].min(p[1]),
+                    b[3].max(p[1]),
+                ];
+                any = true;
+            }
+        };
+        self.points
+            .iter()
+            .flat_map(|g| &g.points)
+            .for_each(&mut add);
+        self.polygons
+            .iter()
+            .flat_map(|g| &g.points)
+            .for_each(&mut add);
+        any.then_some(b)
+    }
+}
+
 #[derive(Default)]
 pub struct Engine {
     pub curves: Vec<GraphCurve>,
@@ -1607,13 +1641,25 @@ impl Engine {
                         } else {
                             fill_label(template, &label_values)
                         };
+                        let size = match row["labelSize"].as_str() {
+                            Some("small") => 0,
+                            Some("large") => 2,
+                            _ => 1,
+                        };
+                        let place = graph_core::scene::LabelPlace::from_name(
+                            row["labelPlace"].as_str().unwrap_or(""),
+                        );
                         self.names.push(graph_core::scene::Mark {
                             at: *p,
                             color: style_color(row),
-                            kind: graph_core::scene::MarkKind::Name,
+                            kind: graph_core::scene::MarkKind::Label { size, place },
                             label: Some(text),
                         });
                     }
+                }
+                // "Show point" off keeps the label alone, as in Desmos.
+                if row["hidePoint"].as_bool().unwrap_or(false) {
+                    points.dots = false;
                 }
                 self.points.push(points);
             }
@@ -3478,6 +3524,11 @@ fn point_style(row: &Value) -> PointStyle {
     match row["pointStyle"].as_str() {
         Some("open") => PointStyle::Open,
         Some("cross") => PointStyle::Cross,
+        Some("square") => PointStyle::Square,
+        Some("plus") => PointStyle::Plus,
+        Some("triangle") => PointStyle::Triangle,
+        Some("diamond") => PointStyle::Diamond,
+        Some("star") => PointStyle::Star,
         _ => PointStyle::Filled,
     }
 }

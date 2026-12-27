@@ -1112,6 +1112,13 @@ impl Layer {
             let b = layer.part(b, bound, s)?;
             Ok::<_, Failure>((a, b))
         };
+        // `A × B` with matrices is their product.
+        if let Expr::Apply(n, args) = e {
+            if n == crate::parser::CROSS && args.len() == 2 {
+                let m = Expr::Mul(Box::new(args[0].clone()), Box::new(args[1].clone()));
+                return self.part(&m, bound, s);
+            }
+        }
         Ok(match e {
             Expr::Var(n) if bound.contains(n) => Part::Expr(e.clone()),
             Expr::Var(n) if self.grids.contains_key(n) || self.vars.contains_key(n) => {

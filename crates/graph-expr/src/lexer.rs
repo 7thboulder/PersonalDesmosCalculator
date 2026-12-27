@@ -278,6 +278,20 @@ pub fn greek_name(c: char) -> Option<&'static str> {
 
 thread_local! {
     static VECTOR_OPS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static GRAPH_TIMES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Reads `\times` as Desmos's ×: the cross product of two 3D points,
+/// and plain multiplication of anything else. Graph rows are read so.
+pub fn with_graph_times<T>(f: impl FnOnce() -> T) -> T {
+    let before = GRAPH_TIMES.with(|v| v.replace(true));
+    let out = f();
+    GRAPH_TIMES.with(|v| v.set(before));
+    out
+}
+
+fn graph_times() -> bool {
+    GRAPH_TIMES.with(|v| v.get())
 }
 
 /// Whether `\times`, `\cdot` and ⟨⟩ are read as vector operations.
@@ -292,6 +306,15 @@ pub fn with_vector_ops<T>(f: impl FnOnce() -> T) -> T {
     let out = f();
     VECTOR_OPS.with(|v| v.set(before));
     out
+}
+
+/// How many square brackets are open at the end of `toks`.
+fn bracket_depth(toks: &[Tok]) -> i32 {
+    toks.iter().fold(0, |d, t| match t {
+        Tok::LBracket => d + 1,
+        Tok::RBracket => d - 1,
+        _ => d,
+    })
 }
 
 pub fn tokenize(src: &str) -> Result<Vec<Tok>, String> {
@@ -374,6 +397,8 @@ pub fn tokenize(src: &str) -> Result<Vec<Tok>, String> {
             '^' => push(&mut toks, Tok::Caret, &mut i),
             '_' => push(&mut toks, Tok::Underscore, &mut i),
             ',' => push(&mut toks, Tok::Comma, &mut i),
+            // `A[2;3]`: Desmos picks a matrix entry with a semicolon.
+            ';' if bracket_depth(&toks) > 0 => push(&mut toks, Tok::Comma, &mut i),
             ':' => push(&mut toks, Tok::Colon, &mut i),
             '!' => push(&mut toks, Tok::Bang, &mut i),
             '\'' => push(&mut toks, Tok::Prime, &mut i),
@@ -725,7 +750,7 @@ fn command(name: &str, chars: &[char], mut i: usize, toks: &mut Vec<Tok>) -> Res
             toks.push(Tok::RParen);
             return Ok(end);
         }
-        "times" if vector_ops() => Tok::Cross,
+        "times" if vector_ops() || graph_times() => Tok::Cross,
         "cdot" if vector_ops() => Tok::VDot,
         "langle" if vector_ops() => Tok::LParen,
         "rangle" if vector_ops() => Tok::RParen,
@@ -847,6 +872,7 @@ fn command(name: &str, chars: &[char], mut i: usize, toks: &mut Vec<Tok>) -> Res
         }
         n if GREEK.contains(&n) => Tok::Letter(n.to_string()),
         n if crate::builtins::is_operator_name(n)
+            || n == "sphere"
             || crate::ast::ShapeFn::from_name(n).is_some()
             || crate::ast::Method::from_name(n).is_some()
             || crate::matrix::is_function(n) =>

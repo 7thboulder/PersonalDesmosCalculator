@@ -223,6 +223,28 @@ pub fn settings_json(s: &GridSettings) -> Value {
     if s.all_complex {
         v["allComplex"] = json!(true);
     }
+    // Desmos's own names, written only when changed from the start.
+    for (key, on) in [
+        ("projectorMode", s.projector),
+        ("lockViewport", s.lock_viewport),
+    ] {
+        if on {
+            v[key] = json!(true);
+        }
+    }
+    for (key, mode) in [
+        ("xAxisArrowMode", s.x_arrows),
+        ("yAxisArrowMode", s.y_arrows),
+    ] {
+        if mode > 0 {
+            v[key] = json!(if mode == 1 { "POSITIVE" } else { "BOTH" });
+        }
+    }
+    for (key, label) in [("xAxisLabel", &s.x_label), ("yAxisLabel", &s.y_label)] {
+        if !label.is_empty() {
+            v[key] = json!(label);
+        }
+    }
     if s.extreme_zoom {
         v["extremeZoom"] = json!(true);
     }
@@ -298,6 +320,21 @@ pub fn settings_from(v: &Value) -> GridSettings {
         fractal_quality: v["fractalQuality"]
             .as_u64()
             .map_or(d.fractal_quality, |q| q.clamp(1, 4) as u32),
+        projector: flag("projectorMode", false),
+        lock_viewport: flag("lockViewport", false),
+        x_arrows: arrows(&v["xAxisArrowMode"]),
+        y_arrows: arrows(&v["yAxisArrowMode"]),
+        x_label: v["xAxisLabel"].as_str().unwrap_or("").to_owned(),
+        y_label: v["yAxisLabel"].as_str().unwrap_or("").to_owned(),
+    }
+}
+
+/// Desmos's axis arrow mode as 0 (none), 1 (positive end) or 2 (both).
+fn arrows(v: &Value) -> u8 {
+    match v.as_str() {
+        Some("POSITIVE") => 1,
+        Some("BOTH") => 2,
+        _ => 0,
     }
 }
 
@@ -582,6 +619,11 @@ fn desmos_style(e: &Value) -> serde_json::Map<String, Value> {
         Some("OPEN") => Some("open"),
         Some("CROSS") => Some("cross"),
         Some("POINT") => Some("filled"),
+        Some("SQUARE") => Some("square"),
+        Some("PLUS") => Some("plus"),
+        Some("TRIANGLE") => Some("triangle"),
+        Some("DIAMOND") => Some("diamond"),
+        Some("STAR") => Some("star"),
         _ => None,
     };
     if let Some(p) = point {
@@ -861,6 +903,11 @@ fn desmos_style_of(r: &Value, out: &mut serde_json::Map<String, Value>) {
     let point = match r["pointStyle"].as_str() {
         Some("open") => Some("OPEN"),
         Some("cross") => Some("CROSS"),
+        Some("square") => Some("SQUARE"),
+        Some("plus") => Some("PLUS"),
+        Some("triangle") => Some("TRIANGLE"),
+        Some("diamond") => Some("DIAMOND"),
+        Some("star") => Some("STAR"),
         _ => None,
     };
     if let Some(p) = point {
@@ -1375,8 +1422,21 @@ pub fn to_desmos(rows: &Value, vp: &Viewport, space: &Space) -> (Value, Vec<Stri
                 ("xAxisNumbers", st.x_numbers),
                 ("yAxisNumbers", st.y_numbers),
                 ("degreeMode", st.degrees),
+                ("projectorMode", st.projector),
+                ("lockViewport", st.lock_viewport),
             ] {
                 graph[key] = json!(value);
+            }
+            for (key, mode) in [
+                ("xAxisArrowMode", st.x_arrows),
+                ("yAxisArrowMode", st.y_arrows),
+            ] {
+                graph[key] = json!(["NONE", "POSITIVE", "BOTH"][mode.min(2) as usize]);
+            }
+            for (key, label) in [("xAxisLabel", &st.x_label), ("yAxisLabel", &st.y_label)] {
+                if !label.is_empty() {
+                    graph[key] = json!(label);
+                }
             }
             if !st.minor {
                 graph["xAxisMinorSubdivisions"] = json!(1);
