@@ -624,6 +624,14 @@ fn definition(
     report.choices.extend(super::fourier::choices(&pw.v));
     let op = op.unwrap_or("piecewise");
     report.op = op.to_owned();
+    // Only joins, d/dx and ∫ are worked here: anything else (curve
+    // analysis, say) must not come back as an integral.
+    if !(op == "piecewise" || op.starts_with("diff") || op.starts_with("int")) {
+        return Err(format!(
+            "{} isn't worked out for piecewise definitions yet: choose d/d{xv}, \u{222b} d{xv} or Check where it joins up",
+            if op == "analyze" { "Curve analysis" } else { "This" }
+        ));
+    }
     if op != "piecewise" {
         // Each piece on its own: d/dx (piece) or ∫ (piece) dx.
         let alone = source[pw.brace.start..pw.brace.end].to_owned();
