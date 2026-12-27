@@ -109,7 +109,7 @@ pub fn ray_mesh(
 ) -> Option<(f64, [f64; 3])> {
     let mut best: Option<(f64, [f64; 3])> = None;
     let corner = |i: u32| mesh.vertices[i as usize].pos.map(f64::from);
-    for tri in mesh.indices.chunks_exact(3) {
+    for tri in mesh.indices.as_chunks::<3>().0 {
         let (a, b, c) = (corner(tri[0]), corner(tri[1]), corner(tri[2]));
         let (e1, e2) = (sub(b, a), sub(c, a));
         let p = cross(dir, e2);
@@ -298,9 +298,7 @@ pub fn drag_to(view: &View3, drag: &Drag, px: [f64; 2], vertical: bool) -> Optio
     let only_z = drag.sliders[0].is_none() && drag.sliders[1].is_none();
     let mut b = from;
     if vertical || only_z {
-        if drag.sliders[2].is_none() {
-            return None;
-        }
+        drag.sliders[2]?;
         // The plane through the point's vertical line, facing the camera.
         let t3 = view.toward();
         let n = [t3[0], t3[1], 0.0];

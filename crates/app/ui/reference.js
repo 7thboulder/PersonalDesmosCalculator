@@ -1403,6 +1403,40 @@
       { m: [P('p.x' + cos('a') + '-p.y' + sin('a') + ',\\ p.x' + sin('a') + '+p.y' + cos('a') + ',\\ p.z')], n: 'Turn by a about the z axis between steps: twisted fractals' }] }
   ];
 
+  var CHAOS = [
+    { h: 'What chaos looks like', type: '+ → chaos for every example below, ready to drag', domain: 'A system is chaotic when it never settles or repeats, yet stays in a bounded region, and starts a hair apart end up far apart. The tools: a cobweb or orbit shows one path; a bifurcation diagram shows where paths settle as a parameter changes; a Lyapunov exponent measures how fast neighbours separate; a Poincaré section slices a flow so its structure shows', k: 'chaos chaotic sensitive dependence attractor what is', items: [
+      { m: ['\\lambda', '>', '0'], n: 'Chaotic: nearby paths separate like e^{λn}' },
+      { m: ['\\lambda', '<', '0'], n: 'Settles: to a steady state or a cycle' },
+      { m: ['\\lambda', '=', '0'], n: 'On the edge: a bifurcation, or quasi-periodic motion' }] },
+    { h: 'Cobweb plots', type: 'cobweb(f, x₀, n), f(x) = … on its own row', domain: 'Iterating x → f(x): up to the curve, across to y = x, again. Spirals in to a stable fixed point, out from an unstable one, and wanders for ever in chaos. Add y = x to see the diagonal', k: 'cobweb staircase iteration fixed point logistic', items: [
+      { m: ['f' + P('x'), '=', 'ax' + P('1-x')], n: 'a a slider from 0 to 4' },
+      { m: [op('cobweb') + P('f,0.2,40')], n: '40 steps from 0.2; a list of starts draws one each' },
+      { m: [op('orbit') + P('f,0.2,100')], n: 'The same orbit as points (n, xₙ) against n' }] },
+    { h: 'Bifurcation diagrams', type: 'bifurcation(f, x₀), f(r, x) = … on its own row', domain: 'For each r across the graph, where x → f(r, x) ends up after settling: one branch for a steady state, two for a 2-cycle, a smear for chaos. Worked out on the graphics card, so zoom in to see the windows of order inside the chaos', k: 'bifurcation diagram period doubling feigenbaum orbit diagram logistic', items: [
+      { m: ['f' + P('r,x'), '=', 'rx' + P('1-x')], n: 'Logistic: zoom to 3.4 ≤ x ≤ 4, 0 ≤ y ≤ 1' },
+      { m: [op('bifurcation') + P('f,0.5')] },
+      { m: ['f' + P('r,x'), '=', 'r' + sin('\\pi x')], n: 'Sine map: the same cascade, the same δ' },
+      { m: ['\\delta', '\\approx', '4.6692'], n: 'Feigenbaum’s constant: each split comes about 4.67 times sooner' }] },
+    { h: 'Lyapunov exponents', type: 'lyapunov(f), or lyapunov(f, x₀) for one number', domain: 'The average of ln|f′(x)| along the orbit (after 300 settling steps, over 1000). With f(r, x) it is drawn as a curve against r, which lines up with a bifurcation diagram: dips to −∞ at superstable cycles, above 0 in the chaos. With f(x) the row shows the number', k: 'lyapunov exponent separation chaos measure', items: [
+      { m: ['\\lambda', '=', '\\lim_{n\\to\\infty}' + F('1', 'n') + '\\sum_{k=0}^{n-1}\\ln' + A("f'" + P('x_k'))], n: 'The definition' },
+      { m: [op('lyapunov') + P('f')], n: 'Curve for f(r, x), from x₀ = π/10' },
+      { m: [op('lyapunov') + P('g,0.3')], n: 'For g(x) = 4x(1 − x): ln 2 ≈ 0.693' }] },
+    { h: 'Orbits of maps of the plane', type: 'orbit(F, P₀, n), F(x, y) = (…, …) on its own row', domain: 'The points F visits from P₀, as small dots (2000 when n is left out, up to a million). A list of starts draws an orbit from each, which is how the standard map’s islands and chaotic sea appear', k: 'henon map orbit standard map chirikov ikeda strange attractor 2d map', items: [
+      { m: ['F' + P('x,y'), '=', P('1-1.4x^2+y,\\ 0.3x')], n: 'The Hénon map' },
+      { m: [op('orbit') + P('F,' + P('0,0') + ',20000')], n: 'Its strange attractor' },
+      { m: ['F' + P('x,y'), '=', P(op('mod') + P('x+y+K' + sin('x') + ',2\\pi') + ',\\ ' + op('mod') + P('y+K' + sin('x') + ',2\\pi'))], n: 'The standard map; K near 1 for islands and chaos' },
+      { m: [op('orbit') + P('F,' + B(P('\\pi,0.1j') + '\\operatorname{for}j=' + B('1...62')) + ',800')], n: '62 orbits at once' }] },
+    { h: 'Systems in x, y and z', type: "x' = …, y' = …, z' = … (or (x′, y′, z′) = (…)), in t", domain: 'Flows in three unknowns. In a 2D graph, pick any two of t, x, y and z on the axes under the row (the third starts from its box). In a 3D graph the path is drawn in space from each start (x, y, z), for t from 0 to 50 unless you change the range under the row', k: 'lorenz rossler system three variables 3d attractor butterfly', items: [
+      { m: ["x'", '=', '10' + P('y-x')], n: 'Lorenz, σ = 10' },
+      { m: ["y'", '=', 'x' + P('28-z') + '-y'], n: 'ρ = 28' },
+      { m: ["z'", '=', 'xy-' + F('8', '3') + 'z'], n: 'β = 8/3; type all three on one row, with commas' },
+      { m: ["x'=-y-z,\\ y'=x+0.2y,\\ z'=0.2+z" + P('x-5.7')], n: 'Rössler' }] },
+    { h: 'Poincaré sections', type: 'Under a differential equation: solution curves ▾ → Poincaré section', domain: 'Instead of the whole curve, a dot each time a solution comes round: every period T of a forced equation (the stroboscopic map), or each time it crosses a surface upward, such as z = 27 for Lorenz. A closed loop of dots means quasi-periodic motion; a few dots, a periodic orbit; a fractal smear, a strange attractor. 2000 dots per start unless you say', k: 'poincare section stroboscopic map return map duffing forced oscillator', items: [
+      { m: ["y''", '=', "-0.3y'+y-y^3+0.5" + cos('1.2x')], n: 'Forced Duffing: every 2π/1.2, with y and y′ on the axes' },
+      { m: ['T', '=', F('2\\pi', '\\omega')], n: 'The period for a forcing cos(ωt)' },
+      { m: ['z', '=', '27'], n: 'Lorenz: where z = 27 is crossed, with x and y on the axes' }] }
+  ];
+
   var SECTIONS = [
     { title: 'Trig basics', groups: TRIG },
     { title: 'Trig identities', groups: IDENTITIES },
@@ -1423,6 +1457,7 @@
     { title: 'Fractals (2D)', groups: FRACTALS_2D },
     { title: 'Fractals (3D)', groups: FRACTALS_3D },
     { title: 'Fractal building blocks', groups: FRACTAL_PARTS },
+    { title: 'Chaos', groups: CHAOS },
     { title: 'Vectors & multivariable', groups: VECTORS },
     { title: 'Vector fields', groups: FIELDS },
     { title: 'Calculus tools', groups: TOOLS_CALC },

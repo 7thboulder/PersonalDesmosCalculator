@@ -156,7 +156,8 @@
     keyCmd('delete-row', 'Delete the current expression', 'Ctrl+Shift+D', g({ keywords: 'remove row' })),
     keyCmd('focus-list', 'Go to the expression list', 'Ctrl+Alt+E', g({ keywords: 'focus rows' })),
     keyCmd('solve-row', 'Solve the current expression', 'Ctrl+Alt+S', g({ keywords: 'simplify factor differentiate integrate steps working cas' })),
-    keyCmd('keypad', 'Show or hide the keypad', 'Ctrl+Alt+K', g({ keywords: 'keyboard buttons' })),
+    keyCmd('analyze-row', 'Curve analysis of the current expression', 'Ctrl+Alt+A', g({ keywords: 'domain range intercepts extrema maximum minimum concavity inflection asymptotes tangents analyze' })),
+        keyCmd('keypad', 'Show or hide the keypad', 'Ctrl+Alt+K', g({ keywords: 'keyboard buttons' })),
     cmd('undo', 'Undo', function () { click('#undo'); }, g({ keys: 'Ctrl+Z', when: function () { return !$('#undo').disabled; } })),
     cmd('redo', 'Redo', function () { click('#redo'); }, g({ keys: 'Ctrl+Y', when: function () { return !$('#redo').disabled; } })),
     // Modes
@@ -208,7 +209,8 @@
     keyCmd('doc-live', 'Make this line live (or not)', 'Ctrl+L', d({ keywords: 'definition use in solve' })),
     keyCmd('doc-live-group', 'Make this group of lines live (or not)', 'Ctrl+Shift+L', d({ keywords: 'definition' })),
     keyCmd('doc-solve', 'Solve this line', 'Ctrl+Alt+S', d({ keywords: 'simplify factor differentiate integrate steps working' })),
-    keyCmd('doc-graph', 'Graph this line', 'Ctrl+Shift+G', d({ keywords: 'plot' })),
+    keyCmd('doc-analyze', 'Curve analysis of this line', 'Ctrl+Alt+A', d({ keywords: 'domain range intercepts extrema concavity inflection asymptotes analyze' })),
+        keyCmd('doc-graph', 'Graph this line', 'Ctrl+Shift+G', d({ keywords: 'plot' })),
     keyCmd('doc-problem', 'Insert a daily problem', 'Ctrl+Alt+P', d({ keywords: 'dailyintegral' })),
     cmd('doc-pdf', 'Export as PDF…', function () { click('#doc-pdf-btn'); }, d({ keys: 'Ctrl+P', keywords: 'print save' })),
     cmd('doc-copy-latex', 'Copy the document as LaTeX', function () { mousedown('#doc-copy-menu [data-as="latex"]'); }, d({ keywords: 'tex export clipboard' })),
@@ -232,7 +234,11 @@
       out.push({ id: 'calc-' + b.dataset.tool, title: label(b), detail: 'Calculus tool', group: 'Command',
         keywords: 'add calculus tool', view: 'graph', run: function () { b.click(); } });
     });
-    $$('#fractal-tools [data-tool]').forEach(function (b) {
+    $$('#chaos-tools [data-tool]').forEach(function (b) {
+      out.push({ id: 'chaos-' + b.dataset.tool, title: label(b), detail: 'Chaos tool', group: 'Command',
+        keywords: 'add chaos dynamics attractor map', view: 'graph', run: function () { b.click(); } });
+    });
+        $$('#fractal-tools [data-tool]').forEach(function (b) {
       out.push({ id: 'fractal-' + b.dataset.tool, title: label(b), detail: 'Fractal', group: 'Command',
         keywords: 'add fractal', view: 'graph', run: function () { b.click(); } });
     });
@@ -566,7 +572,13 @@
 
   function isOpen() { return !!root && root.classList.contains('open'); }
 
-  function gather() {
+  // Lower case without accents, so henon finds Hénon.
+  function plain(text) {
+    var t = String(text).toLowerCase();
+    return t.normalize ? t.normalize('NFD').replace(/[\u0300-\u036f]/g, '') : t;
+  }
+
+    function gather() {
     var all = registered.slice();
     sources.forEach(function (fn) {
       try { all = all.concat(fn() || []); } catch (err) { /* one list failing leaves the rest */ }
@@ -578,8 +590,9 @@
       seen[it.id] = true;
       if (it.view && it.view !== 'any' && it.view !== here) return false;
       try { if (it.when && !it.when()) return false; } catch (err) { return false; }
-      it._t = String(it.title).toLowerCase();
-      it._h = [it.title, it.group, it.detail, it.keywords, it.keys, it.trigger].filter(Boolean).join(' ').toLowerCase();
+      if (!it.group) it.group = 'Command';
+      it._t = plain(it.title);
+      it._h = plain([it.title, it.group, it.detail, it.keywords, it.keys, it.trigger].filter(Boolean).join(' '));
       it._trig = it.trigger ? String(it.trigger).toLowerCase() : '';
       return true;
     });
@@ -618,7 +631,7 @@
   }
 
   function rank() {
-    var raw = input.value.trim().toLowerCase();
+    var raw = plain(input.value.trim());
     if (!raw) {
       var rec = recent.map(function (id) { return items.filter(function (it) { return it.id === id; })[0]; }).filter(Boolean);
       var rest = items.filter(function (it) { return rec.indexOf(it) < 0 && it.group !== 'Function' && it.group !== 'Symbol'; });

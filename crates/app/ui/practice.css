@@ -1,0 +1,64 @@
+/* Practice: shown in the Daily page's place, with its styles. */
+#practice { display: none; }
+body.practice-view #daily-head,
+body.practice-view #daily-days { display: none; }
+body.practice-view #practice { display: block; }
+
+#practice-head, #practice-body, #practice-record { max-width: 860px; margin: 0 auto; padding: 0 24px; }
+#practice-head { padding-top: 20px; padding-bottom: 8px; }
+#practice-head h1 { font-size: 22px; margin: 0 0 4px; font-weight: 600; }
+#practice select {
+  font: 13px "Segoe UI", Arial, sans-serif;
+  padding: 4px 6px;
+  border: 1px solid #c4c4c4;
+  border-radius: 4px;
+  background: #fff;
+}
+#practice-status { min-height: 18px; margin-top: 8px; font-size: 12px; color: #666; }
+#practice-status.error { color: #b3261e; }
+#practice button.on { background: #e3ecf8; border-color: #9bb7e0; }
+#practice-body, #practice-record { padding-bottom: 40px; }
+
+.practice-topic { font-size: 12px; color: #2f72b3; white-space: nowrap; }
+.practice-problem.practice-right { border-color: #9fd0aa; box-shadow: inset 3px 0 0 #3a9a55; }
+.practice-problem.practice-missed:not(.practice-right) { box-shadow: inset 3px 0 0 #d08a2c; }
+.practice-score { margin: 10px 0 0; font-weight: 600; color: #444; }
+
+.practice-answer { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 4px 0 10px; }
+.practice-label { color: #555; font-weight: 600; font-size: 13px; }
+.practice-field {
+  min-width: 220px;
+  padding: 4px 8px;
+  border: 1px solid #c4c4c4;
+  border-radius: 4px;
+  background: #fff;
+  font-size: 16px;
+}
+.practice-field.mq-focused { border-color: #2f72b3; box-shadow: 0 0 0 2px rgba(47, 114, 179, 0.18); }
+.practice-feedback { font-size: 13px; }
+.practice-feedback.right { color: #2c7a3f; font-weight: 600; }
+.practice-feedback.wrong { color: #b25d00; }
+.practice-feedback.problem { color: #b3261e; }
+.practice-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.practice-actions .grow, .practice-miss .grow { flex: 1; }
+.practice-answer-shown { font-size: 15px; padding: 4px 0; }
+
+.practice-record-head h2 { margin: 16px 0 4px; font-size: 18px; font-weight: 600; }
+.practice-summary { color: #444; margin-bottom: 10px; }
+.practice-table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #dcdfe4; }
+.practice-table th, .practice-table td { padding: 6px 10px; text-align: left; border-bottom: 1px solid #eee; font-size: 13px; }
+.practice-table th { background: #f0f2f5; font-weight: 600; color: #444; }
+.practice-bar { display: inline-block; height: 8px; margin-right: 6px; border-radius: 4px; background: #3a9a55; vertical-align: middle; }
+#practice-record h3 { margin: 18px 0 8px; font-size: 15px; font-weight: 600; }
+.practice-miss {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0;
+  padding: 8px 10px;
+  background: #fff;
+  border: 1px solid #dcdfe4;
+  border-radius: 6px;
+}
+.practice-miss-what { color: #444; }
+.practice-miss-given { color: #777; font-size: 13px; }

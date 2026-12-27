@@ -10,6 +10,8 @@ const SHORTCUTS_SCRIPT: &str = include_str!("../ui/shortcuts.js");
 const REFERENCE_SCRIPT: &str = include_str!("../ui/reference.js");
 const DAILY_SCRIPT: &str = include_str!("../ui/daily.js");
 const DAILY_STYLE: &str = include_str!("../ui/daily.css");
+const PRACTICE_SCRIPT: &str = include_str!("../ui/practice.js");
+const PRACTICE_STYLE: &str = include_str!("../ui/practice.css");
 const UPDATE_SCRIPT: &str = include_str!("../ui/update.js");
 const GEOMETRY_SCRIPT: &str = include_str!("../ui/geometry.js");
 const FRACTAL_SCRIPT: &str = include_str!("../ui/fractal.js");
@@ -49,6 +51,8 @@ pub fn panel_html_for(mac: bool) -> String {
         .replace("{{PALETTE_STYLE}}", PALETTE_STYLE)
         .replace("{{PALETTE_SCRIPT}}", PALETTE_SCRIPT)
         .replace("{{DAILY_SCRIPT}}", DAILY_SCRIPT)
+        .replace("{{PRACTICE_STYLE}}", PRACTICE_STYLE)
+        .replace("{{PRACTICE_SCRIPT}}", PRACTICE_SCRIPT)
         .replace("{{DOC_SCRIPT}}", DOC_SCRIPT)
         .replace("{{SHORTCUTS_SCRIPT}}", SHORTCUTS_SCRIPT)
         .replace("{{REFERENCE_SCRIPT}}", REFERENCE_SCRIPT)
@@ -104,6 +108,7 @@ mod tests {
             ("shortcuts.js", SHORTCUTS_SCRIPT),
             ("reference.js", REFERENCE_SCRIPT),
             ("daily.js", DAILY_SCRIPT),
+            ("practice.js", PRACTICE_SCRIPT),
             ("update.js", UPDATE_SCRIPT),
             ("geometry.js", GEOMETRY_SCRIPT),
             ("fractal.js", FRACTAL_SCRIPT),
@@ -140,6 +145,8 @@ mod tests {
             "{{REFERENCE_SCRIPT}}",
             "{{DAILY_STYLE}}",
             "{{DAILY_SCRIPT}}",
+            "{{PRACTICE_STYLE}}",
+            "{{PRACTICE_SCRIPT}}",
             "{{UPDATE_SCRIPT}}",
             "{{PALETTE_STYLE}}",
             "{{PALETTE_SCRIPT}}",

@@ -86,6 +86,10 @@ pub enum ShapeFn {
     Julia,
     Cobweb,
     Bifurcation,
+    /// Chaos tools that draw a whole row: the Lyapunov exponent of a map,
+    /// and the orbit of a map.
+    Lyapunov,
+    Orbit,
     /// Calculus tools that draw a whole row: Taylor polynomials, Riemann
     /// sums, secant lines, Newton's method, ε-δ bands and solids of
     /// revolution.
@@ -227,6 +231,8 @@ impl ShapeFn {
             "julia" => ShapeFn::Julia,
             "cobweb" => ShapeFn::Cobweb,
             "bifurcation" => ShapeFn::Bifurcation,
+            "lyapunov" => ShapeFn::Lyapunov,
+            "orbit" => ShapeFn::Orbit,
             "taylor" => ShapeFn::Taylor,
             "riemann" => ShapeFn::Riemann,
             "secant" => ShapeFn::Secant,

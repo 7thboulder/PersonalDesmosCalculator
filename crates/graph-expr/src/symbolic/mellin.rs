@@ -563,12 +563,12 @@ mod tests {
         close("\\frac{\\sin t}{t}", std::f64::consts::FRAC_PI_2, "\\pi");
         close(
             "t^{-\\frac{1}{2}}K_{0}\\left(t\\right)",
-            4.647_476_009_400_967_2,
+            4.647_476_009_400_967,
             "\\Gamma",
         );
         close(
             "K_{0}\\left(2t\\right)\\ln\\left(t\\right)^{2}",
-            4.965_894_083_877_315_3,
+            4.965_894_083_877_315,
             "\\pi",
         );
     }
