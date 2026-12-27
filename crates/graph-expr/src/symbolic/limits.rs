@@ -74,7 +74,38 @@ pub fn solve(
     let mark = st.mark();
     let found = match &point {
         Point::At(a) => at_point(&body, &v, a, side, st),
-        Point::Infinity(s) => at_infinity(&body, &v, *s, st),
+        Point::Infinity(s) => at_infinity(&body, &v, *s, st).or_else(|| {
+            // arctan, erf and ln terms whose values far out are known.
+            let value = erf_terms_at_infinity(&body, &v, *s)?;
+            let mut known = Vec::new();
+            let mut seen = |f: Func| {
+                let mut found = false;
+                super::trigint::walk(&body, &mut |t| {
+                    found |= matches!(t, Sym::Fn(g, _) if *g == f)
+                });
+                found
+            };
+            let to = if *s > 0 { "" } else { "-" };
+            if seen(Func::Atan) {
+                known.push(format!("$\\arctan$ of a multiple of ${}$ tends to ${to}\\frac{{\\pi}}{{2}}$ (or the other sign for a negative multiple)", name(&v)));
+            }
+            if seen(Func::Erf) || seen(Func::Erfc) {
+                known.push("$\\operatorname{erf}$ tends to $\\pm 1$".to_string());
+            }
+            if seen(Func::Ln) {
+                known.push(format!("any power of ${}$ grows faster than any power of $\\ln {}$", name(&v), name(&v)));
+            }
+            st.push(
+                format!("As ${}\\to {to}\\infty$: {}", name(&v), known.join("; ")),
+                format!(
+                    "\\lim_{{{}\\to {to}\\infty}}\\left({}\\right)={}",
+                    name(&v),
+                    latex(&body),
+                    latex(&value)
+                ),
+            );
+            Some(Answer::Value(value))
+        }),
     };
     let Some(answer) = found else {
         st.undo(mark);
@@ -128,6 +159,19 @@ fn value_at(s: &Sym, v: &str, a: &Sym) -> Option<Sym> {
 
 /// The two-sided limit of `body` at x = a as a finite value, with working;
 /// None when the working here can't reach it.
+/// The limit of `body` as `v` goes to ±∞ (by `sign`), when the working
+/// finds a finite one; letters other than `v` stay letters.
+pub(crate) fn limit_at_infinity(body: &Sym, v: &str, sign: i8, st: &mut Steps) -> Option<Sym> {
+    let mark = st.mark();
+    match at_infinity(body, v, sign, st) {
+        Some(Answer::Value(s)) => Some(s),
+        _ => {
+            st.undo(mark);
+            None
+        }
+    }
+}
+
 pub(crate) fn finite_limit(body: &Sym, v: &str, a: &Sym, st: &mut Steps) -> Option<Sym> {
     let mark = st.mark();
     match at_point(body, v, a, 0, st) {
@@ -375,6 +419,11 @@ pub(crate) enum End {
 /// None) from `side`: exactly when the working finds it and the engine's
 /// numeric limit agrees, else the engine's number.
 pub(crate) fn end_value(f: &Sym, v: &str, at: Option<&Sym>, sign: i8, side: i8) -> End {
+    if at.is_none() {
+        if let Some(value) = erf_terms_at_infinity(f, v, sign) {
+            return End::Exact(value);
+        }
+    }
     let point = match at {
         Some(a) => format!("{}^{{{}}}", latex(a), if side > 0 { "+" } else { "-" }),
         None if sign > 0 => "\\infty".into(),
@@ -714,4 +763,81 @@ fn repeated_lhopital(top: &Sym, bottom: &Sym, v: &str, a: &Sym, st: &mut Steps) 
         return Some(value);
     }
     None
+}
+
+/// At ±∞, a sum over one denominator holding erf(ax) (as the antiderivative
+/// of x²e^{−x²} does): taken term by term, erf(ax) → ±1, and each other
+/// term must die away (a power of x times e^{−x²}). The limit, or None.
+fn erf_terms_at_infinity(f: &Sym, v: &str, sign: i8) -> Option<Sym> {
+    let mut has_erf = false;
+    let mut has_atan = false;
+    let mut has_ln = false;
+    super::trigint::walk(f, &mut |t| match t {
+        Sym::Fn(Func::Ln, a) if **a == var(v) && sign > 0 => has_ln = true,
+        Sym::Fn(Func::Erf | Func::Erfc, a) if a.has(v) => has_erf = true,
+        Sym::Fn(Func::Atan, a) if a.has(v) => has_atan = true,
+        _ => {}
+    });
+    if !has_erf && !has_atan && !has_ln {
+        return None;
+    }
+    let log = var("\u{5}L");
+    let (top, bottom) = num_den(f);
+    let mut total = Vec::new();
+    for t in expand(&top).terms() {
+        let term = nice(&div(t, bottom.clone()));
+        let swapped = super::tidy::map(&term, &|u| match u {
+            Sym::Fn(g @ (Func::Erf | Func::Erfc | Func::Atan), a) => {
+                let c = poly::coeffs(a, v)?;
+                if c.len() != 2 || !c[1].is_constant() || c[1].value() == 0.0 {
+                    return None;
+                }
+                let dir = c[1].value().signum() * f64::from(sign);
+                Some(match (g, dir > 0.0) {
+                    (Func::Atan, true) => div(var("pi"), n(2)),
+                    (Func::Atan, false) => div(var("pi"), n(-2)),
+                    (Func::Erf, true) => n(1),
+                    (Func::Erf, false) => n(-1),
+                    (_, true) => n(0),
+                    (_, false) => n(2),
+                })
+            }
+            _ => None,
+        });
+        let swapped = nice(&swapped);
+        if swapped.has(v) {
+            // A rational part: its limit is read off the top degrees
+            // (powers of ln x count as constants: any power beats them).
+            let marked = swapped.subs(&func(Func::Ln, var(v)), &log);
+            let (p, q) = num_den(&marked);
+            if let (Some(pc), Some(qc)) =
+                (poly::coeffs(&expand(&p), v), poly::coeffs(&expand(&q), v))
+            {
+                if pc.iter().chain(qc.iter()).all(|c| !c.has(v)) && !qc.is_empty() {
+                    if pc.len() < qc.len() {
+                        continue;
+                    }
+                    if pc.len() == qc.len() && !marked.has("\u{5}L") {
+                        total.push(div(pc[pc.len() - 1].clone(), qc[qc.len() - 1].clone()));
+                        continue;
+                    }
+                    return None;
+                }
+            }
+            // Otherwise it must die away: tiny and shrinking far out.
+            let at = |x: f64| swapped.eval(&|nm: &str| (nm == v).then_some(f64::from(sign) * x));
+            let (a, b) = (at(20.0), at(40.0));
+            if !(a.is_finite() && b.is_finite() && b.abs() < 1e-30 && b.abs() <= a.abs()) {
+                return None;
+            }
+        } else {
+            total.push(swapped);
+        }
+    }
+    let value = nice(&add(total));
+    let far_at = if has_atan || has_ln { 1e7 } else { 6.0 };
+    let far = f.eval(&|nm: &str| (nm == v).then_some(f64::from(sign) * far_at));
+    let tol = if has_atan || has_ln { 1e-5 } else { 1e-6 };
+    (far.is_finite() && (far - value.value()).abs() < tol * (1.0 + value.value().abs()))
+        .then_some(value)
 }

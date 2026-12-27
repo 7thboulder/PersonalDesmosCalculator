@@ -106,6 +106,15 @@ pub fn solve(lhs: Sym, rhs: Sym, v: &str, st: &mut Steps, depth: usize) -> Outco
     if !r.is_zero() {
         st.push("Move everything to one side", eq(&f, &n(0)));
     }
+    // cos(x − π/2) − cos(x + π/2) is 2 sin x: shifts by π/2 first.
+    let f = match super::tidy::shifted_angles(&f) {
+        Some((g, note)) => {
+            let g = nice(&g);
+            st.push(note, eq(&g, &n(0)));
+            g
+        }
+        None => f,
+    };
     let (top, bottom) = num_den(&f);
     let f = if !bottom.is_one() {
         let top = expand(&top);

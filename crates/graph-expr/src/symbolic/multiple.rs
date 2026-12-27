@@ -258,10 +258,35 @@ fn work(front: &Sym, mut levels: Vec<Level>, f: &Sym, st: &mut Steps) -> Done {
     while levels.len() > 1 {
         let last = levels.len() - 1;
         let outer: Vec<String> = levels[..last].iter().map(|l| l.v.clone()).collect();
-        if let Some(g) = inner(&f, &levels[last], &outer, st) {
-            f = g;
-            levels.pop();
-            continue;
+        // An inside antiderivative that needs erf, Si and the like (as
+        // ∫e^{x²}dx does) usually means the other order is the easy one.
+        let special = |s: &Sym| {
+            let mut found = false;
+            super::trigint::walk(s, &mut |t| {
+                found |= matches!(
+                    t,
+                    Sym::Fn(
+                        Func::Erf | Func::Erfc | Func::Erfi | Func::Si | Func::Ci | Func::Ei,
+                        _
+                    )
+                )
+            });
+            found
+        };
+        let mut quiet = Steps::quiet();
+        let prefer_swap = levels.len() == 2
+            && !special(&f)
+            && inner(&f, &levels[last], &outer, &mut quiet).is_some_and(|g| special(&g))
+            && swap(&levels[0], &levels[1]).is_some_and(|(o, i, _)| {
+                inner(&f, &i, std::slice::from_ref(&o.v), &mut Steps::quiet())
+                    .is_some_and(|g| !special(&g))
+            });
+        if !prefer_swap {
+            if let Some(g) = inner(&f, &levels[last], &outer, st) {
+                f = g;
+                levels.pop();
+                continue;
+            }
         }
         // No antiderivative inside: try the other order for the last two.
         let swapped = (levels.len() == 2)

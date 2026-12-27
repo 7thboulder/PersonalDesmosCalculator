@@ -703,6 +703,44 @@ fn convert(e: &Expr, defs: &Defs, depth: usize) -> Result<Sym, String> {
                 _ => argument(&z, re, im)?,
             }
         }
+        Expr::Apply(name, all) if name == crate::parser::PARTIAL_AT && !all.is_empty() => {
+            // The partial derivatives first, in F's own variables, then the point.
+            let mut vars = Vec::new();
+            let mut inner = &all[0];
+            while let Expr::Derivative(v, b) = inner {
+                vars.push(v.clone());
+                inner = b;
+            }
+            let Expr::Var(f) = inner else {
+                return Err(
+                    "Solve can only take partial derivatives of a defined function at a point"
+                        .into(),
+                );
+            };
+            let Some((params, body)) = defs.function(f) else {
+                return Err(format!("{f} isn't defined as a function"));
+            };
+            let point = &all[1..];
+            if params.len() != point.len() {
+                return Err(format!("{f} takes {} arguments", params.len()));
+            }
+            let mut s = convert(body, defs, depth + 1)?;
+            for v in vars.iter().rev() {
+                // x, y, z name F's first, second and third variables when F
+                // uses other letters.
+                let p = if params.contains(v) {
+                    v.clone()
+                } else {
+                    match ["x", "y", "z"].iter().position(|w| w == v) {
+                        Some(k) if k < params.len() => params[k].clone(),
+                        _ => v.clone(),
+                    }
+                };
+                s = super::diff::derivative(&s, &p);
+            }
+            let at: Vec<Sym> = point.iter().map(c).collect::<Result<_, _>>()?;
+            substitute(&s, params, &at)
+        }
         Expr::Apply(name, args) => {
             let args: Vec<Sym> = args.iter().map(c).collect::<Result<_, _>>()?;
             match defs.function(name) {

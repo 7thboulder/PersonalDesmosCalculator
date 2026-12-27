@@ -25,6 +25,7 @@ mod parametric;
 pub mod pde;
 mod piecewise;
 pub mod poly;
+mod sawtooth;
 pub mod sets;
 pub mod solve;
 mod stepfn;
@@ -857,6 +858,13 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
     if let Some(r) = inverse::run(source, others, &defs) {
         return r;
     }
+    // Two equations in two unknowns: solved by hand when one gives a letter
+    // that can be put into the other.
+    if op.is_none() {
+        if let Some(r) = equation_pair(source, &defs) {
+            return r;
+        }
+    }
     // dy/dx and d²y/dx² of a curve given by rows x(t) and y(t).
     if let Some(r) = parametric::run(source, &defs) {
         return r;
@@ -971,6 +979,23 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
     {
         let mut st = Steps::new();
         if let Some(done) = stepfn::integral(source, &defs, &mut st) {
+            report.op = "calc".into();
+            report.choices = vec![choice("calc", "Integrate")];
+            report.steps = st.list;
+            match done {
+                Ok((result, answer)) => {
+                    report.result = Some(result);
+                    report.answer = answer;
+                }
+                Err(e) => report.error = Some(e),
+            }
+            return report;
+        }
+    }
+    // ∫ arccos(cos x) and its kin: straight pieces between corners.
+    {
+        let mut st = Steps::new();
+        if let Some(done) = sawtooth::integral(source, &defs, &mut st) {
             report.op = "calc".into();
             report.choices = vec![choice("calc", "Integrate")];
             report.steps = st.list;
@@ -1723,8 +1748,12 @@ pub fn with_sliders(report: &mut Report, others: &[String]) {
     let mut sliders: Vec<(String, Sym, String)> = Vec::new();
     for o in others {
         if let Ok(Statement::Relation(Expr::Var(name), Relation::Eq, value)) = crate::parse(o) {
-            if value.as_literal().is_some() {
-                if let Ok(v) = to_sym(&value, &defs) {
+            if value.as_literal().is_some() || name != "x" && name != "y" {
+                if let Ok(v) = to_sym(&value, &defs)
+                    .ok()
+                    .filter(|v| v.names().is_empty() && v.value().is_finite())
+                    .ok_or(())
+                {
                     let shown = o
                         .split_once('=')
                         .map(|(_, r)| r.trim().to_owned())
@@ -2095,7 +2124,7 @@ fn partial_derivative(s: &Sym, vars: &[String], st: &mut Steps) -> Result<Sym, S
     // ζ, Ai and Bi have no derivative among the functions Solve knows.
     let mut stuck = None;
     trigint::walk(s, &mut |t| {
-        if let Sym::Fn(f @ (Func::Zeta | Func::AiryAi | Func::AiryBi), a) = t {
+        if let Sym::Fn(f @ (Func::ZetaPrime | Func::AiryAi | Func::AiryBi), a) = t {
             if vars.iter().any(|v| a.has(v)) {
                 stuck = Some(*f);
             }
@@ -2319,6 +2348,20 @@ fn integral_op(s: &Sym, v: &str, bounds: Option<(Bound, Bound)>, st: &mut Steps)
         }
         _ => s.clone(),
     };
+    // The same number at both ends: no area at all.
+    if let Some((Bound::At(lo), Bound::At(hi))) = &bounds {
+        if lo.is_constant() && hi.is_constant() && nice(&sub(hi.clone(), lo.clone())).is_zero() {
+            st.push(
+                format!(
+                    "The bounds are the same number, ${}={}$, so the integral is $0$",
+                    latex(lo),
+                    latex(hi)
+                ),
+                format!("{}=0", integrate::di(s, v, &latex(lo), &latex(hi))),
+            );
+            return Ok(("0".into(), Some("0".into())));
+        }
+    }
     let s = &simplify_first(s, "integrand", st);
     // δ sifts out a value and H cuts the interval.
     if let Some(done) = impulse::integral(s, v, &bounds, st) {
@@ -2716,7 +2759,7 @@ fn has_pole(s: &Sym) -> bool {
 /// The limit of `f` at a from one side (side −1: from below), when the
 /// values settle on a whole number or a known constant.
 fn one_sided_value(f: &Sym, v: &str, a: f64, side: f64) -> Option<Sym> {
-    let vals: Vec<f64> = (2..=7)
+    let vals: Vec<f64> = (2..=11)
         .map(|k| f.at(v, a + side * 10f64.powi(-k) * a.abs().max(1.0)))
         .collect();
     if !vals.iter().all(|x| x.is_finite()) {
@@ -3165,6 +3208,270 @@ pub(crate) fn split_top(s: &str) -> Vec<String> {
     out
 }
 
+/// An equation in x solved for another letter, such as
+/// d/dx[(x − k)⁵(x + 3)⁷] = (x − k)⁴(x + 3)⁶(px + 1) for k: it has to hold
+/// for every x, so after cancelling the factors both sides share, the
+/// coefficients of each power of x must agree.
+fn identity_in_x(l: &Sym, r: &Sym, v: &str, st: &mut Steps) -> Option<Done> {
+    if v == "x" || !(l.has("x") || r.has("x")) || r.is_zero() {
+        return None;
+    }
+    let ratio = nice(&div(l.clone(), r.clone()));
+    let (top, bottom) = num_den(&together(&ratio));
+    let diff = nice(&expand(&sub(top, bottom)));
+    let cs = poly::coeffs(&diff, "x")?;
+    if cs.len() < 2 || cs.iter().any(|c| c.has("x")) {
+        return None;
+    }
+    let eqs: Vec<Sym> = cs.into_iter().filter(|c| !c.is_zero()).collect();
+    let shown: Vec<String> = eqs.iter().map(|c| format!("{}=0", latex(c))).collect();
+    let mark = st.mark();
+    st.push(
+        format!(
+            "This has to hold for every $x$, so the two sides must match power by power: every coefficient of their difference is $0$"
+        ),
+        shown.join(",\\quad "),
+    );
+    // Solve the coefficient that reads only the wanted letter, then check
+    // the rest with each root (other letters may each be found the same way).
+    let only = eqs
+        .iter()
+        .find(|c| c.has(v) && c.names().iter().all(|n| n == v || is_constant_name(n)))?;
+    let roots = match solve::solve(only.clone(), n(0), v, &mut Steps::quiet(), 0) {
+        Outcome::Roots(rs) if !rs.is_empty() => rs,
+        _ => {
+            st.undo(mark);
+            return None;
+        }
+    };
+    let mut good = Vec::new();
+    for root in roots {
+        let rest: Vec<Sym> = eqs.iter().map(|c| nice(&c.subs_var(v, &root))).collect();
+        // Every other coefficient must be solvable in the remaining letters,
+        // or already 0.
+        let ok = rest
+            .iter()
+            .all(|c| c.is_zero() || c.names().iter().any(|n| !is_constant_name(n)));
+        if ok {
+            good.push(root);
+        }
+    }
+    if good.is_empty() {
+        st.undo(mark);
+        return None;
+    }
+    let shown: Vec<String> = good
+        .iter()
+        .map(|g| format!("{}={}", name(v), with_approx(g)))
+        .collect();
+    let result = shown.join("\\quad\\text{or}\\quad ");
+    st.push(
+        format!("Solve the one with only ${}$ in it", name(v)),
+        result.clone(),
+    );
+    // With one value, the other letters follow the same way.
+    if let [root] = good.as_slice() {
+        let mut rest: Vec<Sym> = eqs
+            .iter()
+            .map(|c| nice(&expand(&c.subs_var(v, root))))
+            .filter(|c| !c.is_zero())
+            .collect();
+        let mut found = Vec::new();
+        while let Some(c) = rest.iter().find(|c| {
+            let ns: Vec<String> = c
+                .names()
+                .into_iter()
+                .filter(|n| !is_constant_name(n))
+                .collect();
+            ns.len() == 1
+        }) {
+            let o = c
+                .names()
+                .into_iter()
+                .find(|n| !is_constant_name(n))
+                .unwrap_or_default();
+            let Outcome::Roots(rs) = solve::solve(c.clone(), n(0), &o, &mut Steps::quiet(), 0)
+            else {
+                break;
+            };
+            let Some(val) = rs.into_iter().find(|val| {
+                rest.iter().all(|c| {
+                    !c.names().iter().all(|n| n == &o || is_constant_name(n))
+                        || nice(&expand(&c.subs_var(&o, val))).is_zero()
+                })
+            }) else {
+                break;
+            };
+            rest = rest
+                .iter()
+                .map(|c| nice(&expand(&c.subs_var(&o, &val))))
+                .filter(|c| !c.is_zero())
+                .collect();
+            found.push(format!("{}={}", name(&o), with_approx(&val)));
+        }
+        if !found.is_empty() {
+            st.push(
+                format!(
+                    "Put ${}={}$ into the other coefficients to find the other letters",
+                    name(v),
+                    latex(root)
+                ),
+                found.join(",\\quad "),
+            );
+        }
+    }
+    let answer = (good.len() == 1).then(|| latex(&good[0]));
+    Some(Ok((result, answer)))
+}
+
+/// `p = q, r = s` in two unknowns, solved with working: both linear by
+/// elimination, otherwise one letter from the equation it appears in once,
+/// put into the other. None leaves it to Giac.
+fn equation_pair(source: &str, defs: &Defs) -> Option<Report> {
+    let pieces = split_top(source);
+    if pieces.len() != 2 {
+        return None;
+    }
+    let mut eqs: Vec<(Sym, Sym)> = Vec::new();
+    for p in &pieces {
+        let Ok(Statement::Relation(l, Relation::Eq, r)) = crate::parse(p.trim()) else {
+            return None;
+        };
+        eqs.push((to_sym(&l, defs).ok()?, to_sym(&r, defs).ok()?));
+    }
+    let mut vars: Vec<String> = Vec::new();
+    for (l, r) in &eqs {
+        for nm in l.names().into_iter().chain(r.names()) {
+            if !is_constant_name(&nm) && !vars.contains(&nm) {
+                vars.push(nm);
+            }
+        }
+    }
+    if vars.len() != 2 {
+        return None;
+    }
+    // Keep the order letters are usually written in: x before a.
+    vars.sort_by_key(|v| (!matches!(v.as_str(), "x" | "y" | "z"), v.clone()));
+    let zeroes: Vec<Sym> = eqs
+        .iter()
+        .map(|(l, r)| nice(&sub(l.clone(), r.clone())))
+        .collect();
+    let mut st = Steps::new();
+    st.push("Solve the equations together", source.to_owned());
+    let (x, y) = (vars[0].as_str(), vars[1].as_str());
+    let free = |s: &Sym| s.names().iter().all(|n| is_constant_name(n));
+    let mut sols: Vec<(Sym, Sym)> = Vec::new();
+    let mut found = false;
+    'outer: for (i, j) in [(0usize, 1usize), (1, 0)] {
+        for (one, other) in [(y, x), (x, y)] {
+            if solve::occurrences(&zeroes[i], one) != 1 {
+                continue;
+            }
+            let mark = st.mark();
+            st.push(
+                format!(
+                    "Solve the {} equation for ${}$",
+                    if i == 0 { "first" } else { "second" },
+                    name(one)
+                ),
+                format!("{}=0", latex(&zeroes[i])),
+            );
+            let Outcome::Roots(vals) = solve::solve(zeroes[i].clone(), n(0), one, &mut st, 0)
+            else {
+                st.undo(mark);
+                continue;
+            };
+            if vals.len() != 1 || vals[0].has("k") {
+                st.undo(mark);
+                continue;
+            }
+            let val = nice(&vals[0]);
+            let rest = nice(&expand(&zeroes[j].subs_var(one, &val)));
+            st.push(
+                format!(
+                    "Put ${}={}$ into the other equation",
+                    name(one),
+                    latex(&val)
+                ),
+                format!("{}=0", latex(&rest)),
+            );
+            let Outcome::Roots(os) = solve::solve(rest, n(0), other, &mut st, 0) else {
+                st.undo(mark);
+                continue;
+            };
+            if os.is_empty() || os.iter().any(|o| o.has("k") || !free(o)) {
+                st.undo(mark);
+                continue;
+            }
+            let mut back = Vec::new();
+            for o in &os {
+                let b = nice(&val.subs_var(other, o));
+                if !free(&b) {
+                    st.undo(mark);
+                    continue 'outer;
+                }
+                back.push(format!("{}={}", name(one), latex(&b)));
+                sols.push(if one == x {
+                    (b, o.clone())
+                } else {
+                    (o.clone(), b)
+                });
+            }
+            st.push(
+                format!("Put each value back into ${}={}$", name(one), latex(&val)),
+                back.join(",\\quad "),
+            );
+            found = true;
+            break 'outer;
+        }
+    }
+    if !found {
+        return None;
+    }
+    // Every solution checked in both equations.
+    for (xv, yv) in &sols {
+        for z in &zeroes {
+            let (a, b) = (xv.value(), yv.value());
+            let v = z.eval(&|nm: &str| {
+                if nm == x {
+                    Some(a)
+                } else if nm == y {
+                    Some(b)
+                } else {
+                    None
+                }
+            });
+            if !(v.abs() < 1e-7 * (1.0 + a.abs() + b.abs())) {
+                return None;
+            }
+        }
+    }
+    let each: Vec<String> = sols
+        .iter()
+        .map(|(a, b)| format!("{}={},\\ {}={}", name(x), latex(a), name(y), latex(b)))
+        .collect();
+    let result = each.join("\\quad\\text{or}\\quad ");
+    st.push("So", result.clone());
+    let answer = (x == "x" && y == "y").then(|| {
+        let pts: Vec<String> = sols
+            .iter()
+            .map(|(a, b)| format!("\\left({},{}\\right)", latex(a), latex(b)))
+            .collect();
+        if pts.len() == 1 {
+            pts[0].clone()
+        } else {
+            format!("\\left[{}\\right]", pts.join(","))
+        }
+    });
+    Some(Report {
+        op: "solve".into(),
+        steps: st.into_steps(),
+        result: Some(result),
+        answer,
+        ..Report::default()
+    })
+}
+
 fn equation(l: Sym, r: Sym, v: &str, st: &mut Steps) -> Done {
     let x = var(v);
     let xs = name(v);
@@ -3190,10 +3497,17 @@ fn equation(l: Sym, r: Sym, v: &str, st: &mut Steps) -> Done {
         );
         return solve::inequality(u, rel, n(0), v, st);
     }
+    let before = st.mark();
     let outcome = solve::solve(l.clone(), r.clone(), v, st, 0);
     let found = match outcome {
         Outcome::All => return Ok((format!("\\text{{every }}{xs}"), None)),
-        Outcome::Fail => return Err(format!("Solve couldn't find ${xs}$ here")),
+        Outcome::Fail => {
+            st.undo(before);
+            if let Some(done) = identity_in_x(&l, &r, v, st) {
+                return done;
+            }
+            return Err(format!("Solve couldn't find ${xs}$ here"));
+        }
         Outcome::Roots(r) => r,
     };
     // Drop repeats, and answers that don't work in the original equation.
@@ -3329,7 +3643,9 @@ pub fn solution_definition(
         .is_some();
     let calls = |letter: &str| {
         let compact: String = wanted.chars().filter(|c| !c.is_whitespace()).collect();
-        compact.contains(&format!("{letter}(")) || compact.contains(&format!("{letter}\\left("))
+        compact.contains(&format!("{letter}("))
+            || compact.contains(&format!("{letter}\\left("))
+            || compact.contains(&format!("{letter}'"))
     };
     if ode {
         // With no starting point only a solution with no constant left
@@ -3363,12 +3679,42 @@ pub fn solution_definition(
                 &root
             }
         };
-        if body.contains("c_{") || body.contains('C') {
-            return None;
-        }
+        let mut steps = r.steps;
+        let fixed;
+        let body = if body.contains("c_{") || body.contains('C') {
+            // A row C = 0 (or any number) picks the constant.
+            let defs = Defs::from_rows(others);
+            let Ok(Statement::Expr(e)) = crate::parse(body) else {
+                return None;
+            };
+            let g = to_sym(&e, &defs).ok()?;
+            if !g.has("C") || g.names().iter().any(|n| n.starts_with("c_")) {
+                return None;
+            }
+            let (row, value) = others.iter().find_map(|o| {
+                let (l, rv) = o.split_once('=')?;
+                if l.trim() != "C" {
+                    return None;
+                }
+                let Ok(Statement::Expr(e)) = crate::parse(rv.trim()) else {
+                    return None;
+                };
+                let v = to_sym(&e, &Defs::default()).ok()?;
+                v.is_constant().then(|| (o.clone(), v))
+            })?;
+            let put = nice(&g.subs_var("C", &value));
+            fixed = latex::latex(&tidy::final_form(&put, &mut Steps::quiet()));
+            steps.push(Step {
+                note: format!("Put in ${row}$ from its row"),
+                latex: format!("y={fixed}"),
+            });
+            fixed.as_str()
+        } else {
+            body
+        };
         let v = crate::parser::greek_unknown_of(latex).map_or("x".to_owned(), |(_, v)| v);
         let v = if v == "t" { "x" } else { v.as_str() }.to_owned();
-        return Some((format!("y\\left({v}\\right)={body}"), r.steps));
+        return Some((format!("y\\left({v}\\right)={body}"), steps));
     }
     // u(x,t) = … from a partial differential equation and its conditions.
     pde::read(latex, others)?.ok()?;
