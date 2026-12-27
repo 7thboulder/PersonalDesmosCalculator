@@ -274,7 +274,7 @@ pub(crate) fn extrema(f: &Sym, v: &str, fname: &str, want: Want, st: &mut Steps)
                 );
                 parts.push(format!(
                     "\\max {fl}={}\\text{{ at }}{}",
-                    latex(&p.value),
+                    super::with_approx(&p.value),
                     at_all(p)
                 ));
                 if want == Want::Max {
@@ -301,7 +301,7 @@ pub(crate) fn extrema(f: &Sym, v: &str, fname: &str, want: Want, st: &mut Steps)
                 );
                 parts.push(format!(
                     "\\min {fl}={}\\text{{ at }}{}",
-                    latex(&p.value),
+                    super::with_approx(&p.value),
                     at_all(p)
                 ));
                 if want == Want::Min {
@@ -403,7 +403,11 @@ pub(crate) fn on_interval(f: &Sym, v: &str, a: &Sym, b: &Sym, want: Want, st: &m
     st.push("Compare the values", rows.join(",\\quad "));
     let (at, val, _) = best.ok_or("Solve couldn't evaluate the function on this interval")?;
     let word = if want == Want::Min { "\\min" } else { "\\max" };
-    let result = format!("{word} f={}\\text{{ at }}{x}={}", latex(&val), latex(&at));
+    let result = format!(
+        "{word} f={}\\text{{ at }}{x}={}",
+        super::with_approx(&val),
+        latex(&at)
+    );
     st.push("So", result.clone());
     Ok((result, Some(latex(&val))))
 }

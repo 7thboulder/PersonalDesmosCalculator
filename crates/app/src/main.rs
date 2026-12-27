@@ -260,10 +260,14 @@ fn run(args: &[String]) -> Result<(), String> {
                 .to_owned();
             let op = ask["op"].as_str().filter(|o| !o.is_empty());
             let degrees = ask["degrees"].as_bool().unwrap_or(false);
-            println!(
-                "{:#}",
-                solve::reply_in(&ask["rows"], id, &latex, op, degrees)
-            );
+            let op = op.map(str::to_owned);
+            let reply = std::thread::Builder::new()
+                .stack_size(solve::STACK)
+                .spawn(move || solve::reply_in(&ask["rows"], id, &latex, op.as_deref(), degrees))
+                .map_err(|e| e.to_string())?
+                .join()
+                .map_err(|_| "Solve stopped with an internal error".to_owned())?;
+            println!("{reply:#}");
             Ok(())
         }
         Some("--bench" | "--bench-implicit") => {

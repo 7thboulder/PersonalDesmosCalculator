@@ -194,7 +194,8 @@ pub fn outer(f: Func, u: &Sym) -> Sym {
             }
         }
         // No closed form for the derivative in the functions Solve knows.
-        Func::Zeta | Func::AiryAi | Func::AiryBi => Sym::Real(f64::NAN),
+        Func::Zeta => func(Func::ZetaPrime, u),
+        Func::ZetaPrime | Func::AiryAi | Func::AiryBi => Sym::Real(f64::NAN),
     }
 }
 

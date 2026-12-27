@@ -117,7 +117,10 @@ pub fn letters_of(latex: &str, others: &[String]) -> Option<Letters> {
     if !plain_letter(p) || names.iter().any(|n| n == "y" || n.starts_with("y'")) {
         return None;
     }
-    let var = if uses("t") || p == "x" || !uses("x") {
+    // (t')² = 2x⁹t' − x⁴: t is the unknown, so x is the variable.
+    let var = if p == "t" {
+        "x"
+    } else if uses("t") || p == "x" || !uses("x") {
         "t"
     } else {
         "x"
@@ -1218,77 +1221,160 @@ pub fn limit_condition(ode: &str, others: &[String]) -> Option<(String, Vec<supe
     if general.error.is_some() {
         return None;
     }
-    let answer = general.answer.clone()?;
-    let body = answer.strip_prefix("y=")?;
+    // y² = B is shown as its two branches in the result.
+    let answer = match general.answer.clone()? {
+        a if a.starts_with("y=") => a,
+        a => general
+            .result
+            .clone()
+            .filter(|r| r.starts_with("y="))
+            .unwrap_or(a),
+    };
     let defs = Defs::from_rows(&rest);
-    let g = match crate::parse(body).ok()? {
-        Statement::Expr(e) => super::convert::to_sym(&e, &defs).ok()?,
-        _ => return None,
-    };
-    let c = ["C", "C_{1}", "c_{1}"]
-        .into_iter()
-        .find(|c| g.has(c))?
-        .to_owned();
-    let mut st = super::Steps::new();
-    st.list.extend(general.steps);
-    let at = |cv: i128, st: &mut super::Steps| -> Option<Sym> {
-        let gc = super::nice(&g.subs_var(&c, &n(cv)));
-        super::limits::finite_limit(&gc, "x", &a, st)
-    };
-    let mut quiet = super::Steps::quiet();
-    let (l0, l1) = (at(0, &mut quiet)?, at(1, &mut quiet)?);
-    // The limit is l0 + (l1 − l0)C, so C = (b − l0)/(l1 − l0).
-    let slope = super::nice(&sub(l1, l0.clone()));
-    if slope.is_zero() {
-        return None;
-    }
-    let (l0_shown, slope_shown) = (l0.clone(), slope.clone());
-    let cv = super::nice(&div(sub(b.clone(), l0), slope));
-    let fitted = super::nice(&g.subs_var(&c, &cv));
+    // Each branch y = G(x, C) of the general solution.
+    let branches: Vec<Sym> = answer
+        .split("\\quad\\text{or}\\quad")
+        .filter_map(|part| {
+            let body = part.trim().strip_prefix("y=")?;
+            match crate::parse(body).ok()? {
+                Statement::Expr(e) => super::convert::to_sym(&e, &defs).ok(),
+                _ => None,
+            }
+        })
+        .collect();
+    let shown = |s: &Sym| super::latex::latex(s);
     let side_text = match side {
         Some(true) => "^{+}",
         Some(false) => "^{-}",
         None => "",
     };
-    let shown = |s: &Sym| super::latex::latex(s);
-    st.push(
-        format!(
-            "Use the condition: as $x\\to {}{side_text}$, $y$ tends to ${}$",
-            shown(&a),
-            shown(&b)
-        ),
-        format!(
-            "\\lim_{{x\\to {}{side_text}}}\\left({}\\right)={}={}",
-            shown(&a),
-            shown(&g),
-            shown(&super::nice(&add2(
-                l0_shown.clone(),
-                mul2(slope_shown.clone(), var(&c))
-            ))),
-            shown(&b)
-        ),
-    );
-    st.push(
-        format!("Take the limit and solve for ${}$", super::latex::name(&c)),
-        format!("{}={}", super::latex::name(&c), shown(&cv)),
-    );
-    st.push("So the solution is", format!("y={}", shown(&fitted)));
-    // The solution must really tend to b.
-    let near = a.value() + if side == Some(false) { -1e-7 } else { 1e-7 };
-    let got = fitted.at("x", near);
-    if !got.is_finite() || (got - b.value()).abs() > 1e-3 * (1.0 + b.value().abs()) {
-        return None;
+    let point_text = match &a {
+        Ok(a) => format!("{}{side_text}", shown(a)),
+        Err(1) => "\\infty".to_owned(),
+        Err(_) => "-\\infty".to_owned(),
+    };
+    // Whether y = f really tends to b there.
+    let tends = |f: &Sym| -> bool {
+        let probes: Vec<f64> = match &a {
+            Ok(a) => {
+                let h = if side == Some(false) { -1.0 } else { 1.0 };
+                vec![a.value() + h * 1e-6, a.value() + h * 1e-8]
+            }
+            Err(sign) => vec![f64::from(*sign) * 30.0, f64::from(*sign) * 60.0],
+        };
+        probes.iter().all(|&p| {
+            let got = f.at("x", p);
+            got.is_finite() && (got - b.value()).abs() < 1e-3 * (1.0 + b.value().abs())
+        })
+    };
+    for g in &branches {
+        let Some(c) = ["C", "C_{1}", "c_{1}", "c_{0}"]
+            .into_iter()
+            .find(|c| g.has(c))
+        else {
+            continue;
+        };
+        let c = c.to_owned();
+        let mut st = super::Steps::new();
+        st.list.extend(general.steps.clone());
+        // The limit with C kept as a letter, then solved for C.
+        let mut quiet = super::Steps::quiet();
+        let lim = match &a {
+            Ok(a) => super::limits::finite_limit(g, "x", a, &mut quiet),
+            Err(sign) => super::limits::limit_at_infinity(g, "x", *sign, &mut quiet),
+        };
+        // At ±∞, terms e^{u} with u → −∞ there (and 1/xᵏ) go to 0.
+        let lim = lim.or_else(|| {
+            let Err(sign) = &a else { return None };
+            let sign = *sign;
+            let gone = super::tidy::map(g, &|t| match t {
+                Sym::Pow(base, u) if **base == var("e") => {
+                    let c = super::poly::coeffs(u, "x")?;
+                    let lead = c.last()?;
+                    (c.len() >= 2 && lead.is_constant() && {
+                        let deg = (c.len() - 1) as i32;
+                        let dir = if deg % 2 == 0 { 1.0 } else { f64::from(sign) };
+                        lead.value() * dir < 0.0
+                    })
+                    .then(|| n(0))
+                }
+                Sym::Pow(base, k) if **base == var("x") && k.is_constant() && k.value() < 0.0 => {
+                    Some(n(0))
+                }
+                _ => None,
+            });
+            let l = nice(&gone);
+            (!l.has("x") && l != nice(g)).then_some(l)
+        });
+        let found = lim.filter(|l| l.has(&c)).and_then(|l| {
+            let roots = super::ode::all_roots(super::solve::solve(
+                l.clone(),
+                b.clone(),
+                &c,
+                &mut super::Steps::quiet(),
+                0,
+            ));
+            roots
+                .into_iter()
+                .find(|cv| tends(&super::nice(&g.subs_var(&c, cv))))
+                .map(|cv| (l, cv))
+        });
+        // Else the limit is l0 + (l1 − l0)C at a finite point.
+        let found = found.or_else(|| {
+            let Ok(a) = &a else { return None };
+            let at = |cv: i128| -> Option<Sym> {
+                let gc = super::nice(&g.subs_var(&c, &n(cv)));
+                super::limits::finite_limit(&gc, "x", a, &mut super::Steps::quiet())
+            };
+            let (l0, l1) = (at(0)?, at(1)?);
+            let slope = super::nice(&sub(l1, l0.clone()));
+            if slope.is_zero() {
+                return None;
+            }
+            let cv = super::nice(&div(sub(b.clone(), l0.clone()), slope.clone()));
+            let l = super::nice(&add2(l0, mul2(slope, var(&c))));
+            Some((l, cv))
+        });
+        let Some((l, cv)) = found else { continue };
+        let fitted = super::nice(&g.subs_var(&c, &cv));
+        if !tends(&fitted) {
+            continue;
+        }
+        if branches.len() > 1 {
+            st.push(
+                "Only this branch can tend to the given value",
+                format!("y={}", shown(g)),
+            );
+        }
+        st.push(
+            format!(
+                "Use the condition: as $x\\to {point_text}$, $y$ tends to ${}$",
+                shown(&b)
+            ),
+            format!(
+                "\\lim_{{x\\to {point_text}}}\\left({}\\right)={}={}",
+                shown(g),
+                shown(&l),
+                shown(&b)
+            ),
+        );
+        st.push(
+            format!("Take the limit and solve for ${}$", super::latex::name(&c)),
+            format!("{}={}", super::latex::name(&c), shown(&cv)),
+        );
+        st.push("So the solution is", format!("y={}", shown(&fitted)));
+        return Some((
+            format!("y\\left(x\\right)={}", shown(&fitted)),
+            st.list,
+            row,
+        ));
     }
-    Some((
-        format!("y\\left(x\\right)={}", shown(&fitted)),
-        st.list,
-        row,
-    ))
+    None
 }
 
 /// `\lim_{x\to a^{±}} y(x) = b` (or `\lim … y = b`): a, the side (true for
 /// from above), and b.
-fn read_limit_row(latex: &str) -> Option<(Sym, Option<bool>, Sym)> {
+fn read_limit_row(latex: &str) -> Option<(Result<Sym, i8>, Option<bool>, Sym)> {
     let s: String = latex.chars().filter(|c| !c.is_whitespace()).collect();
     let rest = s.strip_prefix("\\lim_{x\\to")?;
     let end = {
@@ -1327,8 +1413,17 @@ fn read_limit_row(latex: &str) -> Option<(Sym, Option<bool>, Sym)> {
             _ => None,
         }
     };
-    let (a, b) = (read(point)?, read(value)?);
-    (a.is_constant() && b.is_constant() && a.value().is_finite()).then_some((a, side, b))
+    let b = read(value)?;
+    if !b.is_constant() {
+        return None;
+    }
+    match point {
+        "\\infty" | "+\\infty" | "\\infty^{+}" => return Some((Err(1), None, b)),
+        "-\\infty" => return Some((Err(-1), None, b)),
+        _ => {}
+    }
+    let a = read(point)?;
+    (a.is_constant() && a.value().is_finite()).then_some((Ok(a), side, b))
 }
 
 /// The calls `f(…)` in `latex`: (start, end, argument) for each.
@@ -1565,4 +1660,424 @@ mod tests {
             "2(3)+1"
         );
     }
+}
+
+/// What `unnest` puts before a row it turned into an implicit relation
+/// y = c y d for the function named after it (then `\u{1}` and the row).
+pub const IMPLICIT: &str = "\u{2}implicit:";
+
+/// A nest that repeats forever, as `\sin(\sin(\sin(...)))`,
+/// `x^{x^{x^{...}}}` or `\sqrt{a+\sqrt{a+...}}`: the text before it, the
+/// piece c and its closing d (the nest N is c N d), and the text after.
+fn find_nest(latex: &str) -> Option<(String, String, String, String)> {
+    let dots = ["\\ldots", "\\cdots", "\\dots", "..."]
+        .iter()
+        .find_map(|d| latex.find(d).map(|i| (i, d.len())))?;
+    let (at, len) = dots;
+    let before = &latex[..at];
+    let after = &latex[at + len..];
+    let balanced = |s: &str| {
+        let mut depth = 0i32;
+        for ch in s.chars() {
+            match ch {
+                '{' | '(' | '[' => depth += 1,
+                '}' | ')' | ']' => {
+                    depth -= 1;
+                    if depth < 0 {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+        }
+        depth == 0
+    };
+    let opens = |s: &str| {
+        let o = s.matches(['{', '(', '[']).count();
+        let c = s.matches(['}', ')', ']']).count();
+        o > c
+    };
+    let mut found: Vec<(String, String, String, String)> = Vec::new();
+    for p in 1..=before.len() / 2 {
+        // The last j characters are the start of one more piece, cut off
+        // by the dots (\sqrt{a+\sqrt{a+\sqrt{...}}}).
+        for j in 0..p {
+            let cut = before.len() - j;
+            if cut < p || !before.is_char_boundary(cut) || !before.is_char_boundary(cut - p) {
+                continue;
+            }
+            let c = &before[cut - p..cut];
+            if !opens(c) || !c.starts_with(&before[cut..]) {
+                continue;
+            }
+            let mut k = 0;
+            let mut rest = &before[..cut];
+            while let Some(r) = rest.strip_suffix(c) {
+                k += 1;
+                rest = r;
+            }
+            if k < 2 {
+                continue;
+            }
+            let m = k + usize::from(j > 0);
+            for q in 1..=after.len() / m {
+                if !after.is_char_boundary(q) {
+                    continue;
+                }
+                let d = &after[..q];
+                if !after.starts_with(&d.repeat(m)) || !balanced(&format!("{c}{d}")) {
+                    continue;
+                }
+                found.push((
+                    rest.to_owned(),
+                    c.to_owned(),
+                    d.to_owned(),
+                    after[q * m..].to_owned(),
+                ));
+                break;
+            }
+        }
+        if found.len() > 4 {
+            break;
+        }
+    }
+    // A nest that is a whole side of an equation, if any reading has it.
+    let whole = found
+        .iter()
+        .find(|(h, _, _, t)| t.trim().is_empty() && h.trim_end().ends_with('='))
+        .cloned();
+    whole.or_else(|| found.into_iter().next())
+}
+
+/// A row with a nest that repeats forever: when the nest is a whole side
+/// of an equation A = N, it is A = c A d (N is its own inside); otherwise
+/// N is the fixed point of w = c w d, solved and put in. The row and the
+/// working, or None when the row has no such nest.
+pub fn unnest(latex: &str, others: &[String]) -> Option<Result<(String, Vec<Step>), String>> {
+    let (head, c, d, tail) = find_nest(latex)?;
+    // f(x) = N with no way to write N out: y = c y d defines y = f(x)
+    // implicitly (the caller renames f to y).
+    let implicit = |why: String| -> Result<(String, Vec<Step>), String> {
+        let lhs = head.trim_end().strip_suffix('=').map(str::trim);
+        let def = lhs.and_then(|l| match crate::parse(&format!("{l}=0")) {
+            Ok(Statement::Relation(Expr::Apply(f, args), _, _))
+                if args.len() == 1 && matches!(args[0], Expr::Var(ref v) if v == "x") =>
+            {
+                Some(f)
+            }
+            _ => None,
+        });
+        match def {
+            Some(f) if tail.trim().is_empty() && !latex.contains('y') => {
+                let row = format!("y={c}y{d}");
+                Ok((
+                    format!("{IMPLICIT}{f}\u{1}{row}"),
+                    vec![Step {
+                        note: format!(
+                            "${f}$ repeats itself forever, so its inside is ${f}$ again: with $y={f}(x)$"
+                        ),
+                        latex: row,
+                    }],
+                ))
+            }
+            _ => Err(why),
+        }
+    };
+    let shown_nest = format!("{c}{c}{c}\\ldots{d}{d}{d}");
+    // A = N: N is A.
+    if tail.trim().is_empty() {
+        if let Some(lhs) = head.trim_end().strip_suffix('=') {
+            let lhs = lhs.trim();
+            let is_definition = crate::parse(&format!("{lhs}=0"))
+                .is_ok_and(|s| matches!(s, Statement::Relation(Expr::Apply(..), _, _)));
+            if !lhs.is_empty() && !is_definition {
+                let row = format!("{lhs}={c}\\left({lhs}\\right){d}");
+                let step = Step {
+                    note: "The right side repeats forever, so its inside is the right side again: put the left side in for it".into(),
+                    latex: row.clone(),
+                };
+                return Some(Ok((row, vec![step])));
+            }
+        }
+    }
+    // The fixed point w = c w d.
+    // Not z or w, which Solve may take as complex.
+    let w = ["s", "q", "v", "u"]
+        .into_iter()
+        .find(|l| !latex.contains(l) && others.iter().all(|o| !o.contains(l)))?;
+    let eq = format!("{w}={c}{w}{d}");
+    let r = super::run(&eq, others, Some(&format!("solve:{w}")));
+    let Some(result) = r.result.clone().filter(|_| r.error.is_none()) else {
+        return Some(implicit(format!(
+            "The nest repeats forever, so it is a solution of ${eq}$, but Solve couldn't solve that for ${w}$"
+        )));
+    };
+    let roots: Vec<String> = result
+        .split("\\quad\\text{or}\\quad")
+        .filter_map(|p| {
+            let p = p.trim();
+            // s ≈ 0: the number after ≈ when there is no exact form.
+            let v = match p.strip_prefix(&format!("{w}\\approx")) {
+                Some(v) => v.trim(),
+                None => {
+                    let p = p.split("\\approx").next().unwrap_or(p).trim();
+                    p.strip_prefix(&format!("{w}="))?.trim()
+                }
+            };
+            if v.contains('i') && !v.contains("\\pi") && !v.contains("\\int") {
+                return None;
+            }
+            (!v.is_empty() && !v.contains("\\text")).then(|| v.to_owned())
+        })
+        .collect();
+    let defs = Defs::from_rows(others);
+    let read = |t: &str| -> Option<Sym> {
+        match crate::parse(t).ok()? {
+            Statement::Expr(e) => convert::to_sym(&e, &defs).ok(),
+            _ => None,
+        }
+    };
+    // Where the nest settles: iterate w ↦ c w d at a sample point.
+    let step = read(&format!("{c}{w}{d}"));
+    let sample = |n: &str| match n {
+        "x" | "t" | "y" => Some(0.7),
+        _ => None,
+    };
+    let settles = step.as_ref().and_then(|g| {
+        let mut v = 0.5;
+        for _ in 0..2000 {
+            let next = g.eval(&|n: &str| if n == w { Some(v) } else { sample(n) });
+            if !next.is_finite() {
+                return None;
+            }
+            v = next;
+        }
+        Some(v)
+    });
+    let pick = match (roots.len(), settles) {
+        (0, _) => None,
+        (1, _) => Some(roots[0].clone()),
+        (_, Some(v)) => roots
+            .iter()
+            .filter_map(|r| Some((r, read(r)?.eval(&sample))))
+            .filter(|(_, rv)| rv.is_finite())
+            .min_by(|a, b| (a.1 - v).abs().total_cmp(&(b.1 - v).abs()))
+            .map(|(r, _)| r.clone()),
+        _ => None,
+    };
+    let Some(root) = pick else {
+        return Some(implicit(format!(
+            "The nest repeats forever, so it is a solution of ${eq}$, but Solve couldn't tell which solution it settles on"
+        )));
+    };
+    let mut steps = vec![Step {
+        note: format!(
+            "The nest ${shown_nest}$ repeats forever, so its inside is the nest again: call it ${w}$, then ${w}$ solves"
+        ),
+        latex: eq.clone(),
+    }];
+    steps.extend(r.steps.into_iter());
+    if roots.len() > 1 {
+        steps.push(Step {
+            note: format!(
+                "Repeating the nest from any start settles on this solution, so the nest is"
+            ),
+            latex: format!("{w}={root}"),
+        });
+    }
+    let row = format!("{head}\\left({root}\\right){tail}");
+    steps.push(Step {
+        note: format!("Put ${w}$ in for the nest"),
+        latex: row.clone(),
+    });
+    Some(Ok((row, steps)))
+}
+
+/// The `{…}` group (or single character) at the start of `s`, and the rest.
+fn group(s: &str) -> Option<(&str, &str)> {
+    if let Some(rest) = s.strip_prefix('{') {
+        let mut depth = 1;
+        for (i, ch) in rest.char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some((&rest[..i], &rest[i + 1..]));
+                    }
+                }
+                _ => {}
+            }
+        }
+        return None;
+    }
+    let ch = s.chars().next()?;
+    Some((&s[..ch.len_utf8()], &s[ch.len_utf8()..]))
+}
+
+/// An integro-differential equation, with a memory term
+/// ∫ₐˣ c·e^{k(x−s)} y(s) ds on its row: calling that integral I, I′ = c·y + k·I,
+/// so differentiating the row once and putting I back from the row itself
+/// gives an ordinary equation one order higher. At x = a the integral is 0,
+/// so the row itself gives the extra starting value. The new row, the extra
+/// starting value as a row `y^{(n)}(a) = v` (when the other rows give the
+/// lower ones there), and the working.
+pub fn memory(
+    source: &str,
+    others: &[String],
+) -> Option<Result<(String, Option<String>, Vec<Step>), String>> {
+    let at = source.find("\\int_")?;
+    let (lo, rest) = group(&source[at + 5..])?;
+    let rest = rest.strip_prefix('^')?;
+    let (hi, rest) = group(rest)?;
+    if hi.trim() != "x" {
+        return None;
+    }
+    let mut dummy = None;
+    for l in ["s", "t", "u"] {
+        if rest.contains(&format!("y\\left({l}\\right)")) {
+            dummy = Some(l);
+            break;
+        }
+    }
+    let l = dummy?;
+    let call = format!("y\\left({l}\\right)");
+    let call_at = rest.find(&call)?;
+    let after = &rest[call_at + call.len()..];
+    let d_at = after.find(&format!("d{l}"))?;
+    if after[..d_at].chars().any(|c| c.is_alphanumeric()) {
+        return None;
+    }
+    let end =
+        at + 5 + (source[at + 5..].len() - rest.len()) + call_at + call.len() + d_at + 1 + l.len();
+    let mut kernel = rest[..call_at].trim().to_owned();
+    for tail in ["\\cdot", "\\left(", "\\,", "\\ "] {
+        if let Some(k) = kernel.strip_suffix(tail) {
+            kernel = k.trim().to_owned();
+        }
+    }
+    if kernel.is_empty() {
+        kernel = "1".into();
+    }
+    let defs = Defs::from_rows(others);
+    let parse_sym = |s: &str| -> Option<Sym> {
+        match crate::parse(s).ok()? {
+            Statement::Expr(e) => convert::to_sym(&e, &defs).ok(),
+            _ => None,
+        }
+    };
+    let k_sym = parse_sym(&kernel)?;
+    let a = parse_sym(lo)?;
+    if !a.is_constant() {
+        return None;
+    }
+    // c·e^{k(x−s)}: its x-derivative is k times itself, its s-derivative −k.
+    let dx = nice(&div(super::diff::derivative(&k_sym, "x"), k_sym.clone()));
+    let ds = nice(&div(super::diff::derivative(&k_sym, l), k_sym.clone()));
+    if dx.has("x") || dx.has(l) || !nice(&add2(dx.clone(), ds)).is_zero() {
+        return None;
+    }
+    let rate = dx;
+    let c = nice(&k_sym.subs_var(l, &var("x")));
+    if c.has("x") {
+        return None;
+    }
+    let mark = "Q";
+    if source.contains(mark) {
+        return None;
+    }
+    let swapped = format!("{}{mark}{}", &source[..at], &source[end..]);
+    let Ok(Form::Ode { order, eq }) = read(&swapped, &defs) else {
+        return None;
+    };
+    let coef = nice(&super::diff::derivative(&eq, mark));
+    if coef.is_zero() || coef.has(mark) || (0..=order).any(|j| coef.has(&ode::dname("y", j))) {
+        return None;
+    }
+    let rest_eq = nice(&eq.subs_var(mark, &n(0)));
+    // d/dx of the row, y⁽ʲ⁾ → y⁽ʲ⁺¹⁾ and I′ = c·y + k·I, then I = −rest/coef.
+    let mut total = super::diff::derivative(&eq, "x");
+    for j in 0..=order {
+        let y = ode::dname("y", j);
+        total = add2(
+            total,
+            mul2(
+                super::diff::derivative(&eq, &y),
+                var(&ode::dname("y", j + 1)),
+            ),
+        );
+    }
+    let i_val = neg(div(rest_eq.clone(), coef.clone()));
+    let i_prime = add2(mul2(c.clone(), var("y")), mul2(rate.clone(), i_val.clone()));
+    total = add2(total, mul2(coef.clone(), i_prime));
+    let new_eq = nice(&expand(&total.subs_var(mark, &i_val)));
+    if !(0..=order + 1).any(|j| new_eq.has(&ode::dname("y", j)))
+        || !new_eq.has(&ode::dname("y", order + 1))
+    {
+        return None;
+    }
+    let row = format!("{}=0", latex_of_ode(&new_eq));
+    let integral = &source[at..end];
+    let mut st = Steps::new();
+    let shown = nice(&add2(
+        mul2(c.clone(), var("y")),
+        mul2(rate.clone(), var("I")),
+    ));
+    st.push(
+        format!(
+            "Call the integral $I={integral}$. Differentiating under the integral sign (Leibniz rule): the top bound gives the integrand at $s=x$, and the inside gives ${}$ times $I$",
+            latex(&rate)
+        ),
+        format!("I'={}", latex(&shown)),
+    );
+    st.push(
+        "The row gives $I$ in terms of $y$; differentiate the row and put $I$ and $I'$ in, which leaves an ordinary differential equation one order higher",
+        row.clone(),
+    );
+    // y⁽ⁿ⁾(a) from the row at x = a, where I = 0.
+    let mut known: Vec<Option<Sym>> = vec![None; order];
+    for o in others {
+        let Ok(Statement::Relation(lhs, crate::ast::Relation::Eq, rhs)) = crate::parse(o) else {
+            continue;
+        };
+        let (k, arg) = match &lhs {
+            Expr::Apply(f, args) if f == "y" && args.len() == 1 => (0usize, &args[0]),
+            Expr::Prime(f, k, args) if f == "y" && args.len() == 1 => (*k as usize, &args[0]),
+            _ => continue,
+        };
+        let (Ok(p), Ok(v)) = (convert::to_sym(arg, &defs), convert::to_sym(&rhs, &defs)) else {
+            continue;
+        };
+        if k < order && nice(&sub(p, a.clone())).is_zero() && !v.has("x") {
+            known[k] = Some(v);
+        }
+    }
+    let extra = if known.iter().all(Option::is_some) {
+        let mut at_a = rest_eq.subs_var("x", &a);
+        for (k, v) in known.iter().enumerate() {
+            at_a = at_a.subs_var(&ode::dname("y", k), v.as_ref().unwrap());
+        }
+        let top = ode::dname("y", order);
+        let slope = nice(&super::diff::derivative(&at_a, &top));
+        let value = nice(&neg(div(at_a.subs_var(&top, &n(0)), slope.clone())));
+        if slope.is_zero() || value.has(&top) || !value.value().is_finite() {
+            None
+        } else {
+            let value = super::tidy::final_form(&value, &mut Steps::quiet());
+            let lhs = format!("y{}\\left({}\\right)", "'".repeat(order), latex(&a));
+            st.push(
+                format!("At ${}={}$ the integral is $0$, so the row itself gives the next starting value", "x", latex(&a)),
+                format!("{lhs}={}", latex(&value)),
+            );
+            Some(format!("{lhs}={}", latex(&value)))
+        }
+    } else {
+        None
+    };
+    Some(Ok((row, extra, st.into_steps())))
+}
+
+/// An equation in y, y′, y″, … as LaTeX the parser reads back as an ODE.
+fn latex_of_ode(eq: &Sym) -> String {
+    latex(eq)
 }

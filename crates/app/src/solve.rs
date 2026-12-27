@@ -4,6 +4,10 @@
 use graph_expr::{cas, symbolic};
 use serde_json::{json, Value};
 
+/// The stack for a thread that runs Solve: its working recurses deeply on
+/// big rows (sums of sums), past the 1 MB a Windows main thread has.
+pub const STACK: usize = 512 << 20;
+
 /// The panel's reply for row `id`, whose LaTeX is `latex`. The other rows
 /// supply functions the row may use.
 #[cfg_attr(not(gui), allow(dead_code))]
@@ -14,6 +18,1131 @@ pub fn reply(rows: &Value, id: u64, latex: &str, op: Option<&str>) -> Value {
 /// As `reply`, with angles in degrees when `degrees` is set, as the graph's
 /// degree mode has them.
 pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: bool) -> Value {
+    // Rows that name a constant worked out from others (c = −F″(0) + F″(π/2),
+    // β = f(−3), a = c/√2): their exact values, put in where this row reads them.
+    // Nests that repeat forever, sin(sin(sin(…))), on this row or others.
+    let (rows, latex, unnested) = match unnest_rows(rows, id, latex) {
+        Ok(v) => v,
+        Err(e) => {
+            return json!({
+                "id": id, "op": "", "choices": [], "steps": [],
+                "result": null, "answer": null, "error": e,
+            })
+        }
+    };
+    let latex = latex.as_str();
+    // f(x) = ax³ + bx² + cx + d with conditions on f on other rows: the
+    // coefficients first.
+    let (rows, latex, mut fitted) = coefficient_rows(&rows, id, latex, degrees);
+    let latex = latex.as_str();
+    // y₁ ~ mx₁ + b on list rows: the least-squares values of m and b.
+    let (rows, regressed) = regression_rows(&rows, id, latex, degrees);
+    fitted.splice(0..0, regressed);
+    // A′ = B − A, B′ = C − B, C′ = A − C with starting values: each part
+    // solved, so other rows can read A(t), B(t), C(t).
+    let (rows, systemed) = linear_system_rows(&rows, id, degrees);
+    fitted.extend(systemed);
+    let (rows, mut worked) = constant_rows(&rows, id, latex, degrees);
+    worked.splice(0..0, fitted.drain(..));
+    worked.splice(0..0, unnested);
+    let mut reply = reply_core(&rows, id, latex, op, degrees);
+    if !worked.is_empty() && reply["error"].is_null() {
+        if let Some(steps) = reply["steps"].as_array_mut() {
+            let mut first: Vec<Value> = worked
+                .iter()
+                .map(|s| json!({"note": s.note, "latex": s.latex}))
+                .collect();
+            first.append(steps);
+            *steps = first;
+        }
+    }
+    reply
+}
+
+/// `rows` and row `id`'s LaTeX with each nest that repeats forever
+/// (sin(sin(sin(…))), x^{x^{…}}) replaced by what it settles on, and the
+/// working.
+fn unnest_rows(
+    rows: &Value,
+    id: u64,
+    latex: &str,
+) -> Result<(Value, String, Vec<symbolic::Step>), String> {
+    let mut all = rows.as_array().cloned().unwrap_or_default();
+    let texts: Vec<String> = all
+        .iter()
+        .filter_map(|r| r["latex"].as_str().map(str::to_owned))
+        .collect();
+    let mut steps = Vec::new();
+    let mut own = latex.to_owned();
+    let mut renamed: Vec<String> = Vec::new();
+    // Integro-differential rows (a memory term ∫₀ˣe^{x−s}y(s)ds): an
+    // ordinary equation one order higher, and the extra starting value.
+    let mut extra_rows = Vec::new();
+    let mut next_id = all
+        .iter()
+        .filter_map(|r| r["id"].as_u64())
+        .max()
+        .unwrap_or(0)
+        + 1000;
+    for r in all.iter_mut() {
+        let Some(l) = r["latex"].as_str().map(str::to_owned) else {
+            continue;
+        };
+        if r["id"].as_u64() == Some(id) {
+            continue;
+        }
+        let others: Vec<String> = texts.iter().filter(|t| **t != l).cloned().collect();
+        if let Some(Ok((row, extra, mut st))) = symbolic::feed::memory(&l, &others) {
+            r["latex"] = Value::String(row);
+            steps.append(&mut st);
+            if let Some(x) = extra {
+                extra_rows.push(json!({"id": next_id, "latex": x}));
+                next_id += 1;
+            }
+        }
+    }
+    // The target row last, as the replies expect.
+    let target = all.iter().position(|r| r["id"].as_u64() == Some(id));
+    match target {
+        Some(t) => {
+            let at = t;
+            for (k, x) in extra_rows.into_iter().enumerate() {
+                all.insert(at + k, x);
+            }
+        }
+        None => all.extend(extra_rows),
+    }
+    let texts: Vec<String> = all
+        .iter()
+        .filter_map(|r| r["latex"].as_str().map(str::to_owned))
+        .collect();
+    for r in all.iter_mut() {
+        let Some(l) = r["latex"].as_str().map(str::to_owned) else {
+            continue;
+        };
+        let others: Vec<String> = texts.iter().filter(|t| **t != l).cloned().collect();
+        match symbolic::feed::unnest(&l, &others) {
+            Some(Ok((row, mut st))) if row.starts_with(symbolic::feed::IMPLICIT) => {
+                let Some((f, row)) = row[symbolic::feed::IMPLICIT.len()..].split_once('\u{1}')
+                else {
+                    continue;
+                };
+                renamed.push(f.to_owned());
+                r["latex"] = Value::String(row.to_owned());
+                steps.append(&mut st);
+            }
+            Some(Ok((row, mut st))) => {
+                if r["id"].as_u64() == Some(id) {
+                    own = row.clone();
+                }
+                r["latex"] = Value::String(row);
+                steps.append(&mut st);
+            }
+            Some(Err(e)) if r["id"].as_u64() == Some(id) => return Err(e),
+            _ => {}
+        }
+    }
+    if own == latex {
+        let others: Vec<String> = texts.iter().filter(|t| **t != latex).cloned().collect();
+        match symbolic::feed::unnest(latex, &others) {
+            Some(Ok((row, mut st))) => {
+                own = row;
+                steps.append(&mut st);
+            }
+            Some(Err(e)) => return Err(e),
+            None => {}
+        }
+    }
+    // f(1), f'(1) for an f now given implicitly by y = … : y(1), y'(1).
+    for f in &renamed {
+        let mut out = String::new();
+        let b = own.as_bytes();
+        let mut i = 0;
+        while i < own.len() {
+            let rest = &own[i..];
+            let alone = i == 0 || !(b[i - 1] as char).is_ascii_alphabetic() && b[i - 1] != b'\\';
+            if alone
+                && rest.starts_with(f.as_str())
+                && rest[f.len()..].starts_with(['(', '\'', '\\'])
+                && (rest[f.len()..].starts_with("\\left") || !rest[f.len()..].starts_with('\\'))
+            {
+                out.push('y');
+                i += f.len();
+                continue;
+            }
+            let ch = rest.chars().next().unwrap_or(' ');
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+        own = out;
+        if let Some(r) = all.iter_mut().find(|r| r["id"].as_u64() == Some(id)) {
+            r["latex"] = Value::String(own.clone());
+        }
+    }
+    Ok((Value::Array(all), own, steps))
+}
+
+/// The pieces of a row split at its top-level commas.
+fn split_top(latex: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut cur = String::new();
+    for ch in latex.chars() {
+        match ch {
+            '{' | '(' | '[' => depth += 1,
+            '}' | ')' | ']' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(std::mem::take(&mut cur));
+                continue;
+            }
+            _ => {}
+        }
+        cur.push(ch);
+    }
+    out.push(cur);
+    out.into_iter()
+        .map(|p| p.trim().to_owned())
+        .filter(|p| !p.is_empty())
+        .collect()
+}
+
+/// A row `f(x) = …` whose right side has unknown coefficients (letters no
+/// other row defines), and conditions on f on other rows (f(2) = 9,
+/// f'(1) = 0, ∫₀¹ f(x) dx = 5/4, also several on one row with commas): each
+/// condition becomes an equation in the coefficients, they are solved
+/// together, and the values go in as rows `a = 1`. When row `id` is itself
+/// the conditions, it becomes that system of equations.
+fn coefficient_rows(
+    rows: &Value,
+    id: u64,
+    latex: &str,
+    degrees: bool,
+) -> (Value, String, Vec<symbolic::Step>) {
+    use graph_expr::ast::{Expr, Relation, Statement};
+    let none = || (rows.clone(), latex.to_owned(), Vec::new());
+    let Some(all) = rows.as_array() else {
+        return none();
+    };
+    let texts: Vec<(u64, String)> = all
+        .iter()
+        .filter_map(|r| Some((r["id"].as_u64()?, r["latex"].as_str()?.to_owned())))
+        .collect();
+    // Names other rows define as plain letters.
+    let defined: Vec<String> = texts
+        .iter()
+        .filter_map(|(_, l)| match graph_expr::parse(l) {
+            Ok(Statement::Relation(Expr::Var(n), Relation::Eq, _)) => Some(n),
+            _ => None,
+        })
+        .collect();
+    for (def_id, def) in &texts {
+        if *def_id == id {
+            continue;
+        }
+        let Ok(Statement::Relation(Expr::Apply(f, params), Relation::Eq, _)) =
+            graph_expr::parse(def)
+        else {
+            continue;
+        };
+        let [Expr::Var(p)] = params.as_slice() else {
+            continue;
+        };
+        let Some((_, body)) = def.split_once('=') else {
+            continue;
+        };
+        let mut unknowns: Vec<String> = names_read(body)
+            .into_iter()
+            .filter(|n| {
+                n != p
+                    && n.chars().count() == 1
+                    && n.chars().all(|c| c.is_ascii_alphabetic())
+                    && !matches!(n.as_str(), "e" | "i" | "x" | "y" | "z" | "t")
+                    && !defined.contains(n)
+                    && n != &f
+            })
+            .collect();
+        unknowns.sort();
+        if unknowns.is_empty() || unknowns.len() > 6 {
+            continue;
+        }
+        let calls = |piece: &str| {
+            [format!("{f}\\left("), format!("{f}("), format!("{f}'")]
+                .iter()
+                .any(|c| piece.contains(c.as_str()))
+        };
+        // Condition rows: every piece an equation that reads f.
+        let mut cond_rows: Vec<u64> = Vec::new();
+        let mut pieces: Vec<String> = Vec::new();
+        for (rid, l) in &texts {
+            if rid == def_id {
+                continue;
+            }
+            let ps = split_top(l);
+            let all_conditions = !ps.is_empty()
+                && ps.iter().all(|q| {
+                    calls(q)
+                        && matches!(
+                            graph_expr::parse(q),
+                            Ok(Statement::Relation(_, Relation::Eq, _))
+                        )
+                        && !q.starts_with(&format!("{f}\\left({p}\\right)"))
+                });
+            if all_conditions {
+                cond_rows.push(*rid);
+                pieces.extend(ps);
+            }
+        }
+        if pieces.len() < unknowns.len() {
+            continue;
+        }
+        // Each side with f's body put in, from Solve on the definition alone.
+        let only_def = json!([{"id": *def_id, "latex": def}]);
+        let side = |text: &str| -> Option<String> {
+            let text = text.trim();
+            if !calls(text) {
+                return Some(text.to_owned());
+            }
+            let mut rows = only_def.as_array().cloned().unwrap_or_default();
+            rows.push(json!({"id": 1_000_000u64, "latex": text}));
+            let reply = reply_core(&Value::Array(rows), 1_000_000, text, None, degrees);
+            if !reply["error"].is_null() {
+                return None;
+            }
+            let r = reply["result"].as_str()?;
+            let exact = r.split("\\approx").next().unwrap_or(r).trim();
+            let v = exact.rsplit('=').next().unwrap_or(exact).trim().to_owned();
+            (!v.is_empty() && !v.contains("\\text") && !calls(&v)).then_some(v)
+        };
+        let mut equations = Vec::new();
+        let mut ok = true;
+        for q in &pieces {
+            let Some((l, r)) = q.split_once('=') else {
+                ok = false;
+                break;
+            };
+            match (side(l), side(r)) {
+                (Some(a), Some(b)) => equations.push(format!("{a}={b}")),
+                _ => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if !ok {
+            continue;
+        }
+        let system = equations.join(",");
+        let letters = unknowns.join(", ");
+        let mut steps = vec![symbolic::Step {
+            note: format!(
+                "Each condition on ${f}$ is an equation in its unknown coefficients ${letters}$: put ${f}$'s formula in"
+            ),
+            latex: equations.join(",\\quad "),
+        }];
+        if cond_rows.contains(&id) {
+            // The conditions are what was asked: solve that system.
+            let kept: Vec<Value> = all
+                .iter()
+                .filter(|r| r["id"].as_u64() != Some(*def_id))
+                .map(|r| {
+                    let mut r = r.clone();
+                    if r["id"].as_u64() == Some(id) {
+                        r["latex"] = Value::String(system.clone());
+                    }
+                    r
+                })
+                .collect();
+            return (Value::Array(kept), system, steps);
+        }
+        let solved = reply_core(
+            &json!([{"id": 1u64, "latex": system}]),
+            1,
+            &system,
+            None,
+            degrees,
+        );
+        let Some(result) = solved["result"]
+            .as_str()
+            .filter(|_| solved["error"].is_null())
+        else {
+            continue;
+        };
+        let mut values: Vec<(String, String)> = Vec::new();
+        for part in result.split(',') {
+            let part = part.trim().trim_start_matches("\\ ").trim();
+            let Some((n, v)) = part.split_once('=') else {
+                continue;
+            };
+            let (n, v) = (n.trim().to_owned(), v.trim().to_owned());
+            if unknowns.contains(&n)
+                && names_read(&v)
+                    .iter()
+                    .all(|m| matches!(m.as_str(), "e" | "pi" | "i"))
+            {
+                values.push((n, v));
+            }
+        }
+        if values.len() != unknowns.len() {
+            continue;
+        }
+        steps.push(symbolic::Step {
+            note: "Solve these equations together".into(),
+            latex: result.to_owned(),
+        });
+        let mut next = texts.iter().map(|(i, _)| *i).max().unwrap_or(0) + 2000;
+        let mut out: Vec<Value> = all
+            .iter()
+            .filter(|r| !r["id"].as_u64().is_some_and(|i| cond_rows.contains(&i)))
+            .cloned()
+            .collect();
+        let at = out
+            .iter()
+            .position(|r| r["id"].as_u64() == Some(id))
+            .unwrap_or(out.len());
+        for (k, (n, v)) in values.iter().enumerate() {
+            out.insert(at + k, json!({"id": next, "latex": format!("{n}={v}")}));
+            next += 1;
+        }
+        return (Value::Array(out), latex.to_owned(), steps);
+    }
+    none()
+}
+
+/// `rows` with each regression row `Y ~ f(X)` (X, Y list rows of numbers)
+/// that row `id` reads the fitted letters of replaced by rows `m = …`, found
+/// exactly: the sum of squared misses S is smallest where each ∂S/∂m is 0.
+fn regression_rows(
+    rows: &Value,
+    id: u64,
+    latex: &str,
+    degrees: bool,
+) -> (Value, Vec<symbolic::Step>) {
+    use graph_expr::ast::{Expr, Relation, Statement};
+    let none = || (rows.clone(), Vec::new());
+    let Some(all) = rows.as_array() else {
+        return none();
+    };
+    let texts: Vec<(u64, String)> = all
+        .iter()
+        .filter_map(|r| Some((r["id"].as_u64()?, r["latex"].as_str()?.to_owned())))
+        .collect();
+    // List rows of plain numbers: their typed name and entries.
+    let mut lists: Vec<(String, String, Vec<String>)> = Vec::new();
+    for (_, l) in &texts {
+        let Ok(Statement::Relation(Expr::Var(n), Relation::Eq, Expr::List(items))) =
+            graph_expr::parse(l)
+        else {
+            continue;
+        };
+        let Some((typed, body)) = l.split_once('=') else {
+            continue;
+        };
+        let body = body.trim();
+        let inner = body
+            .strip_prefix("\\left[")
+            .and_then(|b| b.strip_suffix("\\right]"))
+            .or_else(|| body.strip_prefix('[').and_then(|b| b.strip_suffix(']')));
+        let Some(inner) = inner else {
+            continue;
+        };
+        let entries: Vec<String> = split_top(inner)
+            .into_iter()
+            .map(|e| e.trim().to_owned())
+            .collect();
+        if entries.len() != items.len() || entries.iter().any(|e| e.parse::<f64>().is_err()) {
+            continue;
+        }
+        lists.push((n, typed.trim().to_owned(), entries));
+    }
+    if lists.len() < 2 {
+        return none();
+    }
+    let reads = names_read(latex);
+    for (reg_id, l) in &texts {
+        if *reg_id == id {
+            continue;
+        }
+        let Ok(Statement::Regression(Expr::Var(yn), _)) = graph_expr::parse(l) else {
+            continue;
+        };
+        let Some((_, rhs)) = l.split_once("\\sim") else {
+            continue;
+        };
+        let rhs = rhs.trim();
+        let Some((_, _, ys)) = lists.iter().find(|(n, ..)| *n == yn) else {
+            continue;
+        };
+        let rhs_names = names_read(rhs);
+        let used: Vec<&(String, String, Vec<String>)> = lists
+            .iter()
+            .filter(|(n, ..)| rhs_names.contains(n))
+            .collect();
+        if used.is_empty() || used.iter().any(|(_, _, v)| v.len() != ys.len()) {
+            continue;
+        }
+        let mut params: Vec<String> = rhs_names
+            .iter()
+            .filter(|n| {
+                n.chars().count() == 1
+                    && n.chars().all(|c| c.is_ascii_alphabetic())
+                    && !matches!(n.as_str(), "e" | "i")
+                    && !lists.iter().any(|(m, ..)| m == *n)
+            })
+            .cloned()
+            .collect();
+        params.sort();
+        if params.is_empty() || params.len() > 4 || !params.iter().any(|p| reads.contains(p)) {
+            continue;
+        }
+        // S = Σ (y_k − f(x_k))², the data put in.
+        let terms: Vec<String> = (0..ys.len())
+            .map(|k| {
+                let mut f = rhs.to_owned();
+                for (_, typed, v) in &used {
+                    f = f.replace(typed.as_str(), &format!("\\left({}\\right)", v[k]));
+                }
+                format!("\\left({}-\\left({f}\\right)\\right)^{{2}}", ys[k])
+            })
+            .collect();
+        let sum = terms.join("+");
+        let mut equations = Vec::new();
+        for p in &params {
+            let d = reply_core(
+                &json!([{"id": 1u64, "latex": sum}]),
+                1,
+                &sum,
+                Some(&format!("diff:{p}")),
+                degrees,
+            );
+            let Some(r) = d["result"].as_str().filter(|_| d["error"].is_null()) else {
+                return none();
+            };
+            let r = r.rsplit('=').next().unwrap_or(r).trim().to_owned();
+            equations.push(format!("{r}=0"));
+        }
+        let letters = params.join(", ");
+        let mut steps = vec![
+            symbolic::Step {
+                note: format!(
+                    "${l}$ fits ${letters}$ by least squares: the sum of the squared misses at the data points is smallest"
+                ),
+                latex: format!("S={sum}"),
+            },
+            symbolic::Step {
+                note: format!("At the smallest $S$ the derivative in each of ${letters}$ is $0$"),
+                latex: equations.join(",\\quad "),
+            },
+        ];
+        let system = equations.join(",");
+        let solved = reply_core(
+            &json!([{"id": 1u64, "latex": system}]),
+            1,
+            &system,
+            None,
+            degrees,
+        );
+        let Some(result) = solved["result"]
+            .as_str()
+            .filter(|_| solved["error"].is_null())
+        else {
+            continue;
+        };
+        let mut values: Vec<(String, String)> = Vec::new();
+        for part in result.split(',') {
+            let part = part.trim().trim_start_matches("\\ ").trim();
+            let Some((n, v)) = part.split_once('=') else {
+                continue;
+            };
+            let (n, v) = (n.trim().to_owned(), v.trim().to_owned());
+            if params.contains(&n) && names_read(&v).is_empty() {
+                values.push((n, v));
+            }
+        }
+        if values.len() != params.len() {
+            continue;
+        }
+        steps.push(symbolic::Step {
+            note: "Solve these equations together".into(),
+            latex: result.to_owned(),
+        });
+        let mut next = texts.iter().map(|(i, _)| *i).max().unwrap_or(0) + 3000;
+        let mut out: Vec<Value> = all
+            .iter()
+            .filter(|r| r["id"].as_u64() != Some(*reg_id))
+            .cloned()
+            .collect();
+        let at = out
+            .iter()
+            .position(|r| r["id"].as_u64() == Some(id))
+            .unwrap_or(out.len());
+        for (k, (n, v)) in values.iter().enumerate() {
+            out.insert(at + k, json!({"id": next, "latex": format!("{n}={v}")}));
+            next += 1;
+        }
+        return (Value::Array(out), steps);
+    }
+    none()
+}
+
+/// A whole or fractional number, exactly.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Frac(i128, i128);
+
+impl Frac {
+    fn new(n: i128, d: i128) -> Option<Frac> {
+        if d == 0 {
+            return None;
+        }
+        fn gcd(a: i128, b: i128) -> i128 {
+            if b == 0 {
+                a.abs()
+            } else {
+                gcd(b, a % b)
+            }
+        }
+        let g = gcd(n, d).max(1);
+        let s = if d < 0 { -1 } else { 1 };
+        Some(Frac(s * n / g, s * d / g))
+    }
+    fn add(self, o: Frac) -> Option<Frac> {
+        Frac::new(
+            self.0
+                .checked_mul(o.1)?
+                .checked_add(o.0.checked_mul(self.1)?)?,
+            self.1.checked_mul(o.1)?,
+        )
+    }
+    fn mul(self, o: Frac) -> Option<Frac> {
+        Frac::new(self.0.checked_mul(o.0)?, self.1.checked_mul(o.1)?)
+    }
+    fn is_zero(self) -> bool {
+        self.0 == 0
+    }
+    /// `-3`, `\frac{3}{2}`, `-\frac{3}{2}`.
+    fn parse(t: &str) -> Option<Frac> {
+        let t: String = t.chars().filter(|c| !c.is_whitespace()).collect();
+        let (sign, t) = match t.strip_prefix('-') {
+            Some(r) => (-1, r.to_owned()),
+            None => (1, t),
+        };
+        if let Ok(v) = t.parse::<i128>() {
+            return Frac::new(sign * v, 1);
+        }
+        let inner = t.strip_prefix("\\frac{")?.strip_suffix('}')?;
+        let (a, b) = inner.split_once("}{")?;
+        Frac::new(sign * a.parse::<i128>().ok()?, b.parse::<i128>().ok()?)
+    }
+    fn latex(self) -> String {
+        if self.1 == 1 {
+            format!("{}", self.0)
+        } else if self.0 < 0 {
+            format!("-\\frac{{{}}}{{{}}}", -self.0, self.1)
+        } else {
+            format!("\\frac{{{}}}{{{}}}", self.0, self.1)
+        }
+    }
+}
+
+/// `latex` with each letter `from` that stands alone (not part of a
+/// command such as \left) replaced by `to`; `U\left(t\right)` counts as `U`.
+fn put_letter(latex: &str, from: char, to: &str) -> String {
+    let call = format!("{from}\\left(t\\right)");
+    let latex = latex.replace(&call, &from.to_string());
+    let call = format!("{from}(t)");
+    let latex = latex.replace(&call, &from.to_string());
+    let mut out = String::new();
+    let mut in_command = false;
+    let mut after_sub = false;
+    for c in latex.chars() {
+        if c == '\\' {
+            in_command = true;
+            out.push(c);
+            continue;
+        }
+        if in_command && c.is_ascii_alphabetic() {
+            out.push(c);
+            continue;
+        }
+        in_command = false;
+        if c == from && !after_sub {
+            out.push_str(to);
+        } else {
+            out.push(c);
+        }
+        after_sub = c == '_';
+    }
+    out
+}
+
+/// Rows `A′ = …, B′ = …, C′ = …` (three or more, linear with constant
+/// coefficients, each starting at t = 0) replaced by `A(t) = …` rows: every
+/// part of x′ = Mx solves p(D)u = 0 for the characteristic polynomial p of
+/// M, starting from u⁽ᵏ⁾(0) = (Mᵏx(0))ᵤ.
+fn linear_system_rows(rows: &Value, id: u64, degrees: bool) -> (Value, Vec<symbolic::Step>) {
+    use graph_expr::ast::{Expr, Statement};
+    let none = || (rows.clone(), Vec::new());
+    let Some(all) = rows.as_array() else {
+        return none();
+    };
+    struct Part {
+        id: u64,
+        name: char,
+        rhs: String,
+        start: Option<Frac>,
+    }
+    let mut parts: Vec<Part> = Vec::new();
+    for r in all {
+        let (Some(rid), Some(l)) = (r["id"].as_u64(), r["latex"].as_str()) else {
+            continue;
+        };
+        let Some((lhs, rhs)) = l.split_once('=') else {
+            continue;
+        };
+        let lhs = lhs.trim();
+        let head = lhs
+            .strip_suffix("\\left(t\\right)")
+            .or_else(|| lhs.strip_suffix("(t)"))
+            .unwrap_or(lhs);
+        let Some(name) = head.strip_suffix('\'') else {
+            continue;
+        };
+        let mut cs = name.chars();
+        let (Some(c), None) = (cs.next(), cs.next()) else {
+            continue;
+        };
+        if !c.is_ascii_alphabetic() || "xyte".contains(c) {
+            continue;
+        }
+        let start = seeds_latex(&r["seeds"]).and_then(|seeds| {
+            let Ok(Statement::Expr(Expr::Point(t0, _))) = graph_expr::parse(&seeds) else {
+                return None;
+            };
+            if *t0 != Expr::Num(0.0) {
+                return None;
+            }
+            let inner = seeds.trim();
+            let inner = inner
+                .strip_prefix("\\left(")
+                .and_then(|s| s.strip_suffix("\\right)"))
+                .or_else(|| inner.strip_prefix('(').and_then(|s| s.strip_suffix(')')))?;
+            Frac::parse(inner.split_once(',')?.1)
+        });
+        parts.push(Part {
+            id: rid,
+            name: c,
+            rhs: rhs.trim().to_owned(),
+            start,
+        });
+    }
+    // Starting values typed as rows of their own: A(0) = 1.
+    let mut used_rows: Vec<u64> = Vec::new();
+    for r in all {
+        let (Some(rid), Some(l)) = (r["id"].as_u64(), r["latex"].as_str()) else {
+            continue;
+        };
+        for p in parts.iter_mut() {
+            for form in [
+                format!("{}\\left(0\\right)=", p.name),
+                format!("{}(0)=", p.name),
+            ] {
+                if let Some(v) = l.trim().strip_prefix(form.as_str()).and_then(Frac::parse) {
+                    if p.start.is_none() && rid != id {
+                        p.start = Some(v);
+                        used_rows.push(rid);
+                    }
+                }
+            }
+        }
+    }
+    let n = parts.len();
+    if !(3..=4).contains(&n)
+        || parts.iter().any(|p| p.start.is_none() || p.id == id)
+        || (1..n).any(|k| parts[..k].iter().any(|q| q.name == parts[k].name))
+    {
+        return none();
+    }
+    // M, one column at a time: put in 1 for one part and 0 for the rest.
+    let value = |rhs: &str, at: &[Frac]| -> Option<Frac> {
+        let mut text = rhs.to_owned();
+        for (p, v) in parts.iter().zip(at) {
+            text = put_letter(&text, p.name, &format!("\\left({}\\right)", v.latex()));
+        }
+        if text
+            .chars()
+            .any(|c| c.is_ascii_alphabetic() && !"leftrighfacdotsq".contains(c))
+        {
+            // Letters other than the parts (t, a parameter): not constant.
+            let cleaned = text
+                .replace("\\left", "")
+                .replace("\\right", "")
+                .replace("\\frac", "")
+                .replace("\\cdot", "")
+                .replace("\\sqrt", "");
+            if cleaned.chars().any(|c| c.is_ascii_alphabetic()) {
+                return None;
+            }
+        }
+        let r = reply_core(
+            &json!([{"id": 1u64, "latex": text}]),
+            1,
+            &text,
+            None,
+            degrees,
+        );
+        let got = r["result"].as_str().filter(|_| r["error"].is_null())?;
+        let exact = got.split("\\approx").next().unwrap_or(got);
+        Frac::parse(exact.rsplit('=').next().unwrap_or(exact))
+    };
+    let zero = Frac(0, 1);
+    let one = Frac(1, 1);
+    let mut m = vec![vec![zero; n]; n];
+    for (i, p) in parts.iter().enumerate() {
+        if value(&p.rhs, &vec![zero; n]) != Some(zero) {
+            return none();
+        }
+        let mut sum = zero;
+        for j in 0..n {
+            let mut unit = vec![zero; n];
+            unit[j] = one;
+            let Some(v) = value(&p.rhs, &unit) else {
+                return none();
+            };
+            m[i][j] = v;
+            sum = sum.add(v).unwrap_or(zero);
+        }
+        // Linear: all ones gives the row sum.
+        if value(&p.rhs, &vec![one; n]) != Some(sum) {
+            return none();
+        }
+    }
+    let matmul = |a: &Vec<Vec<Frac>>, b: &Vec<Vec<Frac>>| -> Option<Vec<Vec<Frac>>> {
+        let mut c = vec![vec![zero; n]; n];
+        for i in 0..n {
+            for j in 0..n {
+                let mut s = zero;
+                for k in 0..n {
+                    s = s.add(a[i][k].mul(b[k][j])?)?;
+                }
+                c[i][j] = s;
+            }
+        }
+        Some(c)
+    };
+    // Faddeev–LeVerrier: λⁿ + c₁λⁿ⁻¹ + … + cₙ.
+    let mut coeffs = vec![one];
+    let mut mk = vec![vec![zero; n]; n];
+    for k in 1..=n {
+        let mut next = matmul(&m, &mk).unwrap_or_default();
+        if next.is_empty() {
+            return none();
+        }
+        let prev = coeffs[k - 1];
+        for (i, row) in next.iter_mut().enumerate() {
+            row[i] = row[i].add(prev).unwrap_or(zero);
+        }
+        let am = matmul(&m, &next).unwrap_or_default();
+        if am.is_empty() {
+            return none();
+        }
+        let mut tr = zero;
+        for (i, row) in am.iter().enumerate() {
+            tr = tr.add(row[i]).unwrap_or(zero);
+        }
+        let Some(c) = tr
+            .mul(Frac(-1, k as i128))
+            .and_then(|c| Frac::new(c.0, c.1))
+        else {
+            return none();
+        };
+        coeffs.push(c);
+        mk = next;
+    }
+    // u⁽ᵏ⁾(0) = (Mᵏ x(0))ᵤ.
+    let x0: Vec<Frac> = parts.iter().map(|p| p.start.unwrap_or(zero)).collect();
+    let mut derivs = vec![x0.clone()];
+    for k in 1..n {
+        let prev = &derivs[k - 1];
+        let mut v = vec![zero; n];
+        for i in 0..n {
+            for j in 0..n {
+                v[i] = v[i]
+                    .add(m[i][j].mul(prev[j]).unwrap_or(zero))
+                    .unwrap_or(zero);
+            }
+        }
+        derivs.push(v);
+    }
+    let term = |c: Frac, body: &str, first: bool| -> String {
+        if c.is_zero() {
+            return String::new();
+        }
+        let sign = if c.0 < 0 {
+            "-"
+        } else if first {
+            ""
+        } else {
+            "+"
+        };
+        let abs = Frac(c.0.abs(), c.1);
+        let k = if abs == one && !body.is_empty() {
+            String::new()
+        } else {
+            abs.latex()
+        };
+        format!("{sign}{k}{body}")
+    };
+    let mut poly = String::new();
+    let mut ode = String::new();
+    for (k, c) in coeffs.iter().enumerate() {
+        let power = n - k;
+        let lam = match power {
+            0 => String::new(),
+            1 => "\\lambda".to_owned(),
+            p => format!("\\lambda^{{{p}}}"),
+        };
+        poly.push_str(&term(*c, &lam, poly.is_empty()));
+        let y = format!("y{}", "'".repeat(power));
+        ode.push_str(&term(*c, &y, ode.is_empty()));
+    }
+    let names: Vec<String> = parts.iter().map(|p| p.name.to_string()).collect();
+    let matrix_rows: Vec<String> = m
+        .iter()
+        .map(|r| r.iter().map(|v| v.latex()).collect::<Vec<_>>().join("&"))
+        .collect();
+    let mut steps = vec![
+        symbolic::Step {
+            note: format!(
+                "These rows are a linear system $u'=Mu$ for $u=({})$ with constant coefficients",
+                names.join(",")
+            ),
+            latex: format!(
+                "M=\\begin{{bmatrix}}{}\\end{{bmatrix}}",
+                matrix_rows.join("\\\\")
+            ),
+        },
+        symbolic::Step {
+            note: "Each part solves the ODE of the characteristic polynomial $\\det(\\lambda I-M)$ (Cayley–Hamilton: $p(M)=0$)".into(),
+            latex: format!("{poly}=0\\quad\\Rightarrow\\quad {}=0", ode.replace('y', "u")),
+        },
+        symbolic::Step {
+            note: "Its starting derivatives come from $u^{(k)}(0)=M^{k}u(0)$".into(),
+            latex: (0..n)
+                .map(|k| {
+                    format!(
+                        "u{}(0)=\\left({}\\right)",
+                        "'".repeat(k),
+                        derivs[k].iter().map(|v| v.latex()).collect::<Vec<_>>().join(",")
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(",\\quad "),
+        },
+    ];
+    let mut defs: Vec<(u64, String)> = Vec::new();
+    for (i, p) in parts.iter().enumerate() {
+        let ds: Vec<String> = (1..n).map(|k| derivs[k][i].latex()).collect();
+        let row = json!([{
+            "id": 1u64,
+            "latex": format!("{ode}=0"),
+            "seeds": format!("\\left(0,{}\\right)", derivs[0][i].latex()),
+            "derivs": ds,
+        }]);
+        let r = reply_core(&row, 1, &format!("{ode}=0"), None, degrees);
+        let Some(got) = r["result"].as_str().filter(|_| r["error"].is_null()) else {
+            return none();
+        };
+        let Some(body) = got.trim().strip_prefix("y=") else {
+            return none();
+        };
+        if body.contains('C') {
+            return none();
+        }
+        let body = put_letter(body, 'x', "t");
+        steps.push(symbolic::Step {
+            note: format!("Solve it with ${}(0)$ and its derivatives", p.name),
+            latex: format!("{}(t)={body}", p.name),
+        });
+        defs.push((p.id, format!("{}\\left(t\\right)={body}", p.name)));
+    }
+    let out: Vec<Value> = all
+        .iter()
+        .filter(|r| !r["id"].as_u64().is_some_and(|i| used_rows.contains(&i)))
+        .map(|r| {
+            let rid = r["id"].as_u64();
+            match defs.iter().find(|(i, _)| Some(*i) == rid) {
+                Some((i, d)) => json!({"id": *i, "latex": d}),
+                None => r.clone(),
+            }
+        })
+        .collect();
+    (Value::Array(out), steps)
+}
+
+/// The names a row reads.
+fn names_read(latex: &str) -> Vec<String> {
+    use graph_expr::ast::Statement;
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |n: &str, _: bool| {
+        if !out.iter().any(|o| o == n) {
+            out.push(n.to_owned());
+        }
+    };
+    match graph_expr::parse(latex) {
+        Ok(Statement::Expr(e)) => e.visit_names(&mut add),
+        Ok(Statement::Relation(a, _, b)) => {
+            a.visit_names(&mut add);
+            b.visit_names(&mut add);
+        }
+        _ => {}
+    }
+    out
+}
+
+/// `rows` with each row `name = …` that row `id` reads (directly or
+/// through other such rows) and whose right side is a constant worked out
+/// from the other rows (not a plain number, which Solve already puts in)
+/// replaced by `name = value`, and the steps that say so.
+fn constant_rows(
+    rows: &Value,
+    id: u64,
+    latex: &str,
+    degrees: bool,
+) -> (Value, Vec<symbolic::Step>) {
+    use graph_expr::ast::{Expr, Relation, Statement};
+    let Some(all) = rows.as_array() else {
+        return (rows.clone(), Vec::new());
+    };
+    // Each candidate: (row index, name, right side).
+    let mut candidates: Vec<(usize, String, String)> = Vec::new();
+    for (k, r) in all.iter().enumerate() {
+        if r["id"].as_u64() == Some(id) || r["matrix"].is_array() {
+            continue;
+        }
+        let Some(l) = r["latex"].as_str() else {
+            continue;
+        };
+        let Ok(Statement::Relation(Expr::Var(name), Relation::Eq, value)) = graph_expr::parse(l)
+        else {
+            continue;
+        };
+        if value.as_literal().is_some()
+            || matches!(name.as_str(), "x" | "y" | "z" | "t" | "e" | "pi" | "i")
+            || l.contains('\'') && symbolic::feed::is_ode(l)
+        {
+            continue;
+        }
+        let Some((_, rhs)) = l.split_once('=') else {
+            continue;
+        };
+        candidates.push((k, name, rhs.trim().to_owned()));
+    }
+    if candidates.is_empty() {
+        return (rows.clone(), Vec::new());
+    }
+    // The names row `id` needs, following the chain through candidates.
+    let mut wanted = names_read(latex);
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for (_, name, rhs) in &candidates {
+            if wanted.contains(name) {
+                for n in names_read(rhs) {
+                    if !wanted.contains(&n) {
+                        wanted.push(n);
+                        grew = true;
+                    }
+                }
+            }
+        }
+    }
+    candidates.retain(|(_, name, _)| wanted.contains(name));
+    // A name defined on two rows is ambiguous: leave it to Solve.
+    let names: Vec<&String> = candidates.iter().map(|(_, n, _)| n).collect();
+    if names
+        .iter()
+        .enumerate()
+        .any(|(i, n)| names[..i].contains(n))
+    {
+        return (rows.clone(), Vec::new());
+    }
+    let mut current = all.clone();
+    let mut steps = Vec::new();
+    let mut left = candidates;
+    // Work out those that read no other unresolved candidate first.
+    for _ in 0..8 {
+        if left.is_empty() {
+            break;
+        }
+        let pending: Vec<String> = left.iter().map(|(_, n, _)| n.clone()).collect();
+        let (ready, wait): (Vec<_>, Vec<_>) = left.into_iter().partition(|(_, name, rhs)| {
+            names_read(rhs)
+                .iter()
+                .all(|n| n == name || !pending.contains(n))
+        });
+        if ready.is_empty() {
+            break;
+        }
+        left = wait;
+        for (k, name, _) in ready {
+            let own = current[k].clone();
+            let Some(row_id) = own["id"].as_u64() else {
+                continue;
+            };
+            let Some(l) = own["latex"].as_str().map(str::to_owned) else {
+                continue;
+            };
+            // Its value from the rows other than the one being solved.
+            let without: Vec<Value> = current
+                .iter()
+                .filter(|r| r["id"].as_u64() != Some(id))
+                .cloned()
+                .collect();
+            let reply = reply_core(&Value::Array(without), row_id, &l, None, degrees);
+            // The value after the last `=` of the result: `√2c/2 = 5√2/2`
+            // once the constants it reads are put in.
+            let Some(result) = reply["result"]
+                .as_str()
+                .or(reply["answer"].as_str())
+                .filter(|_| reply["error"].is_null())
+            else {
+                continue;
+            };
+            let exact = result.split("\\approx").next().unwrap_or(result).trim();
+            let answer = exact.rsplit('=').next().unwrap_or(exact).trim().to_owned();
+            if answer.is_empty() || answer.contains("\\text") {
+                continue;
+            }
+            // Only a constant: no letters left.
+            let Ok(Statement::Expr(e)) = graph_expr::parse(&answer) else {
+                continue;
+            };
+            if !names_read(&answer)
+                .iter()
+                .all(|n| matches!(n.as_str(), "e" | "pi" | "i"))
+            {
+                continue;
+            }
+            let _ = e;
+            steps.push(symbolic::Step {
+                note: format!("Work out ${}$ on its row first", l),
+                latex: format!(
+                    "{}={answer}",
+                    l.split_once('=').map_or("", |(a, _)| a).trim()
+                ),
+            });
+            let mut row = own.clone();
+            row["latex"] = Value::String(format!(
+                "{}={answer}",
+                l.split_once('=').map_or("", |(a, _)| a).trim()
+            ));
+            current[k] = row;
+            let _ = &name;
+        }
+    }
+    (Value::Array(current), steps)
+}
+
+fn reply_core(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: bool) -> Value {
     // M dx + N dy = 0 rows are differential equations, dy/dx = −M/N.
     let as_ode = |l: String| symbolic::feed::differential_form(&l).unwrap_or(l);
     let mut others: Vec<String> = rows
@@ -157,6 +1286,8 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
     // A differential equation on another row: its solution, so y(2) or
     // lim y(x) here means the solution there.
     let mut solved_first = Vec::new();
+    // (solution used, another solution through the same starting point).
+    let mut second_solution: Option<(String, String)> = None;
     // Letters of differential equations the row calls, to show its
     // working in them.
     let mut called = Vec::new();
@@ -213,6 +1344,38 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
             .collect();
         match ode_feed(&ode, &rest, &its_initial, &source, giac) {
             Some(Feed::Definition(def, steps)) => {
+                // A singular solution through the same starting point is a
+                // second solution there: the row is worked out with it too.
+                if letters.is_none() {
+                    let singular = steps.iter().find(|s| {
+                        s.note
+                            .starts_with("The singular solution passes through the same point")
+                    });
+                    if let Some(s) = singular {
+                        let first = s
+                            .latex
+                            .split("\\quad\\text{or}")
+                            .next()
+                            .unwrap_or("")
+                            .trim();
+                        let negative = def
+                            .split_once('=')
+                            .is_some_and(|(_, b)| b.trim_start().starts_with('-'));
+                        let alt = if let Some(b) = first.strip_prefix("y^{2}=") {
+                            Some(format!(
+                                "y\\left(x\\right)={}\\sqrt{{{b}}}",
+                                if negative { "-" } else { "" }
+                            ))
+                        } else {
+                            first
+                                .strip_prefix("y=")
+                                .map(|b| format!("y\\left(x\\right)={b}"))
+                        };
+                        if let Some(a) = alt {
+                            second_solution = Some((def.clone(), a));
+                        }
+                    }
+                }
                 solved_first.push(symbolic::Step {
                     note: format!("Solve the differential equation ${l}$ on its row first"),
                     latex: typed(&def, letters.as_ref()),
@@ -279,6 +1442,35 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
         });
     }
     let mut report = solve_in(&source, &others, op, &initial, giac, degrees);
+    // The same row with the other solution through the starting point.
+    if let Some((used, alt)) = &second_solution {
+        if report.error.is_none() {
+            let swapped: Vec<String> = others
+                .iter()
+                .map(|o| if o == used { alt.clone() } else { o.clone() })
+                .collect();
+            let other = solve_in(&source, &swapped, op, &initial, giac, degrees);
+            if other.error.is_some() {
+                report.steps.push(symbolic::Step {
+                    note: format!(
+                        "The other solution through the starting point, ${alt}$, would give a second value, but Solve couldn't work it out for that one"
+                    ),
+                    latex: String::new(),
+                });
+            }
+            if let (Some(a), Some(b), None) = (&report.result, &other.result, &other.error) {
+                if a != b {
+                    report.steps.push(symbolic::Step {
+                        note: format!(
+                            "The other solution through the starting point, ${alt}$, gives a second value"
+                        ),
+                        latex: b.clone(),
+                    });
+                    report.result = Some(format!("{a}\\quad\\text{{or}}\\quad {b}"));
+                }
+            }
+        }
+    }
     // A general solution from Giac, with its constants fitted to the
     // row's starting point.
     if report.error.is_none() && initial.given() {
@@ -1112,6 +2304,19 @@ fn with_giac(latex: &str, others: &[String], op: Option<&str>, giac: bool) -> sy
             }
         }
     };
+    // Two equations in two unknowns that can be solved by hand.
+    if let Some(eqs) = plan.system_equations() {
+        let ours = symbolic::run(&eqs, others, None);
+        if ours.error.is_none()
+            && ours.op == "solve"
+            && ours
+                .steps
+                .first()
+                .is_some_and(|s| s.note == "Solve the equations together")
+        {
+            return ours;
+        }
+    }
     let answer = crate::giac::run(&plan);
     let mut report = std::panic::catch_unwind(|| cas::finish(&plan, answer)).unwrap_or_else(|_| {
         symbolic::Report {
@@ -2303,7 +3508,7 @@ mod tests {
         );
         assert_eq!(
             result_of(&r),
-            "\\maxf=\\frac{1}{e}\\text{at}x=\\sqrt{e}",
+            "\\maxf=\\frac{1}{e}\\approx0.367879441171\\text{at}x=\\sqrt{e}",
             "{r:#}"
         );
         // Daily 12-19: a cos t + b sin t peaks at √(a² + b²) = 540.
@@ -2606,6 +3811,26 @@ mod tests {
     }
 
     #[test]
+    fn integro_differential_rows() {
+        // Daily 12-26: a memory term ∫₀ˣe^{x−s}y(s)ds (was a wrong number).
+        let r = solve_rows(
+            &[
+                "f\\left(x\\right)=\\left(\\frac{3}{2}x-\\frac{3}{8}\\right)e^{5x}+\\frac{32}{3}e^{4x}+\\left(2x+\\frac{713}{24}\\right)e^{x}",
+                "y''-10y'+25y+\\int_{0}^{x}e^{x-s}y\\left(s\\right)ds=f\\left(x\\right)",
+                "y\\left(0\\right)=10",
+                "y'\\left(0\\right)=40",
+                "y\\left(1\\right)",
+            ],
+            &[],
+        );
+        expect(
+            &r,
+            "8e^{4}+6e^{5}+2e",
+            &["Differentiating under the integral sign"],
+        );
+    }
+
+    #[test]
     fn double_and_triple_integrals() {
         let r = solve_rows(&["\\int_{0}^{1}\\int_{0}^{x}xy\\ dy\\ dx"], &[]);
         expect(&r, "\\frac{1}{8}", &["inside integral first"]);
@@ -2639,6 +3864,77 @@ mod tests {
     }
 
     #[test]
+    fn regression_rows_give_exact_fitted_letters() {
+        // Daily 11-25: the least-squares line through (1, 2), (3, 5), (4, 11)
+        // is m = 39/14, b = −10/7, so f(12) = 32.
+        let r = solve_rows(
+            &[
+                "x_{1}=\\left[1,3,4\\right]",
+                "y_{1}=\\left[2,5,11\\right]",
+                "y_{1}\\sim mx_{1}+b",
+                "m\\cdot12+b",
+            ],
+            &[],
+        );
+        let got = result_of(&r);
+        assert!(got.ends_with("=32"), "{r:#}");
+        let n = notes(&r);
+        assert!(n.iter().any(|s| s.contains("least squares")), "{n:#?}");
+    }
+
+    #[test]
+    fn linear_systems_of_three_rows() {
+        // Daily 12-12: A′ = B − A, B′ = C − B, C′ = A − C from (1, 0, 0);
+        // B = C first again at t = 2π/√3.
+        symbolic::set_test_budget(30_000);
+        let rows = json!([
+            {"id": 1, "latex": "A'\\left(t\\right)=B\\left(t\\right)-A\\left(t\\right)", "seeds": "(0,1)"},
+            {"id": 2, "latex": "B'\\left(t\\right)=C\\left(t\\right)-B\\left(t\\right)", "seeds": "(0,0)"},
+            {"id": 3, "latex": "C'\\left(t\\right)=A\\left(t\\right)-C\\left(t\\right)", "seeds": "(0,0)"},
+            {"id": 4, "latex": "B\\left(t\\right)=C\\left(t\\right)"},
+        ]);
+        let r = reply(&rows, 4, "B\\left(t\\right)=C\\left(t\\right)", None);
+        let n = notes(&r);
+        assert!(
+            n.iter().any(|s| s.contains("characteristic polynomial")),
+            "{n:#?}"
+        );
+        let steps = r["steps"].to_string();
+        assert!(steps.contains("\\\\frac{2\\\\sqrt{3}\\\\pi }{3}"), "{r:#}");
+    }
+
+    #[test]
+    fn two_equations_solved_by_hand() {
+        // Daily 12-09: a double root of 2x³ + ax + 3 needs p = 0 and p′ = 0.
+        symbolic::set_test_budget(30_000);
+        let rows = json!([
+            {"id": 1, "latex": "2x^{3}+ax+3=0"},
+            {"id": 2, "latex": "6x^{2}+a=0"},
+        ]);
+        let r = reply(&rows, 1, "2x^{3}+ax+3=0", Some("giac:system"));
+        expect(
+            &r,
+            "x=\\frac{\\sqrt[3]{6}}{2},\\ a=-\\frac{3\\sqrt[3]{36}}{2}",
+            &["Solve the first equation for $a$", "Put each value back"],
+        );
+    }
+
+    #[test]
+    fn identity_in_x_matches_coefficients() {
+        // Daily 12-11: d/dx[(x − k)⁵(x + 3)⁷] = (x − k)⁴(x + 3)⁶(px + 1)
+        // for every x gives k = 2 and p = 12.
+        symbolic::set_test_budget(30_000);
+        let latex = "\\frac{d}{dx}\\left(\\left(x-k\\right)^{5}\\left(x+3\\right)^{7}\\right)=\\left(x-k\\right)^{4}\\left(x+3\\right)^{6}\\left(px+1\\right)";
+        let rows = json!([{"id": 1, "latex": latex}]);
+        let r = reply(&rows, 1, latex, Some("solve:k"));
+        expect(
+            &r,
+            "k=2",
+            &["match power by power", "find the other letters"],
+        );
+    }
+
+    #[test]
     fn clairaut_and_quadratic_in_the_derivative() {
         let r = solve_rows(&["y=xy'+(y')^{2}"], &[]);
         expect(
@@ -2656,7 +3952,14 @@ mod tests {
         // (1, √3) gives y(2)² = 9 (the singular solution gives 8).
         let ode = "xy^{2}(y')^{2}-y(x^{2}+y^{2})y'+x(y^{2}+1)=0";
         let r = solve_rows(&[ode, "y(1)=\\sqrt{3}", "y(2)^{2}"], &[]);
-        expect(&r, "9", &["Change letters to $u=x^{2}$"]);
+        expect(
+            &r,
+            "9\\quad\\text{or}\\quad 8",
+            &[
+                "Change letters to $u=x^{2}$",
+                "The other solution through the starting point",
+            ],
+        );
         let r = solve_rows(&["y(1)=\\sqrt{3}", ode], &[]);
         expect(
             &r,

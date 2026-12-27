@@ -14,6 +14,8 @@ enum Piece {
     Exp(Sym, Sym, Sym),
     /// coef · v^m
     Power(Sym, u32),
+    /// coef · v^m · e^(a·v + b)
+    PolyExp(Sym, u32, Sym, Sym),
 }
 
 /// `a` and `b` when `s` is a·v + b with constant a, b.
@@ -113,6 +115,11 @@ fn pieces(s: &Sym, v: &str) -> Option<(Vec<Piece>, bool)> {
                 _ => return None,
             }
         }
+        // xᵐeᵃˣ⁺ᵇ goes by Leibniz's rule.
+        if let (Some((a, b)), true, true) = (&expo, power > 0, trig.is_empty()) {
+            out.push(Piece::PolyExp(coef, power, a.clone(), b.clone()));
+            continue;
+        }
         // Only one kind of factor per term.
         let kinds = (!trig.is_empty()) as u8 + (power > 0) as u8 + expo.is_some() as u8;
         if kinds != 1 {
@@ -164,6 +171,11 @@ fn piece_sym(p: &Piece, v: &str) -> Sym {
         ),
         Piece::Exp(c, a, b) => mul2(c.clone(), exp(add2(mul2(a.clone(), x), b.clone()))),
         Piece::Power(c, m) => mul2(c.clone(), powi(x, *m as i128)),
+        Piece::PolyExp(c, m, a, b) => mul(vec![
+            c.clone(),
+            powi(x.clone(), *m as i128),
+            exp(add2(mul2(a.clone(), x), b.clone())),
+        ]),
     }
 }
 
@@ -181,7 +193,7 @@ pub fn nth_derivative(s: &Sym, v: &str, k: usize, st: &mut Steps) -> Option<Sym>
     }
     let kk = n(k as i128);
     let mut terms = Vec::new();
-    let mut said = [false; 4];
+    let mut said = [false; 5];
     for p in &list {
         match p {
             Piece::Sin(c, a, b) | Piece::Cos(c, a, b) => {
@@ -228,6 +240,34 @@ pub fn nth_derivative(s: &Sym, v: &str, k: usize, st: &mut Steps) -> Option<Sym>
                 terms.push(mul(vec![
                     c.clone(),
                     pow(a.clone(), kk.clone()),
+                    exp(add2(mul2(a.clone(), var(v)), b.clone())),
+                ]));
+            }
+            Piece::PolyExp(c, m, a, b) => {
+                if !said[4] {
+                    said[4] = true;
+                    st.push(
+                        format!("Leibniz's rule: $\\frac{{d^{{{k}}}}}{{d{x}^{{{k}}}}}(uv)=\\sum_{{j}}\\binom{{{k}}}{{j}}u^{{(j)}}v^{{({k}-j)}}$ with $u={x}^{{m}}$, whose derivatives stop after $m$ of them, and $v=e^{{a{x}+b}}$, whose $j$th derivative is $a^{{j}}e^{{a{x}+b}}$"),
+                        "",
+                    );
+                }
+                let mut inner = Vec::new();
+                let mut binom: i128 = 1;
+                let mut falling: i128 = 1;
+                for j in 0..=(*m as usize).min(k) {
+                    if j > 0 {
+                        binom = binom.checked_mul((k - j + 1) as i128)? / j as i128;
+                        falling = falling.checked_mul((*m as usize - j + 1) as i128)?;
+                    }
+                    inner.push(mul(vec![
+                        n(binom.checked_mul(falling)?),
+                        pow(a.clone(), n((k - j) as i128)),
+                        powi(var(v), (*m as usize - j) as i128),
+                    ]));
+                }
+                terms.push(mul(vec![
+                    c.clone(),
+                    add(inner),
                     exp(add2(mul2(a.clone(), var(v)), b.clone())),
                 ]));
             }
