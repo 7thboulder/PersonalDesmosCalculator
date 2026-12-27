@@ -278,6 +278,13 @@
   var btn = document.getElementById('record-btn');
   if (btn) btn.addEventListener('click', function () { send({ type: 'recordInfo' }); });
 
+  if (window.palette && window.palette.register) {
+    window.palette.register([
+      { id: 'record.export', title: 'Export GIF or video', group: 'Command', detail: 'Slider, spin, zoom or record', keywords: 'gif mp4 video animation movie record export save', view: 'graph', run: function () { send({ type: 'recordInfo' }); } },
+      { id: 'record.stop', title: 'Stop recording', group: 'Command', keywords: 'gif mp4 video record stop', view: 'graph', when: function () { return pill.classList.contains('open'); }, run: function () { send({ type: 'recordStop' }); } }
+    ]);
+  }
+
   window.recorder = {
     open: function () { send({ type: 'recordInfo' }); },
     info: showInfo,

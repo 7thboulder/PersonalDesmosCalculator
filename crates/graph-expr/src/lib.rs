@@ -30,6 +30,7 @@ pub mod symbolic;
 pub mod units;
 pub mod wgsl;
 
+pub use analyze::pdesim::{self, PdeSim};
 pub use analyze::{
     analyze, analyze_angles, analyze_cached, analyze_mode, recurrence3_reads, recurrence_reads,
     set_random_seed, Axis, Bulb, Cache, ColumnAnalysis, ColumnInput, Compare, ComplexPlot, Curve,

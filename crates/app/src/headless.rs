@@ -246,6 +246,14 @@ pub fn render_png(path: &str, width: u32, height: u32, latex: &[String]) -> Resu
             vp.show_range((x0, x1), (y0, y1));
         }
     }
+    // --sim-time=T runs each PDE simulation T forward before drawing.
+    if let Some(t) = flag("--sim-time=").and_then(|t| t.parse::<f64>().ok()) {
+        for g in &engine.sims {
+            if let Ok(mut sim) = g.sim.lock() {
+                sim.run_for(t);
+            }
+        }
+    }
     if let (Some(_), Some(normal)) = (flag("--fit"), engine.axes.normal) {
         let (center, units) = crate::axes::fit(normal, vp.y_scale, width as f64, height as f64);
         vp.center = center;
