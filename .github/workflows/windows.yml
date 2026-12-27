@@ -359,6 +359,11 @@ jobs:
           if ($area.Width -lt 50 -or $area.Height -lt 50) { "graph is off the screen: $area"; exit 1 }
           $graph = [Ink]::Count($shot, $area)
           "graph area $area : $($graph[0]) coloured pixels, $($graph[1]) not white"
+          # DIAG (temporary): the screenshot, half size, as base64.
+          $half = New-Object System.Drawing.Bitmap $shot, ([int]($shot.Width / 2)), ([int]($shot.Height / 2))
+          $ms = New-Object System.IO.MemoryStream
+          $half.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+          "DIAG BEGIN"; [Convert]::ToBase64String($ms.ToArray()) -split '(.{4000})' | Where-Object { $_ }; "DIAG END"
           if ($graph[0] -lt 40 -or $graph[1] -lt 300) {
             "BLANK GRAPH: the graph shows no curve in window.png, though the engine says it drew."
             exit 1
