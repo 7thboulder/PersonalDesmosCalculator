@@ -106,12 +106,19 @@ pub enum UserEvent {
     DailyCaptured(String),
     /// Time is up for the daily page `seq` was loading.
     DailyTick { seq: u64 },
+    /// Once a minute: time to see whether the site has a new day out.
+    DailyClock,
 }
 
 /// How long one of the site's pages may take to load its problem.
 const DAILY_PAGE_TIMEOUT: Duration = Duration::from_secs(25);
 /// How long to wait for hints once the problem has come.
 const DAILY_HINT_WAIT: Duration = Duration::from_secs(6);
+/// How often the app looks at the clock for a new day of problems.
+const DAILY_CLOCK: Duration = Duration::from_secs(60);
+/// How long after midnight in Sydney the first automatic fetch waits, so
+/// the site has put the new day up.
+const DAILY_RELEASE_GRACE: i64 = 30;
 
 pub fn run(options: Options) -> Result<(), String> {
     let event_loop = EventLoop::<UserEvent>::with_user_event()
@@ -225,8 +232,11 @@ struct Running {
     practice: serde_json::Value,
     /// The hidden panel going through the site's pages, while fetching.
     daily_fetch: Option<DailyFetch>,
-    /// Whether the archive's "fetch when the app opens" has had its turn.
+    /// Whether the archive's page has started (and the clock with it).
     daily_opened: bool,
+    /// Automatic fetching: the site day being fetched, how many tries it
+    /// has had, and when the next may start (seconds since 1970).
+    daily_auto: (u64, u32, i64),
     /// Set to close the window and start the exe again (after an update).
     restart: bool,
     /// 3D: the press that becomes a click, a turn or a point's drag.
@@ -290,6 +300,8 @@ struct DailyFetch {
     /// Problems that came, and pages that never sent theirs.
     saved: usize,
     failed: Vec<String>,
+    /// Started by the clock rather than the Fetch button.
+    auto: bool,
 }
 
 /// The calculator's own graph, put aside while a graph block is edited.
@@ -333,6 +345,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Script(script) => state.run_script(&script),
             UserEvent::DailyCaptured(message) => state.daily_captured(&message),
             UserEvent::DailyTick { seq } => state.daily_tick(seq),
+            UserEvent::DailyClock => state.daily_clock(),
         }
     }
 
@@ -570,6 +583,7 @@ impl Running {
             practice: crate::practice::read(),
             daily_fetch: None,
             daily_opened: false,
+            daily_auto: (0, 0, 0),
             restart: false,
             press3: None,
             trace3: None,
@@ -1602,10 +1616,12 @@ impl Running {
             }
             Some("updateRestart") => self.restart = true,
             Some("dailyInit") => self.daily_init(),
-            Some("dailyFetch") => self.daily_start(),
+            Some("dailyFetch") => self.daily_start(false),
             Some("dailySetting") => {
-                self.daily["fetchOnOpen"] = serde_json::Value::Bool(value["fetchOnOpen"] == true);
+                self.daily["autoFetch"] = serde_json::Value::Bool(value["autoFetch"] == true);
                 self.daily_save();
+                self.daily_schedule();
+                self.daily_clock();
             }
             Some("dailySolve") => {
                 let token = value["token"].clone();
@@ -2552,22 +2568,74 @@ impl Running {
     }
 
     /// The archive's page starts: what is saved, and whether a fetch is
-    /// running. With "fetch when the app opens" on, the first start of the
-    /// page in a run of the app fetches.
+    /// running. The first start in a run of the app also starts the clock
+    /// that fetches each new day as soon as the site puts it up (and today's
+    /// straight away, if it isn't saved yet).
     fn daily_init(&mut self) {
         self.daily_reply(
             "init",
             serde_json::json!({ "archive": self.daily, "busy": self.daily_fetch.is_some() }),
         );
+        self.daily_schedule();
         if !self.daily_opened {
             self.daily_opened = true;
-            if self.daily["fetchOnOpen"] == true && !self.smoke_test {
-                self.daily_start();
+            if !self.smoke_test {
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || loop {
+                    if proxy.send_event(UserEvent::DailyClock).is_err() {
+                        break;
+                    }
+                    std::thread::sleep(DAILY_CLOCK);
+                });
             }
         }
     }
 
-    fn daily_start(&mut self) {
+    /// Tells the page when the next day comes out, and whether it will be
+    /// fetched then.
+    fn daily_schedule(&self) {
+        let now = now_secs();
+        let next = daily::release_time(daily::site_day(now) + 1);
+        self.daily_reply(
+            "schedule",
+            serde_json::json!({
+                "auto": self.daily["autoFetch"] == true,
+                "next": next * 1000,
+            }),
+        );
+    }
+
+    /// Once a minute (and when the app opens): if the site's current day
+    /// isn't all saved, fetch it, trying again a little later each time it
+    /// doesn't all come, up to a few hours.
+    fn daily_clock(&mut self) {
+        if self.smoke_test || self.daily["autoFetch"] != true || self.daily_fetch.is_some() {
+            return;
+        }
+        let now = now_secs();
+        let today = daily::site_day(now);
+        if daily::has_day(&self.daily, today) {
+            return;
+        }
+        let (day, tries, next) = &mut self.daily_auto;
+        if *day != today {
+            *day = today;
+            *tries = 0;
+            *next = daily::release_time(today) + DAILY_RELEASE_GRACE;
+        }
+        if now < *next {
+            return;
+        }
+        *tries += 1;
+        *next = match daily::retry_after(*tries) {
+            Some(wait) => now + wait,
+            // Given up on today: wait for tomorrow.
+            None => i64::MAX,
+        };
+        self.daily_start(true);
+    }
+
+    fn daily_start(&mut self, auto: bool) {
         if self.daily_fetch.is_some() {
             return;
         }
@@ -2598,6 +2666,7 @@ impl Running {
                     hints: [false; 2],
                     saved: 0,
                     failed: Vec::new(),
+                    auto,
                 });
                 self.daily_progress();
                 self.daily_timer(0, DAILY_PAGE_TIMEOUT);
@@ -2709,10 +2778,18 @@ impl Running {
             self.daily["lastFetch"] = serde_json::Value::String(now_stamp());
             self.daily_save();
         }
+        let today = daily::site_day(now_secs());
         self.daily_reply(
             "fetched",
-            serde_json::json!({ "saved": fetch.saved, "failed": fetch.failed, "archive": self.daily }),
+            serde_json::json!({
+                "saved": fetch.saved,
+                "failed": fetch.failed,
+                "archive": self.daily,
+                "auto": fetch.auto,
+                "complete": daily::has_day(&self.daily, today),
+            }),
         );
+        self.daily_schedule();
     }
 
     /// A whole day as a new document, in the library's Daily Integrals
@@ -2909,8 +2986,12 @@ fn fetch_desmos(url: &str) -> Result<String, String> {
 
 /// Now, as seconds since 1970, for the archive's "last fetched".
 fn now_stamp() -> String {
+    now_secs().to_string()
+}
+
+fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs().to_string())
+        .map(|d| d.as_secs() as i64)
         .unwrap_or_default()
 }
