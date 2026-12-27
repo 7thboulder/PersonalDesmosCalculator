@@ -82,6 +82,7 @@ pub fn func_name(f: Func) -> &'static str {
         Func::Digamma => "\\psi",
         Func::Polygamma(_) => "\\psi",
         Func::Zeta => "\\zeta",
+        Func::ZetaPrime => "\\zeta'",
         Func::Erf => "\\operatorname{erf}",
         Func::Erfc => "\\operatorname{erfc}",
         Func::Erfi => "\\operatorname{erfi}",

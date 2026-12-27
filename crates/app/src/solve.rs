@@ -35,6 +35,9 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
     // coefficients first.
     let (rows, latex, mut fitted) = coefficient_rows(&rows, id, latex, degrees);
     let latex = latex.as_str();
+    // y₁ ~ mx₁ + b on list rows: the least-squares values of m and b.
+    let (rows, regressed) = regression_rows(&rows, id, latex, degrees);
+    fitted.splice(0..0, regressed);
     let (rows, mut worked) = constant_rows(&rows, id, latex, degrees);
     worked.splice(0..0, fitted.drain(..));
     worked.splice(0..0, unnested);
@@ -401,6 +404,182 @@ fn coefficient_rows(
     none()
 }
 
+/// `rows` with each regression row `Y ~ f(X)` (X, Y list rows of numbers)
+/// that row `id` reads the fitted letters of replaced by rows `m = …`, found
+/// exactly: the sum of squared misses S is smallest where each ∂S/∂m is 0.
+fn regression_rows(
+    rows: &Value,
+    id: u64,
+    latex: &str,
+    degrees: bool,
+) -> (Value, Vec<symbolic::Step>) {
+    use graph_expr::ast::{Expr, Relation, Statement};
+    let none = || (rows.clone(), Vec::new());
+    let Some(all) = rows.as_array() else {
+        return none();
+    };
+    let texts: Vec<(u64, String)> = all
+        .iter()
+        .filter_map(|r| Some((r["id"].as_u64()?, r["latex"].as_str()?.to_owned())))
+        .collect();
+    // List rows of plain numbers: their typed name and entries.
+    let mut lists: Vec<(String, String, Vec<String>)> = Vec::new();
+    for (_, l) in &texts {
+        let Ok(Statement::Relation(Expr::Var(n), Relation::Eq, Expr::List(items))) =
+            graph_expr::parse(l)
+        else {
+            continue;
+        };
+        let Some((typed, body)) = l.split_once('=') else {
+            continue;
+        };
+        let body = body.trim();
+        let inner = body
+            .strip_prefix("\\left[")
+            .and_then(|b| b.strip_suffix("\\right]"))
+            .or_else(|| body.strip_prefix('[').and_then(|b| b.strip_suffix(']')));
+        let Some(inner) = inner else {
+            continue;
+        };
+        let entries: Vec<String> = split_top(inner)
+            .into_iter()
+            .map(|e| e.trim().to_owned())
+            .collect();
+        if entries.len() != items.len() || entries.iter().any(|e| e.parse::<f64>().is_err()) {
+            continue;
+        }
+        lists.push((n, typed.trim().to_owned(), entries));
+    }
+    if lists.len() < 2 {
+        return none();
+    }
+    let reads = names_read(latex);
+    for (reg_id, l) in &texts {
+        if *reg_id == id {
+            continue;
+        }
+        let Ok(Statement::Regression(Expr::Var(yn), _)) = graph_expr::parse(l) else {
+            continue;
+        };
+        let Some((_, rhs)) = l.split_once("\\sim") else {
+            continue;
+        };
+        let rhs = rhs.trim();
+        let Some((_, _, ys)) = lists.iter().find(|(n, ..)| *n == yn) else {
+            continue;
+        };
+        let rhs_names = names_read(rhs);
+        let used: Vec<&(String, String, Vec<String>)> = lists
+            .iter()
+            .filter(|(n, ..)| rhs_names.contains(n))
+            .collect();
+        if used.is_empty() || used.iter().any(|(_, _, v)| v.len() != ys.len()) {
+            continue;
+        }
+        let mut params: Vec<String> = rhs_names
+            .iter()
+            .filter(|n| {
+                n.chars().count() == 1
+                    && n.chars().all(|c| c.is_ascii_alphabetic())
+                    && !matches!(n.as_str(), "e" | "i")
+                    && !lists.iter().any(|(m, ..)| m == *n)
+            })
+            .cloned()
+            .collect();
+        params.sort();
+        if params.is_empty() || params.len() > 4 || !params.iter().any(|p| reads.contains(p)) {
+            continue;
+        }
+        // S = Σ (y_k − f(x_k))², the data put in.
+        let terms: Vec<String> = (0..ys.len())
+            .map(|k| {
+                let mut f = rhs.to_owned();
+                for (_, typed, v) in &used {
+                    f = f.replace(typed.as_str(), &format!("\\left({}\\right)", v[k]));
+                }
+                format!("\\left({}-\\left({f}\\right)\\right)^{{2}}", ys[k])
+            })
+            .collect();
+        let sum = terms.join("+");
+        let mut equations = Vec::new();
+        for p in &params {
+            let d = reply_core(
+                &json!([{"id": 1u64, "latex": sum}]),
+                1,
+                &sum,
+                Some(&format!("diff:{p}")),
+                degrees,
+            );
+            let Some(r) = d["result"].as_str().filter(|_| d["error"].is_null()) else {
+                return none();
+            };
+            let r = r.rsplit('=').next().unwrap_or(r).trim().to_owned();
+            equations.push(format!("{r}=0"));
+        }
+        let letters = params.join(", ");
+        let mut steps = vec![
+            symbolic::Step {
+                note: format!(
+                    "${l}$ fits ${letters}$ by least squares: the sum of the squared misses at the data points is smallest"
+                ),
+                latex: format!("S={sum}"),
+            },
+            symbolic::Step {
+                note: format!("At the smallest $S$ the derivative in each of ${letters}$ is $0$"),
+                latex: equations.join(",\\quad "),
+            },
+        ];
+        let system = equations.join(",");
+        let solved = reply_core(
+            &json!([{"id": 1u64, "latex": system}]),
+            1,
+            &system,
+            None,
+            degrees,
+        );
+        let Some(result) = solved["result"]
+            .as_str()
+            .filter(|_| solved["error"].is_null())
+        else {
+            continue;
+        };
+        let mut values: Vec<(String, String)> = Vec::new();
+        for part in result.split(',') {
+            let part = part.trim().trim_start_matches("\\ ").trim();
+            let Some((n, v)) = part.split_once('=') else {
+                continue;
+            };
+            let (n, v) = (n.trim().to_owned(), v.trim().to_owned());
+            if params.contains(&n) && names_read(&v).is_empty() {
+                values.push((n, v));
+            }
+        }
+        if values.len() != params.len() {
+            continue;
+        }
+        steps.push(symbolic::Step {
+            note: "Solve these equations together".into(),
+            latex: result.to_owned(),
+        });
+        let mut next = texts.iter().map(|(i, _)| *i).max().unwrap_or(0) + 3000;
+        let mut out: Vec<Value> = all
+            .iter()
+            .filter(|r| r["id"].as_u64() != Some(*reg_id))
+            .cloned()
+            .collect();
+        let at = out
+            .iter()
+            .position(|r| r["id"].as_u64() == Some(id))
+            .unwrap_or(out.len());
+        for (k, (n, v)) in values.iter().enumerate() {
+            out.insert(at + k, json!({"id": next, "latex": format!("{n}={v}")}));
+            next += 1;
+        }
+        return (Value::Array(out), steps);
+    }
+    none()
+}
+
 /// The names a row reads.
 fn names_read(latex: &str) -> Vec<String> {
     use graph_expr::ast::Statement;
@@ -709,6 +888,8 @@ fn reply_core(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: boo
     // A differential equation on another row: its solution, so y(2) or
     // lim y(x) here means the solution there.
     let mut solved_first = Vec::new();
+    // (solution used, another solution through the same starting point).
+    let mut second_solution: Option<(String, String)> = None;
     // Letters of differential equations the row calls, to show its
     // working in them.
     let mut called = Vec::new();
@@ -765,6 +946,38 @@ fn reply_core(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: boo
             .collect();
         match ode_feed(&ode, &rest, &its_initial, &source, giac) {
             Some(Feed::Definition(def, steps)) => {
+                // A singular solution through the same starting point is a
+                // second solution there: the row is worked out with it too.
+                if letters.is_none() {
+                    let singular = steps.iter().find(|s| {
+                        s.note
+                            .starts_with("The singular solution passes through the same point")
+                    });
+                    if let Some(s) = singular {
+                        let first = s
+                            .latex
+                            .split("\\quad\\text{or}")
+                            .next()
+                            .unwrap_or("")
+                            .trim();
+                        let negative = def
+                            .split_once('=')
+                            .is_some_and(|(_, b)| b.trim_start().starts_with('-'));
+                        let alt = if let Some(b) = first.strip_prefix("y^{2}=") {
+                            Some(format!(
+                                "y\\left(x\\right)={}\\sqrt{{{b}}}",
+                                if negative { "-" } else { "" }
+                            ))
+                        } else {
+                            first
+                                .strip_prefix("y=")
+                                .map(|b| format!("y\\left(x\\right)={b}"))
+                        };
+                        if let Some(a) = alt {
+                            second_solution = Some((def.clone(), a));
+                        }
+                    }
+                }
                 solved_first.push(symbolic::Step {
                     note: format!("Solve the differential equation ${l}$ on its row first"),
                     latex: typed(&def, letters.as_ref()),
@@ -831,6 +1044,35 @@ fn reply_core(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: boo
         });
     }
     let mut report = solve_in(&source, &others, op, &initial, giac, degrees);
+    // The same row with the other solution through the starting point.
+    if let Some((used, alt)) = &second_solution {
+        if report.error.is_none() {
+            let swapped: Vec<String> = others
+                .iter()
+                .map(|o| if o == used { alt.clone() } else { o.clone() })
+                .collect();
+            let other = solve_in(&source, &swapped, op, &initial, giac, degrees);
+            if other.error.is_some() {
+                report.steps.push(symbolic::Step {
+                    note: format!(
+                        "The other solution through the starting point, ${alt}$, would give a second value, but Solve couldn't work it out for that one"
+                    ),
+                    latex: String::new(),
+                });
+            }
+            if let (Some(a), Some(b), None) = (&report.result, &other.result, &other.error) {
+                if a != b {
+                    report.steps.push(symbolic::Step {
+                        note: format!(
+                            "The other solution through the starting point, ${alt}$, gives a second value"
+                        ),
+                        latex: b.clone(),
+                    });
+                    report.result = Some(format!("{a}\\quad\\text{{or}}\\quad {b}"));
+                }
+            }
+        }
+    }
     // A general solution from Giac, with its constants fitted to the
     // row's starting point.
     if report.error.is_none() && initial.given() {
@@ -3211,6 +3453,40 @@ mod tests {
     }
 
     #[test]
+    fn regression_rows_give_exact_fitted_letters() {
+        // Daily 11-25: the least-squares line through (1, 2), (3, 5), (4, 11)
+        // is m = 39/14, b = −10/7, so f(12) = 32.
+        let r = solve_rows(
+            &[
+                "x_{1}=\\left[1,3,4\\right]",
+                "y_{1}=\\left[2,5,11\\right]",
+                "y_{1}\\sim mx_{1}+b",
+                "m\\cdot12+b",
+            ],
+            &[],
+        );
+        let got = result_of(&r);
+        assert!(got.ends_with("=32"), "{r:#}");
+        let n = notes(&r);
+        assert!(n.iter().any(|s| s.contains("least squares")), "{n:#?}");
+    }
+
+    #[test]
+    fn identity_in_x_matches_coefficients() {
+        // Daily 12-11: d/dx[(x − k)⁵(x + 3)⁷] = (x − k)⁴(x + 3)⁶(px + 1)
+        // for every x gives k = 2 and p = 12.
+        symbolic::set_test_budget(30_000);
+        let latex = "\\frac{d}{dx}\\left(\\left(x-k\\right)^{5}\\left(x+3\\right)^{7}\\right)=\\left(x-k\\right)^{4}\\left(x+3\\right)^{6}\\left(px+1\\right)";
+        let rows = json!([{"id": 1, "latex": latex}]);
+        let r = reply(&rows, 1, latex, Some("solve:k"));
+        expect(
+            &r,
+            "k=2",
+            &["match power by power", "find the other letters"],
+        );
+    }
+
+    #[test]
     fn clairaut_and_quadratic_in_the_derivative() {
         let r = solve_rows(&["y=xy'+(y')^{2}"], &[]);
         expect(
@@ -3228,7 +3504,14 @@ mod tests {
         // (1, √3) gives y(2)² = 9 (the singular solution gives 8).
         let ode = "xy^{2}(y')^{2}-y(x^{2}+y^{2})y'+x(y^{2}+1)=0";
         let r = solve_rows(&[ode, "y(1)=\\sqrt{3}", "y(2)^{2}"], &[]);
-        expect(&r, "9", &["Change letters to $u=x^{2}$"]);
+        expect(
+            &r,
+            "9\\quad\\text{or}\\quad 8",
+            &[
+                "Change letters to $u=x^{2}$",
+                "The other solution through the starting point",
+            ],
+        );
         let r = solve_rows(&["y(1)=\\sqrt{3}", ode], &[]);
         expect(
             &r,

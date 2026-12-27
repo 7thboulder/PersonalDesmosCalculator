@@ -179,8 +179,9 @@ pub fn final_form_in(value: &Sym, shape: Shape, st: &mut Steps) -> Sym {
 
 /// [`final_form`], each step showing `wrap` of the piece being simplified.
 fn final_form_within(value: &Sym, st: &mut Steps, wrap: &dyn Fn(&Sym) -> Sym) -> Sym {
-    let rules: [(Rewrite, Keep); 21] = [
+    let rules: [(Rewrite, Keep); 22] = [
         (exp_of_log, shorter),
+        (square_out_of_root, |old, new| len(new) <= len(old)),
         (pythagorean_root, |old, new| len(new) <= len(old)),
         (reduce_numbers, |old, new| len(new) <= len(old)),
         (perfect_square, |old, new| len(new) <= len(old)),
@@ -749,6 +750,63 @@ fn rationalize(s: &Sym) -> Option<(Sym, String)> {
 /// A square root of a number written with fractions inside, as
 /// √(1 − 1/e), over one denominator and with the denominator out of the
 /// root: √(p/q) = √(pq)/q, which can then cancel (2e√(1 − 1/e) = 2√(e(e − 1))).
+/// √(4p² + 4) = 2√(p² + 1): a square that divides every whole-number
+/// coefficient under a root comes out of it.
+fn square_out_of_root(s: &Sym) -> Option<(Sym, String)> {
+    let factor = |b: &Sym| -> Option<i128> {
+        let Sym::Add(ts) = b else { return None };
+        let mut g: i128 = 0;
+        for t in ts {
+            let c = match t {
+                Sym::Num(q) => *q,
+                Sym::Mul(xs) => xs
+                    .iter()
+                    .filter_map(|x| if let Sym::Num(q) = x { Some(*q) } else { None })
+                    .fold(Q::ONE, |a, q| a.mul(q).unwrap_or(a)),
+                _ => Q::ONE,
+            };
+            if !c.is_int() || c.n == 0 {
+                return None;
+            }
+            let (mut a, mut b) = (g, c.n.abs());
+            while b != 0 {
+                (a, b) = (b, a % b);
+            }
+            g = a;
+        }
+        let mut best = 1;
+        let mut k = 2;
+        while k * k <= g && k < 1000 {
+            if g % (k * k) == 0 {
+                best = k;
+            }
+            k += 1;
+        }
+        (best > 1).then_some(best)
+    };
+    let mut found = false;
+    super::trigint::walk(s, &mut |t| {
+        if let Sym::Pow(b, e) = t {
+            found |= e.as_q() == Q::new(1, 2) && factor(b).is_some();
+        }
+    });
+    if !found {
+        return None;
+    }
+    let out = map(s, &|t| {
+        let Sym::Pow(b, e) = t else { return None };
+        if e.as_q() != Q::new(1, 2) {
+            return None;
+        }
+        let k = factor(b)?;
+        Some(mul2(n(k), sqrt(expand(&div((**b).clone(), n(k * k))))))
+    });
+    Some((
+        nice(&out),
+        "Take a square factor out of the root: $\\sqrt{k^2a}=k\\sqrt{a}$".into(),
+    ))
+}
+
 fn root_of_fraction(s: &Sym) -> Option<(Sym, String)> {
     if !s.is_constant() {
         return None;

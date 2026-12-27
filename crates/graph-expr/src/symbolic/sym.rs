@@ -174,6 +174,8 @@ pub enum Func {
     /// The polygamma function ψ⁽ⁿ⁾, n ≥ 1.
     Polygamma(u8),
     Zeta,
+    /// ζ′(s), the derivative of the zeta function.
+    ZetaPrime,
     Erf,
     Erfc,
     Erfi,
@@ -334,6 +336,11 @@ impl Func {
             Func::Digamma => crate::special::digamma(x),
             Func::Polygamma(m) => polygamma(m, x),
             Func::Zeta => crate::special::zeta(x),
+            Func::ZetaPrime => {
+                let h = 1e-5 * x.abs().max(1.0);
+                let z = crate::special::zeta;
+                (8.0 * (z(x + h) - z(x - h)) - (z(x + 2.0 * h) - z(x - 2.0 * h))) / (12.0 * h)
+            }
             Func::Erf => crate::special::erf(x),
             Func::Erfc => crate::special::erfc(x),
             Func::Erfi => crate::special::erfi(x),
@@ -389,6 +396,7 @@ impl Func {
                 | Func::Digamma
                 | Func::Polygamma(_)
                 | Func::Zeta
+                | Func::ZetaPrime
                 | Func::Erf
                 | Func::Erfc
                 | Func::Erfi
@@ -1664,6 +1672,10 @@ fn special_value(f: Func, a: &Sym) -> Option<Sym> {
         Func::Zeta => {
             let q = q?;
             q.is_int().then(|| zeta_int(q.n)).flatten()
+        }
+        // ζ′(0) = −ln(2π)/2.
+        Func::ZetaPrime if a.is_zero() => {
+            Some(div(neg(func(Func::Ln, mul2(n(2), var("pi")))), n(2)))
         }
         Func::Erf | Func::Erfi | Func::Si if a.is_zero() => Some(n(0)),
         Func::Erfc if a.is_zero() => Some(n(1)),
