@@ -308,6 +308,24 @@ jobs:
           public static class Ink {
               [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
               [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+              [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+              [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+              delegate bool Each(IntPtr h, IntPtr p);
+              [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr p);
+              // The process's largest visible top-level window (its main
+              // window handle can read 0 for the app's window).
+              public static R Largest(int pid) {
+                  R best = new R();
+                  EnumWindows((h, _) => {
+                      uint owner; GetWindowThreadProcessId(h, out owner);
+                      R r;
+                      if (owner == pid && IsWindowVisible(h) && GetWindowRect(h, out r) &&
+                          (long)(r.Rt - r.L) * (r.B - r.T) > (long)(best.Rt - best.L) * (best.B - best.T))
+                          best = r;
+                      return true;
+                  }, IntPtr.Zero);
+                  return best;
+              }
               // Pixels in the area that are coloured (a curve) and that
               // are not near white (curves, grid lines, axes, labels).
               public static int[] Count(Bitmap bmp, Rectangle a) {
@@ -336,10 +354,9 @@ jobs:
           # The graph is the window's right side (the expression list is
           # 380 px on the left). A white graph, as once seen on a real PC
           # with every engine check passing, has nothing coloured there.
-          $p.Refresh()
-          $r = New-Object Ink+R
+          $r = [Ink]::Largest($p.Id)
           $graph = $null
-          if ([Ink]::GetWindowRect($p.MainWindowHandle, [ref]$r)) {
+          if ($r.Rt -gt $r.L) {
             $w = $r.Rt - $r.L; $h = $r.B - $r.T
             $area = [System.Drawing.Rectangle]::FromLTRB(
               [Math]::Max(0, $r.L + [int]($w * 0.55)), [Math]::Max(0, $r.T + [int]($h * 0.2)),
