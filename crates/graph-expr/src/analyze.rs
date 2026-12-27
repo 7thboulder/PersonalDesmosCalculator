@@ -3055,6 +3055,22 @@ impl Env {
                 self.geo_row(&mut row, &value);
             }
             Err(e) => {
+                // `H_n = …` with no n of its own defines H at any
+                // subscript, so it is a definition, not a missing n: only
+                // its other letters can be missing.
+                let indexed = crate::subscripts::indexed(name).and_then(|(key, param)| {
+                    let f = self.funcs.get(&key)?;
+                    (f.params == [param.clone()]).then(|| (param, Rc::clone(f)))
+                });
+                if let Some((param, f)) = indexed {
+                    let bindings: HashMap<String, Val> =
+                        [(param, Val::num(Low::Const(1.0)))].into_iter().collect();
+                    let mut problems = Problems::default();
+                    self.lower(&f.body, &bindings, PARAM_ONLY, &mut problems);
+                    row.missing = slider_names(&problems.missing);
+                    row.error = problems.first_message();
+                    return row;
+                }
                 row.error = Some(e);
                 row.missing = self.missing_in(expr);
             }
@@ -5766,6 +5782,11 @@ impl Env {
                     .filter(|_| !bindings.contains_key(name))
                     .cloned()
                 else {
+                    // A cached value must be worked out again once f is
+                    // defined.
+                    if !bindings.contains_key(name) {
+                        self.record(Read::Missing(name.clone()));
+                    }
                     problems.error(format!(
                         "'{name}' is not a function, so {name}' has no meaning"
                     ));
@@ -6002,31 +6023,34 @@ impl Env {
                         problems.used.extend(used);
                         return v;
                     }
-                    let before = (problems.errors.len(), problems.missing.len());
-                    let used_before = problems.used.len();
                     self.recording.push(Vec::new());
                     // The result is remembered by what it read, its own
                     // definition included.
                     self.record(Read::Func(name.clone(), Rc::clone(&f)));
                     // Inside the function body only its parameters (and the
-                    // caller's graph variables) are in scope.
-                    let v = self.lower_with(body, &lowered, free, depth + 1, problems, visiting);
+                    // caller's graph variables) are in scope. Its problems
+                    // are gathered apart: the caller may already hold the
+                    // same message, and a call that had one must not be
+                    // remembered as clean.
+                    let mut inner = Problems::default();
+                    let v = self.lower_with(body, &lowered, free, depth + 1, &mut inner, visiting);
                     // A parameter named x or y stands for its argument, whose
                     // own graph variables were counted as it was read: f(t)
                     // with f(x) = x² reads t, not x.
-                    let mut i = used_before;
-                    while i < problems.used.len() {
-                        if params.iter().any(|p| p == problems.used[i]) {
-                            problems.used.remove(i);
-                        } else {
-                            i += 1;
-                        }
+                    inner.used.retain(|u| !params.iter().any(|p| p == u));
+                    let clean = inner.errors.is_empty() && inner.missing.is_empty();
+                    let used = inner.used.clone();
+                    for e in inner.errors {
+                        problems.error(e);
                     }
+                    for m in &inner.missing {
+                        problems.missing(m);
+                    }
+                    problems.used.extend(inner.used);
                     let deps = self.recording.pop().unwrap_or_default();
                     self.record_all(&deps);
                     if let (Some(k), Some(any)) = (key, any) {
-                        if (problems.errors.len(), problems.missing.len()) == before {
-                            let used = problems.used[used_before..].to_vec();
+                        if clean {
                             let k = if used.is_empty() { any } else { k };
                             self.remember_call(k, v.clone(), used, deps);
                         }
@@ -7012,7 +7036,9 @@ impl Env {
                 }
             };
         }
-        if self.funcs.contains_key(name) {
+        if let Some(f) = self.funcs.get(name).cloned() {
+            // Worked out again if f stops being a function.
+            self.record(Read::Func(name.to_owned(), f));
             problems.error(format!("'{name}' is a function; give it an argument"));
             return Val::nan();
         }
