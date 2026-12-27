@@ -44,11 +44,55 @@ pub struct GraphCurve {
     pub row: u64,
     pub program: Program,
     pub axis: Axis,
+    /// The Dirac deltas in it, drawn as arrows.
+    pub spikes: Vec<graph_expr::Spike>,
     /// Changes when the curve does, so its drawn lines can be kept.
     pub key: u64,
     pub color: [f32; 4],
     pub width: f32,
     pub style: LineStyle,
+}
+
+/// The arrows a curve's Dirac deltas draw in view `[x0, x1, y0, y1]`:
+/// for each impulse a shaft from the curve, as long as its weight, and
+/// two strokes of head. Derivatives of δ have no arrow.
+fn spike_arrows(c: &GraphCurve, view: [f64; 4], vp: &Viewport, scale: f32) -> Vec<Vec<[f64; 2]>> {
+    let [x0, x1, y0, y1] = view;
+    let across = c.axis == Axis::Y;
+    let (lo, hi) = if across { (y0, y1) } else { (x0, x1) };
+    // World units per pixel along and across the curve's variable.
+    let px = (x1 - x0) / vp.width_px.max(1.0) * scale as f64;
+    let py = (y1 - y0) / vp.height_px.max(1.0) * scale as f64;
+    let (along, up) = if across { (py, px) } else { (px, py) };
+    let mut out = Vec::new();
+    for s in c.spikes.iter().filter(|s| s.order == 0) {
+        let found = graph_expr::compile::impulses(
+            &mut |which, t| {
+                if which == 0 {
+                    s.at.eval(t)
+                } else {
+                    s.weight.eval(t)
+                }
+            },
+            lo,
+            hi,
+            0,
+        );
+        for (r, w) in found.into_iter().flatten() {
+            let base = c.program.eval(r);
+            if !base.is_finite() || !w.is_finite() || w == 0.0 {
+                continue;
+            }
+            let tip = base + w;
+            let head = (10.0 * up).min(0.4 * w.abs());
+            let back = tip - head * w.signum();
+            let wing = 5.0 * along;
+            let pt = |t: f64, v: f64| if across { [v, t] } else { [t, v] };
+            out.push(vec![pt(r, base), pt(r, tip)]);
+            out.push(vec![pt(r - wing, back), pt(r, tip), pt(r + wing, back)]);
+        }
+    }
+    out
 }
 
 /// One parametric or polar curve ready to draw.
@@ -1042,6 +1086,7 @@ impl Engine {
                         graph_expr::Axis::X => Axis::X,
                         graph_expr::Axis::Y => Axis::Y,
                     },
+                    spikes: curve.spikes.clone(),
                     key: mix(curve.program.fingerprint(), curve.axis as u64),
                     color,
                     width,
@@ -1672,6 +1717,16 @@ impl Engine {
                     .map(move |line| (line, g))
             })
             .collect();
+        // Each Dirac delta is an arrow up from the curve, as tall as its weight.
+        let spike_lines: Vec<(Vec<[f64; 2]>, &GraphCurve)> = self
+            .curves
+            .iter()
+            .flat_map(|c| {
+                spike_arrows(c, [x0, x1, y0, y1], vp, scale)
+                    .into_iter()
+                    .map(move |line| (line, c))
+            })
+            .collect();
         let mut points: Vec<Points> = self
             .points
             .iter()
@@ -1684,6 +1739,14 @@ impl Engine {
                 line: p.line,
             })
             .collect();
+        points.extend(spike_lines.iter().map(|(line, c)| Points {
+            points: line,
+            color: c.color,
+            size: 0.0,
+            style: PointStyle::Filled,
+            dots: false,
+            line: Some((c.width, LineStyle::Solid)),
+        }));
         points.extend(geo_lines.iter().map(|(line, g)| Points {
             points: line,
             color: g.color,

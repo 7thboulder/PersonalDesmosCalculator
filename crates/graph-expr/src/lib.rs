@@ -33,7 +33,8 @@ pub use analyze::{
     set_random_seed, Axis, Bulb, Cache, ColumnAnalysis, ColumnInput, Compare, ComplexPlot, Curve,
     Curve3, Fit, Fractal, Implicit3, Mode, Move, NewValue, Ode, ParamSurface, Parameter,
     Parametric, Power, Recurrence, Recurrence3, Region, RowAnalysis, RowInput, RowKind, Seed,
-    StatKind, StatOptions, StatsOut, Surface, ToolOptions, Value, MAX_ODE_ORDER, RIEMANN_METHODS,
+    Spike, StatKind, StatOptions, StatsOut, Surface, ToolOptions, Value, MAX_ODE_ORDER,
+    RIEMANN_METHODS,
 };
 pub use compile::Program;
 pub use interval::Interval;

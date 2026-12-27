@@ -535,6 +535,18 @@ other function:
 | `F(φ,k)`, `E(φ,k)`, `Pi(n,φ,k)`, `Pi(n,k)` | incomplete elliptic integrals of the first, second and third kind, and the complete third kind (type `Pi` for Π) |
 | `sn(u,k)`, `cn(u,k)`, `dn(u,k)` | Jacobi elliptic functions |
 | `H_n(`, `L_n(` | Struve and modified Struve functions of any real order |
+| `delta(` | the Dirac delta δ(x) (and δ'(x)): rows draw each impulse as an arrow as tall as its weight, and integrals pick out its weight, so ∫ f(x)δ(x − a) dx = f(a) |
+| `H(`, `u(` | the Heaviside step, ½ at 0 (`u` only while nothing else in the graph uses u); d/dx H(x) is δ(x) |
+| `δ_{mn}`, `delta(m,n)` | the Kronecker delta |
+| `sinc(`, `rect(`, `tri(` | sin(x)/x, the unit box and the unit triangle |
+| `S(`, `C(` | the Fresnel integrals |
+| `Gamma(s,x)`, `gamma(s,x)` | the upper and lower incomplete gamma functions |
+| `P_n(`, `T_n(`, `U_n(`, `hermite(n,x)`, `laguerre(n,x)` | Legendre, Chebyshev (both kinds), Hermite and Laguerre polynomials of whole degree n |
+
+Solve sifts deltas out of integrals and cuts integrals at each step (with
+the working shown), solves linear ODEs pushed by δ(x − a) or switched on by
+H(x − a), writes Pₙ, Tₙ, Uₙ, Hermite and Laguerre polynomials and Γ(n, x) out
+in full, and passes δ and H to Giac for Laplace transforms.
 
 Solve knows their derivatives, writes ∫ dx/√(a − b sin²x) and ∫ √(a − b sin²x) dx
 as F and E, and works integrals from 0 to ∞ of xᵃ(ln x)ʲ times a Bessel or

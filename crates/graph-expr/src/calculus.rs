@@ -179,6 +179,10 @@ pub fn derivative(e: &Low, v: &Low) -> Low {
             },
         ),
         Low::Integral {
+            how: Accum::Dirac(_),
+            ..
+        } => numeric_derivative(e, v),
+        Low::Integral {
             how: Accum::Integral,
             hole,
             body,
@@ -315,6 +319,34 @@ fn call_derivative(e: &Low, f: Builtin, args: &[Low], v: &Low) -> Low {
         (Ci, 1) => one(div(call(Cos, a()), a())),
         (Ei, 1) => one(div(call(Exp, a()), a())),
         (Li, 1) => one(div(c(1.0), call(Ln, a()))),
+        // A step's slope is an impulse at its jump: H'(x) = δ(x), and each
+        // derivative of δ is one order higher.
+        (Heaviside, 1) => one(call(Dirac, a())),
+        (Dirac, 1) => one(Low::Call(Dirac, vec![a(), c(1.0)])),
+        (Dirac, 2) => one(Low::Call(Dirac, vec![a(), add(args[1].clone(), c(1.0))])),
+        (Rect, 1) => one(sub(
+            call(Dirac, add(a(), c(0.5))),
+            call(Dirac, sub(a(), c(0.5))),
+        )),
+        (Tri, 1) => one(neg(mul(
+            call(Sign, a()),
+            call(Heaviside, sub(c(1.0), call(Abs, a()))),
+        ))),
+        (Kronecker, _) => c(0.0),
+        // (x cos x − sin x) / x², which tends to 0 at x = 0.
+        (Sinc, 1) => one(div(
+            sub(mul(a(), call(Cos, a())), call(Sin, a())),
+            add(sq(&a()), c(1e-300)),
+        )),
+        (FresnelS, 1) => one(call(Sin, mul(c(std::f64::consts::FRAC_PI_2), sq(&a())))),
+        (FresnelC, 1) => one(call(Cos, mul(c(std::f64::consts::FRAC_PI_2), sq(&a())))),
+        // ∂/∂x Γ(s, x) = −x^{s−1}e^{−x}; γ(s, x) gains what Γ loses.
+        (GammaUpper | GammaLower, 2) if !mentions(&args[0], v) => {
+            let (s, x) = (args[0].clone(), args[1].clone());
+            let slope = mul(pow(x.clone(), sub(s, c(1.0))), call(Exp, neg(x)));
+            let slope = if f == GammaUpper { neg(slope) } else { slope };
+            mul(slope, d(&args[1]))
+        }
         (Gamma, 1) => one(mul(e.clone(), call(Digamma, a()))),
         // W' = W / (x (1 + W))
         (LambertW, 1) => one(div(e.clone(), mul(a(), add(c(1.0), e.clone())))),

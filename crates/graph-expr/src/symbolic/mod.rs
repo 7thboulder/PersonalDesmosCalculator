@@ -9,6 +9,7 @@ pub mod diff;
 mod extrema;
 pub mod feed;
 pub mod fourier;
+mod impulse;
 pub(crate) mod infinite;
 pub mod integrate;
 mod inverse;
@@ -2265,6 +2266,10 @@ fn integral_op(s: &Sym, v: &str, bounds: Option<(Bound, Bound)>, st: &mut Steps)
         _ => s.clone(),
     };
     let s = &simplify_first(s, "integrand", st);
+    // δ sifts out a value and H cuts the interval.
+    if let Some(done) = impulse::integral(s, v, &bounds, st) {
+        return done;
+    }
     if let Some((Bound::At(lo), Bound::Infinite(i))) = &bounds {
         if lo.is_zero() && *i > 0.0 {
             if let Some(done) = mellin::integral(s, v, st) {

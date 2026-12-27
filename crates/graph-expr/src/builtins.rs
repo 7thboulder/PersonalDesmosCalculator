@@ -109,6 +109,34 @@ pub enum Builtin {
     JacobiSn,
     JacobiCn,
     JacobiDn,
+    /// The Dirac delta δ(x): 0 away from 0, an impulse of weight 1 at 0.
+    /// An optional second argument is how many times it was
+    /// differentiated, δ⁽ⁿ⁾(x). Integrals and graphs treat it specially.
+    Dirac,
+    /// The Heaviside step H(x): 0 for x < 0, 1 for x > 0, ½ at 0.
+    Heaviside,
+    /// The Kronecker delta δ_{mn}: 1 when m = n, else 0.
+    Kronecker,
+    /// sinc x = sin(x)/x, 1 at 0.
+    Sinc,
+    /// The box rect(x): 1 for |x| < ½, ½ at the edges, 0 outside.
+    Rect,
+    /// The triangle tri(x) = max(1 − |x|, 0).
+    Tri,
+    /// The Fresnel integrals S(x) = ∫₀ˣ sin(πt²/2) dt and C(x).
+    FresnelS,
+    FresnelC,
+    /// The upper and lower incomplete gamma functions Γ(s, x), γ(s, x).
+    GammaUpper,
+    GammaLower,
+    /// Orthogonal polynomials of degree n, the degree first: Legendre
+    /// Pₙ(x), Chebyshev Tₙ(x) and Uₙ(x), Hermite Hₙ(x) (physicists') and
+    /// Laguerre Lₙ(x).
+    Legendre,
+    ChebyshevT,
+    ChebyshevU,
+    Hermite,
+    Laguerre,
     /// The real and imaginary parts of Γ and ζ at a complex number,
     /// for complex rows. They take (re, im) and are never typed.
     GammaRe,
@@ -206,6 +234,14 @@ const NAMES: &[(&str, Builtin)] = &[
     ("sn", JacobiSn),
     ("cn", JacobiCn),
     ("dn", JacobiDn),
+    ("sinc", Sinc),
+    ("rect", Rect),
+    ("tri", Tri),
+    ("hermite", Hermite),
+    ("laguerre", Laguerre),
+    ("legendre", Legendre),
+    ("heaviside", Heaviside),
+    ("dirac", Dirac),
     // Li_s(x), with the order as a subscript.
     ("Li", Polylog),
 ];
@@ -226,6 +262,13 @@ pub fn from_letter(name: &str, args: usize) -> Option<Builtin> {
         ("E", 2) => EllipticEInc,
         ("Pi", 2) => EllipticPi,
         ("Pi", 3) => EllipticPiInc,
+        ("Gamma", 2) => GammaUpper,
+        ("gamma", 2) => GammaLower,
+        ("delta", 1) => Dirac,
+        ("delta", 2) => Kronecker,
+        ("H", 1) => Heaviside,
+        ("S", 1) => FresnelS,
+        ("C", 1) => FresnelC,
         _ => return None,
     })
 }
@@ -241,9 +284,13 @@ pub fn letter_function(name: &str) -> bool {
 }
 
 /// The function of an order a subscripted letter names: the Bessel J, Y,
-/// I, K or the Struve H, L.
+/// I, K, the Struve H, L, or the Legendre Pₙ and Chebyshev Tₙ, Uₙ
+/// polynomials of degree n.
 pub fn bessel(letter: &str) -> Option<Builtin> {
     Some(match letter {
+        "P" => Legendre,
+        "T" => ChebyshevT,
+        "U" => ChebyshevU,
         "J" => BesselJ,
         "Y" => BesselY,
         "I" => BesselI,
@@ -317,6 +364,15 @@ impl Builtin {
             EllipticPi | EllipticPiInc => "Π",
             StruveH => "H",
             StruveL => "L",
+            Dirac | Kronecker => "δ",
+            Heaviside => "H",
+            FresnelS => "S",
+            FresnelC => "C",
+            GammaUpper => "Γ",
+            GammaLower => "γ",
+            Legendre => "P",
+            ChebyshevT => "T",
+            ChebyshevU => "U",
             Dist(_, op) => match op {
                 stats::DistOp::Pdf => "pdf",
                 stats::DistOp::Cdf | stats::DistOp::CdfBetween => "cdf",
@@ -336,7 +392,9 @@ impl Builtin {
         let (min, max) = match self {
             LogBase | Root | Mod | NCr | NPr | Beta | BesselJ | BesselY | BesselI | BesselK
             | StruveH | StruveL | EllipticF | EllipticEInc | EllipticPi | JacobiSn | JacobiCn
-            | JacobiDn | Polylog | GammaRe | GammaIm | ZetaRe | ZetaIm => (2, 2),
+            | JacobiDn | Polylog | GammaRe | GammaIm | ZetaRe | ZetaIm | Kronecker | GammaUpper
+            | GammaLower | Legendre | ChebyshevT | ChebyshevU | Hermite | Laguerre => (2, 2),
+            Dirac => (1, 2),
             Arctan | Round => (1, 2),
             EllipticPiInc => (3, 3),
             Min | Max | Gcd | Lcm | Mean | Median | Total | Length => (1, usize::MAX),
@@ -550,6 +608,21 @@ impl Builtin {
             GammaIm => special::gamma_complex(special::C::new(x, a[1])).im,
             ZetaRe => special::zeta_complex(special::C::new(x, a[1])).re,
             ZetaIm => special::zeta_complex(special::C::new(x, a[1])).im,
+            Dirac => special::dirac(x),
+            Heaviside => special::heaviside(x),
+            Kronecker => special::kronecker(x, a[1]),
+            Sinc => special::sinc(x),
+            Rect => special::rect(x),
+            Tri => special::tri(x),
+            FresnelS => special::fresnel(x).0,
+            FresnelC => special::fresnel(x).1,
+            GammaUpper => special::gamma_upper(x, a[1]),
+            GammaLower => special::gamma_lower(x, a[1]),
+            Legendre => special::legendre(x, a[1]),
+            ChebyshevT => special::chebyshev_t(x, a[1]),
+            ChebyshevU => special::chebyshev_u(x, a[1]),
+            Hermite => special::hermite(x, a[1]),
+            Laguerre => special::laguerre(x, a[1]),
         }
     }
 }
