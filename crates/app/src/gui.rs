@@ -726,6 +726,7 @@ impl Running {
         Space {
             three_d: self.three_d(),
             geometry: self.engine.geometry,
+            physics: self.engine.physics,
             view: Some(BoxView::of(&self.view3)),
             settings: self.engine.grid.clone(),
         }
@@ -742,13 +743,16 @@ impl Running {
     fn set_mode_named(&mut self, mode: &str) {
         let three_d = mode == "3d";
         let geometry = mode == "geometry";
+        let physics = mode == "physics";
         self.engine.mode = if three_d { Mode::ThreeD } else { Mode::Flat };
         self.engine.geometry = geometry;
-        if !geometry {
+        self.engine.physics = physics;
+        if !geometry && !physics {
             self.geo_tool = false;
         }
         self.doc.mode_changed(three_d);
         self.doc.geometry_changed(geometry);
+        self.doc.physics_changed(physics);
         self.update_title();
         self.run_script(&format!("window.engine.mode('{mode}')"));
         if self.rows_received {
@@ -772,6 +776,8 @@ impl Running {
             "3d"
         } else if space.geometry {
             "geometry"
+        } else if space.physics {
+            "physics"
         } else {
             "2d"
         });
@@ -925,7 +931,7 @@ impl Running {
         }
         self.interact.scale = self.window.scale_factor();
         // A geometry tool builds objects from clicks instead.
-        if self.geo_tool && self.engine.geometry {
+        if self.geo_tool && (self.engine.geometry || self.engine.physics) {
             let reach = GEO_REACH_PX * self.window.scale_factor();
             let hit = self.engine.geometry_hit(&self.viewport, [x, y], reach);
             // Round to about a pixel, as dragged points are.
@@ -1746,6 +1752,8 @@ impl Running {
                     "3d"
                 } else if self.engine.geometry {
                     "geometry"
+                } else if self.engine.physics {
+                    "physics"
                 } else {
                     "2d"
                 };
@@ -1958,6 +1966,14 @@ impl Running {
                     let reply = crate::solve::reply(&rows, 0, &latex, op.as_deref());
                     let reply = serde_json::json!({ "token": token, "reply": reply });
                     format!("window.daily.solved({reply})")
+                });
+            }
+            Some("physics") => {
+                // Solving can take a moment; drawing is quick but shares the path.
+                let msg = value.clone();
+                self.in_background(move || {
+                    let reply = crate::physics::reply(&msg);
+                    format!("window.physics && window.physics.reply({reply})")
                 });
             }
             Some("practiceInit" | "practiceSave") => {
@@ -2357,6 +2373,7 @@ impl Running {
         self.apply_space(Space {
             three_d: self.three_d(),
             geometry: self.engine.geometry,
+            physics: self.engine.physics,
             view: None,
             settings: Default::default(),
         });

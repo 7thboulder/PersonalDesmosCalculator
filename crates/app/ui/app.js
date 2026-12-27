@@ -423,6 +423,7 @@
         }
         if (r.kind === 'note') return { id: r.id, latex: '', note: r.text.value };
         if (r.kind === 'script') return window.scriptRows.saved(r);
+        if (r.kind === 'physics') return window.physicsRows.saved(r);
         if (r.kind === 'matrix') {
           return Object.assign(styleOf(r), {
             id: r.id, latex: r.field.latex(),
@@ -4346,6 +4347,9 @@
     } else if (b.dataset.add === 'folder') {
       addFolder(at, '').title.focus();
       sendRows();
+    } else if (b.dataset.add === 'physics' && window.physicsRows) {
+      window.physicsRows.add(at, null);
+      sendRows();
     } else if (b.dataset.add === 'script' && window.scriptRows) {
       window.scriptRows.add(at, null).text.focus();
       sendRows();
@@ -4803,6 +4807,11 @@
         addNote(i, s.note).inFolder = !!s.inFolder;
         return;
       }
+      if (s.physics && typeof s.physics === 'object' && window.physicsRows) {
+        var pr = window.physicsRows.add(i, s.physics);
+        if (pr) pr.inFolder = !!s.inFolder;
+        return;
+      }
       if (s.script && typeof s.script === 'object' && window.scriptRows) {
         var sr = window.scriptRows.add(i, s.script);
         if (sr) sr.inFolder = !!s.inFolder;
@@ -4876,6 +4885,7 @@
       b.classList.toggle('on', b.dataset.mode === mode);
     });
     if (window.geometry) window.geometry.mode(mode);
+    if (window.physics) window.physics.mode(mode);
   }
   modeButtons.forEach(function (b) {
     b.addEventListener('mousedown', function (e) { e.preventDefault(); });
@@ -4884,6 +4894,8 @@
       if (was === b.dataset.mode) return;
       showMode(b.dataset.mode);
       send({ type: 'mode', mode: b.dataset.mode });
+      // Physics starts with a problem row to draw into.
+      if (b.dataset.mode === 'physics' && window.physicsRows) window.physicsRows.ensure();
       // Geometry starts as desmos.com/geometry does: plain paper, angles
       // in degrees. Leaving it brings the grid and axes back.
       if (b.dataset.mode === 'geometry') {

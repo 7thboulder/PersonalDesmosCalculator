@@ -91,6 +91,7 @@ pub fn problem_json(p: &Problem) -> Value {
         "value": p.value,
         "hints": p.hints,
         "steps": steps,
+        "scene": p.scene.as_ref().map(crate::physics::scene_json),
     })
 }
 
