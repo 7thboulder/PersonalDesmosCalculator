@@ -2715,7 +2715,7 @@ fn has_pole(s: &Sym) -> bool {
 /// The limit of `f` at a from one side (side −1: from below), when the
 /// values settle on a whole number or a known constant.
 fn one_sided_value(f: &Sym, v: &str, a: f64, side: f64) -> Option<Sym> {
-    let vals: Vec<f64> = (2..=7)
+    let vals: Vec<f64> = (2..=11)
         .map(|k| f.at(v, a + side * 10f64.powi(-k) * a.abs().max(1.0)))
         .collect();
     if !vals.iter().all(|x| x.is_finite()) {

@@ -702,12 +702,33 @@ pub fn tan_sub(e: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Sym> {
     let den = add2(n(1), powi(tv.clone(), 2));
     // sin x = t cos x, and cos²x = 1/(1 + t²).
     let cos = sqrt(div(n(1), den.clone()));
-    let in_t = mul2(
-        marked
-            .subs(&ps, &mul2(tv.clone(), pc.clone()))
-            .subs(&pc, &cos),
-        div(n(1), den),
-    );
+    let with_c = marked.subs(&ps, &mul2(tv.clone(), pc.clone()));
+    // When it is cosᵏx times a function of t alone (as sin x/(sin x +
+    // cos x)³ is, with k = −2), take cosᵏx = (1 + t²)^{−k/2} out whole
+    // instead of putting a root in for each cos x.
+    let degree = {
+        let at = |tt: f64, c: f64| {
+            with_c.eval(&|nm: &str| match nm {
+                "\u{6}c" => Some(c),
+                _ if nm == t => Some(tt),
+                _ => None,
+            })
+        };
+        let ks: Vec<f64> = [0.3, 0.8, 1.7]
+            .iter()
+            .map(|&tt| (at(tt, 2.0) / at(tt, 1.0)).abs().log2())
+            .collect();
+        let k = ks[0].round();
+        (ks.iter().all(|x| x.is_finite() && (x - k).abs() < 1e-9) && (k as i128) % 2 == 0)
+            .then_some(k as i128)
+    };
+    let in_t = match degree {
+        Some(k) => mul2(
+            with_c.subs(&pc, &n(1)),
+            pow(den.clone(), n(-k / 2 - 1)),
+        ),
+        None => mul2(with_c.subs(&pc, &cos), div(n(1), den)),
+    };
     let in_t = together(&expand(&in_t));
     let (top, bottom) = num_den(&in_t);
     let in_t = div(expand(&top), expand(&bottom));

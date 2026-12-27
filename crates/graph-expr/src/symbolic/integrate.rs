@@ -128,6 +128,18 @@ pub(super) fn integ(e: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Sy
     // xᵏeᵃˣ: straight to parts, not a substitution u = eᵃˣ that only
     // turns it into lnᵏu.
     if let Some((m, _, b)) = super::ode::uc_shape(e, v) {
+        if m >= 3 && b.is_zero() {
+            if let Some(r) = tabular(e, v, m) {
+                st.push(
+                    format!(
+                        "Integrate by parts {m} times (tabular method): differentiate ${}$ down to a constant and integrate the exponential each time, with alternating signs",
+                        latex(&powi(var(v), m as i128))
+                    ),
+                    format!("{}={}", ii(e, v), latex(&r)),
+                );
+                return Some(r);
+            }
+        }
         if m >= 1 && b.is_zero() {
             if let Some(r) = parts(e, v, st, depth) {
                 return Some(r);
@@ -1308,4 +1320,31 @@ fn quadratic_power(e: &Sym, v: &str, st: &mut Steps) -> Option<Sym> {
     }
     st.push("Put the pieces together", format!("{}={}", ii(e, v), latex(&out)));
     Some(out)
+}
+
+/// ∫ c·xᵐe^{ax} dx = c·e^{ax} Σⱼ (−1)ʲ m!/(m−j)! x^{m−j}/a^{j+1}: parts m
+/// times at once.
+fn tabular(e: &Sym, v: &str, m: usize) -> Option<Sym> {
+    let (_, a, _) = super::ode::uc_shape(e, v)?;
+    if a.is_zero() || a.has(v) {
+        return None;
+    }
+    let x = var(v);
+    let g = exp(mul2(a.clone(), x.clone()));
+    let c = nice(&div(e.clone(), mul2(powi(x.clone(), m as i128), g.clone())));
+    if c.has(v) {
+        return None;
+    }
+    let mut terms = Vec::new();
+    let mut fall: i128 = 1;
+    for j in 0..=m {
+        let sign = if j % 2 == 0 { 1 } else { -1 };
+        terms.push(div(
+            mul2(n(sign * fall), powi(x.clone(), (m - j) as i128)),
+            pow(a.clone(), n(j as i128 + 1)),
+        ));
+        fall *= (m - j) as i128;
+    }
+    let out = nice(&mul(vec![c, g, add(terms)]));
+    trigint::same_derivative(&out, e, v).then_some(out)
 }

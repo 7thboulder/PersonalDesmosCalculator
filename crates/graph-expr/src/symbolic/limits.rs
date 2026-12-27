@@ -741,14 +741,17 @@ fn repeated_lhopital(top: &Sym, bottom: &Sym, v: &str, a: &Sym, st: &mut Steps) 
 fn erf_terms_at_infinity(f: &Sym, v: &str, sign: i8) -> Option<Sym> {
     let mut has_erf = false;
     let mut has_atan = false;
+    let mut has_ln = false;
     super::trigint::walk(f, &mut |t| match t {
+        Sym::Fn(Func::Ln, a) if **a == var(v) && sign > 0 => has_ln = true,
         Sym::Fn(Func::Erf | Func::Erfc, a) if a.has(v) => has_erf = true,
         Sym::Fn(Func::Atan, a) if a.has(v) => has_atan = true,
         _ => {}
     });
-    if !has_erf && !has_atan {
+    if !has_erf && !has_atan && !has_ln {
         return None;
     }
+    let log = var("\u{5}L");
     let (top, bottom) = num_den(f);
     let mut total = Vec::new();
     for t in expand(&top).terms() {
@@ -773,14 +776,16 @@ fn erf_terms_at_infinity(f: &Sym, v: &str, sign: i8) -> Option<Sym> {
         });
         let swapped = nice(&swapped);
         if swapped.has(v) {
-            // A rational part: its limit is read off the top degrees.
-            let (p, q) = num_den(&swapped);
+            // A rational part: its limit is read off the top degrees
+            // (powers of ln x count as constants: any power beats them).
+            let marked = swapped.subs(&func(Func::Ln, var(v)), &log);
+            let (p, q) = num_den(&marked);
             if let (Some(pc), Some(qc)) = (poly::coeffs(&expand(&p), v), poly::coeffs(&expand(&q), v)) {
                 if pc.iter().chain(qc.iter()).all(|c| !c.has(v)) && !qc.is_empty() {
                     if pc.len() < qc.len() {
                         continue;
                     }
-                    if pc.len() == qc.len() {
+                    if pc.len() == qc.len() && !marked.has("\u{5}L") {
                         total.push(div(pc[pc.len() - 1].clone(), qc[qc.len() - 1].clone()));
                         continue;
                     }
@@ -798,8 +803,8 @@ fn erf_terms_at_infinity(f: &Sym, v: &str, sign: i8) -> Option<Sym> {
         }
     }
     let value = nice(&add(total));
-    let far_at = if has_atan { 1e7 } else { 6.0 };
+    let far_at = if has_atan || has_ln { 1e7 } else { 6.0 };
     let far = f.eval(&|nm: &str| (nm == v).then_some(f64::from(sign) * far_at));
-    let tol = if has_atan { 1e-5 } else { 1e-6 };
+    let tol = if has_atan || has_ln { 1e-5 } else { 1e-6 };
     (far.is_finite() && (far - value.value()).abs() < tol * (1.0 + value.value().abs())).then_some(value)
 }
