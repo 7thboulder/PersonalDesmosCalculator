@@ -358,6 +358,15 @@ pub mod dialogs {
         save_panel("pdf", Some(start))
     }
 
+    /// Where to save a GIF or a video (`extension` gif or mp4), suggesting
+    /// `start`.
+    pub fn save_video(_window: &Window, start: &Path, extension: &str) -> Option<PathBuf> {
+        if let Some(dir) = start.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        save_panel(extension, Some(start))
+    }
+
     /// Saves a math document somewhere new, suggesting `start`.
     pub fn save_doc(_window: &Window, start: &Path) -> Option<PathBuf> {
         if let Some(dir) = start.parent() {

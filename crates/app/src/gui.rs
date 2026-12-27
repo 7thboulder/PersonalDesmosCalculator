@@ -10,6 +10,7 @@ use crate::graphs;
 use crate::headless;
 use crate::interact::{Effect, Interaction};
 use crate::interact3;
+use crate::record;
 use graph_core::controls::{self, Button};
 use graph_core::three::Facing;
 use graph_core::{build_scene_cached, LineCache, TextAtlas, View3, Viewport};
@@ -34,7 +35,22 @@ mod macos;
 mod windows;
 #[cfg(target_os = "macos")]
 use macos as platform;
-use platform::{dialogs, documents_dir, open_file, pdf, show_error};
+use platform::{dialogs, documents_dir, open_file, pdf};
+
+/// Set while the smoke test runs: errors are kept for its report instead of
+/// opening a message box, which nobody would close on a test machine.
+static SMOKE_ERRORS: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);
+
+fn show_error(message: &str) {
+    if let Ok(mut kept) = SMOKE_ERRORS.lock() {
+        if let Some(list) = kept.as_mut() {
+            eprintln!("error: {message}");
+            list.push(message.to_owned());
+            return;
+        }
+    }
+    platform::show_error(message);
+}
 #[cfg(windows)]
 use windows as platform;
 
@@ -114,6 +130,11 @@ const DAILY_PAGE_TIMEOUT: Duration = Duration::from_secs(25);
 const DAILY_HINT_WAIT: Duration = Duration::from_secs(6);
 
 pub fn run(options: Options) -> Result<(), String> {
+    if options.smoke_test.is_some() {
+        if let Ok(mut kept) = SMOKE_ERRORS.lock() {
+            *kept = Some(Vec::new());
+        }
+    }
     let event_loop = EventLoop::<UserEvent>::with_user_event()
         .build()
         .map_err(|e| format!("could not start the event loop: {e}"))?;
@@ -260,6 +281,12 @@ struct Running {
     /// last changed, for drafting meshes.
     drawn_generation: u64,
     last_change3: Option<Instant>,
+    /// A GIF or video export drawing its frames in the background.
+    export: Option<record::Running>,
+    /// The graph being recorded as it is used, and the buffer each frame
+    /// is read back through.
+    recording: Option<record::Recording>,
+    capture: Option<(wgpu::Buffer, u32)>,
 }
 
 /// A press on a 3D graph, until it is released.
@@ -596,6 +623,9 @@ impl Running {
             smooth_due: None,
             drawn_generation: 0,
             last_change3: None,
+            export: None,
+            recording: None,
+            capture: None,
         };
         let area = state.graph_area();
         state.viewport = Viewport::new(area.width as f64, area.height as f64);
@@ -1238,13 +1268,16 @@ impl Running {
                     );
                 }
             }
-            controls::draw_controls(
-                area.width as f32,
-                scale,
-                !self.view3.is_home(),
-                self.hover_button,
-                &mut extra,
-            );
+            // A recording shows the graph without the corner buttons.
+            if self.recording.is_none() {
+                controls::draw_controls(
+                    area.width as f32,
+                    scale,
+                    !self.view3.is_home(),
+                    self.hover_button,
+                    &mut extra,
+                );
+            }
             let (gpu, renderer, renderer3) = (&self.gpu, &mut self.renderer, &mut self.renderer3);
             let mut scene_time = Duration::ZERO;
             let vertices = self.engine.with_frame_3d(
@@ -1262,6 +1295,7 @@ impl Running {
                         .sum::<usize>()
                 },
             );
+            self.capture(&frame.texture);
             self.present(frame, start, scene_time, vertices);
             self.show_bounds(false);
             self.show_sims();
@@ -1296,13 +1330,15 @@ impl Running {
                     build_scene_cached(viewport, scale, plot, text, lines)
                 })
         };
-        controls::draw_controls(
-            self.viewport.width_px as f32,
-            scale,
-            !self.is_home_2d(),
-            self.hover_button,
-            &mut scene.vertices,
-        );
+        if self.recording.is_none() {
+            controls::draw_controls(
+                self.viewport.width_px as f32,
+                scale,
+                !self.is_home_2d(),
+                self.hover_button,
+                &mut scene.vertices,
+            );
+        }
         let scene_time = start.elapsed();
 
         let view = frame.texture.create_view(&Default::default());
@@ -1334,6 +1370,7 @@ impl Running {
             &fractals,
             &mut self.shader,
         );
+        self.capture(&frame.texture);
         self.present(frame, start, scene_time, scene.vertices.len());
         self.show_sims();
         // Particles drift along vector fields' flow lines, and simulations
@@ -1385,6 +1422,245 @@ impl Running {
                 self.update_time.as_secs_f64() * 1000.0
             ));
         }
+    }
+
+    /// What the GIF and video box needs: the sliders it can sweep, the
+    /// graph's size and how wide the view is.
+    fn record_info(&mut self) {
+        let area = self.graph_area();
+        let vp = self.saved_viewport();
+        let format_ok = capture_format(self.config.format).is_some()
+            && self
+                .surface
+                .get_capabilities(&self.gpu.adapter)
+                .usages
+                .contains(wgpu::TextureUsages::COPY_SRC);
+        let name = self
+            .doc
+            .path
+            .as_deref()
+            .and_then(|p| p.file_stem())
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "graph".into());
+        let info = serde_json::json!({
+            "threeD": self.three_d(),
+            "sliders": record::sliders(&self.rows, &self.engine),
+            "width": area.width,
+            "height": area.height,
+            "scale": self.window.scale_factor(),
+            "viewWidth": if self.three_d() {
+                2.0 * self.view3.half[0]
+            } else {
+                vp.units_per_px * vp.width_px
+            },
+            "homeWidth": if self.three_d() {
+                2.0 * self.view3.home().half[0]
+            } else {
+                let home = self.home_2d();
+                home.units_per_px * home.width_px
+            },
+            "extreme": self.engine.grid.extreme_zoom,
+            "canRecord": format_ok,
+            "busy": self.recording.is_some()
+                || self.export.as_ref().is_some_and(|j| !j.done.load(std::sync::atomic::Ordering::Relaxed)),
+            "name": name,
+        });
+        self.run_script(&format!("window.recorder && window.recorder.info({info})"));
+    }
+
+    /// Asks where to save, then starts an export (or a recording).
+    fn record_start(&mut self, value: &serde_json::Value) {
+        let busy = self.recording.is_some()
+            || self
+                .export
+                .as_ref()
+                .is_some_and(|j| !j.done.load(std::sync::atomic::Ordering::Relaxed));
+        if busy {
+            return;
+        }
+        self.flush_rows();
+        let format = record::Format::named(value["format"].as_str().unwrap_or("gif"));
+        let stem = self
+            .doc
+            .path
+            .as_deref()
+            .and_then(|p| p.file_stem())
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "graph".into());
+        let folder = self
+            .doc
+            .path
+            .as_deref()
+            .and_then(|p| p.parent())
+            .map(PathBuf::from)
+            .unwrap_or_else(documents_dir);
+        let start = folder.join(format!("{stem}.{}", format.extension()));
+        let Some(mut path) = dialogs::save_video(&self.window, &start, format.extension()) else {
+            self.run_script(
+                "window.recorder && window.recorder.done({cancelled: true, unasked: true})",
+            );
+            return;
+        };
+        if record::Format::of(&path) != Some(format) {
+            path.set_extension(format.extension());
+        }
+        let fps = value["fps"].as_f64().unwrap_or(30.0);
+        let proxy = self.proxy.clone();
+        let report = move |script: String| {
+            let _ = proxy.send_event(UserEvent::Script(script));
+        };
+        let area = self.graph_area();
+        if value["motion"]["kind"] == "live" {
+            match record::Recording::start(path, format, area.width, area.height, fps, report) {
+                Ok(rec) => {
+                    self.config.usage |= wgpu::TextureUsages::COPY_SRC;
+                    self.surface.configure(&self.gpu.device, &self.config);
+                    let padded = (area.width * 4).div_ceil(256) * 256;
+                    let buffer = self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("recording readback"),
+                        size: (padded * area.height) as u64,
+                        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                        mapped_at_creation: false,
+                    });
+                    self.capture = Some((buffer, padded));
+                    self.recording = Some(rec);
+                    self.run_script("window.recorder && window.recorder.recording(true)");
+                    self.window.request_redraw();
+                }
+                Err(e) => {
+                    let e = serde_json::json!({ "error": e });
+                    self.run_script(&format!("window.recorder && window.recorder.done({e})"));
+                }
+            }
+            return;
+        }
+        let motion = match record::Motion::from_json(&value["motion"]) {
+            Ok(m) => m,
+            Err(e) => {
+                let e = serde_json::json!({ "error": e });
+                self.run_script(&format!("window.recorder && window.recorder.done({e})"));
+                return;
+            }
+        };
+        let custom = value["size"][0].as_u64().zip(value["size"][1].as_u64());
+        let (width, height, scale) = match custom {
+            Some((w, h)) => {
+                let (w, h) = (w.clamp(16, 4096) as u32, h.clamp(16, 4096) as u32);
+                (w, h, (w.min(h) as f32 / 720.0).clamp(1.0, 3.0))
+            }
+            None => (area.width, area.height, self.window.scale_factor() as f32),
+        };
+        let job = record::Job {
+            graph: record::Graph {
+                rows: self.rows.clone(),
+                grid: self.engine.grid.clone(),
+                mode: self.engine.mode,
+                geometry: self.engine.geometry,
+                viewport: self.viewport,
+                anchor: self.engine.anchor.clone(),
+                view3: self.view3,
+                scale,
+            },
+            motion,
+            path,
+            format,
+            width,
+            height,
+            fps,
+            seconds: value["seconds"].as_f64().unwrap_or(4.0),
+        };
+        self.export = Some(record::start(&self.gpu, job, report));
+    }
+
+    /// Ends a recording: its file is finished in the background.
+    fn record_stop(&mut self) {
+        let Some(rec) = self.recording.take() else {
+            return;
+        };
+        rec.stop();
+        self.capture = None;
+        self.config.usage.remove(wgpu::TextureUsages::COPY_SRC);
+        self.surface.configure(&self.gpu.device, &self.config);
+        self.run_script("window.recorder && window.recorder.recording(false)");
+        self.window.request_redraw();
+    }
+
+    /// While recording, reads the graph's part of the frame just drawn
+    /// back from the GPU and hands it to the recording.
+    fn capture(&mut self, texture: &wgpu::Texture) {
+        let Some(size) = self.recording.as_ref().map(|r| (r.width, r.height)) else {
+            return;
+        };
+        let area = self.graph_area();
+        if (area.width, area.height) != size {
+            // A recording keeps one size: resizing the window ends it.
+            self.record_stop();
+            self.run_script(
+                "window.recorder && window.recorder.note('The window changed size, so the recording stopped there.')",
+            );
+            return;
+        }
+        let (Some(rec), Some((buffer, padded))) = (&self.recording, &self.capture) else {
+            return;
+        };
+        let Some(swap) = capture_format(self.config.format) else {
+            return;
+        };
+        let (width, height, padded) = (rec.width, rec.height, *padded);
+        let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: area.x,
+                    y: area.y,
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.gpu.queue.submit(Some(encoder.finish()));
+        let slice = buffer.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| ());
+        if self
+            .gpu
+            .device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .is_err()
+        {
+            return;
+        }
+        let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+        if let Ok(data) = slice.get_mapped_range() {
+            for row in data.chunks(padded as usize) {
+                pixels.extend_from_slice(&row[..(width * 4) as usize]);
+            }
+        }
+        buffer.unmap();
+        if pixels.len() != (width * height * 4) as usize {
+            return;
+        }
+        for px in pixels.chunks_exact_mut(4) {
+            if swap {
+                px.swap(0, 2);
+            }
+            px[3] = 255;
+        }
+        rec.frame(pixels);
     }
 
     /// Has the engine read the rows the panel last sent, if it hasn't
@@ -1544,6 +1820,19 @@ impl Running {
             Some("complexDefault") => {
                 self.docs.complex = value["value"].clone();
                 self.remember_docs();
+            }
+            Some("recordInfo") => self.record_info(),
+            Some("recordStart") => self.record_start(&value),
+            Some("recordCancel") => {
+                if let Some(job) = &self.export {
+                    job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            Some("recordStop") => self.record_stop(),
+            Some("recordOpen") => {
+                if let Some(path) = value["path"].as_str() {
+                    open_file(std::path::Path::new(path));
+                }
             }
             Some("listWidth") => {
                 if let Some(width) = value["width"].as_f64().filter(|w| w.is_finite()) {
@@ -2932,6 +3221,17 @@ fn finish_smoke_test(state: Option<&Running>, path: &std::path::Path) -> Result<
             )
         }
     };
+    let errors = SMOKE_ERRORS
+        .lock()
+        .ok()
+        .and_then(|k| k.clone())
+        .unwrap_or_default();
+    let ok = ok && errors.is_empty();
+    let report = if errors.is_empty() {
+        report
+    } else {
+        format!("{report}errors shown:\n{}\n", errors.join("\n---\n"))
+    };
     let report = format!(
         "{}\n{report}",
         if ok {
@@ -2973,4 +3273,15 @@ fn now_stamp() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs().to_string())
         .unwrap_or_default()
+}
+
+/// Whether a window of this pixel format can be recorded, and whether its
+/// pixels come blue first (and need swapping to RGBA).
+fn capture_format(format: wgpu::TextureFormat) -> Option<bool> {
+    use wgpu::TextureFormat as F;
+    match format {
+        F::Bgra8Unorm | F::Bgra8UnormSrgb => Some(true),
+        F::Rgba8Unorm | F::Rgba8UnormSrgb => Some(false),
+        _ => None,
+    }
 }

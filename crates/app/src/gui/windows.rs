@@ -294,6 +294,20 @@ pub mod dialogs {
         run_dialog(window, true, Some(start), None, filter, "pdf")
     }
 
+    /// Where to save a GIF or a video (`extension` gif or mp4), suggesting
+    /// `start`.
+    pub fn save_video(window: &Window, start: &Path, extension: &str) -> Option<PathBuf> {
+        if let Some(dir) = start.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let filter = if extension == "mp4" {
+            "MP4 videos (*.mp4)\0*.mp4\0All files (*.*)\0*.*\0\0"
+        } else {
+            "GIF animations (*.gif)\0*.gif\0All files (*.*)\0*.*\0\0"
+        };
+        run_dialog(window, true, Some(start), None, filter, extension)
+    }
+
     /// Saves a math document somewhere new, suggesting `start`.
     pub fn save_doc(window: &Window, start: &Path) -> Option<PathBuf> {
         if let Some(dir) = start.parent() {
