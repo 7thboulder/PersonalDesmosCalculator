@@ -1084,7 +1084,8 @@ fn quadratic_fraction_sym(t: &Sym, v: &str, st: &mut Steps) -> Option<Sym> {
         mul2(b.clone(), b.clone()),
         mul(vec![n(4), a.clone(), c.clone()]),
     ));
-    if !(disc.value() < 0.0) || !a.value().is_finite() {
+    let dv = disc.value();
+    if dv.is_nan() || dv >= 0.0 || !a.value().is_finite() {
         return None;
     }
     let big_b = ct.get(1).cloned().unwrap_or(n(0));

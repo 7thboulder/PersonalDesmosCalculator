@@ -3267,12 +3267,13 @@ mod tests {
         expect(&r, "\\frac{27}{4}", &[]);
         let r = solve_with(&[("y'=2+\\left(2x-y+1\\right)^{2}", Some("(1,2)"), &[])]);
         assert_eq!(result_of(&r), "y=2x-\\frac{1}{x}+1", "{r:#}");
-        // arctan(√2±1) become exact angles.
+        // arctan(√2±1) become exact angles (now worked natively, over the
+        // two quadratic factors of 1 + x⁴).
         let r = solve_with(&[("\\int_{0}^{1}\\frac{1+x+x^{2}+x^{3}}{1+x^{4}}dx", None, &[])]);
         expect(
             &r,
             "\\frac{2\\ln\\left(2\\right)+2\\sqrt{2}\\pi+\\pi}{8}",
-            &["Check it: differentiate"],
+            &["Factor the bottom by completing the square"],
         );
     }
 
@@ -4062,5 +4063,164 @@ mod tests {
             &[],
         );
         expect(&r, "\\frac{4}{3}", &["so everything is about $g$"]);
+    }
+
+    #[test]
+    fn differential_rows_in_any_letter() {
+        // Daily 12-27: A' = A(1 − A), A(0) = 1/4, A(T) = 3/4 is a logistic
+        // ODE in A, so T = 2 ln 3 (A(T) was read as A·T before).
+        for ode in [
+            "A'=A\\left(1-A\\right)",
+            "\\frac{dA}{dt}=A\\left(1-A\\right)",
+        ] {
+            let r = solve_rows(
+                &[
+                    ode,
+                    "A\\left(0\\right)=\\frac{1}{4}",
+                    "A\\left(T\\right)=\\frac{3}{4}",
+                ],
+                &[],
+            );
+            expect(&r, "T=2\\ln\\left(3\\right)", &["Separate the variables"]);
+        }
+        // Similar: P' = 2P through (0, 3) gives P(1) = 3e².
+        let r = solve_rows(&["P'=2P", "P(0)=3", "P(1)"], &[]);
+        expect(&r, "3e^{2}", &[]);
+    }
+
+    #[test]
+    fn critical_points_checked_restricted_and_at_corners() {
+        // Daily 12-27: f = arcsin((sin x + cos x)/√2)/x for x > π/4. Squaring
+        // gave x = −π/8 and 3π/8, which aren't critical; the extrema are
+        // the corners x = π/4 + kπ.
+        let row = "f\\left(x\\right)=\\frac{1}{x}\\sin^{-1}\\left(\\frac{1}{\\sqrt{2}}\\sin\\left(x\\right)+\\frac{1}{\\sqrt{2}}\\cos\\left(x\\right)\\right)\\left\\{x>\\frac{\\pi}{4}\\right\\}";
+        let r = reply(&json!([{"id": 1, "latex": row}]), 1, row, Some("critical"));
+        let got = result_of(&r);
+        assert!(
+            got.contains("\\frac{2}{8k+1}")
+                && got.contains("k\\ge1")
+                && !got.contains("\\frac{3\\pi}{8}"),
+            "{r:#}"
+        );
+        let n = notes(&r);
+        assert!(n.iter().any(|s| s.contains("came from squaring")), "{n:#?}");
+        assert!(n.iter().any(|s| s.contains("a corner")), "{n:#?}");
+        // 1 − 2 sin x cos x = 0 only touches zero: it was "no real solution".
+        let r = reply(
+            &json!([{"id": 1, "latex": "1-2\\cos(x)\\sin(x)"}]),
+            1,
+            "1-2\\cos(x)\\sin(x)",
+            Some("roots:x"),
+        );
+        expect(
+            &r,
+            "x=\\pi k+\\frac{\\pi}{4}",
+            &["$2\\sin u\\cos u=\\sin 2u$"],
+        );
+    }
+
+    #[test]
+    fn alternating_sums_and_quartic_integrals() {
+        // Daily 12-27: the sum of f at its extrema, Σ f(π/4 + nπ), is
+        // Σ 2(−1)ⁿ/(4n+1) = π/(2√2) + ln(1+√2)/√2 − 2.
+        let r = solve_rows(
+            &[
+                "f\\left(x\\right)=\\frac{1}{x}\\sin^{-1}\\left(\\frac{1}{\\sqrt{2}}\\sin\\left(x\\right)+\\frac{1}{\\sqrt{2}}\\cos\\left(x\\right)\\right)",
+                "\\sum_{n=1}^{\\infty}f\\left(\\frac{\\pi}{4}+n\\pi\\right)",
+            ],
+            &[],
+        );
+        let got = result_of(&r);
+        assert!(got.contains("\\approx-0.266054025"), "{r:#}");
+        assert!(!got.starts_with("\\approx"), "{r:#}");
+        let n = notes(&r);
+        assert!(n.iter().any(|s| s.contains("is a whole number")), "{n:#?}");
+        assert!(n.iter().any(|s| s.contains("geometric series")), "{n:#?}");
+        // Similar: Σ (−1)ⁿ/(3n+1) = (3 ln 2 + √3π)/9, and Leibniz's π/4.
+        let r = solve_rows(&["\\sum_{n=0}^{\\infty}\\frac{(-1)^{n}}{3n+1}"], &[]);
+        expect(&r, "\\frac{3\\ln\\left(2\\right)+\\sqrt{3}\\pi}{9}", &[]);
+        let r = solve_rows(&["\\sum_{n=0}^{\\infty}\\frac{(-1)^{n}}{2n+1}"], &[]);
+        expect(&r, "\\frac{\\pi}{4}", &[]);
+        // ∫₀¹ 1/(1+t⁴) natively: x⁴ + 1 = (x² + √2x + 1)(x² − √2x + 1), and
+        // the logs combine to 2√2 ln(√2 + 1).
+        let r = solve_rows(&["\\int_{0}^{1}\\frac{1}{1+t^{4}}dt"], &[]);
+        expect(
+            &r,
+            "\\frac{2\\sqrt{2}\\ln\\left(\\sqrt{2}+1\\right)+\\sqrt{2}\\pi}{8}",
+            &[
+                "Factor the bottom by completing the square",
+                "Combine the logs",
+            ],
+        );
+        assert!(!notes(&r).iter().any(|s| s.contains("Giac")), "{r:#}");
+        let r = solve_rows(
+            &["\\sqrt{2}\\ln\\left(4\\sqrt{2}+8\\right)-\\sqrt{2}\\ln\\left(8-4\\sqrt{2}\\right)"],
+            &[],
+        );
+        expect(
+            &r,
+            "2\\sqrt{2}\\ln\\left(\\sqrt{2}+1\\right)",
+            &["write what is inside as a square"],
+        );
+    }
+
+    #[test]
+    fn wave_on_a_half_line_with_an_end_row() {
+        // Daily 12-21: u_tt = u_xx for x ≥ 0 with u_tt + 12u = 7u_x at x = 0:
+        // u(ln 2, 2 ln 2) = 155/64 (d'Alembert on the whole line gave 147/64).
+        let r = solve_rows(
+            &[
+                "\\frac{\\partial^{2}u}{\\partial t^{2}}=\\frac{\\partial^{2}u}{\\partial x^{2}}",
+                "u(x,0)=3(1-e^{-x})^{2}",
+                "u_{t}(x,0)=6e^{-x}(1-e^{-x})",
+                "u_{tt}(0,t)+12u(0,t)=7u_{x}(0,t)",
+                "u(\\ln(2),2\\ln(2))",
+            ],
+            &[],
+        );
+        expect(&r, "\\frac{155}{64}", &["There is a row for the end"]);
+        // Similar, speed 2 and a Robin end u_x = u: H' + 2H = −2e^{−2t}.
+        let r = solve_rows(
+            &[
+                "\\frac{\\partial^{2}u}{\\partial t^{2}}=4\\frac{\\partial^{2}u}{\\partial x^{2}}",
+                "u(x,0)=e^{-x}",
+                "u_{t}(x,0)=0",
+                "u_{x}(0,t)=u(0,t)",
+                "u(1,1)",
+            ],
+            &[],
+        );
+        expect(&r, "\\frac{1-e^{2}}{2e^{3}}", &[]);
+    }
+
+    #[test]
+    fn principal_logs_degrees_dots_and_pole_bounds() {
+        // Daily 12-23: Log² of −e^{2πix}(1−uv)/(1+uv) over the unit cube is
+        // −π⁴/48, never 0 (the antiderivative jumped a branch cut).
+        let r = solve_rows(
+            &["\\int_{0}^{1}\\int_{0}^{1}\\int_{0}^{1}\\frac{\\ln\\left(-e^{2\\pi ix}\\frac{1-uv}{1+uv}\\right)^{2}}{1-u^{2}v^{2}}dxdudv"],
+            &[],
+        );
+        expect(&r, "-\\frac{\\pi^{4}}{48}", &["principal logarithm"]);
+        // Daily 12-27: the degree sign.
+        let r = solve_rows(&["\\int_{0}^{180}\\sin\\left(x^{\\circ}\\right)dx"], &[]);
+        expect(&r, "\\frac{360}{\\pi}", &[]);
+        let r = solve_rows(&["\\sin\\left(30^{\\circ}\\right)"], &[]);
+        expect(&r, "\\frac{1}{2}", &[]);
+        // Daily 12-27: 1 + x + x² + … + x²⁰²⁶ reads, and the common factor
+        // x²⁰²⁷ − 1 cancels: 2 − e.
+        let r = solve_rows(
+            &["\\int_{1}^{e}\\frac{x^{-1}-x^{2026}}{1+x+x^{2}+...+x^{2026}}dx"],
+            &[],
+        );
+        expect(&r, "2-e", &["Cancel the common factor $x^{2027}-1$"]);
+        let r = solve_rows(&["1+x+x^{2}+...+x^{5}"], &[]);
+        expect(&r, "x^{5}+x^{4}+x^{3}+x^{2}+x+1", &[]);
+        // Daily 12-21 and 12-27: tan(π/2) at a bound is a limit, giving 1.
+        let r = solve_rows(
+            &["\\int_{0}^{\\frac{\\pi}{2}}\\frac{\\ln\\left(1+\\tan\\left(x\\right)\\right)}{1+\\sin\\left(2x\\right)}dx"],
+            &[],
+        );
+        expect(&r, "1", &["use its limit from inside the interval"]);
     }
 }

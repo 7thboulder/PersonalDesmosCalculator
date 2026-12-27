@@ -519,15 +519,6 @@ pub(super) fn run(
         return None;
     }
     let pw = locate(source, others, defs)?;
-    // A piecewise function only called at numbers, as f(−2): each call
-    // takes the piece that holds there (see convert).
-    if pw.row.is_some() && !source.contains("\\left\\{") {
-        if let Ok(crate::ast::Statement::Expr(e)) = crate::parse(source) {
-            if super::convert::to_sym(&e, defs).is_ok_and(|s| s.is_constant()) {
-                return None;
-            }
-        }
-    }
     // A function defined by itself, f(n) = {n=0: 1, 2f(n−1)+1}, is a
     // recurrence, which Solve reads on its own.
     if let Some(f) = &pw.func {

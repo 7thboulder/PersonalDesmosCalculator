@@ -335,7 +335,12 @@ fn derivatives_info(toks: Vec<Tok>) -> (Vec<Tok>, Option<(String, bool)>) {
                 j += 1;
                 let (top, used) = power(&toks, j).unwrap_or((1, 0));
                 j += used;
-                let v = unknown(toks.get(j))?;
+                // dA/dt, but df/dt stays the derivative of a function f.
+                let v = unknown(toks.get(j)).filter(|l| {
+                    matches!(l.as_str(), "x" | "y" | "z" | "t")
+                        || greek_unknown(l)
+                        || l.chars().all(|c| c.is_ascii_uppercase())
+                })?;
                 j += 1;
                 if toks.get(j) != Some(&Tok::RBrace) || toks.get(j + 1) != Some(&Tok::LBrace) {
                     return None;

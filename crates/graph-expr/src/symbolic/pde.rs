@@ -1783,11 +1783,15 @@ fn half_line(
     let h = if order == 0 {
         nice(&div(forcing, coef[0].clone()))
     } else {
-        let mut init = super::Initial::default();
-        init.seeds = Some(format!("\\left(0,{}\\right)", latex(&h0)));
-        if order == 2 {
-            init.derivs = vec![latex(&h1)];
-        }
+        let init = super::Initial {
+            seeds: Some(format!("\\left(0,{}\\right)", latex(&h0))),
+            derivs: if order == 2 {
+                vec![latex(&h1)]
+            } else {
+                Vec::new()
+            },
+            ..Default::default()
+        };
         let r = super::run_row(&ode, &[], Some("ode"), &init);
         let ans = r
             .answer
