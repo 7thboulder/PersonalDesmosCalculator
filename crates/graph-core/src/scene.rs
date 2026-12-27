@@ -106,6 +106,36 @@ pub enum PointStyle {
     Filled,
     Open,
     Cross,
+    /// Desmos's other point shapes.
+    Square,
+    Plus,
+    Triangle,
+    Diamond,
+    Star,
+}
+
+/// A filled shape round `c`: a fan of triangles to each corner, given as
+/// offsets from the centre in order.
+fn fan(c: [f32; 2], corners: &[[f32; 2]], color: [f32; 4], out: &mut Vec<Vertex>) {
+    for i in 0..corners.len() {
+        let (a, b) = (corners[i], corners[(i + 1) % corners.len()]);
+        out.push(Vertex::solid(c, color));
+        out.push(Vertex::solid([c[0] + a[0], c[1] + a[1]], color));
+        out.push(Vertex::solid([c[0] + b[0], c[1] + b[1]], color));
+    }
+}
+
+/// The corners of a regular shape: `n` corners at radius `r`, every other
+/// one at `inner` times r for a star, the first straight up.
+fn corners(n: usize, r: f32, inner: Option<f32>) -> Vec<[f32; 2]> {
+    let count = if inner.is_some() { 2 * n } else { n };
+    (0..count)
+        .map(|i| {
+            let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::TAU / count as f32;
+            let k = if i % 2 == 1 { inner.unwrap_or(1.0) } else { 1.0 };
+            [r * k * a.cos(), r * k * a.sin()]
+        })
+        .collect()
 }
 
 /// Points in world coordinates, all drawn alike.
@@ -197,6 +227,35 @@ pub enum MarkKind {
     /// A point's name, as geometry shows it: plain text in the point's
     /// colour, up and to the right.
     Name,
+    /// A point's label from its style menu: plain text in its colour, at a
+    /// size (Desmos's small 0, medium 1, large 2) and a place beside the
+    /// point (see `LabelPlace`).
+    Label { size: u8, place: LabelPlace },
+}
+
+/// Where a point's label goes, as Desmos's label orientation picks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LabelPlace {
+    #[default]
+    Default,
+    Above,
+    Below,
+    Left,
+    Right,
+    Center,
+}
+
+impl LabelPlace {
+    pub fn from_name(name: &str) -> LabelPlace {
+        match name {
+            "above" => LabelPlace::Above,
+            "below" => LabelPlace::Below,
+            "left" => LabelPlace::Left,
+            "right" => LabelPlace::Right,
+            "center" => LabelPlace::Center,
+            _ => LabelPlace::Default,
+        }
+    }
 }
 
 /// A point drawn over everything else, with an optional coordinate label.
@@ -640,6 +699,8 @@ pub fn build_scene_cached(
         grid: ref settings,
         steps,
     } = *plot;
+    // Projector mode draws every line and label bigger, as Desmos does.
+    let scale = if settings.projector { scale * 1.4 } else { scale };
     let mut out = Vec::with_capacity(64 * 1024);
     let (w, h) = (vp.width_px as f32, vp.height_px as f32);
     fill_rect(0.0, 0.0, w, h, BACKGROUND, &mut out);
@@ -751,6 +812,44 @@ pub fn build_scene_cached(
     if settings.x_axis && (0.0..=h).contains(&oy) {
         stroke_polyline(&[[0.0, oy], [w, oy]], axis_w, AXIS, &mut out);
     }
+    // Arrows and labels at the axes' ends, as Desmos's settings add them.
+    let head = 9.0 * scale;
+    let arrow = |tip: [f32; 2], dir: [f32; 2], out: &mut Vec<Vertex>| {
+        let back = [tip[0] - dir[0] * head, tip[1] - dir[1] * head];
+        let side = [-dir[1] * head * 0.45, dir[0] * head * 0.45];
+        fill_polygon(
+            &[tip, [back[0] + side[0], back[1] + side[1]], [back[0] - side[0], back[1] - side[1]]],
+            AXIS,
+            out,
+        );
+    };
+    if settings.x_axis && (0.0..=h).contains(&oy) {
+        if settings.x_arrows >= 1 {
+            arrow([w - 1.0, oy], [1.0, 0.0], &mut out);
+        }
+        if settings.x_arrows >= 2 {
+            arrow([1.0, oy], [-1.0, 0.0], &mut out);
+        }
+        if !settings.x_label.is_empty() && text.has_font() {
+            let size = (16.0 * scale).round();
+            let tw = text.measure(&settings.x_label, size);
+            let x = w - tw - 6.0 * scale - if settings.x_arrows > 0 { head } else { 0.0 };
+            text.draw(&settings.x_label, size, 2.0 * scale, x, oy - 8.0 * scale, AXIS, &mut out);
+        }
+    }
+    if settings.y_axis && (0.0..=w).contains(&ox) {
+        if settings.y_arrows >= 1 {
+            arrow([ox, 1.0], [0.0, -1.0], &mut out);
+        }
+        if settings.y_arrows >= 2 {
+            arrow([ox, h - 1.0], [0.0, 1.0], &mut out);
+        }
+        if !settings.y_label.is_empty() && text.has_font() {
+            let size = (16.0 * scale).round();
+            let y = 18.0 * scale + if settings.y_arrows > 0 { head } else { 0.0 };
+            text.draw(&settings.y_label, size, 2.0 * scale, ox + 8.0 * scale, y, AXIS, &mut out);
+        }
+    }
 
     let shade_after = out.len();
     if settings.polar {
@@ -861,7 +960,11 @@ pub fn build_scene_cached(
     }
     for mark in marks {
         if let (MarkKind::Name, Some(label)) = (mark.kind, &mark.label) {
-            draw_name(vp, scale, mark, label, text, &mut out);
+            draw_name(vp, scale, mark, label, 1, LabelPlace::Default, text, &mut out);
+            continue;
+        }
+        if let (MarkKind::Label { size, place }, Some(label)) = (mark.kind, &mark.label) {
+            draw_name(vp, scale, mark, label, size, place, text, &mut out);
             continue;
         }
         if let Some(label) = &mark.label {
@@ -1181,6 +1284,22 @@ fn draw_points(vp: &Viewport, scale: f32, set: &Points, out: &mut Vec<Vertex>) {
                 disc(c, r, set.color, out);
                 disc(c, r * 0.55, BACKGROUND, out);
             }
+            PointStyle::Square => {
+                let a = r * 0.85;
+                fan(c, &[[-a, -a], [a, -a], [a, a], [-a, a]], set.color, out);
+            }
+            PointStyle::Diamond => fan(c, &corners(4, r * 1.1, None), set.color, out),
+            PointStyle::Triangle => {
+                let mut t = corners(3, r * 1.15, None);
+                t.iter_mut().for_each(|p| p[1] += r * 0.2);
+                fan(c, &t, set.color, out);
+            }
+            PointStyle::Star => fan(c, &corners(5, r * 1.25, Some(0.45)), set.color, out),
+            PointStyle::Plus => {
+                let (a, k) = (r * 0.95, (r * 0.45).max(1.0));
+                stroke_polyline(&[[c[0] - a, c[1]], [c[0] + a, c[1]]], k, set.color, out);
+                stroke_polyline(&[[c[0], c[1] - a], [c[0], c[1] + a]], k, set.color, out);
+            }
             PointStyle::Cross => {
                 let (a, k) = (r * 0.8, (r * 0.45).max(1.0));
                 stroke_polyline(
@@ -1216,17 +1335,20 @@ fn draw_mark(vp: &Viewport, scale: f32, mark: &Mark, out: &mut Vec<Vertex>) {
             disc(c, 7.5 * scale, BACKGROUND, out);
             disc(c, 6.0 * scale, mark.color, out);
         }
-        MarkKind::Note | MarkKind::Name => {}
+        MarkKind::Note | MarkKind::Name | MarkKind::Label { .. } => {}
     }
 }
 
 /// A point's name beside it, in its colour, with a white halo so lines
 /// under it don't hide it.
+#[allow(clippy::too_many_arguments)]
 fn draw_name(
     vp: &Viewport,
     scale: f32,
     mark: &Mark,
     label: &str,
+    size: u8,
+    place: LabelPlace,
     text: &mut TextAtlas,
     out: &mut Vec<Vertex>,
 ) {
@@ -1237,8 +1359,20 @@ fn draw_name(
     if !(sx.is_finite() && sy.is_finite()) {
         return;
     }
-    let size = (16.0 * scale).round();
-    let (x, y) = (sx as f32 + 7.0 * scale, sy as f32 - 7.0 * scale);
+    let size = ([13.0, 16.0, 22.0][size.min(2) as usize] * scale).round();
+    let width = text.measure(label, size);
+    let (sx, sy) = (sx as f32, sy as f32);
+    let gap = 7.0 * scale;
+    // The baseline sits about a third of the size below the text's middle.
+    let mid = size * 0.35;
+    let (x, y) = match place {
+        LabelPlace::Default => (sx + gap, sy - gap),
+        LabelPlace::Above => (sx - width / 2.0, sy - gap - size * 0.2),
+        LabelPlace::Below => (sx - width / 2.0, sy + gap + size * 0.8),
+        LabelPlace::Left => (sx - gap - width, sy + mid),
+        LabelPlace::Right => (sx + gap, sy + mid),
+        LabelPlace::Center => (sx - width / 2.0, sy + mid),
+    };
     text.draw(label, size, 2.0 * scale, x, y, mark.color, out);
 }
 

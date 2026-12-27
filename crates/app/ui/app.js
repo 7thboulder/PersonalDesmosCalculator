@@ -189,7 +189,10 @@
       // Curves through a list of points.
       'spline curvefit ' +
       // Moves for 3D fractals: the Mandelbox's folds, quaternion powers.
-      'boxfold spherefold qpow'
+      'boxfold spherefold qpow ' +
+      // More of Desmos's names: repeat (freq), inverse cdf, the z
+      // proportion test, 3D spheres and triangles, and the OK colour spaces.
+      'repeat inversecdf zproptest sphere triangle okhsv oklab oklch'
   };
 
   // Whether a subscript block is the one under lim, as in lim_{x→0}.
@@ -381,6 +384,8 @@
       fractal: t.fractalStyle || undefined,
       field: t.vfield || undefined, slice: t.sliceAt || undefined, tool: t.toolOptions || undefined,
       label: t.label || undefined, showLabel: t.showLabel || undefined, dragMode: t.dragMode || undefined,
+      labelSize: t.labelSize || undefined, labelPlace: t.labelPlace || undefined,
+      hidePoint: t.hidePoint || undefined,
       colorLatex: t.colorLatex || undefined
     };
   }
@@ -1138,6 +1143,21 @@
       menuRow.showLabel = e.target.checked;
       sendRows();
     });
+    menu.querySelector('.label-size').addEventListener('change', function (e) {
+      if (!menuRow) return;
+      menuRow.labelSize = e.target.value || undefined;
+      sendRows();
+    });
+    menu.querySelector('.label-place').addEventListener('change', function (e) {
+      if (!menuRow) return;
+      menuRow.labelPlace = e.target.value || undefined;
+      sendRows();
+    });
+    menu.querySelector('.show-point').addEventListener('change', function (e) {
+      if (!menuRow) return;
+      menuRow.hidePoint = !e.target.checked || undefined;
+      sendRows();
+    });
     var labelText = menu.querySelector('.label-text');
     labelText.addEventListener('input', function (e) {
       if (!menuRow) return;
@@ -1242,6 +1262,9 @@
     menu.classList.toggle('has-label', points && !menuRow.isColumn);
     menu.querySelector('.show-label').checked = !!menuRow.showLabel;
     if (document.activeElement !== labelTextField()) labelTextField().value = menuRow.label || '';
+    menu.querySelector('.label-size').value = menuRow.labelSize || '';
+    menu.querySelector('.label-place').value = menuRow.labelPlace || '';
+    menu.querySelector('.show-point').checked = !menuRow.hidePoint;
     menu.querySelector('.drag-mode').value = menuRow.dragMode || '';
     var colorField = menu.querySelector('.color-latex');
     if (document.activeElement !== colorField) colorField.value = menuRow.colorLatex || '';
@@ -2037,6 +2060,9 @@
           row.typed = latex;
           if (!loading && latex === 'table') { replaceWithTable(row); return; }
           if (!loading && latex === 'folder') { replaceWithFolder(row); return; }
+          // note and ticker typed into an empty row, as in Desmos.
+          if (!loading && latex === 'note') { replaceWithNote(row); return; }
+          if (!loading && latex === 'ticker') { replaceWithTicker(row); return; }
           if (!loading && /^matrix?$/.test(before) && latex === EMPTY_MATRIX) { replaceWithMatrix(row); return; }
           if (!row.settingSlider) row.playPos = null;
           markStepsStale(row);
@@ -4255,6 +4281,91 @@
     sendRows();
   }
 
+  function replaceWithTicker(row) {
+    var i = indexOf(row);
+    row.el.parentNode.removeChild(row.el);
+    rows.splice(i, 1);
+    if (rows.length === 0) addRow('', 0);
+    renumber();
+    addTicker('', '0').field.focus();
+    sendRows();
+  }
+
+  // Ctrl+Shift+C: a copy of the row right below it, as in Desmos.
+  function duplicateRow(row) {
+    if (!row) return;
+    var i = indexOf(row);
+    var copy;
+    if (row.kind === 'note') {
+      copy = addNote(i + 1, row.text.value);
+    } else if (!row.kind) {
+      copy = addRow(row.field.latex(), i + 1);
+      applyStyle(copy, styleOf(row));
+    } else {
+      showToast('Only expressions and notes can be duplicated so far');
+      return;
+    }
+    copy.inFolder = row.inFolder;
+    renumber();
+    if (copy.field) copy.field.focus(); else copy.text.focus();
+    lastChange = 0;
+    sendRows();
+  }
+
+  // Ctrl+Shift+L: clears every row, as in Desmos (Ctrl+Z brings them back).
+  function clearAll() {
+    rows.slice().forEach(function (r) {
+      if (r.playing) togglePlay(r);
+      r.el.parentNode.removeChild(r.el);
+    });
+    rows = [];
+    nextColor = 0;
+    addRow('', 0).field.focus();
+    renumber();
+    lastChange = 0;
+    sendRows();
+  }
+
+  // Alt+Shift+M picks the row up; the arrow keys move it and Enter or Esc
+  // puts it down, as in Desmos.
+  var movingRow = null;
+  function moveRowBy(row, by) {
+    var i = indexOf(row);
+    var j = i + by;
+    if (row.kind === 'folder' || j < 0 || j >= rows.length) return;
+    rows.splice(i, 1);
+    rows.splice(j, 0, row);
+    var after = rows[j + 1];
+    if (after) list.insertBefore(row.el, after.el); else list.appendChild(row.el);
+    row.inFolder = undefined;
+    renumber();
+    lastChange = 0;
+    sendRows();
+    row.el.scrollIntoView({ block: 'nearest' });
+  }
+  document.addEventListener('keydown', function (e) {
+    if (!movingRow) return;
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      e.stopPropagation();
+      moveRowBy(movingRow, e.key === 'ArrowUp' ? -1 : 1);
+    } else if (e.key === 'Enter' || e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      movingRow.el.classList.remove('moving');
+      movingRow = null;
+    }
+  }, true);
+
+  // The folder a row is in (or is): Alt+Up and Alt+Down close and open it.
+  function folderOf(row) {
+    if (!row) return null;
+    if (row.kind === 'folder') return row;
+    if (!row.inFolder) return null;
+    for (var i = indexOf(row) - 1; i >= 0; i--) if (rows[i].kind === 'folder') return rows[i];
+    return null;
+  }
+
   function replaceWithTable(row) {
     var i = indexOf(row);
     row.el.parentNode.removeChild(row.el);
@@ -4309,6 +4420,37 @@
       showKeypad(!keypad.classList.contains('open'));
     } else if (ctrl && e.shiftKey && !e.altKey && k === 'd') {
       if (row) removeRow(row);
+    } else if (ctrl && e.altKey && k === 'f') {
+      addFolder(at, '').title.focus();
+      sendRows();
+    } else if (ctrl && e.altKey && k === 'g') {
+      setMenuOpen(!settingsMenu.classList.contains('open'));
+    } else if (ctrl && e.altKey && k === 'h') {
+      openHelp();
+    } else if (ctrl && e.shiftKey && !e.altKey && k === 'o' && row && row.swatch) {
+      // The row's style menu, as holding its color circle opens it.
+      if (menu.classList.contains('open') && menuRow === row) closeMenu(); else openMenu(row);
+    } else if (ctrl && e.shiftKey && !e.altKey && k === 'c' && row &&
+        !(window.getSelection && String(window.getSelection()))) {
+      duplicateRow(row);
+    } else if (ctrl && e.shiftKey && !e.altKey && k === 'l') {
+      clearAll();
+    } else if (!ctrl && e.altKey && e.shiftKey && (k === 'm' || e.code === 'KeyM') && row) {
+      movingRow = row;
+      row.el.classList.add('moving');
+      showToast('Moving the row: arrow keys move it, Enter puts it down');
+    } else if (!ctrl && e.altKey && e.shiftKey && (k === 'z' || e.code === 'KeyZ')) {
+      send({ type: 'zoomFit' });
+    } else if (!ctrl && e.altKey && !e.shiftKey && (k === 'k' || e.code === 'KeyK')) {
+      showKeypad(!keypad.classList.contains('open'));
+    } else if (!ctrl && e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && (folderOf(row) || e.shiftKey)) {
+      // Alt+Up closes the folder, Alt+Down opens it; with Shift, every folder.
+      var close = e.key === 'ArrowUp';
+      var folders = e.shiftKey ? rows.filter(function (r) { return r.kind === 'folder'; }) : [folderOf(row)];
+      folders.forEach(function (f) { f.collapsed = close; });
+      renumber();
+      sendRows();
+      if (close && !e.shiftKey) folders[0].title.focus();
     } else if (ctrl && e.shiftKey && !e.altKey && k === 'b' && window.toggleClipToBox()) {
       // Handled: a 3D graph's Clip to box turned on or off.
     } else if (e.key === 'Escape' && !ctrl && !e.altKey && document.activeElement &&
@@ -4762,7 +4904,8 @@
 
   function applyStyle(target, saved) {
     ['color', 'hidden', 'style', 'width', 'opacity', 'fillOpacity', 'pointStyle', 'pointSize',
-      'dots', 'connect', 'complex', 'label', 'showLabel', 'dragMode', 'colorLatex']
+      'dots', 'connect', 'complex', 'label', 'showLabel', 'dragMode', 'colorLatex',
+      'labelSize', 'labelPlace', 'hidePoint']
       .forEach(function (k) { if (saved[k] !== undefined && saved[k] !== null) target[k] = saved[k]; });
     // A vector field's settings and a slice plane's place.
     if (saved.field && typeof saved.field === 'object') target.vfield = saved.field;
@@ -5037,6 +5180,12 @@
     settingsMenu.querySelectorAll('input[data-set]').forEach(function (box) {
       box.checked = g[box.dataset.set];
     });
+    settingsMenu.querySelectorAll('[data-set-choice]').forEach(function (box) {
+      box.value = g[box.dataset.setChoice] || 'NONE';
+    });
+    settingsMenu.querySelectorAll('[data-set-text]').forEach(function (box) {
+      if (document.activeElement !== box) box.value = g[box.dataset.setText] || '';
+    });
     // A sub-option only matters while its parent is on.
     [['minorGridlines', 'showGrid'], ['xAxisNumbers', 'showXAxis'], ['yAxisNumbers', 'showYAxis'],
       ['zAxisNumbers', 'showZAxis'], ['showBox', 'clipToBox']]
@@ -5154,6 +5303,7 @@
     var b = e.target.closest('button');
     if (!b) return;
     if (b.dataset.facing) send({ type: 'facing', facing: b.dataset.facing });
+    else if (b.dataset.zoom) send({ type: b.dataset.zoom });
     else if (b.dataset.grid) changeSettings({ polarMode: b.dataset.grid === 'polar', showGrid: true });
     else if (b.dataset.degrees) changeSettings({ degreeMode: b.dataset.degrees === 'true' });
     else if (b.dataset.quality) changeSettings({ fractalQuality: Number(b.dataset.quality) });
@@ -5186,8 +5336,14 @@
       if (box.dataset.normal === 'on' && box.checked) send({ type: 'fitNormal' });
       return;
     }
-    if (!box.dataset.set) return;
     var change = {};
+    // Axis arrows and labels, as Desmos's settings name them.
+    if (box.dataset.setChoice || box.dataset.setText) {
+      change[box.dataset.setChoice || box.dataset.setText] = box.value;
+      changeSettings(change);
+      return;
+    }
+    if (!box.dataset.set) return;
     change[box.dataset.set] = box.checked;
     changeSettings(change);
   });
