@@ -254,7 +254,15 @@ fn work(front: &Sym, mut levels: Vec<Level>, f: &Sym, st: &mut Steps) -> Done {
         shown(&levels, &mul2(front.clone(), f.clone())),
     );
     let mut f = f.clone();
-    let original = (levels.clone(), f.clone());
+    // ln of e^{iφ}·R: the principal value, ln|R| + i·Arg, written out
+    // before integrating so the antiderivative doesn't jump a branch cut.
+    if let Some(innermost) = levels.last().cloned() {
+        if let Some((g, note)) = principal_logs(&f, &innermost, &levels) {
+            st.push(note, shown(&levels, &mul2(front.clone(), g.clone())));
+            f = g;
+        }
+    }
+    let mut original = (levels.clone(), f.clone());
     while levels.len() > 1 {
         let last = levels.len() - 1;
         let outer: Vec<String> = levels[..last].iter().map(|l| l.v.clone()).collect();
@@ -285,6 +293,11 @@ fn work(front: &Sym, mut levels: Vec<Level>, f: &Sym, st: &mut Steps) -> Done {
             if let Some(g) = inner(&f, &levels[last], &outer, st) {
                 f = g;
                 levels.pop();
+                // A triple integral down to a double one: the numbers, if
+                // it comes to that, start from here.
+                if levels.len() == 2 {
+                    original = (levels.clone(), f.clone());
+                }
                 continue;
             }
         }
@@ -369,4 +382,100 @@ fn nested(levels: &[Level], f: &Sym, env: &mut Vec<(String, f64)>) -> f64 {
         r
     };
     crate::calculus::integrate(&mut g, a, b)
+}
+
+/// The principal logarithm of e^{iφ(v)}·R for the innermost letter v, with
+/// R real and of one sign over the region: ln|R| + i(φ + π[R<0] − 2πm),
+/// when the angle stays inside one turn (−π, π] across [lo, hi].
+fn principal_logs(f: &Sym, inner: &Level, levels: &[Level]) -> Option<(Sym, String)> {
+    let v = inner.v.as_str();
+    // A sample point inside the region, outside in.
+    let mut env: Vec<(String, f64)> = Vec::new();
+    for l in levels {
+        let at = |s: &Sym, env: &[(String, f64)]| {
+            s.eval(&|nm| env.iter().find(|(k, _)| k == nm).map(|(_, x)| *x))
+        };
+        let (a, b) = (at(&l.lo, &env), at(&l.hi, &env));
+        env.push((l.v.clone(), a + 0.437 * (b - a)));
+    }
+    let changed = std::cell::Cell::new(false);
+    let note = std::cell::RefCell::new(String::new());
+    let fail = std::cell::Cell::new(false);
+    let out = super::tidy::map(f, &|t: &Sym| {
+        let Sym::Fn(Func::Ln, a) = t else { return None };
+        if !a.has("i") || !a.has(v) {
+            return None;
+        }
+        let mut phase = None;
+        let mut rest = Vec::new();
+        for g in a.factors() {
+            match &g {
+                Sym::Pow(b, e) if **b == var("e") && e.has("i") && phase.is_none() => {
+                    phase = Some(nice(&expand(&div((**e).clone(), var("i")))))
+                }
+                _ => rest.push(g),
+            }
+        }
+        let phi = phase?;
+        let r = mul(rest);
+        if phi.has("i") || r.has("i") || !phi.names().iter().all(|nm| nm == v || nm == "pi") {
+            return None;
+        }
+        // R keeps one sign: checked on a grid of the region.
+        let ev = |s: &Sym, env: &[(String, f64)]| {
+            s.eval(&|nm| env.iter().find(|(k, _)| k == nm).map(|(_, x)| *x))
+        };
+        let mut sign = 0.0f64;
+        for k in 1..10 {
+            let mut e2 = env.clone();
+            for (j, l) in levels.iter().enumerate() {
+                let (lo, hi) = (ev(&l.lo, &e2), ev(&l.hi, &e2));
+                e2[j].1 = lo + (k as f64 / 10.0) * (hi - lo);
+            }
+            let y = ev(&r, &e2);
+            if !y.is_finite() || y == 0.0 || (sign != 0.0 && y.signum() != sign) {
+                fail.set(true);
+                return None;
+            }
+            sign = y.signum();
+        }
+        let negative = sign < 0.0;
+        let shift = if negative { pi() } else { n(0) };
+        let turn = |x: f64| {
+            let p = phi.at(v, x) + if negative { std::f64::consts::PI } else { 0.0 };
+            ((p + std::f64::consts::PI) / (2.0 * std::f64::consts::PI)).floor()
+        };
+        let (lo, hi) = (ev(&inner.lo, &env), ev(&inner.hi, &env));
+        let eps = 1e-9 * (1.0 + (hi - lo).abs());
+        let m = turn(lo + eps);
+        if turn(hi - eps) != m || turn(0.5 * (lo + hi)) != m {
+            fail.set(true);
+            return None;
+        }
+        let arg = nice(&expand(&add(vec![
+            phi.clone(),
+            shift,
+            mul(vec![n(-2 * m as i128), pi()]),
+        ])));
+        let size = if negative {
+            nice(&neg(r.clone()))
+        } else {
+            r.clone()
+        };
+        changed.set(true);
+        if note.borrow().is_empty() {
+            *note.borrow_mut() = format!(
+                "Use the principal logarithm, $\\ln z=\\ln|z|+i\\arg z$ with $-\\pi<\\arg z\\le\\pi$: for ${}$ between ${}$ and ${}$ the angle is ${}$",
+                name(v),
+                latex(&inner.lo),
+                latex(&inner.hi),
+                latex(&arg)
+            );
+        }
+        Some(add2(func(Func::Ln, size), mul2(var("i"), arg)))
+    });
+    if fail.get() || !changed.get() {
+        return None;
+    }
+    Some((nice(&expand(&out)), note.into_inner()))
 }

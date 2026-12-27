@@ -795,6 +795,16 @@ fn rational_steps(e: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Sym>
         return finish(parts, e, v, st, mark, depth);
     }
     let fb = poly::factor(&nb)?;
+    // x⁴ + px² + q with no rational factors: two real quadratics with an
+    // irrational middle coefficient, (x² + r)² − (2r − p)x².
+    if let [(f, 1)] = fb.factors.as_slice() {
+        if f.len() == 5 && f[1] == 0 && f[3] == 0 && poly::deg(&rem) <= 3 {
+            if let Some(split) = biquadratic(f, &rem, fb.unit, v, st) {
+                parts.extend(split);
+                return finish(parts, e, v, st, mark, depth);
+            }
+        }
+    }
     // A quadratic that does not factor: complete the square.
     if fb.factors.len() == 1
         && fb.factors[0].0.len() == 3
@@ -974,12 +984,152 @@ fn finish(
     Some(r)
 }
 
+/// rem / (unit·(x⁴ + px² + q)) as (Ax + B)/(x² + αx + r) + (Cx + D)/(x² − αx + r)
+/// with r = √q and α = √(2r − p), when 2r − p > 0 and 2r + p > 0 (so both
+/// quadratics have no real roots). The coefficients come from matching
+/// powers: A + C = c₃, B + D = c₀/r, α(A − C) = B + D − c₂, α(B − D) = rc₃ − c₁.
+fn biquadratic(f: &[i128], rem: &poly::P, unit: Q, v: &str, st: &mut Steps) -> Option<Vec<Sym>> {
+    let (q0, p2, lead) = (f[0], f[2], f[4]);
+    if lead <= 0 || q0 <= 0 {
+        return None;
+    }
+    let lead_q = Q::int(lead);
+    let p = Q::int(p2).div(lead_q)?;
+    let q = Q::int(q0).div(lead_q)?;
+    let r = super::nice(&sqrt(Sym::Num(q)));
+    let rv = r.value();
+    if 2.0 * rv - p.to_f64() <= 0.0 || 2.0 * rv + p.to_f64() <= 0.0 {
+        return None;
+    }
+    let alpha = super::nice(&sqrt(sub(mul2(n(2), r.clone()), Sym::Num(p))));
+    let scale = unit.mul(lead_q)?;
+    let c = |i: usize| -> Sym {
+        Sym::Num(
+            rem.get(i)
+                .copied()
+                .unwrap_or(Q::ZERO)
+                .div(scale)
+                .unwrap_or(Q::ZERO),
+        )
+    };
+    let (c0, c1, c2, c3) = (c(0), c(1), c(2), c(3));
+    let nn = |s: Sym| super::nice(&expand(&s));
+    let sum_ac = c3.clone();
+    let sum_bd = nn(div(c0, r.clone()));
+    let diff_ac = nn(div(sub(sum_bd.clone(), c2), alpha.clone()));
+    let diff_bd = nn(div(sub(mul2(r.clone(), c3), c1), alpha.clone()));
+    let half = |a: Sym, b: Sym| nn(div(add2(a, b), n(2)));
+    let a = half(sum_ac.clone(), diff_ac.clone());
+    let cc = half(sum_ac, neg(diff_ac));
+    let b = half(sum_bd.clone(), diff_bd.clone());
+    let d = half(sum_bd, neg(diff_bd));
+    let x = var(v);
+    let q1 = add(vec![
+        powi(x.clone(), 2),
+        mul2(alpha.clone(), x.clone()),
+        r.clone(),
+    ]);
+    let q2 = add(vec![
+        powi(x.clone(), 2),
+        neg(mul2(alpha.clone(), x.clone())),
+        r.clone(),
+    ]);
+    let t1 = div(add2(mul2(a, x.clone()), b), q1.clone());
+    let t2 = div(add2(mul2(cc, x.clone()), d), q2.clone());
+    let quartic = poly::build(&f.iter().map(|&k| n(k)).collect::<Vec<_>>(), v);
+    st.push(
+        format!(
+            "Factor the bottom by completing the square: $(x^2+{})^2-({})x^2$ is a difference of squares",
+            latex(&r),
+            latex(&mul2(alpha.clone(), alpha.clone()))
+        ),
+        format!(
+            "{}={}\\left({}\\right)\\left({}\\right)",
+            latex(&quartic),
+            if lead == 1 { String::new() } else { lead.to_string() },
+            latex(&q1),
+            latex(&q2)
+        ),
+    );
+    let pieces = vec![super::nice(&t1), super::nice(&t2)];
+    // The split must give back the fraction.
+    let top = poly::build(&poly::to_sym(rem), v);
+    let whole = div(top, mul2(Sym::Num(unit), quartic));
+    for t in [0.3, 1.7, -2.2] {
+        let lhs = whole.at(v, t);
+        let rhs: f64 = pieces.iter().map(|p| p.at(v, t)).sum();
+        if (lhs - rhs).abs() > 1e-9 * (1.0 + lhs.abs()) {
+            return None;
+        }
+    }
+    st.push(
+        "Split into partial fractions over the two quadratics",
+        format!("{}={}", latex(&whole), latex(&add(pieces.clone()))),
+    );
+    Some(pieces.into_iter().filter(|p| !p.is_zero()).collect())
+}
+
+/// (Bx + C)/(ax² + bx + c) with constant, possibly irrational coefficients
+/// (as x² + √2x + 1) and no real roots below.
+fn quadratic_fraction_sym(t: &Sym, v: &str, st: &mut Steps) -> Option<Sym> {
+    let (top, bottom) = num_den(t);
+    let cb = poly::coeffs(&bottom, v)?;
+    let ct = poly::coeffs(&top, v)?;
+    if cb.len() != 3 || ct.len() > 2 || cb.iter().chain(&ct).any(|c| c.has(v)) {
+        return None;
+    }
+    let (c, b, a) = (cb[0].clone(), cb[1].clone(), cb[2].clone());
+    let nn = |s: Sym| super::nice(&expand(&s));
+    let disc = nn(sub(
+        mul2(b.clone(), b.clone()),
+        mul(vec![n(4), a.clone(), c.clone()]),
+    ));
+    if !(disc.value() < 0.0) || !a.value().is_finite() {
+        return None;
+    }
+    let big_b = ct.get(1).cloned().unwrap_or(n(0));
+    let big_c = ct[0].clone();
+    let x = var(v);
+    let k = nn(div(big_b, mul2(n(2), a.clone())));
+    let rest = nn(sub(big_c, mul2(k.clone(), b.clone())));
+    let root = super::nice(&sqrt(neg(disc)));
+    let bottom_sym = add(vec![
+        mul2(a.clone(), powi(x.clone(), 2)),
+        mul2(b.clone(), x.clone()),
+        c,
+    ]);
+    let log_part = if a.value() > 0.0 {
+        mul2(k, func(Func::Ln, super::nice(&bottom_sym)))
+    } else {
+        mul2(k, func(Func::Ln, super::nice(&neg(bottom_sym))))
+    };
+    let atan_part = nn(mul(vec![
+        rest,
+        n(2),
+        pow(root.clone(), n(-1)),
+        func(
+            Func::Atan,
+            super::nice(&div(add2(mul2(mul2(n(2), a), x), b), root)),
+        ),
+    ]));
+    let r = add2(log_part, atan_part);
+    st.push(
+        "The bottom has no real roots: the part of the top that is its derivative gives a log, and completing the square gives an arctangent",
+        format!("{}={}", ii(t, v), latex(&r)),
+    );
+    Some(r)
+}
+
 /// (Bx + C)/(ax² + bx + c) with no real roots below: a log for the part
 /// that is the bottom's derivative, and an arctangent for the rest.
 fn quadratic_fraction(t: &Sym, v: &str, st: &mut Steps) -> Option<Sym> {
     let (top, bottom) = num_den(t);
-    let qb = poly::rational(&poly::coeffs(&bottom, v)?)?;
-    let qt = poly::rational(&poly::coeffs(&top, v)?)?;
+    let (Some(qb), Some(qt)) = (
+        poly::coeffs(&bottom, v).and_then(|c| poly::rational(&c)),
+        poly::coeffs(&top, v).and_then(|c| poly::rational(&c)),
+    ) else {
+        return quadratic_fraction_sym(t, v, st);
+    };
     if qb.len() != 3 || qt.len() > 2 {
         return None;
     }

@@ -81,6 +81,9 @@ pub fn solve(
         if let Some(done) = telescoping_arctan(source, others, st) {
             return Ok(done);
         }
+        if let Some(done) = alternating_reciprocal(source, others, st) {
+            return Ok(done);
+        }
     }
     let outcome = crate::series::outcome_of(source, others)
         .ok_or_else(|| format!("Solve can only work out an infinite {what} of real numbers"))?;
@@ -213,6 +216,126 @@ fn telescoping_arctan(
     let total = super::tidy::final_form(&total, st);
     let numeric = crate::series::outcome_of(source, others);
     if let Some(crate::series::Outcome::Converges { value, .. }) = numeric {
+        if (value - total.value()).abs() > 1e-6 * (1.0 + value.abs()) {
+            return None;
+        }
+        st.push("Checked numerically", "");
+    }
+    st.push("So", format!("{source}={}", latex(&total)));
+    Some((super::with_approx(&total), Some(latex(&total))))
+}
+
+/// Σ_{n=m}^{∞} c(−1)ⁿ/(an + b): with n = m + j and β = (am + b)/a,
+/// Σ_j (−1)^j/(j + β) = ∫₀¹ t^{β−1}/(1 + t) dt, and t = s^q (β = p/q)
+/// makes that the integral of a rational function. Terms that only need
+/// n to be a whole number first (sin(π/4 + nπ) = (−1)ⁿ sin(π/4)) are
+/// simplified so.
+fn alternating_reciprocal(
+    source: &str,
+    others: &[String],
+    st: &mut Steps,
+) -> Option<(String, Option<String>)> {
+    use super::latex::{latex, name};
+    use super::sym::*;
+    let Ok(Statement::Expr(Expr::Repeat(Repeat::Sum, v, lo, hi, body))) = crate::parse(source)
+    else {
+        return None;
+    };
+    if super::convert::infinity(&hi)? <= 0.0 {
+        return None;
+    }
+    let defs = super::convert::Defs::from_rows(others);
+    let m = super::convert::to_sym(&lo, &defs)
+        .ok()?
+        .as_q()
+        .filter(|q| q.is_int())?;
+    let typed = super::nice(&super::convert::to_sym(&body, &defs).ok()?);
+    let body = super::nice(&expand(&super::extrema::drop_turns(&typed, &v)));
+    let sign = pow(n(-1), var(&v));
+    let x = name(&v);
+    // c (−1)^{n+s} / (an + b), in any order of factors.
+    let factors = body.factors();
+    let mut flip = false;
+    let mut found = false;
+    let mut rest = Vec::new();
+    for f in factors {
+        match &f {
+            _ if f == sign => found = true,
+            Sym::Pow(b, e) if **b == n(-1) => {
+                let d = super::nice(&sub((**e).clone(), var(&v)));
+                let s = d.as_q().filter(|q| q.is_int())?;
+                found = true;
+                flip ^= s.n.rem_euclid(2) == 1;
+            }
+            _ => rest.push(f),
+        }
+    }
+    if !found {
+        return None;
+    }
+    let rest = mul(rest);
+    let inv = super::nice(&expand(&div(n(1), rest.clone())));
+    let p = super::poly::rational(&super::poly::coeffs(&inv, &v)?)?;
+    if p.len() != 2 || p[1] == Q::ZERO {
+        return None;
+    }
+    // rest = 1/(p₁ n + p₀) = (1/p₁) · 1/(n + p₀/p₁).
+    let (a, b) = (p[1], p[0]);
+    let beta = Sym::Num(m).as_q()?.add(b.div(a)?)?;
+    if beta <= Q::ZERO || beta.d > 12 {
+        return None;
+    }
+    if typed != body {
+        st.push(
+            format!("${x}$ is a whole number, so the trig parts are $\\pm$ a fixed value"),
+            format!("{}={}", latex(&typed), latex(&body)),
+        );
+    }
+    let (bp, bq) = (beta.n, beta.d);
+    // Σ_{j≥0} (−1)^j/(j + p/q) = q ∫₀¹ s^{p−1}/(1 + s^q) ds.
+    let s_var = "s";
+    let integrand = super::nice(&div(
+        mul(vec![Sym::Num(Q::int(bq)), powi(var(s_var), bp - 1)]),
+        add2(n(1), powi(var(s_var), bq)),
+    ));
+    let lead = {
+        let first = if m.n.rem_euclid(2) == 1 { -1 } else { 1 };
+        let sgn = if flip { -first } else { first };
+        super::nice(&mul(vec![n(sgn), div(n(1), Sym::Num(a))]))
+    };
+    st.push(
+        format!(
+            "Write each $\\frac{{1}}{{j+\\beta}}=\\int_0^1 t^{{j+\\beta-1}}\\,dt$ with ${x}={}+j$ and $\\beta={}$, and add the geometric series $\\sum_j(-t)^j=\\frac{{1}}{{1+t}}$; then $t=s^{{{bq}}}$",
+            latex(&Sym::Num(m)),
+            latex(&Sym::Num(beta))
+        ),
+        format!(
+            "{source}={}\\int_{{0}}^{{1}}{}\\,ds",
+            latex(&lead),
+            latex(&integrand)
+        ),
+    );
+    let integral = format!("\\int_{{0}}^{{1}}{}ds", latex(&integrand));
+    let r = super::run(&integral, &[], None);
+    if r.error.is_some() {
+        return None;
+    }
+    let value = match crate::parse(r.answer.as_deref()?) {
+        Ok(Statement::Expr(e)) => super::convert::to_sym(&e, &defs).ok()?,
+        _ => return None,
+    };
+    if value.as_q().is_none() && super::has_decimal(&value) {
+        return None;
+    }
+    for step in r.steps {
+        st.push(step.note, step.latex);
+    }
+    let total = super::nice(&mul2(lead, value));
+    st.push("Put the factor in front back", latex(&total));
+    let total = super::tidy::final_form(&total, st);
+    if let Some(crate::series::Outcome::Converges { value, .. }) =
+        crate::series::outcome_of(source, others)
+    {
         if (value - total.value()).abs() > 1e-6 * (1.0 + value.abs()) {
             return None;
         }

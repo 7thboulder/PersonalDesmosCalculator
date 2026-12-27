@@ -748,6 +748,57 @@ fn convert(e: &Expr, defs: &Defs, depth: usize) -> Result<Sym, String> {
                     if params.len() != args.len() {
                         return Err(format!("{name} takes {} arguments", params.len()));
                     }
+                    // A piecewise function at numbers: the piece whose
+                    // condition holds there.
+                    if let Expr::Piecewise(branches, otherwise) = body {
+                        if args.iter().all(|a| a.is_constant()) {
+                            let at =
+                                |e: &Expr| -> Result<f64, String> {
+                                    Ok(substitute(&convert(e, defs, depth + 1)?, params, &args)
+                                        .value())
+                                };
+                            for (cond, value) in branches {
+                                let mut holds = true;
+                                for (k, rel) in cond.relations.iter().enumerate() {
+                                    let (l, r) =
+                                        (at(&cond.operands[k])?, at(&cond.operands[k + 1])?);
+                                    let tol = 1e-12 * (1.0 + l.abs() + r.abs());
+                                    holds &= match rel {
+                                        Relation::Eq => (l - r).abs() <= tol,
+                                        Relation::Lt => l < r - tol,
+                                        Relation::Gt => l > r + tol,
+                                        Relation::Le => l <= r + tol,
+                                        Relation::Ge => l >= r - tol,
+                                    };
+                                }
+                                if holds {
+                                    let v = convert(value, defs, depth + 1)?;
+                                    let point: Vec<String> =
+                                        args.iter().map(super::latex::latex).collect();
+                                    note(
+                                        format!(
+                                            "At $({})$ the piece of ${}$ that holds is the one for which its condition is true",
+                                            point.join(","),
+                                            super::latex::name(name)
+                                        ),
+                                        format!(
+                                            "{}={}",
+                                            super::latex::name(name),
+                                            super::latex::latex(&v)
+                                        ),
+                                    );
+                                    return Ok(substitute(&v, params, &args));
+                                }
+                            }
+                            return match otherwise {
+                                Some(o) => {
+                                    let v = convert(o, defs, depth + 1)?;
+                                    Ok(substitute(&v, params, &args))
+                                }
+                                None => Err(format!("{name} is undefined there")),
+                            };
+                        }
+                    }
                     let body = convert(body, defs, depth + 1)?;
                     substitute(&body, params, &args)
                 }

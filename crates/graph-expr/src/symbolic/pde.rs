@@ -405,7 +405,7 @@ pub fn solve(p: &Pde, others: &[String], general: bool, st: &mut Steps) -> Done 
         };
         let c2 = nice(&neg(div(p.coef(&[x, x]), p.coef(&[t, t]))));
         return if positive(&c2) {
-            wave(p, t, x, c2, &conds, st)
+            wave(p, t, x, c2, &conds, others, st)
         } else {
             laplace(p, x, t, st)
         };
@@ -1336,7 +1336,15 @@ fn check_series(
 
 // ---- Wave ---------------------------------------------------------------------
 
-fn wave(p: &Pde, t: &str, x: &str, c2: Sym, conds: &[Cond], st: &mut Steps) -> Done {
+fn wave(
+    p: &Pde,
+    t: &str,
+    x: &str,
+    c2: Sym,
+    conds: &[Cond],
+    others: &[String],
+    st: &mut Steps,
+) -> Done {
     // √(c²) is c: a speed is taken positive.
     let c = match &c2 {
         Sym::Pow(b, e) if e.is_int(2) => (**b).clone(),
@@ -1382,8 +1390,13 @@ fn wave(p: &Pde, t: &str, x: &str, c2: Sym, conds: &[Cond], st: &mut Steps) -> D
             );
             return Ok((result, None));
         };
-        // d'Alembert's formula on the whole line.
         let g = speed.map_or(n(0), |s| s.value.clone());
+        // A row at one end only, as u_tt(0,t) + 12u(0,t) = 7u_x(0,t): the
+        // string is x ≥ 0, and the wave reflected there comes from it.
+        if let Some(end) = end_row(p, x, t, others) {
+            return half_line(p, t, x, &c, &f.value, &g, &end, conds, st);
+        }
+        // d'Alembert's formula on the whole line.
         let fx = |at: &Sym| f.value.subs_var(x, at);
         let mut sol = div(add2(fx(&left), fx(&right)), n(2));
         let mut integral = None;
@@ -1531,6 +1544,323 @@ fn wave(p: &Pde, t: &str, x: &str, c2: Sym, conds: &[Cond], st: &mut Steps) -> D
     st.push("So the solution is", result.clone());
     let answer = series.wheres.is_empty().then(|| result.clone());
     Ok((result, answer))
+}
+
+// ---- Wave on a half line ---------------------------------------------------------
+
+/// A row that holds at one end x = a for all t, linear in u and its
+/// derivatives there: Σ c·∂ₓᵐ∂ₜⁿu(a,t) = h(t).
+struct EndRow {
+    at: Sym,
+    /// (x derivatives, t derivatives, coefficient).
+    terms: Vec<(usize, usize, Sym)>,
+    rhs: Sym,
+    shown: String,
+}
+
+/// `u` or `u_{xt}`-style calls of the unknown at (a, t) in `latex`, each
+/// replaced by a stand-in letter: the new text and, per stand-in, the
+/// subscript letters and the place a.
+fn mark_end_calls(latex: &str, unknown: &str) -> Option<(String, Vec<(String, String)>)> {
+    let chars: Vec<char> = latex.chars().collect();
+    let u: Vec<char> = unknown.chars().collect();
+    let mut out = String::new();
+    let mut found: Vec<(String, String)> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let starts = chars[i..].starts_with(&u)
+            && (i == 0 || !chars[i - 1].is_ascii_alphabetic() && chars[i - 1] != '\\');
+        if !starts {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        let mut j = i + u.len();
+        let mut sub = String::new();
+        if chars.get(j) == Some(&'_') {
+            j += 1;
+            if chars.get(j) == Some(&'{') {
+                j += 1;
+                while j < chars.len() && chars[j] != '}' {
+                    sub.push(chars[j]);
+                    j += 1;
+                }
+                j += 1;
+            } else if let Some(c) = chars.get(j) {
+                sub.push(*c);
+                j += 1;
+            }
+        }
+        let rest: String = chars[j..].iter().collect();
+        let (open, close) = if rest.starts_with("\\left(") {
+            (6, "\\right)")
+        } else if rest.starts_with('(') {
+            (1, ")")
+        } else {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        };
+        let body_start = j + open;
+        let tail: String = chars[body_start..].iter().collect();
+        let end = tail.find(close)?;
+        let inside = &tail[..end];
+        let (a, b) = inside.rsplit_once(',')?;
+        if !sub.chars().all(|c| c == 'x' || c == 't') {
+            return None;
+        }
+        found.push((sub, format!("{}|{}", a.trim(), b.trim())));
+        out.push_str(&format!("Q_{{{}}}", found.len() - 1));
+        i = body_start + tail[..end + close.len()].chars().count();
+    }
+    Some((out, found))
+}
+
+fn end_row(p: &Pde, x: &str, t: &str, others: &[String]) -> Option<EndRow> {
+    if x != "x" || t != "t" {
+        return None;
+    }
+    for row in others {
+        let Some((marked, calls)) = mark_end_calls(row, &p.unknown) else {
+            continue;
+        };
+        if calls.is_empty() {
+            continue;
+        }
+        // Every call at the same constant place, with t free.
+        let mut place: Option<String> = None;
+        let ok = calls.iter().all(|(_, w)| {
+            let (a, b) = w.split_once('|').unwrap_or_default();
+            let same = place.get_or_insert_with(|| a.to_owned()) == a;
+            same && b == "t" && !a.contains('x') && !a.contains('t')
+        });
+        if !ok {
+            continue;
+        }
+        let at = match crate::parse(place.as_deref()?) {
+            Ok(Statement::Expr(e)) => to_sym(&e, &p.defs).ok()?,
+            _ => continue,
+        };
+        // A plain row u(a,t) = h(t) is the usual end condition.
+        let Ok(Statement::Relation(l, Relation::Eq, r)) = crate::parse(&marked) else {
+            continue;
+        };
+        let (Ok(l), Ok(r)) = (to_sym(&l, &p.defs), to_sym(&r, &p.defs)) else {
+            continue;
+        };
+        let whole = nice(&expand(&sub(l, r)));
+        let mut terms = Vec::new();
+        let mut zero = whole.clone();
+        for (k, (subs, _)) in calls.iter().enumerate() {
+            let q = format!("Q_{k}");
+            let coef = nice(&super::diff::derivative(&whole, &q));
+            if coef.names().iter().any(|n| n.starts_with("Q_") || n == "x") {
+                return None;
+            }
+            let m = subs.chars().filter(|c| *c == 'x').count();
+            let nt = subs.chars().filter(|c| *c == 't').count();
+            terms.push((m, nt, coef));
+            zero = zero.subs_var(&q, &n(0));
+        }
+        let rhs = nice(&neg(zero));
+        if terms.iter().all(|(m, nt, _)| m + nt == 0) && calls.len() == 1 {
+            continue;
+        }
+        return Some(EndRow {
+            at,
+            terms,
+            rhs,
+            shown: row.clone(),
+        });
+    }
+    None
+}
+
+/// u_tt = c²u_xx for x ≥ a with u(x,0) = f, u_t(x,0) = g and one end row.
+/// u = F(x + ct) + G(x − ct) with F, G from the start for arguments ≥ a;
+/// for x − ct < a the left-moving part is H(τ) = G(a − cτ), and the end
+/// row is an ordinary differential equation for H.
+#[allow(clippy::too_many_arguments)]
+fn half_line(
+    p: &Pde,
+    t: &str,
+    x: &str,
+    c: &Sym,
+    f: &Sym,
+    g: &Sym,
+    end: &EndRow,
+    conds: &[Cond],
+    st: &mut Steps,
+) -> Done {
+    let u = name(&p.unknown);
+    let a = &end.at;
+    let sv = "s";
+    let big = antiderivative(g, x, &mut Steps::quiet())
+        .ok_or("Solve couldn't integrate the starting speed")?;
+    let gi = nice(&sub(big.subs_var(x, &var(sv)), big.subs_var(x, a)));
+    let fs = f.subs_var(x, &var(sv));
+    let two_c = mul2(n(2), c.clone());
+    let big_f = nice(&expand(&add2(
+        div(fs.clone(), n(2)),
+        div(gi.clone(), two_c.clone()),
+    )));
+    let big_g = nice(&expand(&sub(div(fs, n(2)), div(gi, two_c))));
+    let shown_rows: Vec<String> = conds
+        .iter()
+        .filter(|c| c.fixed == t)
+        .map(|c| c.shown.clone())
+        .chain(std::iter::once(end.shown.clone()))
+        .collect();
+    st.push(
+        format!(
+            "There is a row for the end ${}={}$ only, so the string is ${}\\ge {}$. These rows give its start and that end",
+            name(x),
+            latex(a),
+            name(x),
+            latex(a)
+        ),
+        shown_rows.join(",\\quad "),
+    );
+    st.push(
+        format!("Write the solution as waves moving left and right, ${u}=F(x+ct)+G(x-ct)$; the start gives $F+G=f$ and $c(F'-G')=g$, so for arguments $s\\ge {}$", latex(a)),
+        format!("F(s)={},\\quad G(s)={}", latex(&big_f), latex(&big_g)),
+    );
+    // The end row in terms of H(τ) = G(a − cτ), τ = t ≥ 0.
+    let tau = "x";
+    let fx_at = |k: usize| -> Sym {
+        let mut d = big_f.clone();
+        for _ in 0..k {
+            d = super::diff::derivative(&d, sv);
+        }
+        d.subs_var(sv, &add2(a.clone(), mul2(c.clone(), var(tau))))
+    };
+    let mut coef = [n(0), n(0), n(0)];
+    let mut forcing = end.rhs.subs_var(t, &var(tau));
+    for (m, nt, k) in &end.terms {
+        let order = m + nt;
+        if order > 2 {
+            return Err("Solve can only use end rows with up to second derivatives".into());
+        }
+        let sign = if m % 2 == 1 { -1 } else { 1 };
+        let h_coef = mul(vec![n(sign), k.clone(), pow(c.clone(), n(-(*m as i128)))]);
+        coef[order] = add2(coef[order].clone(), h_coef);
+        let f_part = mul(vec![
+            k.clone(),
+            pow(c.clone(), n(*nt as i128)),
+            fx_at(order),
+        ]);
+        forcing = sub(forcing, f_part);
+    }
+    let coef: Vec<Sym> = coef.iter().map(|k| nice(&expand(k))).collect();
+    let forcing = nice(&expand(&forcing));
+    let order = (0..3).rev().find(|k| !coef[*k].is_zero()).unwrap_or(0);
+    let h0 = nice(&big_g.subs_var(sv, a));
+    let h1 = nice(&neg(mul2(
+        c.clone(),
+        super::diff::derivative(&big_g, sv).subs_var(sv, a),
+    )));
+    let y = |k: usize| format!("y{}", "'".repeat(k));
+    let lhs: Vec<String> = (0..=order)
+        .rev()
+        .filter(|k| !coef[*k].is_zero())
+        .map(|k| format!("{}{}", paren_coef(&coef[k]), y(k)))
+        .collect();
+    let ode = format!("{}={}", lhs.join("+").replace("+-", "-"), latex(&forcing));
+    st.push(
+        format!(
+            "For ${}-ct<{}$ the left-moving part comes from the end. Call it $H(\\tau)=G({}-c\\tau)$, so at the end ${u}=F({}+c\\tau)+H(\\tau)$; putting that in the end row gives an equation for $H$ (written with $y$ for $H$ and $x$ for $\\tau$), starting where $G$ leaves off: $H(0)=G({})={}$, $H'(0)=-cG'({})={}$",
+            name(x),
+            latex(a),
+            latex(a),
+            latex(a),
+            latex(a),
+            latex(&h0),
+            latex(a),
+            latex(&h1)
+        ),
+        ode.clone(),
+    );
+    let h = if order == 0 {
+        nice(&div(forcing, coef[0].clone()))
+    } else {
+        let mut init = super::Initial::default();
+        init.seeds = Some(format!("\\left(0,{}\\right)", latex(&h0)));
+        if order == 2 {
+            init.derivs = vec![latex(&h1)];
+        }
+        let r = super::run_row(&ode, &[], Some("ode"), &init);
+        let ans = r
+            .answer
+            .filter(|_| r.error.is_none())
+            .ok_or("Solve couldn't solve the equation the end row gives")?;
+        let body = ans
+            .strip_prefix("y=")
+            .ok_or("Solve couldn't solve the equation the end row gives")?;
+        for step in r.steps {
+            st.push(step.note, step.latex);
+        }
+        match crate::parse(body) {
+            Ok(Statement::Expr(e)) => to_sym(&e, &p.defs)?,
+            _ => return Err("Solve couldn't read the end's solution".into()),
+        }
+    };
+    let right = nice(&add2(var(x), mul2(c.clone(), var(t))));
+    let left = nice(&sub(var(x), mul2(c.clone(), var(t))));
+    let near = nice(&add2(
+        big_f.subs_var(sv, &right),
+        h.subs_var(tau, &sub(var(t), div(sub(var(x), a.clone()), c.clone()))),
+    ));
+    let far = nice(&add2(big_f.subs_var(sv, &right), big_g.subs_var(sv, &left)));
+    let near = super::tidy::final_form(&near, &mut Steps::quiet());
+    let far = super::tidy::final_form(&far, &mut Steps::quiet());
+    // Check: the equation on both pieces, the start on the far one, the
+    // end row on the near one.
+    if !p.holds(&near) || !p.holds(&far) || !meets(&far, t, &n(0), f) {
+        return Err("Couldn't check the solution, so Solve won't show it".into());
+    }
+    for tv in [0.37, 1.3, 2.9] {
+        let mut total = -end.rhs.at(t, tv);
+        let mut scale = total.abs();
+        for (m, nt, k) in &end.terms {
+            let mut d = near.clone();
+            for _ in 0..*m {
+                d = super::diff::derivative(&d, x);
+            }
+            for _ in 0..*nt {
+                d = super::diff::derivative(&d, t);
+            }
+            let val = d.subs_var(x, a).at(t, tv) * k.at(t, tv);
+            total += val;
+            scale += val.abs();
+        }
+        if !total.is_finite() || total.abs() > 1e-7 * (1.0 + scale) {
+            return Err("Couldn't check the solution at the end, so Solve won't show it".into());
+        }
+    }
+    let shown = p.u(x, t);
+    let cond = format!("{}\\ge {}", latex(&left), latex(a));
+    let result = format!(
+        "{shown}=\\left\\{{{cond}:{},{}\\right\\}}",
+        latex(&far),
+        latex(&near)
+    );
+    st.push(
+        format!("Put $H\\left(t-\\frac{{x-{}}}{{c}}\\right)$ in for ${}-ct<{}$; elsewhere it is $F+G$ from the start", latex(a), name(x), latex(a)),
+        result.clone(),
+    );
+    Ok((result.clone(), Some(result)))
+}
+
+fn paren_coef(k: &Sym) -> String {
+    if k.is_one() {
+        String::new()
+    } else if k.is_int(-1) {
+        "-".into()
+    } else if matches!(k, Sym::Add(_)) {
+        format!("\\left({}\\right)", latex(k))
+    } else {
+        latex(k)
+    }
 }
 
 // ---- Laplace ------------------------------------------------------------------

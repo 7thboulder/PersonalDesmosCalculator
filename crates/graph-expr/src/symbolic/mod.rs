@@ -2672,7 +2672,45 @@ fn integral_with(
                 if !at.is_constant() || (direct.value().is_finite() && !has_pole(&put)) {
                     return direct;
                 }
-                let Some(l) = one_sided_value(&f, v, at.value(), side) else {
+                let l = one_sided_value(&f, v, at.value(), side)
+                    .or_else(|| {
+                        // ln(tan x + 1)/(tan x + 1) → 0 too slowly for the
+                        // numbers: the limit worked out.
+                        let mut quiet = Steps::quiet();
+                        match limits::worked_end(&f, v, Some(at), 0, side as i8, &mut quiet) {
+                            limits::End::Exact(s) => Some(s),
+                            _ => None,
+                        }
+                    })
+                    .or_else(|| {
+                        // f depends on x only through tan x (or sec, cot, csc),
+                        // which blows up there: put w = tan x and let w → ±∞.
+                        let mut pole: Option<Sym> = None;
+                        trigint::walk(&f, &mut |t| {
+                            if pole.is_none() {
+                                if let Sym::Fn(Func::Tan | Func::Sec | Func::Cot | Func::Csc, a) = t
+                                {
+                                    if a.has(v) && has_pole(&t.subs_var(v, at)) {
+                                        pole = Some(t.clone());
+                                    }
+                                }
+                            }
+                        });
+                        let g = pole?;
+                        let w = "w";
+                        let h = tidy::map(&f, &|t| (*t == g).then(|| var(w)));
+                        if h.has(v) || f.has(w) {
+                            return None;
+                        }
+                        let near = g.at(v, at.value() + side * 1e-7 * (1.0 + at.value().abs()));
+                        let sign = if near > 0.0 { 1 } else { -1 };
+                        let l = limits::limit_at_infinity(&h, w, sign, &mut Steps::quiet())?;
+                        let num = f.at(v, at.value() + side * 1e-9);
+                        (num.is_finite()
+                            && (num - l.value()).abs() < 1e-3 * (1.0 + l.value().abs()))
+                        .then_some(l)
+                    });
+                let Some(l) = l else {
                     return direct;
                 };
                 st.push(

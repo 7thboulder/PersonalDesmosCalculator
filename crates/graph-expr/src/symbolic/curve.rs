@@ -729,6 +729,21 @@ fn period(f: &Sym, v: &str) -> Option<Sym> {
 
 /// Exact roots of g = 0, or None when Solve can't find them. An identity
 /// (every x) gives Some(empty) with `all` set.
+/// Where `d` (a derivative) is undefined, solved exactly: the zeros of its
+/// denominators and of what its roots and logs need to be positive.
+pub(super) fn undefined_points(d: &Sym, v: &str) -> Vec<Sym> {
+    let mut conds = Vec::new();
+    let mut unsure = false;
+    conditions(d, v, &mut conds, &mut unsure);
+    let mut out = Vec::new();
+    for c in &conds {
+        if let Some(r) = roots_of(&c.u, v, &mut Steps::quiet()) {
+            out.extend(r);
+        }
+    }
+    out
+}
+
 fn roots_of(g: &Sym, v: &str, st: &mut Steps) -> Option<Vec<Sym>> {
     if !g.has(v) {
         return Some(Vec::new());

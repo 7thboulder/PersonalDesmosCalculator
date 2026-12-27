@@ -446,7 +446,20 @@ pub fn rewrite(mut toks: Vec<Tok>) -> Result<Vec<Tok>, String> {
     loop {
         let all = dots_outside_lists(&toks);
         let Some(&at) = all.get(skip) else { break };
-        let c = chain(&toks, at)?;
+        let c = match chain(&toks, at) {
+            Ok(c) => c,
+            // 1 + x + x² + … + xⁿ: the first terms are x⁰ and x¹.
+            Err(e) => match powers_run(&toks, at) {
+                Some(norm) => match chain(&norm, at + norm.len() - toks.len()) {
+                    Ok(c) => {
+                        toks = norm;
+                        c
+                    }
+                    Err(_) => return Err(e),
+                },
+                None => return Err(e),
+            },
+        };
         // The same term repeated takes its length from another chain, as
         // \int_0^1...\int_0^1 does from dx_1...dx_n.
         let count = if c.holes.is_empty() {
@@ -459,7 +472,11 @@ pub fn rewrite(mut toks: Vec<Tok>) -> Result<Vec<Tok>, String> {
         };
         let replacement = match count {
             Some(n) if n <= MOST => c.written_out(n),
-            Some(_) => return Err(format!("A ... can stand for at most {MOST} terms")),
+            // Too many to write out: a Σ or ∏ with numbers for bounds.
+            Some(_) => match c.indexed(free_index(&toks)) {
+                Some(t) => t,
+                None => return Err(format!("A ... can stand for at most {MOST} terms")),
+            },
             None => match c.indexed(free_index(&toks)) {
                 Some(t) => t,
                 None => {
@@ -477,6 +494,80 @@ pub fn rewrite(mut toks: Vec<Tok>) -> Result<Vec<Tok>, String> {
     } else {
         Ok(toks)
     }
+}
+
+/// The terms before the `...` at `dots` with 1 written as x^{0}, x as
+/// x^{1} and x^2 as x^{2}, when they are powers of one letter x, so that
+/// 1 + x + x^2 + … + x^n reads as a chain. None when nothing changes.
+fn powers_run(toks: &[Tok], dots: usize) -> Option<Vec<Tok>> {
+    if toks.get(dots.checked_sub(1)?) != Some(&Tok::Plus) {
+        return None;
+    }
+    // The terms, back from the dots, while they are plain powers.
+    let mut terms: Vec<(usize, usize)> = Vec::new();
+    let mut end = dots - 1;
+    loop {
+        let mut start = end;
+        while start > 0 && !matches!(toks[start - 1], Tok::Plus) {
+            if matches!(
+                toks[start - 1],
+                Tok::LParen | Tok::RParen | Tok::Minus | Tok::Eq | Tok::Comma
+            ) || (matches!(toks[start - 1], Tok::LBrace)
+                && !matches!(toks.get(start.wrapping_sub(2)), Some(Tok::Caret)))
+            {
+                break;
+            }
+            start -= 1;
+        }
+        if start == end {
+            break;
+        }
+        terms.push((start, end));
+        if start == 0 || toks[start - 1] != Tok::Plus {
+            break;
+        }
+        end = start - 1;
+    }
+    terms.reverse();
+    let letter = terms.iter().find_map(|&(a, b)| match &toks[a..b] {
+        [Tok::Letter(v), Tok::Caret, ..] => Some(v.clone()),
+        _ => None,
+    })?;
+    let power = |k: f64| {
+        vec![
+            Tok::Letter(letter.clone()),
+            Tok::Caret,
+            Tok::LBrace,
+            Tok::Num(k),
+            Tok::RBrace,
+        ]
+    };
+    let mut out: Vec<Tok> = toks[..terms.first()?.0].to_vec();
+    let mut changed = false;
+    for (k, &(a, b)) in terms.iter().enumerate() {
+        if k > 0 {
+            out.push(Tok::Plus);
+        }
+        let t = &toks[a..b];
+        let new = match t {
+            [Tok::Num(v)] if *v == 1.0 => Some(power(0.0)),
+            [Tok::Letter(v)] if *v == letter => Some(power(1.0)),
+            [Tok::Letter(v), Tok::Caret, Tok::Num(p)] if *v == letter => Some(power(*p)),
+            [Tok::Letter(v), Tok::Caret, Tok::LBrace, Tok::Num(_), Tok::RBrace] if *v == letter => {
+                None
+            }
+            _ => return None,
+        };
+        match new {
+            Some(n) => {
+                changed = true;
+                out.extend(n);
+            }
+            None => out.extend(t.iter().cloned()),
+        }
+    }
+    out.extend(toks[terms.last()?.1..].iter().cloned());
+    changed.then_some(out)
 }
 
 /// Whether `latex` has a chain only Solve can work with.
