@@ -349,6 +349,14 @@ pub struct Plan {
     assumed: Option<String>,
 }
 
+impl Plan {
+    /// A system's equations as one comma list, so Solve can try them by
+    /// hand first.
+    pub fn system_equations(&self) -> Option<String> {
+        matches!(self.kind, Kind::System { .. }).then(|| self.question.replace(",\\quad ", ","))
+    }
+}
+
 // ---------------------------------------------------------------------------
 // LaTeX to Giac
 

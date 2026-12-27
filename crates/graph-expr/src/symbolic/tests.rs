@@ -1116,3 +1116,47 @@ fn conditions_typed_as_rows() {
     // Not a differential equation.
     assert!(conditions_for("y=x^2", &rows(&["y(0)=1"])).is_none());
 }
+
+#[test]
+fn zigzag_integrals_split_at_corners() {
+    // Daily 12-23: arccos(cos x) is x, then 2π − x.
+    let r = solved(
+        "\\int_{0}^{2\\pi}\\cos^{-1}\\left(\\cos\\left(x\\right)\\right)dx",
+        None,
+    );
+    assert!(
+        r.result.as_deref().unwrap_or("").starts_with("\\pi ^{2}"),
+        "{r:?}"
+    );
+    assert!(r.steps.iter().any(|s| s.note.contains("zigzag")), "{r:?}");
+    let r = solved(
+        "\\int_{0}^{3\\pi}x\\arcsin\\left(\\sin\\left(x\\right)\\right)dx",
+        None,
+    );
+    assert!(
+        r.result
+            .as_deref()
+            .unwrap_or("")
+            .starts_with("\\frac{3\\pi ^{3}}{8}"),
+        "{r:?}"
+    );
+    let r = solved(
+        "\\int_{0}^{5}\\arctan\\left(\\tan\\left(x\\right)\\right)dx",
+        None,
+    );
+    assert!(r.steps.iter().any(|s| s.note.contains("sawtooth")), "{r:?}");
+}
+
+#[test]
+fn equation_pairs_by_substitution() {
+    let r = solved("xy=6,x+y=5", None);
+    assert_eq!(
+        r.result.as_deref(),
+        Some("x=2,\\ y=3\\quad\\text{or}\\quad x=3,\\ y=2"),
+        "{r:?}"
+    );
+    assert!(r
+        .steps
+        .iter()
+        .any(|s| s.note.contains("into the other equation")));
+}

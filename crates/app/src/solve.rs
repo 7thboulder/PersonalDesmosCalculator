@@ -2304,6 +2304,19 @@ fn with_giac(latex: &str, others: &[String], op: Option<&str>, giac: bool) -> sy
             }
         }
     };
+    // Two equations in two unknowns that can be solved by hand.
+    if let Some(eqs) = plan.system_equations() {
+        let ours = symbolic::run(&eqs, others, None);
+        if ours.error.is_none()
+            && ours.op == "solve"
+            && ours
+                .steps
+                .first()
+                .is_some_and(|s| s.note == "Solve the equations together")
+        {
+            return ours;
+        }
+    }
     let answer = crate::giac::run(&plan);
     let mut report = std::panic::catch_unwind(|| cas::finish(&plan, answer)).unwrap_or_else(|_| {
         symbolic::Report {
@@ -3888,6 +3901,22 @@ mod tests {
         );
         let steps = r["steps"].to_string();
         assert!(steps.contains("\\\\frac{2\\\\sqrt{3}\\\\pi }{3}"), "{r:#}");
+    }
+
+    #[test]
+    fn two_equations_solved_by_hand() {
+        // Daily 12-09: a double root of 2x³ + ax + 3 needs p = 0 and p′ = 0.
+        symbolic::set_test_budget(30_000);
+        let rows = json!([
+            {"id": 1, "latex": "2x^{3}+ax+3=0"},
+            {"id": 2, "latex": "6x^{2}+a=0"},
+        ]);
+        let r = reply(&rows, 1, "2x^{3}+ax+3=0", Some("giac:system"));
+        expect(
+            &r,
+            "x=\\frac{\\sqrt[3]{6}}{2},\\ a=-\\frac{3\\sqrt[3]{36}}{2}",
+            &["Solve the first equation for $a$", "Put each value back"],
+        );
     }
 
     #[test]
