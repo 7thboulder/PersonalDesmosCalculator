@@ -1482,6 +1482,85 @@
       { m: ['z', '=', '27'], n: 'Lorenz: where z = 27 is crossed, with x and y on the axes' }] }
   ];
 
+  // Physics: the formulas Physics mode uses, by topic.
+  var PHYSICS_MODE = [
+    { h: 'Physics mode', type: 'Press Phys beside 2D, 3D and Geo', domain: 'Draw the problem (blocks, ramps, ropes, pulleys, springs, beams, charges) with the toolbar, type the numbers in the problem row (? for what to find, empty for a letter) and press Solve. The ? help box has a Physics tab with the whole guide', k: 'physics mode free body diagram fbd toolbar scene solve', items: [
+      { m: ['\\sum\\vec{F}', '=', 'm\\vec{a}'], n: 'Written along each axis for every body' }] },
+    { h: 'Free body diagrams', type: 'One body, every force on it, drawn from its centre', domain: 'Only forces ON the body: what touches it (normal, friction, ropes, springs, pushes) and what acts at a distance (gravity, electric). Pick axes along the motion: tilted on a ramp', k: 'free body diagram fbd forces axes tilted components', items: [
+      { m: ['F_x', '=', 'F\\cos\\theta'], n: 'Components of a force at θ from the x axis' },
+      { m: ['F_y', '=', 'F\\sin\\theta'] }] }
+  ];
+  var PHYSICS_FORCES = [
+    { h: "Newton's laws", type: '1st, 2nd and 3rd', domain: 'No net force: velocity stays the same. Net force: acceleration. Every force has an equal and opposite partner on the other body', k: 'newton laws inertia second third action reaction', items: [
+      { m: ['\\sum\\vec{F}', '=', 'm\\vec{a}'] },
+      { m: ['\\vec{F}_{AB}', '=', '-\\vec{F}_{BA}'], n: 'Third law pairs act on different bodies' }] },
+    { h: 'Weight and normal force', type: 'F_g = mg', domain: 'g ≈ 9.81 m/s² near the Earth; the normal force pushes out of a surface, as hard as needed', k: 'weight gravity mass normal force', items: [
+      { m: ['F_g', '=', 'mg'] },
+      { m: ['N', '=', 'mg\\cos\\theta'], n: 'On a ramp at θ with nothing else pressing' }] },
+    { h: 'Friction', type: 'static and kinetic', domain: 'Static friction is as big as needed to stop slipping, up to μₛN. Sliding, kinetic friction is μₖN against the motion', k: 'friction static kinetic coefficient mu slipping', items: [
+      { m: ['f_s', '\\le', '\\mu_sN'] },
+      { m: ['f_k', '=', '\\mu_kN'] },
+      { m: ['\\tan\\theta', '=', '\\mu_s'], n: 'The steepest ramp a block rests on' }] },
+    { h: 'Inclines', type: 'axes along and across the slope', domain: 'Gravity splits into mg sin θ down the slope and mg cos θ into it', k: 'incline ramp slope plane angle', items: [
+      { m: ['a', '=', 'g\\left(\\sin\\theta-\\mu_k\\cos\\theta\\right)'], n: 'Sliding down a rough ramp' },
+      { m: ['a', '=', 'g\\sin\\theta'], n: 'Smooth ramp' }] },
+    { h: 'Ropes and pulleys', type: 'tension', domain: 'A light rope over a smooth, light pulley has the same tension all along; bodies tied together share the size of their acceleration', k: 'tension rope string pulley atwood machine connected', items: [
+      { m: ['a', '=', F('\\left(m_2-m_1\\right)g', 'm_1+m_2')], n: 'Atwood machine' },
+      { m: ['T', '=', F('2m_1m_2g', 'm_1+m_2')] }] },
+    { h: 'Springs', type: "Hooke's law", domain: 'Pulls back towards its natural length', k: 'spring hooke law constant stretch compression', items: [
+      { m: ['F_s', '=', 'kx'] },
+      { m: ['E_s', '=', F('1', '2') + 'kx^2'], n: 'Energy stored' }] },
+    { h: 'Circular motion', type: 'centripetal', domain: 'The net force points to the centre: it is made of real forces (tension, gravity, normal, friction), never a new one', k: 'circular motion centripetal banked curve conical pendulum orbit', items: [
+      { m: ['a_c', '=', F('v^2', 'r'), '=', '\\omega^2r'] },
+      { m: ['\\tan\\theta', '=', F('v^2', 'rg')], n: 'Banked curve with no friction' },
+      { m: ['T_{period}', '=', F('2\\pi r', 'v')] }] }
+  ];
+  var PHYSICS_TORQUE = [
+    { h: 'Torque', type: 'τ = rF sin φ', domain: 'About a chosen point; counterclockwise positive. Choosing the point where unknown forces act removes them from the equation', k: 'torque moment lever arm rigid body', items: [
+      { m: ['\\tau', '=', 'rF\\sin\\varphi'] },
+      { m: ['\\sum\\tau', '=', 'I\\alpha'] }] },
+    { h: 'Equilibrium of a rigid body', type: 'beams, ladders, hinges, seesaws', domain: 'Both the forces and the torques balance. A beam’s weight acts at its middle; a hinge pushes both ways (Hₓ, Hᵧ)', k: 'equilibrium static beam ladder hinge pivot seesaw', items: [
+      { m: ['\\sum F_x', '=', '0'] },
+      { m: ['\\sum F_y', '=', '0'] },
+      { m: ['\\sum\\tau', '=', '0'] }] },
+    { h: 'Moments of inertia', type: 'I', domain: 'For turning about an axis', k: 'moment of inertia rod parallel axis', items: [
+      { m: ['I_{rod,centre}', '=', F('1', '12') + 'ML^2'] },
+      { m: ['I_{rod,end}', '=', F('1', '3') + 'ML^2'] },
+      { m: ['I', '=', 'I_{cm}+Md^2'], n: 'Parallel axis theorem' }] }
+  ];
+  var PHYSICS_MOTION = [
+    { h: 'Constant acceleration', type: 'suvat', domain: 'In a straight line', k: 'kinematics suvat constant acceleration equations of motion', items: [
+      { m: ['v', '=', 'v_0+at'] },
+      { m: ['d', '=', 'v_0t+' + F('1', '2') + 'at^2'] },
+      { m: ['v^2', '=', 'v_0^2+2ad'] }] },
+    { h: 'Projectiles', type: 'launched at θ₀', domain: 'Horizontal speed stays the same; vertically, a = −g', k: 'projectile launch range height trajectory parabola', items: [
+      { m: ['x', '=', 'v_0\\cos\\theta_0t'] },
+      { m: ['y', '=', 'h+v_0\\sin\\theta_0t-' + F('1', '2') + 'gt^2'] },
+      { m: ['R', '=', F('v_0^2\\sin2\\theta_0', 'g')], n: 'Range on level ground' },
+      { m: ['H', '=', F('v_0^2\\sin^2\\theta_0', '2g')], n: 'Greatest height' }] }
+  ];
+  var PHYSICS_ENERGY = [
+    { h: 'Work and energy', type: 'work–energy theorem', domain: 'The work done by all the forces is the change in kinetic energy', k: 'work energy kinetic potential conservation power', items: [
+      { m: ['W', '=', 'Fd\\cos\\theta'] },
+      { m: ['K', '=', F('1', '2') + 'mv^2'] },
+      { m: ['U_g', '=', 'mgh'] },
+      { m: ['W_{net}', '=', '\\Delta K'] },
+      { m: ['K_1+U_1+W_{other}', '=', 'K_2+U_2'] },
+      { m: ['P', '=', F('W', 't'), '=', 'Fv'], n: 'Power' }] },
+    { h: 'Momentum and collisions', type: 'p = mv', domain: 'Total momentum stays the same in a collision. Elastic: kinetic energy too. Sticking together: one final velocity', k: 'momentum impulse collision elastic inelastic restitution', items: [
+      { m: ['m_Au_A+m_Bu_B', '=', 'm_Av_A+m_Bv_B'] },
+      { m: ['J', '=', 'F\\Delta t', '=', '\\Delta p'], n: 'Impulse' },
+      { m: ['e', '=', F('v_B-v_A', 'u_A-u_B')], n: 'Coefficient of restitution (1 elastic, 0 sticking)' }] }
+  ];
+  var PHYSICS_ELECTRIC = [
+    { h: "Coulomb's law", type: 'between two charges', domain: 'Along the line joining them: like charges push apart, unlike pull together. k_e ≈ 8.99×10⁹ N·m²/C²', k: 'coulomb electric force charge electrostatic', items: [
+      { m: ['F', '=', F('k_e\\left|q_1q_2\\right|', 'r^2')] },
+      { m: ['k_e', '=', F('1', '4\\pi\\varepsilon_0')] }] },
+    { h: 'Electric fields', type: 'F = qE', domain: 'On a positive charge the force is along the field, on a negative one against it', k: 'electric field force charge uniform', items: [
+      { m: ['\\vec{F}', '=', 'q\\vec{E}'] },
+      { m: ['E', '=', F('k_eq', 'r^2')], n: 'Of a point charge' }] }
+  ];
+
   var SECTIONS = [
     { title: 'Trig basics', groups: TRIG },
     { title: 'Trig identities', groups: IDENTITIES },
@@ -1507,6 +1586,12 @@
     { title: 'Vector fields', groups: FIELDS },
     { title: 'Calculus tools', groups: TOOLS_CALC },
     { title: 'Geometry', groups: GEOMETRY },
+    { title: 'Physics mode', groups: PHYSICS_MODE },
+    { title: 'Physics: forces', groups: PHYSICS_FORCES },
+    { title: 'Physics: torque', groups: PHYSICS_TORQUE },
+    { title: 'Physics: motion', groups: PHYSICS_MOTION },
+    { title: 'Physics: energy & momentum', groups: PHYSICS_ENERGY },
+    { title: 'Physics: electric', groups: PHYSICS_ELECTRIC },
     { title: 'Python scripts', groups: PYTHON },
     { title: 'Statistics', groups: STATISTICS },
     { title: 'Statistics tools', groups: TOOLS },

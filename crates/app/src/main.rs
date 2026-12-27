@@ -16,9 +16,11 @@ mod headless;
 mod interact;
 mod interact3;
 mod pdesim;
+mod physics;
 mod practice;
 mod python;
 mod record;
+mod screenshots;
 mod solve;
 mod ui;
 mod update;
@@ -32,6 +34,10 @@ USAGE:
     graphcalc --render-png FILE [WxH] [LATEX...] [--select=N] [--hover=X,Y] [--3d]
                                        graph the LaTeX rows (default y=sin x)
                                        offscreen to a PNG and exit
+    graphcalc --screenshot-test DIR OUT [--update]
+                                       draw the graphs in DIR/cases.json and
+                                       compare them with the saved pictures in
+                                       DIR/<platform>/ (see screenshots/README.md)
     graphcalc --record OUT.gif|OUT.mp4 [WxH] [LATEX...] [--open=FILE] [--motion=JSON]
               [--seconds=N] [--fps=N] [--3d] [--view=X,Y,W] [--deep-view=X,Y,W]
                                        export an animation offscreen: a slider
@@ -62,6 +68,9 @@ USAGE:
     graphcalc --dump-panel-html FILE [--mac]
                                        save the expression panel page, for testing
                                        it in a browser (--mac: as the Mac build has it)
+    graphcalc --physics SCENE.json [OUT.gcalc]
+                                       solve a Physics mode scene, print the working
+                                       and write the drawing as a graph file
     graphcalc --practice               answer practice messages (JSON lines on stdin)
     graphcalc --export-desmos FILE     print a graph as Desmos's Calc.setState
                                        takes it (warnings go to stderr)
@@ -144,6 +153,16 @@ fn run(args: &[String]) -> Result<(), String> {
                 serde_json::from_str(&input).map_err(|e| format!("bad JSON: {e}"))?;
             println!("{}", solve::check_reply(&request));
             Ok(())
+        }
+        Some("--screenshot-test") => {
+            let dir = args
+                .get(1)
+                .ok_or("--screenshot-test needs the cases folder")?;
+            let out = args
+                .get(2)
+                .ok_or("--screenshot-test needs an output folder")?;
+            let update = args.iter().any(|a| a == "--update");
+            screenshots::run(dir, out, update)
         }
         Some("--graph-block") => {
             let mut input = String::new();
@@ -323,6 +342,7 @@ fn run(args: &[String]) -> Result<(), String> {
             println!("{state}");
             Ok(())
         }
+        Some("--physics") => physics::cli(&args[1..]),
         Some("--practice") => {
             // Answers practice messages as the panel sends them, one JSON
             // object a line on stdin, with the scripts the app would run.
@@ -387,7 +407,7 @@ fn run_gui(_args: &[String]) -> Result<(), String> {
     ))
 }
 
-fn parse_size(s: &str) -> Result<(u32, u32), String> {
+pub(crate) fn parse_size(s: &str) -> Result<(u32, u32), String> {
     let (w, h) = s
         .split_once('x')
         .ok_or_else(|| format!("size must look like 1200x800, got {s}"))?;

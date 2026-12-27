@@ -726,6 +726,7 @@ impl Running {
         Space {
             three_d: self.three_d(),
             geometry: self.engine.geometry,
+            physics: self.engine.physics,
             view: Some(BoxView::of(&self.view3)),
             settings: self.engine.grid.clone(),
         }
@@ -742,13 +743,16 @@ impl Running {
     fn set_mode_named(&mut self, mode: &str) {
         let three_d = mode == "3d";
         let geometry = mode == "geometry";
+        let physics = mode == "physics";
         self.engine.mode = if three_d { Mode::ThreeD } else { Mode::Flat };
         self.engine.geometry = geometry;
-        if !geometry {
+        self.engine.physics = physics;
+        if !geometry && !physics {
             self.geo_tool = false;
         }
         self.doc.mode_changed(three_d);
         self.doc.geometry_changed(geometry);
+        self.doc.physics_changed(physics);
         self.update_title();
         self.run_script(&format!("window.engine.mode('{mode}')"));
         if self.rows_received {
@@ -772,6 +776,8 @@ impl Running {
             "3d"
         } else if space.geometry {
             "geometry"
+        } else if space.physics {
+            "physics"
         } else {
             "2d"
         });
@@ -925,7 +931,7 @@ impl Running {
         }
         self.interact.scale = self.window.scale_factor();
         // A geometry tool builds objects from clicks instead.
-        if self.geo_tool && self.engine.geometry {
+        if self.geo_tool && (self.engine.geometry || self.engine.physics) {
             let reach = GEO_REACH_PX * self.window.scale_factor();
             let hit = self.engine.geometry_hit(&self.viewport, [x, y], reach);
             // Round to about a pixel, as dragged points are.
@@ -1746,6 +1752,8 @@ impl Running {
                     "3d"
                 } else if self.engine.geometry {
                     "geometry"
+                } else if self.engine.physics {
+                    "physics"
                 } else {
                     "2d"
                 };
@@ -1958,6 +1966,14 @@ impl Running {
                     let reply = crate::solve::reply(&rows, 0, &latex, op.as_deref());
                     let reply = serde_json::json!({ "token": token, "reply": reply });
                     format!("window.daily.solved({reply})")
+                });
+            }
+            Some("physics") => {
+                // Solving can take a moment; drawing is quick but shares the path.
+                let msg = value.clone();
+                self.in_background(move || {
+                    let reply = crate::physics::reply(&msg);
+                    format!("window.physics && window.physics.reply({reply})")
                 });
             }
             Some("practiceInit" | "practiceSave") => {
@@ -2357,6 +2373,7 @@ impl Running {
         self.apply_space(Space {
             three_d: self.three_d(),
             geometry: self.engine.geometry,
+            physics: self.engine.physics,
             view: None,
             settings: Default::default(),
         });
@@ -3286,6 +3303,43 @@ fn clamp_list_width(width: f64, window_width: f64) -> f64 {
     width.round().clamp(PANEL_MIN_WIDTH, max)
 }
 
+/// Whether the window's own picture of its graph area shows curves, and
+/// what was seen; the picture is saved as smoke-graph.png beside the report.
+#[cfg(windows)]
+fn graph_shown(s: &Running, report: &std::path::Path) -> (bool, String) {
+    let Some((w, h, pixels)) = platform::capture_window(&s.window) else {
+        return (false, "could not capture the window".to_owned());
+    };
+    let area = s.graph_area();
+    let png = report.with_file_name("smoke-graph.png");
+    let _ = crate::headless::write_png(&png.to_string_lossy(), w, h, &pixels);
+    // Inside the graph, away from its edges and the corner buttons.
+    let (x0, x1) = (area.x + 10, (area.x + area.width).min(w).saturating_sub(10));
+    let (y0, y1) = (
+        area.y + 50,
+        (area.y + area.height).min(h).saturating_sub(10),
+    );
+    let (mut colored, mut white, mut all) = (0usize, 0usize, 0usize);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = &pixels[(y as usize * w as usize + x as usize) * 4..][..3];
+            let (hi, lo) = (*p.iter().max().unwrap(), *p.iter().min().unwrap());
+            colored += usize::from(hi - lo >= 80);
+            white += usize::from(lo >= 245);
+            all += 1;
+        }
+    }
+    (
+        colored >= 40 && white * 2 > all,
+        format!("{colored} coloured and {white} white of {all} pixels in the graph"),
+    )
+}
+
+#[cfg(not(windows))]
+fn graph_shown(_: &Running, _: &std::path::Path) -> (bool, String) {
+    (true, "not checked on this platform".to_owned())
+}
+
 fn finish_smoke_test(state: Option<&Running>, path: &std::path::Path) -> Result<(), String> {
     let (ok, report) = match state {
         None => (false, "window did not start".to_owned()),
@@ -3297,16 +3351,22 @@ fn finish_smoke_test(state: Option<&Running>, path: &std::path::Path) -> Result<
                 (Some(a), Some(b)) if b > a => (tail.len() - 1) as f64 / (*b - *a).as_secs_f64(),
                 _ => 0.0,
             };
+            // What the window really shows where the graph is: a white
+            // graph (once seen on a real PC with every check above
+            // passing) has no coloured pixels there.
+            let shown = graph_shown(s, path);
             (
-                s.panel_ready && s.frames > 0 && s.engine.drawn() > 0,
+                s.panel_ready && s.frames > 0 && s.engine.drawn() > 0 && shown.0,
                 format!(
                     "adapter: {}\nframes rendered: {}\npanel ready: {}\nrows from panel: {:?}\n\
-                     curves drawn: {}\nframes per second while a slider plays: {fps:.1}\n",
+                     curves drawn: {}\nframes per second while a slider plays: {fps:.1}\n\
+                     graph as shown: {}\n",
                     s.gpu.describe(),
                     s.frames,
                     s.panel_ready,
                     s.engine.latex,
                     s.engine.drawn(),
+                    shown.1,
                 ),
             )
         }

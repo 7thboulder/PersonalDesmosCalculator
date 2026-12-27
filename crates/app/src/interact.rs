@@ -121,7 +121,7 @@ fn dist(a: [f64; 2], b: [f64; 2]) -> f64 {
 fn draggable(engine: &Engine, p: &GraphPoints) -> bool {
     let moves = match &p.moves {
         // Points of plain numbers drag in geometry, as there.
-        Some(graph_expr::Move::Point) => engine.geometry,
+        Some(graph_expr::Move::Point) => engine.geometry || engine.physics,
         Some(graph_expr::Move::Glider(_)) => true,
         None => false,
     };
