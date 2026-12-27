@@ -20,6 +20,9 @@ const CHANGELOG: &str = include_str!("../../../CHANGELOG.md");
 const GEOMETRY_SCRIPT: &str = include_str!("../ui/geometry.js");
 const FRACTAL_SCRIPT: &str = include_str!("../ui/fractal.js");
 const PYTHON_SCRIPT: &str = include_str!("../ui/script.js");
+const PHYSICS_SCRIPT: &str = include_str!("../ui/physics.js");
+const PHYSICS_STYLE: &str = include_str!("../ui/physics.css");
+const PHYSICS_HELP: &str = include_str!("../ui/physics_help.html");
 const PALETTE_SCRIPT: &str = include_str!("../ui/palette.js");
 const PALETTE_STYLE: &str = include_str!("../ui/palette.css");
 const RECORD_SCRIPT: &str = include_str!("../ui/record.js");
@@ -65,6 +68,9 @@ pub fn panel_html_for(mac: bool) -> String {
         .replace("{{GEOMETRY_SCRIPT}}", GEOMETRY_SCRIPT)
         .replace("{{FRACTAL_SCRIPT}}", FRACTAL_SCRIPT)
         .replace("{{PYTHON_SCRIPT}}", PYTHON_SCRIPT)
+        .replace("{{PHYSICS_SCRIPT}}", PHYSICS_SCRIPT)
+        .replace("{{PHYSICS_STYLE}}", PHYSICS_STYLE)
+        .replace("{{PHYSICS_HELP}}", PHYSICS_HELP)
         .replace("{{CHANGELOG_SCRIPT}}", CHANGELOG_SCRIPT)
         .replace("{{RECORD_SCRIPT}}", RECORD_SCRIPT)
         .replace("{{SCRIPT}}", SCRIPT)
@@ -131,6 +137,7 @@ mod tests {
             ("geometry.js", GEOMETRY_SCRIPT),
             ("fractal.js", FRACTAL_SCRIPT),
             ("script.js", PYTHON_SCRIPT),
+            ("physics.js", PHYSICS_SCRIPT),
             ("mac.js", MAC_SCRIPT),
             ("palette.js", PALETTE_SCRIPT),
             ("record.js", RECORD_SCRIPT),

@@ -14,6 +14,7 @@ mod derivatives;
 mod exact;
 mod integrals;
 mod odes;
+mod physics;
 
 pub use exact::{Lin, Q};
 
@@ -24,10 +25,17 @@ pub enum Kind {
     Integral,
     Derivative,
     Differential,
+    /// A Physics mode problem (forces, motion, energy, momentum, torque).
+    Physics,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 3] = [Kind::Integral, Kind::Derivative, Kind::Differential];
+    pub const ALL: [Kind; 4] = [
+        Kind::Integral,
+        Kind::Derivative,
+        Kind::Differential,
+        Kind::Physics,
+    ];
 
     /// The name the daily problems use: integral, derivative, differential.
     pub fn name(self) -> &'static str {
@@ -35,6 +43,7 @@ impl Kind {
             Kind::Integral => "integral",
             Kind::Derivative => "derivative",
             Kind::Differential => "differential",
+            Kind::Physics => "physics",
         }
     }
 
@@ -126,6 +135,8 @@ pub struct Problem {
     pub hints: Vec<String>,
     pub steps: Vec<Step>,
     pub checks: Vec<Check>,
+    /// A physics problem's scene, to open in Physics mode.
+    pub scene: Option<crate::physics::scene::Scene>,
 }
 
 /// A small, fast, seedable random source (SplitMix64), so a problem can be
@@ -172,6 +183,7 @@ impl Rng {
 
 /// Builds a problem a line at a time.
 pub(crate) struct Build {
+    pub(crate) scene: Option<crate::physics::scene::Scene>,
     title: String,
     lines: Vec<Line>,
     hints: Vec<String>,
@@ -182,6 +194,7 @@ pub(crate) struct Build {
 impl Build {
     pub fn new(title: impl Into<String>) -> Build {
         Build {
+            scene: None,
             title: title.into(),
             lines: Vec::new(),
             hints: Vec::new(),
@@ -245,6 +258,7 @@ impl Build {
             hints: std::mem::take(&mut self.hints),
             steps: std::mem::take(&mut self.steps),
             checks: std::mem::take(&mut self.checks),
+            scene: self.scene.take(),
         }
     }
 }
@@ -258,6 +272,7 @@ pub(crate) struct Done {
     hints: Vec<String>,
     steps: Vec<Step>,
     checks: Vec<Check>,
+    scene: Option<crate::physics::scene::Scene>,
 }
 
 /// A template: an id that never changes (the record keeps it), where it
@@ -287,6 +302,7 @@ impl Template {
             hints: d.hints,
             steps: d.steps,
             checks: d.checks,
+            scene: d.scene,
         }
     }
 }
@@ -313,6 +329,7 @@ pub fn templates() -> impl Iterator<Item = &'static Template> {
         .iter()
         .chain(derivatives::TEMPLATES.iter())
         .chain(odes::TEMPLATES.iter())
+        .chain(physics::TEMPLATES.iter())
 }
 
 pub fn find(id: &str) -> Option<&'static Template> {

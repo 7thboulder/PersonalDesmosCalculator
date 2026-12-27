@@ -40,7 +40,7 @@ native-tls = "0.2"
 # WebView2's print-to-PDF, which wry doesn't wrap. Versions match wry's.
 webview2-com = "0.39"
 windows-core = "0.62"
-windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_UI_Controls_Dialogs", "Win32_UI_Shell", "Win32_System_Com"] }
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_UI_Controls_Dialogs", "Win32_UI_Shell", "Win32_System_Com", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_Foundation"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # AppKit and WebKit, for the menu bar, file dialogs, alerts and saving a

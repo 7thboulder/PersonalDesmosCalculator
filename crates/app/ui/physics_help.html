@@ -1,0 +1,61 @@
+    <div class="tab physics">
+    <h2>Physics mode: free body diagrams</h2>
+    <p>Physics mode lets you draw a physics problem, then works out every body's free body diagram, writes Newton's second law along good axes and solves it, step by step. Answers come exact first, then as a decimal.</p>
+    <h2>Getting started</h2>
+    <ol>
+      <li>Press <b>Phys</b> beside 2D / 3D / Geo at the top. A toolbar appears and a <b>Physics problem</b> row is added to the list (or add one from <b>+</b> &rarr; physics problem).</li>
+      <li>Draw the scene with the toolbar, or start from <b>Setups</b> (block on a ramp, Atwood machine, ladder, projectile, collision, charges and more).</li>
+      <li>Type the numbers in the problem row: each object has a card with its boxes (mass, angle, &mu;, spring constant&hellip;). Leave a box empty to keep a letter (m, &theta;, &mu;<sub>k</sub>), or type <b>?</b> for what you want to find.</li>
+      <li>Press <b>Solve</b> (or Ctrl+Enter in the row). The forces are drawn on the picture with their sizes, and the working appears under the row.</li>
+    </ol>
+    <h2>The toolbar</h2>
+    <table>
+      <tr><td><b>Select</b></td><td>Drag the small points to move bodies, ramp ends, pulleys and force tips. Click a body to find its card in the list. Esc always comes back here.</td></tr>
+      <tr><td><b>Body</b></td><td>Block, Ball, Point mass or Charge. Click on a floor, ramp or another block to put it there; click in the air for a hanging or thrown body; click on a beam to load the beam.</td></tr>
+      <tr><td><b>Surface</b></td><td>Floor, Ramp, Wall, Ceiling: click the two ends. A ramp's angle is read from the drawing (rounded) and can be typed.</td></tr>
+      <tr><td><b>Connect</b></td><td>Rope: click a body, then each pulley it goes over, then what it ties to. Pulley, Fixed point (a hook), Spring (body to body or to a fixed point).</td></tr>
+      <tr><td><b>Force</b></td><td>Push or pull: click a body, then the way it points (type its size and angle in its card). Force on body: for drawing a diagram yourself. Electric field: click, then its direction.</td></tr>
+      <tr><td><b>Beam</b></td><td>Beam (ladder, plank, rod): click both ends. Hinge and Pivot: click a point on a beam. A beam's ends touching a floor or wall get normal forces (and friction on rough ones).</td></tr>
+    </table>
+    <h2>Typing values</h2>
+    <table>
+      <tr><td>empty box</td><td>keeps the letter: m<sub>A</sub>, &theta;, &mu;<sub>k</sub>. Answers stay in letters, as m<sub>A</sub>g sin &theta;.</td></tr>
+      <tr><td>5, 30, 0.25, 2&times;10^-6</td><td>a number (angles in degrees, all in SI units: kg, m, s, N, C)</td></tr>
+      <tr><td>?</td><td>what to find: it becomes the unknown and is shown first in the answers</td></tr>
+      <tr><td>a letter, such as M</td><td>uses that letter instead</td></tr>
+      <tr><td><b>g</b> box</td><td>empty keeps g as a letter; <b>9.81</b> or <b>9.8</b> fills it in one click</td></tr>
+      <tr><td>name box (A, B)</td><td>the subscript each body's quantities get: m<sub>A</sub>, N<sub>A</sub>, T</td></tr>
+    </table>
+    <h2>How each body moves</h2>
+    <table>
+      <tr><td>Moves if it can</td><td>the app checks whether static friction can hold it; if not it slides with kinetic friction (the working says which)</td></tr>
+      <tr><td>At rest / Constant velocity</td><td>a = 0: equilibrium, so it finds the forces (or the friction or angle needed)</td></tr>
+      <tr><td>About to slip</td><td>static friction at its most, f = &mu;<sub>s</sub>N</td></tr>
+      <tr><td>Sliding</td><td>kinetic friction, f = &mu;<sub>k</sub>N</td></tr>
+      <tr><td>Moving in a circle</td><td>drag the grey centre point; the net force towards it is mv&sup2;/r (banked curves, conical pendulums, orbits)</td></tr>
+    </table>
+    <h2>What to work out</h2>
+    <table>
+      <tr><td>Forces and acceleration</td><td>&Sigma;F = ma along each axis for every body (tilted axes on ramps), &Sigma;&tau; for beams</td></tr>
+      <tr><td>Motion</td><td>distances, times and speeds with constant acceleration; a body in the air is a projectile (v<sub>0</sub>, launch angle, height, range, greatest height, time of flight)</td></tr>
+      <tr><td>Work and energy</td><td>work done by each force, &frac12;mv&sup2;, mgh and &frac12;kx&sup2;; pendulums from the angle they are let go</td></tr>
+      <tr><td>Collision</td><td>momentum before = after; elastic, sticking together, or a coefficient of restitution e. Give directions for 2D collisions.</td></tr>
+    </table>
+    <h2>Seeing the diagrams</h2>
+    <table>
+      <tr><td>Forces</td><td>arrows from each body's centre: F<sub>g</sub> red, N blue, f orange, T green, spring purple, electric pink, supports teal</td></tr>
+      <tr><td>Separate diagrams</td><td>each body's free body diagram again, beside the picture, with its axes</td></tr>
+      <tr><td>Components</td><td>forces at an angle split into dashed parts along the axes</td></tr>
+      <tr><td>&#x25B6; Play / time slider</td><td>after solving, the bodies move as the answer says</td></tr>
+      <tr><td>To document</td><td>puts the working and answers into the open document; Copy copies them as text</td></tr>
+    </table>
+    <h2>Check my diagram</h2>
+    <ol>
+      <li>Tick <b>Draw forces myself</b> (or pick the <b>Force on body</b> tool).</li>
+      <li>Click a body, then the way the force points. Choose its kind (gravity, normal, friction, tension&hellip;) in its card.</li>
+      <li>Press <b>Check my diagram</b>: it lists forces that are missing, extra (nothing exerts them) or drawn the wrong way. <b>Show the right diagram</b> solves it.</li>
+    </ol>
+    <h2>Practice</h2>
+    <p>The Practice view has physics problems too (Physics topic): each one opens its scene in Physics mode, and your typed answer is marked like the others.</p>
+    <p>The <b>Physics</b> sections of the reference panel list the formulas (Newton's laws, friction, inclines, pulleys, circular motion, torque, projectiles, energy, momentum, electric forces).</p>
+    </div>

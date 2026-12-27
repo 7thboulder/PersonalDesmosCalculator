@@ -937,6 +937,9 @@ pub struct Engine {
     /// A geometry graph (a flat one with geometry's tools): points written
     /// with plain numbers can be dragged, and points show their names.
     pub geometry: bool,
+    /// A physics graph: flat, with the physics tools; its scene's handle
+    /// points (plain numbers) drag as in geometry.
+    pub physics: bool,
     /// Surface meshes for the current view, by surface and range.
     /// The bool is true for a draft mesh (see `mesh_draft`).
     meshes: Vec<(u64, Mesh, bool)>,

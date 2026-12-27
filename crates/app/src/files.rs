@@ -25,6 +25,7 @@ pub struct Document {
     rows: String,
     three_d: bool,
     geometry: bool,
+    physics: bool,
     /// The wrench menu's settings, when not the defaults.
     settings: String,
     /// The next rows to arrive are the freshly loaded graph, not an edit.
@@ -72,6 +73,12 @@ impl Document {
         self.refresh();
     }
 
+    /// The graph was switched to Physics mode or back.
+    pub fn physics_changed(&mut self, physics: bool) {
+        self.physics = physics;
+        self.refresh();
+    }
+
     /// The wrench menu's settings changed, which is a change too.
     pub fn settings_changed(&mut self, settings: &GridSettings) {
         self.settings = if *settings == GridSettings::default() {
@@ -84,10 +91,11 @@ impl Document {
 
     fn refresh(&mut self) {
         self.current = format!(
-            "{}{}{}{}",
+            "{}{}{}{}{}",
             self.rows,
             if self.three_d { " 3d" } else { "" },
             if self.geometry { " geometry" } else { "" },
+            if self.physics { " physics" } else { "" },
             self.settings
         );
     }
@@ -143,6 +151,8 @@ pub fn to_file(rows: &Value, vp: &Viewport, space: &Space) -> String {
         file["mode"] = json!("3d");
     } else if space.geometry {
         file["mode"] = json!("geometry");
+    } else if space.physics {
+        file["mode"] = json!("physics");
     }
     if space.settings != GridSettings::default() {
         file["settings"] = settings_json(&space.settings);
@@ -164,6 +174,9 @@ pub struct Space {
     pub three_d: bool,
     /// A flat graph with geometry's tools, as desmos.com/geometry.
     pub geometry: bool,
+    /// A flat graph with Physics mode's tools (scenes and free body
+    /// diagrams).
+    pub physics: bool,
     pub view: Option<BoxView>,
     /// The wrench menu's settings.
     pub settings: GridSettings,
@@ -416,6 +429,7 @@ pub fn space_of(text: &str) -> Space {
     Space {
         three_d: file["mode"] == "3d",
         geometry: file["mode"] == "geometry",
+        physics: file["mode"] == "physics",
         view,
         settings: settings_from(&file["settings"]),
     }
@@ -468,6 +482,7 @@ fn desmos_space(state: &Value) -> Space {
             && state["product"]
                 .as_str()
                 .is_some_and(|p| p.contains("geometry")),
+        physics: false,
         view,
         settings: settings_from(g),
     }

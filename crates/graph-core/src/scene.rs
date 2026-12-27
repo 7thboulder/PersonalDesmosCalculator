@@ -1397,12 +1397,17 @@ fn draw_name(
         return;
     }
     let size = ([13.0, 16.0, 22.0][size.min(2) as usize] * scale).round();
-    let width = text.measure(label, size);
+    let parts = subscripted(label);
+    let sub_size = (size * 0.72).round();
+    let width: f32 = parts
+        .iter()
+        .map(|(part, sub)| text.measure(part, if *sub { sub_size } else { size }))
+        .sum();
     let (sx, sy) = (sx as f32, sy as f32);
     let gap = 7.0 * scale;
     // The baseline sits about a third of the size below the text's middle.
     let mid = size * 0.35;
-    let (x, y) = match place {
+    let (mut x, y) = match place {
         LabelPlace::Default => (sx + gap, sy - gap),
         LabelPlace::Above => (sx - width / 2.0, sy - gap - size * 0.2),
         LabelPlace::Below => (sx - width / 2.0, sy + gap + size * 0.8),
@@ -1410,7 +1415,56 @@ fn draw_name(
         LabelPlace::Right => (sx + gap, sy + mid),
         LabelPlace::Center => (sx - width / 2.0, sy + mid),
     };
-    text.draw(label, size, 2.0 * scale, x, y, mark.color, out);
+    // F_g or T_{AB}: the part after _ as a smaller, lower subscript.
+    for (part, sub) in parts {
+        let (sz, dy) = if sub {
+            (sub_size, size * 0.28)
+        } else {
+            (size, 0.0)
+        };
+        text.draw(&part, sz, 2.0 * scale, x, y + dy, mark.color, out);
+        x += text.measure(&part, sz);
+    }
+}
+
+/// A label split into plain and subscript parts: `F_g = 5` is F, g
+/// (subscript), " = 5"; `T_{AB}` takes the braces' contents.
+fn subscripted(label: &str) -> Vec<(String, bool)> {
+    let mut out: Vec<(String, bool)> = Vec::new();
+    let mut plain = String::new();
+    let mut chars = label.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '_' && chars.peek().is_some() {
+            if !plain.is_empty() {
+                out.push((std::mem::take(&mut plain), false));
+            }
+            let mut sub = String::new();
+            if chars.peek() == Some(&'{') {
+                chars.next();
+                for c in chars.by_ref() {
+                    if c == '}' {
+                        break;
+                    }
+                    sub.push(c);
+                }
+            } else {
+                while let Some(&c) = chars.peek() {
+                    if !c.is_alphanumeric() {
+                        break;
+                    }
+                    sub.push(c);
+                    chars.next();
+                }
+            }
+            out.push((sub, true));
+        } else {
+            plain.push(c);
+        }
+    }
+    if !plain.is_empty() {
+        out.push((plain, false));
+    }
+    out
 }
 
 /// A coordinate label in a white box up and to the right of the point,

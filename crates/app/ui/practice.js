@@ -27,7 +27,7 @@
   var bodyEl = document.getElementById('practice-body');
   var recordEl = document.getElementById('practice-record');
 
-  var KIND = { integral: 'Integral', derivative: 'Derivative', differential: 'Differential Equation' };
+  var KIND = { integral: 'Integral', derivative: 'Derivative', differential: 'Differential Equation', physics: 'Physics' };
   var LEVELS = ['BEGINNER', 'EASY', 'MEDIUM', 'HARD'];
 
   var record = { version: 1, focus: false, attempts: [] };
@@ -285,6 +285,11 @@
     title.textContent = p.title;
     top.appendChild(title);
     top.appendChild(button('Open in a document', 'daily-add', 'Make a document with this problem, to work it out there', function () { toDocument(c); }));
+    if (p.scene && window.physicsRows) {
+      top.appendChild(button('Open in Physics mode', 'daily-add', 'Draw this problem in Physics mode on the graph, to work it out there', function () {
+        window.physicsRows.open(p.scene, p.title);
+      }));
+    }
 
     var st = div('daily-statement', el);
     (p.lines || []).forEach(function (l) {
