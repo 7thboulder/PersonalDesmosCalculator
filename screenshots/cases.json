@@ -1,0 +1,18 @@
+[
+  {"name": "explicit-curves", "size": "400x300", "args": ["a=2", "y=a\\sin\\left(x\\right)", "y=x^2-3", "y=\\frac{1}{x}", "y=\\operatorname{floor}\\left(x\\right)"]},
+  {"name": "implicit-curves", "size": "400x300", "args": ["x^2+y^2=25", "x^3+y^3=6xy", "\\left|x\\right|+\\left|y\\right|=5"]},
+  {"name": "shaded-inequalities", "size": "400x300", "args": ["y>x^2-4", "x^2+y^2<16", "y\\le\\sin\\left(x\\right)"]},
+  {"name": "polar-and-parametric", "size": "400x300", "args": ["r=\\theta", "\\left(5\\cos t,3\\sin t\\right)", "r=4\\cos\\left(3\\theta\\right)"]},
+  {"name": "points-and-lists", "size": "400x300", "args": ["\\left[\\left(n,n\\right)\\operatorname{for}n=\\left[1...5\\right]\\right]", "\\left(-3,2\\right)", "y=\\left[1,2,3\\right]x"]},
+  {"name": "calculus-rows", "size": "400x300", "args": ["y=\\int_{0}^{x}\\sin\\left(t^2\\right)dt", "y=\\frac{d}{dx}\\left|x\\right|^3"]},
+  {"name": "selected-and-hover", "size": "400x300", "args": ["y=x^3-3x", "--select=0", "--hover=1,-2"]},
+  {"name": "polar-grid-degrees", "size": "400x300", "args": ["r=2+\\sin\\left(4\\theta\\right)", "--polar"]},
+  {"name": "log-axes", "size": "400x300", "args": ["y=x^2", "y=e^x", "--settings={\"xAxisScale\":\"logarithmic\",\"yAxisScale\":\"logarithmic\"}", "--range=0.1,100,0.1,1000"]},
+  {"name": "vector-field", "size": "400x300", "args": ["\\left(y,-x\\right)"]},
+  {"name": "domain-coloring", "size": "300x240", "args": ["z^2+1"]},
+  {"name": "histogram", "size": "400x300", "args": ["L=\\left[1,2,2,3,3,3,4,4,5\\right]", "\\operatorname{histogram}\\left(L\\right)", "--view=3,2,10"]},
+  {"name": "geometry", "size": "400x300", "args": ["a=3", "\\operatorname{polygon}\\left(\\left(0,0\\right),\\left(4,0\\right),\\left(0,a\\right)\\right)", "s=\\operatorname{segment}\\left(\\left(-4,-2\\right),\\left(4,-2\\right)\\right)", "--geometry"]},
+  {"name": "mandelbrot", "size": "300x240", "args": ["\\operatorname{mandelbrot}\\left(\\right)", "--view=-0.6,0,3.2"]},
+  {"name": "surface-3d", "size": "360x300", "args": ["z=\\sin\\left(x\\right)\\cos\\left(y\\right)", "x^2+y^2+z^2=4", "--3d"]},
+  {"name": "curve-3d", "size": "360x300", "args": ["\\left(3\\cos\\left(12t\\right),3\\sin\\left(12t\\right),8t-4\\right)", "\\left(1,2,3\\right)", "--3d", "--camera=0.6,0.5"]}
+]

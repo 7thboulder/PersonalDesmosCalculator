@@ -148,6 +148,23 @@ pub fn block_image(
 
 pub fn render_png(path: &str, width: u32, height: u32, latex: &[String]) -> Result<(), String> {
     let gpu = Gpu::new(&new_instance(), None)?;
+    let (pixels, summary) = render_pixels(&gpu, width, height, latex)?;
+    write_png(path, width, height, &pixels)?;
+    println!(
+        "wrote {path} ({width}x{height}) on {}: {summary}",
+        gpu.describe()
+    );
+    Ok(())
+}
+
+/// Draws what `--render-png` would, with the same arguments, and returns
+/// the RGBA pixels and a line on how long the scene took to build.
+pub fn render_pixels(
+    gpu: &Gpu,
+    width: u32,
+    height: u32,
+    latex: &[String],
+) -> Result<(Vec<u8>, String), String> {
     let mut vp = Viewport::new(width as f64, height as f64);
     let flag = |name: &str| {
         latex
@@ -364,15 +381,10 @@ pub fn render_png(path: &str, width: u32, height: u32, latex: &[String]) -> Resu
         let mut build = Duration::ZERO;
         let pixels = engine.with_frame_3d(&view, 1.0, &mut text, &extra, |frame, overlay, text| {
             build = start.elapsed();
-            render_offscreen_3d(&gpu, width, height, frame, overlay, text)
+            render_offscreen_3d(gpu, width, height, frame, overlay, text)
         });
-        write_png(path, width, height, &pixels)?;
-        println!(
-            "wrote {path} ({width}x{height}) on {}: surfaces built in {:.2} ms",
-            gpu.describe(),
-            build.as_secs_f64() * 1000.0
-        );
-        return Ok(());
+        let summary = format!("surfaces built in {:.2} ms", build.as_secs_f64() * 1000.0);
+        return Ok((pixels, summary));
     }
 
     let start = Instant::now();
@@ -402,17 +414,13 @@ pub fn render_png(path: &str, width: u32, height: u32, latex: &[String]) -> Resu
         1.0,
     );
     let fractals = engine.fractals(vp.to_world(0.0, 0.0), vp.units_per_px, (width, height));
-    let pixels = render_offscreen(&gpu, width, height, &scene, &text, &shadings, &fractals);
-
-    write_png(path, width, height, &pixels)?;
-
-    println!(
-        "wrote {path} ({width}x{height}) on {}: {} vertices built in {:.2} ms",
-        gpu.describe(),
+    let pixels = render_offscreen(gpu, width, height, &scene, &text, &shadings, &fractals);
+    let summary = format!(
+        "{} vertices built in {:.2} ms",
         scene.vertices.len(),
         build.as_secs_f64() * 1000.0
     );
-    Ok(())
+    Ok((pixels, summary))
 }
 
 /// Expressions for the slider benchmark: a mix of smooth curves, asymptotes,

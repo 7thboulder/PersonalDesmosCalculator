@@ -300,15 +300,56 @@ jobs:
           $p = Start-Process -FilePath ./target/release/graphcalc.exe `
             -ArgumentList '--smoke-test','20','smoke.txt' -PassThru
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $refs = [System.Drawing.Bitmap].Assembly.Location, [System.Drawing.Rectangle].Assembly.Location
+          Add-Type -ReferencedAssemblies $refs -TypeDefinition @'
+          using System;
+          using System.Drawing;
+          using System.Runtime.InteropServices;
+          public static class Ink {
+              [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
+              [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+              // Pixels in the area that are coloured (a curve) and that
+              // are not near white (curves, grid lines, axes, labels).
+              public static int[] Count(Bitmap bmp, Rectangle a) {
+                  int colored = 0, inked = 0;
+                  for (int y = a.Top; y < a.Bottom; y++)
+                      for (int x = a.Left; x < a.Right; x++) {
+                          Color c = bmp.GetPixel(x, y);
+                          int hi = Math.Max(c.R, Math.Max(c.G, c.B)), lo = Math.Min(c.R, Math.Min(c.G, c.B));
+                          if (hi - lo >= 80) colored++;
+                          if (lo < 200) inked++;
+                      }
+                  return new[] { colored, inked };
+              }
+          }
+          '@
           function Shot($file) {
             $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
             $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
             $g = [System.Drawing.Graphics]::FromImage($bmp)
             $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
             $bmp.Save("$PWD/$file")
+            $bmp
           }
           Start-Sleep -Seconds 14
-          Shot 'window.png'
+          $shot = Shot 'window.png'
+          # The graph is the window's right side (the expression list is
+          # 380 px on the left). A white graph, as once seen on a real PC
+          # with every engine check passing, has nothing coloured there.
+          $p.Refresh()
+          $r = New-Object Ink+R
+          $graph = $null
+          if ([Ink]::GetWindowRect($p.MainWindowHandle, [ref]$r)) {
+            $w = $r.Rt - $r.L; $h = $r.B - $r.T
+            $area = [System.Drawing.Rectangle]::FromLTRB(
+              [Math]::Max(0, $r.L + [int]($w * 0.55)), [Math]::Max(0, $r.T + [int]($h * 0.2)),
+              [Math]::Min($shot.Width, $r.Rt - 10), [Math]::Min($shot.Height, $r.B - [int]($h * 0.1)))
+            if ($area.Width -gt 50 -and $area.Height -gt 50) {
+              $graph = [Ink]::Count($shot, $area)
+              "graph area $area : $($graph[0]) coloured pixels, $($graph[1]) not white"
+            }
+          }
+          if ($null -eq $graph) { "graph area: window not found on screen at 14 s ($($r.L),$($r.T),$($r.Rt),$($r.B))" }
           if (-not $p.WaitForExit(60000)) {
             $p.Refresh()
             Shot 'window-hung.png'
@@ -325,6 +366,23 @@ jobs:
             exit 1
           }
           Get-Content smoke.txt
+          if ($p.ExitCode -ne 0) { exit 1 }
+          if ($null -eq $graph -or $graph[0] -lt 40 -or $graph[1] -lt 300) {
+            "BLANK GRAPH: the window's graph area shows no curve in window.png, though the engine says it drew."
+            exit 1
+          }
+
+      - name: Screenshot tests
+        # Draws the graphs in screenshots/cases.json on the software adapter
+        # and compares each with its saved picture in screenshots/windows/.
+        # A changed or missing picture is printed into this log, so
+        # tools/screenshots.py can save it (see screenshots/README.md).
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath ./target/release/graphcalc.exe `
+            -ArgumentList '--screenshot-test','screenshots','shots' `
+            -Wait -PassThru -NoNewWindow -RedirectStandardOutput shots.txt -RedirectStandardError shots-err.txt
+          Get-Content shots.txt, shots-err.txt
           if ($p.ExitCode -ne 0) { exit 1 }
 
       - name: Report exe size
@@ -350,6 +408,7 @@ jobs:
             smoke.txt
             bench.txt
             bench-implicit.txt
+            shots/
           if-no-files-found: ignore
 
   # The Giac worker for the Mac, once for Apple Silicon and once for Intel,
