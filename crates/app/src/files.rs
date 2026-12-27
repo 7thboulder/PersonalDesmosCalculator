@@ -211,12 +211,18 @@ pub fn settings_json(s: &GridSettings) -> Value {
         v["allComplex"] = json!(true);
     }
     // Desmos's own names, written only when changed from the start.
-    for (key, on) in [("projectorMode", s.projector), ("lockViewport", s.lock_viewport)] {
+    for (key, on) in [
+        ("projectorMode", s.projector),
+        ("lockViewport", s.lock_viewport),
+    ] {
         if on {
             v[key] = json!(true);
         }
     }
-    for (key, mode) in [("xAxisArrowMode", s.x_arrows), ("yAxisArrowMode", s.y_arrows)] {
+    for (key, mode) in [
+        ("xAxisArrowMode", s.x_arrows),
+        ("yAxisArrowMode", s.y_arrows),
+    ] {
         if mode > 0 {
             v[key] = json!(if mode == 1 { "POSITIVE" } else { "BOTH" });
         }
@@ -1406,7 +1412,10 @@ pub fn to_desmos(rows: &Value, vp: &Viewport, space: &Space) -> (Value, Vec<Stri
             ] {
                 graph[key] = json!(value);
             }
-            for (key, mode) in [("xAxisArrowMode", st.x_arrows), ("yAxisArrowMode", st.y_arrows)] {
+            for (key, mode) in [
+                ("xAxisArrowMode", st.x_arrows),
+                ("yAxisArrowMode", st.y_arrows),
+            ] {
                 graph[key] = json!(["NONE", "POSITIVE", "BOTH"][mode.min(2) as usize]);
             }
             for (key, label) in [("xAxisLabel", &st.x_label), ("yAxisLabel", &st.y_label)] {

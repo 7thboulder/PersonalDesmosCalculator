@@ -132,7 +132,11 @@ fn corners(n: usize, r: f32, inner: Option<f32>) -> Vec<[f32; 2]> {
     (0..count)
         .map(|i| {
             let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::TAU / count as f32;
-            let k = if i % 2 == 1 { inner.unwrap_or(1.0) } else { 1.0 };
+            let k = if i % 2 == 1 {
+                inner.unwrap_or(1.0)
+            } else {
+                1.0
+            };
             [r * k * a.cos(), r * k * a.sin()]
         })
         .collect()
@@ -700,7 +704,11 @@ pub fn build_scene_cached(
         steps,
     } = *plot;
     // Projector mode draws every line and label bigger, as Desmos does.
-    let scale = if settings.projector { scale * 1.4 } else { scale };
+    let scale = if settings.projector {
+        scale * 1.4
+    } else {
+        scale
+    };
     let mut out = Vec::with_capacity(64 * 1024);
     let (w, h) = (vp.width_px as f32, vp.height_px as f32);
     fill_rect(0.0, 0.0, w, h, BACKGROUND, &mut out);
@@ -818,7 +826,11 @@ pub fn build_scene_cached(
         let back = [tip[0] - dir[0] * head, tip[1] - dir[1] * head];
         let side = [-dir[1] * head * 0.45, dir[0] * head * 0.45];
         fill_polygon(
-            &[tip, [back[0] + side[0], back[1] + side[1]], [back[0] - side[0], back[1] - side[1]]],
+            &[
+                tip,
+                [back[0] + side[0], back[1] + side[1]],
+                [back[0] - side[0], back[1] - side[1]],
+            ],
             AXIS,
             out,
         );
@@ -834,7 +846,15 @@ pub fn build_scene_cached(
             let size = (16.0 * scale).round();
             let tw = text.measure(&settings.x_label, size);
             let x = w - tw - 6.0 * scale - if settings.x_arrows > 0 { head } else { 0.0 };
-            text.draw(&settings.x_label, size, 2.0 * scale, x, oy - 8.0 * scale, AXIS, &mut out);
+            text.draw(
+                &settings.x_label,
+                size,
+                2.0 * scale,
+                x,
+                oy - 8.0 * scale,
+                AXIS,
+                &mut out,
+            );
         }
     }
     if settings.y_axis && (0.0..=w).contains(&ox) {
@@ -847,7 +867,15 @@ pub fn build_scene_cached(
         if !settings.y_label.is_empty() && text.has_font() {
             let size = (16.0 * scale).round();
             let y = 18.0 * scale + if settings.y_arrows > 0 { head } else { 0.0 };
-            text.draw(&settings.y_label, size, 2.0 * scale, ox + 8.0 * scale, y, AXIS, &mut out);
+            text.draw(
+                &settings.y_label,
+                size,
+                2.0 * scale,
+                ox + 8.0 * scale,
+                y,
+                AXIS,
+                &mut out,
+            );
         }
     }
 
@@ -960,7 +988,16 @@ pub fn build_scene_cached(
     }
     for mark in marks {
         if let (MarkKind::Name, Some(label)) = (mark.kind, &mark.label) {
-            draw_name(vp, scale, mark, label, 1, LabelPlace::Default, text, &mut out);
+            draw_name(
+                vp,
+                scale,
+                mark,
+                label,
+                1,
+                LabelPlace::Default,
+                text,
+                &mut out,
+            );
             continue;
         }
         if let (MarkKind::Label { size, place }, Some(label)) = (mark.kind, &mark.label) {

@@ -881,16 +881,32 @@ impl Engine {
     /// The smallest box round every flat point and polygon drawn, for Zoom
     /// Fit: x from, x to, y from, y to.
     pub fn data_bounds(&self) -> Option<[f64; 4]> {
-        let mut b = [f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY];
+        let mut b = [
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ];
         let mut any = false;
         let mut add = |p: &[f64; 2]| {
             if p[0].is_finite() && p[1].is_finite() {
-                b = [b[0].min(p[0]), b[1].max(p[0]), b[2].min(p[1]), b[3].max(p[1])];
+                b = [
+                    b[0].min(p[0]),
+                    b[1].max(p[0]),
+                    b[2].min(p[1]),
+                    b[3].max(p[1]),
+                ];
                 any = true;
             }
         };
-        self.points.iter().flat_map(|g| &g.points).for_each(&mut add);
-        self.polygons.iter().flat_map(|g| &g.points).for_each(&mut add);
+        self.points
+            .iter()
+            .flat_map(|g| &g.points)
+            .for_each(&mut add);
+        self.polygons
+            .iter()
+            .flat_map(|g| &g.points)
+            .for_each(&mut add);
         any.then_some(b)
     }
 }

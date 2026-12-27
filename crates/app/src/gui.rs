@@ -2274,7 +2274,11 @@ impl Running {
         let (w, h) = (area.width as f64, area.height as f64);
         // A margin round the data, and some size for a single point.
         let (dx, dy) = ((x1 - x0).max(1e-9), (y1 - y0).max(1e-9));
-        let (dx, dy) = if dx < 1e-6 && dy < 1e-6 { (2.0, 2.0) } else { (dx, dy) };
+        let (dx, dy) = if dx < 1e-6 && dy < 1e-6 {
+            (2.0, 2.0)
+        } else {
+            (dx, dy)
+        };
         let (dx, dy) = (dx.max(dy * 1e-3), dy.max(dx * 1e-3));
         self.engine.anchor = None;
         self.viewport.center = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];

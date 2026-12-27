@@ -1689,9 +1689,7 @@ fn analyze_rows_in(
                 && r.matrix.is_none()
                 && !r.latex.trim().is_empty()
                 && !statements.contains_key(&r.id))
-            .then(|| {
-                crate::lexer::with_graph_times(|| crate::parser::parse_with_units(&r.latex))
-            })
+            .then(|| crate::lexer::with_graph_times(|| crate::parser::parse_with_units(&r.latex)))
         })
         .collect();
     // Units are checked as written, then become plain SI numbers.
@@ -2169,7 +2167,12 @@ fn analyze_rows_in(
                 // `T = ttest(L)`: the test's own row, which T.p and the
                 // rest read, as in Desmos.
                 (Some(Ok(_)), Some(Ok(Def::Var(_, Expr::Shape(ShapeFn::StatRow(r), args)))))
-                    if !matches!(r, crate::ast::StatRow::Histogram | crate::ast::StatRow::Dotplot | crate::ast::StatRow::Boxplot) =>
+                    if !matches!(
+                        r,
+                        crate::ast::StatRow::Histogram
+                            | crate::ast::StatRow::Dotplot
+                            | crate::ast::StatRow::Boxplot
+                    ) =>
                 {
                     env.stat_row(row, r, &args)
                 }
@@ -6201,7 +6204,8 @@ impl Env {
                 | ShapeFn::Midpoint),
                 args,
             ) if self.mode == Mode::ThreeD
-                && (args.len() == 2 || (args.len() == 1 && *f == ShapeFn::Geo(crate::geometry::GeoFn::Vector)))
+                && (args.len() == 2
+                    || (args.len() == 1 && *f == ShapeFn::Geo(crate::geometry::GeoFn::Vector)))
                 && args.iter().all(|a| {
                     let mut quiet = Problems::default();
                     let v = self.lower_with(a, bindings, free, depth, &mut quiet, visiting);
@@ -6228,7 +6232,11 @@ impl Env {
                     }
                     ShapeFn::Midpoint => {
                         let mid = |i: usize| {
-                            bin(BinOp::Div, bin(BinOp::Add, a[i].clone(), b[i].clone()), Low::Const(2.0))
+                            bin(
+                                BinOp::Div,
+                                bin(BinOp::Add, a[i].clone(), b[i].clone()),
+                                Low::Const(2.0),
+                            )
                         };
                         Val {
                             items: vec![Item::Point3(mid(0), mid(1), mid(2))],
@@ -7237,7 +7245,10 @@ impl Env {
         // |p|: how far the point is from the origin, as in Desmos.
         if f == Builtin::Abs
             && args.len() == 1
-            && args[0].items.iter().any(|i| matches!(i, Item::Point(..) | Item::Point3(..)))
+            && args[0]
+                .items
+                .iter()
+                .any(|i| matches!(i, Item::Point(..) | Item::Point3(..)))
         {
             return self.broadcast(&args, problems, |items| {
                 let sq = |x: &Low| bin(BinOp::Mul, x.clone(), x.clone());

@@ -983,11 +983,17 @@ impl Env {
                 Some(body) => self.test_of(body, depth + 1),
                 None => Err(NOT_A_TEST.into()),
             },
-            Expr::Shape(ShapeFn::StatRow(r), args) if !matches!(
-                r,
-                StatRow::Stats | StatRow::Histogram | StatRow::Dotplot | StatRow::Boxplot
-            ) => Ok((*r, args.clone())),
-            Expr::Shape(ShapeFn::TestValue(crate::ast::TestProp::Null), parts) if parts.len() == 2 => {
+            Expr::Shape(ShapeFn::StatRow(r), args)
+                if !matches!(
+                    r,
+                    StatRow::Stats | StatRow::Histogram | StatRow::Dotplot | StatRow::Boxplot
+                ) =>
+            {
+                Ok((*r, args.clone()))
+            }
+            Expr::Shape(ShapeFn::TestValue(crate::ast::TestProp::Null), parts)
+                if parts.len() == 2 =>
+            {
                 let (r, mut args) = self.test_of(&parts[0], depth + 1)?;
                 let Some(slot) = null_slot(r) else {
                     return Err(format!("{} has no null value to change", r.name()));
@@ -1009,7 +1015,11 @@ impl Env {
         }
     }
 
-    pub(super) fn test_call(&self, prop: crate::ast::TestProp, parts: &[Expr]) -> Result<TestCall, String> {
+    pub(super) fn test_call(
+        &self,
+        prop: crate::ast::TestProp,
+        parts: &[Expr],
+    ) -> Result<TestCall, String> {
         let (row, args) = self.test_of(&parts[0], 0)?;
         let level = match prop {
             crate::ast::TestProp::Lower | crate::ast::TestProp::Upper if parts.len() == 2 => {
@@ -1071,7 +1081,9 @@ impl Env {
             }
         };
         let list = |i: usize| -> Result<&[f64], String> {
-            nums.get(i).map(Vec::as_slice).ok_or_else(|| "This test needs a list".into())
+            nums.get(i)
+                .map(Vec::as_slice)
+                .ok_or_else(|| "This test needs a list".into())
         };
         let r = call.row;
         // Two lists in ttest(A, B) is the two-sample test, as in Desmos.
@@ -1136,7 +1148,14 @@ impl Env {
                     None => return Err("Try T.conf(0.95).lower for the interval's bounds".into()),
                 };
                 let t = interval(c)?;
-                find(&t, if prop == P::Lower { "\\text{lower}" } else { "\\text{upper}" })
+                find(
+                    &t,
+                    if prop == P::Lower {
+                        "\\text{lower}"
+                    } else {
+                        "\\text{upper}"
+                    },
+                )
             }
             P::Estimate => {
                 let t = interval(0.95)?;
@@ -1148,7 +1167,9 @@ impl Env {
                     match r {
                         StatRow::TTest => stats::ttest(list(0)?, one(1, Some(0.0))?, tail),
                         StatRow::ITTest => stats::ittest(list(0)?, list(1)?, tail),
-                        StatRow::ZTest => stats::ztest(list(0)?, one(1, Some(0.0))?, one(2, None)?, tail),
+                        StatRow::ZTest => {
+                            stats::ztest(list(0)?, one(1, Some(0.0))?, one(2, None)?, tail)
+                        }
                         StatRow::PropTest => {
                             stats::proptest(one(0, None)?, one(1, None)?, one(2, Some(0.5))?, tail)
                         }
@@ -1179,7 +1200,11 @@ impl Env {
                 let t = table(tail)?;
                 match prop {
                     P::P | P::PLeft | P::PRight => find(&t, "p"),
-                    P::Score => t.rows.first().map(|(_, v)| *v).ok_or_else(|| "No score".into()),
+                    P::Score => t
+                        .rows
+                        .first()
+                        .map(|(_, v)| *v)
+                        .ok_or_else(|| "No score".into()),
                     P::Dof => find(&t, "\\text{df}"),
                     P::StdErr => find(&t, "\\text{SE}"),
                     _ => unreachable!(),
