@@ -2322,6 +2322,20 @@ fn integral_op(s: &Sym, v: &str, bounds: Option<(Bound, Bound)>, st: &mut Steps)
         }
         _ => s.clone(),
     };
+    // The same number at both ends: no area at all.
+    if let Some((Bound::At(lo), Bound::At(hi))) = &bounds {
+        if lo.is_constant() && hi.is_constant() && nice(&sub(hi.clone(), lo.clone())).is_zero() {
+            st.push(
+                format!(
+                    "The bounds are the same number, ${}={}$, so the integral is $0$",
+                    latex(lo),
+                    latex(hi)
+                ),
+                format!("{}=0", integrate::di(s, v, &latex(lo), &latex(hi))),
+            );
+            return Ok(("0".into(), Some("0".into())));
+        }
+    }
     let s = &simplify_first(s, "integrand", st);
     if let Some((Bound::At(lo), Bound::Infinite(i))) = &bounds {
         if lo.is_zero() && *i > 0.0 {

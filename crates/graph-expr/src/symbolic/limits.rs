@@ -74,7 +74,38 @@ pub fn solve(
     let mark = st.mark();
     let found = match &point {
         Point::At(a) => at_point(&body, &v, a, side, st),
-        Point::Infinity(s) => at_infinity(&body, &v, *s, st),
+        Point::Infinity(s) => at_infinity(&body, &v, *s, st).or_else(|| {
+            // arctan, erf and ln terms whose values far out are known.
+            let value = erf_terms_at_infinity(&body, &v, *s)?;
+            let mut known = Vec::new();
+            let mut seen = |f: Func| {
+                let mut found = false;
+                super::trigint::walk(&body, &mut |t| {
+                    found |= matches!(t, Sym::Fn(g, _) if *g == f)
+                });
+                found
+            };
+            let to = if *s > 0 { "" } else { "-" };
+            if seen(Func::Atan) {
+                known.push(format!("$\\arctan$ of a multiple of ${}$ tends to ${to}\\frac{{\\pi}}{{2}}$ (or the other sign for a negative multiple)", name(&v)));
+            }
+            if seen(Func::Erf) || seen(Func::Erfc) {
+                known.push("$\\operatorname{erf}$ tends to $\\pm 1$".to_string());
+            }
+            if seen(Func::Ln) {
+                known.push(format!("any power of ${}$ grows faster than any power of $\\ln {}$", name(&v), name(&v)));
+            }
+            st.push(
+                format!("As ${}\\to {to}\\infty$: {}", name(&v), known.join("; ")),
+                format!(
+                    "\\lim_{{{}\\to {to}\\infty}}\\left({}\\right)={}",
+                    name(&v),
+                    latex(&body),
+                    latex(&value)
+                ),
+            );
+            Some(Answer::Value(value))
+        }),
     };
     let Some(answer) = found else {
         st.undo(mark);

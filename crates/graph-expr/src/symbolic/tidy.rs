@@ -1136,7 +1136,7 @@ pub(crate) fn imaginary_arguments(s: &Sym) -> Option<Sym> {
 }
 
 /// Trig of u + kπ/2 as trig of u: sin(u + π/2) = cos u, cos(u + π) = −cos u, …
-fn shifted_angles(s: &Sym) -> Option<(Sym, String)> {
+pub(crate) fn shifted_angles(s: &Sym) -> Option<(Sym, String)> {
     let rewrite = |t: &Sym| -> Option<Sym> {
         let Sym::Fn(f, a) = t else { return None };
         if !matches!(
