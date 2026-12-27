@@ -252,6 +252,8 @@ struct Running {
     /// one sample per pixel, while it changes from frame to frame.
     drawn_view: Option<graph_core::Viewport>,
     drawn_view3: Option<View3>,
+    /// The simulations' status last sent to the panel, and when.
+    sim_shown: (String, Option<Instant>),
     /// When to draw fractals smoothed again, once the view has stopped.
     smooth_due: Option<Instant>,
     /// The engine's generation last drawn in 3D, and when the 3D graph
@@ -583,6 +585,7 @@ impl Running {
             bounds_due: None,
             drawn_view: None,
             drawn_view3: None,
+            sim_shown: (String::new(), None),
             smooth_due: None,
             drawn_generation: 0,
             last_change3: None,
@@ -1254,11 +1257,12 @@ impl Running {
             );
             self.present(frame, start, scene_time, vertices);
             self.show_bounds(false);
+            self.show_sims();
             if self.engine.has_draft_meshes() {
                 let due = Instant::now() + SMOOTH_AFTER;
                 self.smooth_due = Some(self.smooth_due.map_or(due, |d| d.max(due)));
             }
-            if moving {
+            if moving || self.engine.animating() {
                 self.window.request_redraw();
             }
             return;
@@ -1324,9 +1328,28 @@ impl Running {
             &mut self.shader,
         );
         self.present(frame, start, scene_time, scene.vertices.len());
-        // Particles drift along vector fields' flow lines.
+        self.show_sims();
+        // Particles drift along vector fields' flow lines, and simulations
+        // play.
         if self.engine.animating() {
             self.window.request_redraw();
+        }
+    }
+
+    /// Tells the panel where each simulation has got to, ten times a
+    /// second at most, and whenever that changes once it stops.
+    fn show_sims(&mut self) {
+        if self.engine.sims.is_empty() && self.sim_shown.0.is_empty() {
+            return;
+        }
+        let status = self.engine.sim_status().to_string();
+        let due = self
+            .sim_shown
+            .1
+            .is_none_or(|at| at.elapsed() >= Duration::from_millis(100));
+        if status != self.sim_shown.0 && (due || !self.engine.animating()) {
+            self.run_script(&format!("window.pdeStatus && window.pdeStatus({status})"));
+            self.sim_shown = (status, Some(Instant::now()));
         }
     }
 
@@ -1670,6 +1693,11 @@ impl Running {
                     );
                     format!("window.engine.scriptDone({reply})")
                 });
+            }
+            Some("pdeSeek") => {
+                let t = value["t"].as_f64().unwrap_or(f64::NAN);
+                self.engine.seek_sim(value["id"].as_u64().unwrap_or(0), t);
+                self.window.request_redraw();
             }
             Some("stopScript") => crate::python::cancel(value["run"].as_u64().unwrap_or(0)),
             Some("scriptShown") => crate::python::progress_shown(),
