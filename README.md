@@ -707,10 +707,13 @@ warning.
 | `crates/graph-render` | Draws scenes with wgpu (DirectX 12 on Windows), on screen or offscreen, including per-pixel shading of relations. |
 | `crates/app` | The `graphcalc` executable: window, input, and the expression panel (WebView2 on Windows, WebKit on a Mac). Platform pieces (dialogs, PDF printing, menus) are in `src/gui/windows.rs` and `src/gui/macos.rs`. |
 | `macos/` | The Mac app's `Info.plist` and `package.sh`, which joins the Apple Silicon and Intel builds into one app and zips it. |
-| `crates/app/src/docs.rs` | Math document files (`.gcdoc`): checking, naming and listing them. The editor is `crates/app/ui/doc.js`. |
-| `crates/graph-expr/src/cas.rs` | Writes rows as Giac commands, reads Giac's answers back as LaTeX and checks them numerically. |
+| `crates/app/src/docs.rs` | Math document files (`.gcdoc`): checking, naming and listing them. The editor is `crates/app/ui/doc/`. |
+| `crates/graph-expr/src/cas.rs` | Writes rows as Giac commands, reads Giac's answers back as LaTeX and checks them numerically. Planning, reading answers, checks and the report are in `cas/`. |
+| `crates/graph-expr/src/analyze.rs` | Cross-row analysis: the row types and the `Env` that lowers rows. Its methods are split by topic under `analyze/` (`pipeline.rs` runs the pass; `rows.rs`, `row_kinds.rs`, `values.rs`, `fast.rs`, `lower.rs`, `shapes.rs`, `calls.rs`, `util.rs`, `trace.rs`). |
+| `crates/graph-expr/src/symbolic/ode.rs`, `cplx.rs` | The ODE solver and complex Solve; their methods are split by topic under `symbolic/ode/` and `symbolic/cplx/`. |
+| `crates/app/src/engine.rs` | Turns analysed rows into things to draw; drawing 2D, 3D and fractals, and the row JSON for the panel, are under `engine/`. |
 | `giac/` | The Giac worker (`worker.cc`) and its CMake build. CI builds it from GeoGebra's Giac mirror with MSYS2 (clang64) on Windows and Xcode's clang on a Mac; Giac is GPL-3.0. |
-| `crates/app/ui` | Panel HTML, CSS and JS, plus vendored MathQuill 0.10.1 (MPL-2.0) and jQuery 3.7.1 (MIT). Everything is embedded in the exe. |
+| `crates/app/ui` | Panel HTML, CSS and JS (the expression list script is `ui/app/`, the document script `ui/doc/`: each is one closure cut into numbered parts that `src/ui.rs` joins in order), plus vendored MathQuill 0.10.1 (MPL-2.0) and jQuery 3.7.1 (MIT). Everything is embedded in the exe. |
 
 ## Developing
 

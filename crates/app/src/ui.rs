@@ -3,9 +3,23 @@
 
 const INDEX: &str = include_str!("../ui/index.html");
 const STYLE: &str = include_str!("../ui/app.css");
-const SCRIPT: &str = include_str!("../ui/app.js");
+// The expression list script and the document script are each one closure
+// cut into parts by topic; the parts only make sense joined in this order.
+const SCRIPT: &str = concat!(
+    include_str!("../ui/app/01-setup.js"),
+    include_str!("../ui/app/02-rows.js"),
+    include_str!("../ui/app/03-sims-stats.js"),
+    include_str!("../ui/app/04-solve-tables.js"),
+    include_str!("../ui/app/05-keys-tools.js"),
+    include_str!("../ui/app/06-files-settings.js"),
+);
 const DOC_STYLE: &str = include_str!("../ui/doc.css");
-const DOC_SCRIPT: &str = include_str!("../ui/doc.js");
+const DOC_SCRIPT: &str = concat!(
+    include_str!("../ui/doc/01-lines.js"),
+    include_str!("../ui/doc/02-checking-solve.js"),
+    include_str!("../ui/doc/03-graphs-library.js"),
+    include_str!("../ui/doc/04-menus-export.js"),
+);
 const SHORTCUTS_SCRIPT: &str = include_str!("../ui/shortcuts.js");
 const REFERENCE_SCRIPT: &str = include_str!("../ui/reference.js");
 const DAILY_SCRIPT: &str = include_str!("../ui/daily.js");
