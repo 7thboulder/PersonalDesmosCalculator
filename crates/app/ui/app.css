@@ -1654,6 +1654,11 @@ button.ref-toggle.on { background: #dfe9fb; color: #2f72dc; }
   user-select: text;
 }
 #reference .ref-search:focus { border-color: #2f72dc; }
+#reference .ref-contents { border: 1px solid #d4d4d4; border-radius: 4px; background: #fff; color: #555; font: 12px "Segoe UI", Arial, sans-serif; padding: 2px 8px; cursor: pointer; }
+#reference .ref-contents:hover { background: #eef4fd; border-color: #9dbbe9; color: #2f72dc; }
+#reference .ref-caret { display: inline-block; transition: transform 0.15s; }
+#reference.toc-hidden .ref-caret { transform: rotate(-90deg); }
+#reference.toc-hidden .ref-jump { display: none; }
 #reference .ref-jump { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 10px 8px; border-bottom: 1px solid #e4e4e4; flex: none; }
 #reference .ref-jump button {
   border: 1px solid #d4d4d4;
