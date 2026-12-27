@@ -20,7 +20,19 @@ pub fn reply(rows: &Value, id: u64, latex: &str, op: Option<&str>) -> Value {
 pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: bool) -> Value {
     // Rows that name a constant worked out from others (c = −F″(0) + F″(π/2),
     // β = f(−3), a = c/√2): their exact values, put in where this row reads them.
-    let (rows, worked) = constant_rows(rows, id, latex, degrees);
+    // Nests that repeat forever, sin(sin(sin(…))), on this row or others.
+    let (rows, latex, unnested) = match unnest_rows(rows, id, latex) {
+        Ok(v) => v,
+        Err(e) => {
+            return json!({
+                "id": id, "op": "", "choices": [], "steps": [],
+                "result": null, "answer": null, "error": e,
+            })
+        }
+    };
+    let latex = latex.as_str();
+    let (rows, mut worked) = constant_rows(&rows, id, latex, degrees);
+    worked.splice(0..0, unnested);
     let mut reply = reply_core(&rows, id, latex, op, degrees);
     if !worked.is_empty() && reply["error"].is_null() {
         if let Some(steps) = reply["steps"].as_array_mut() {
@@ -33,6 +45,86 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
         }
     }
     reply
+}
+
+/// `rows` and row `id`'s LaTeX with each nest that repeats forever
+/// (sin(sin(sin(…))), x^{x^{…}}) replaced by what it settles on, and the
+/// working.
+fn unnest_rows(
+    rows: &Value,
+    id: u64,
+    latex: &str,
+) -> Result<(Value, String, Vec<symbolic::Step>), String> {
+    let mut all = rows.as_array().cloned().unwrap_or_default();
+    let texts: Vec<String> = all
+        .iter()
+        .filter_map(|r| r["latex"].as_str().map(str::to_owned))
+        .collect();
+    let mut steps = Vec::new();
+    let mut own = latex.to_owned();
+    let mut renamed: Vec<String> = Vec::new();
+    for r in all.iter_mut() {
+        let Some(l) = r["latex"].as_str().map(str::to_owned) else { continue };
+        let others: Vec<String> = texts.iter().filter(|t| **t != l).cloned().collect();
+        match symbolic::feed::unnest(&l, &others) {
+            Some(Ok((row, mut st))) if row.starts_with(symbolic::feed::IMPLICIT) => {
+                let Some((f, row)) = row[symbolic::feed::IMPLICIT.len()..].split_once('\u{1}')
+                else {
+                    continue;
+                };
+                renamed.push(f.to_owned());
+                r["latex"] = Value::String(row.to_owned());
+                steps.append(&mut st);
+            }
+            Some(Ok((row, mut st))) => {
+                if r["id"].as_u64() == Some(id) {
+                    own = row.clone();
+                }
+                r["latex"] = Value::String(row);
+                steps.append(&mut st);
+            }
+            Some(Err(e)) if r["id"].as_u64() == Some(id) => return Err(e),
+            _ => {}
+        }
+    }
+    if own == latex {
+        let others: Vec<String> = texts.iter().filter(|t| **t != latex).cloned().collect();
+        match symbolic::feed::unnest(latex, &others) {
+            Some(Ok((row, mut st))) => {
+                own = row;
+                steps.append(&mut st);
+            }
+            Some(Err(e)) => return Err(e),
+            None => {}
+        }
+    }
+    // f(1), f'(1) for an f now given implicitly by y = … : y(1), y'(1).
+    for f in &renamed {
+        let mut out = String::new();
+        let b = own.as_bytes();
+        let mut i = 0;
+        while i < own.len() {
+            let rest = &own[i..];
+            let alone = i == 0 || !(b[i - 1] as char).is_ascii_alphabetic() && b[i - 1] != b'\\';
+            if alone
+                && rest.starts_with(f.as_str())
+                && rest[f.len()..].starts_with(['(', '\'', '\\'])
+                && (rest[f.len()..].starts_with("\\left") || !rest[f.len()..].starts_with('\\'))
+            {
+                out.push('y');
+                i += f.len();
+                continue;
+            }
+            let ch = rest.chars().next().unwrap_or(' ');
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+        own = out;
+        if let Some(r) = all.iter_mut().find(|r| r["id"].as_u64() == Some(id)) {
+            r["latex"] = Value::String(own.clone());
+        }
+    }
+    Ok((Value::Array(all), own, steps))
 }
 
 /// The names a row reads.

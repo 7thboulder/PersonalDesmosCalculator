@@ -2397,6 +2397,15 @@ pub fn finish(plan: &Plan, answer: Result<(String, String), String>) -> Report {
                 .iter()
                 .filter_map(|g| p.latex(g).ok())
                 .map(|s| plain_decimal(&s))
+                // A numeric root within 10⁻⁹ of 0 (2.35×10⁻¹² for s = sin s)
+                // is the root 0 missed by rounding.
+                .map(|s| {
+                    let t = s.replace("\\times10^{", "e").replace('}', "");
+                    match t.parse::<f64>() {
+                        Ok(v) if v != 0.0 && v.abs() < 1e-9 => "0".to_owned(),
+                        _ => s,
+                    }
+                })
                 .collect();
             if readable && sols.is_empty() {
                 report.steps.push(Step {

@@ -1655,3 +1655,228 @@ mod tests {
         );
     }
 }
+
+/// What `unnest` puts before a row it turned into an implicit relation
+/// y = c y d for the function named after it (then `\u{1}` and the row).
+pub const IMPLICIT: &str = "\u{2}implicit:";
+
+/// A nest that repeats forever, as `\sin(\sin(\sin(...)))`,
+/// `x^{x^{x^{...}}}` or `\sqrt{a+\sqrt{a+...}}`: the text before it, the
+/// piece c and its closing d (the nest N is c N d), and the text after.
+fn find_nest(latex: &str) -> Option<(String, String, String, String)> {
+    let dots = ["\\ldots", "\\cdots", "\\dots", "..."]
+        .iter()
+        .find_map(|d| latex.find(d).map(|i| (i, d.len())))?;
+    let (at, len) = dots;
+    let before = &latex[..at];
+    let after = &latex[at + len..];
+    let balanced = |s: &str| {
+        let mut depth = 0i32;
+        for ch in s.chars() {
+            match ch {
+                '{' | '(' | '[' => depth += 1,
+                '}' | ')' | ']' => {
+                    depth -= 1;
+                    if depth < 0 {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+        }
+        depth == 0
+    };
+    let opens = |s: &str| {
+        let o = s.matches(['{', '(', '[']).count();
+        let c = s.matches(['}', ')', ']']).count();
+        o > c
+    };
+    let mut found: Vec<(String, String, String, String)> = Vec::new();
+    for p in 1..=before.len() / 2 {
+        // The last j characters are the start of one more piece, cut off
+        // by the dots (\sqrt{a+\sqrt{a+\sqrt{...}}}).
+        for j in 0..p {
+            let cut = before.len() - j;
+            if cut < p || !before.is_char_boundary(cut) || !before.is_char_boundary(cut - p) {
+                continue;
+            }
+            let c = &before[cut - p..cut];
+            if !opens(c) || !c.starts_with(&before[cut..]) {
+                continue;
+            }
+            let mut k = 0;
+            let mut rest = &before[..cut];
+            while let Some(r) = rest.strip_suffix(c) {
+                k += 1;
+                rest = r;
+            }
+            if k < 2 {
+                continue;
+            }
+            let m = k + usize::from(j > 0);
+            for q in 1..=after.len() / m {
+                if !after.is_char_boundary(q) {
+                    continue;
+                }
+                let d = &after[..q];
+                if !after.starts_with(&d.repeat(m)) || !balanced(&format!("{c}{d}")) {
+                    continue;
+                }
+                found.push((rest.to_owned(), c.to_owned(), d.to_owned(), after[q * m..].to_owned()));
+                break;
+            }
+        }
+        if found.len() > 4 {
+            break;
+        }
+    }
+    // A nest that is a whole side of an equation, if any reading has it.
+    let whole = found
+        .iter()
+        .find(|(h, _, _, t)| t.trim().is_empty() && h.trim_end().ends_with('='))
+        .cloned();
+    whole.or_else(|| found.into_iter().next())
+}
+
+/// A row with a nest that repeats forever: when the nest is a whole side
+/// of an equation A = N, it is A = c A d (N is its own inside); otherwise
+/// N is the fixed point of w = c w d, solved and put in. The row and the
+/// working, or None when the row has no such nest.
+pub fn unnest(latex: &str, others: &[String]) -> Option<Result<(String, Vec<Step>), String>> {
+    let (head, c, d, tail) = find_nest(latex)?;
+    // f(x) = N with no way to write N out: y = c y d defines y = f(x)
+    // implicitly (the caller renames f to y).
+    let implicit = |why: String| -> Result<(String, Vec<Step>), String> {
+        let lhs = head.trim_end().strip_suffix('=').map(str::trim);
+        let def = lhs.and_then(|l| match crate::parse(&format!("{l}=0")) {
+            Ok(Statement::Relation(Expr::Apply(f, args), _, _))
+                if args.len() == 1 && matches!(args[0], Expr::Var(ref v) if v == "x") =>
+            {
+                Some(f)
+            }
+            _ => None,
+        });
+        match def {
+            Some(f) if tail.trim().is_empty() && !latex.contains('y') => {
+                let row = format!("y={c}y{d}");
+                Ok((
+                    format!("{IMPLICIT}{f}\u{1}{row}"),
+                    vec![Step {
+                        note: format!(
+                            "${f}$ repeats itself forever, so its inside is ${f}$ again: with $y={f}(x)$"
+                        ),
+                        latex: row,
+                    }],
+                ))
+            }
+            _ => Err(why),
+        }
+    };
+    let shown_nest = format!("{c}{c}{c}\\ldots{d}{d}{d}");
+    // A = N: N is A.
+    if tail.trim().is_empty() {
+        if let Some(lhs) = head.trim_end().strip_suffix('=') {
+            let lhs = lhs.trim();
+            let is_definition = crate::parse(&format!("{lhs}=0")).is_ok_and(|s| {
+                matches!(s, Statement::Relation(Expr::Apply(..), _, _))
+            });
+            if !lhs.is_empty() && !is_definition {
+                let row = format!("{lhs}={c}\\left({lhs}\\right){d}");
+                let step = Step {
+                    note: "The right side repeats forever, so its inside is the right side again: put the left side in for it".into(),
+                    latex: row.clone(),
+                };
+                return Some(Ok((row, vec![step])));
+            }
+        }
+    }
+    // The fixed point w = c w d.
+    // Not z or w, which Solve may take as complex.
+    let w = ["s", "q", "v", "u"]
+        .into_iter()
+        .find(|l| !latex.contains(l) && others.iter().all(|o| !o.contains(l)))?;
+    let eq = format!("{w}={c}{w}{d}");
+    let r = super::run(&eq, others, Some(&format!("solve:{w}")));
+    let Some(result) = r.result.clone().filter(|_| r.error.is_none()) else {
+        return Some(implicit(format!(
+            "The nest repeats forever, so it is a solution of ${eq}$, but Solve couldn't solve that for ${w}$"
+        )));
+    };
+    let roots: Vec<String> = result
+        .split("\\quad\\text{or}\\quad")
+        .filter_map(|p| {
+            let p = p.trim();
+            // s ≈ 0: the number after ≈ when there is no exact form.
+            let v = match p.strip_prefix(&format!("{w}\\approx")) {
+                Some(v) => v.trim(),
+                None => {
+                    let p = p.split("\\approx").next().unwrap_or(p).trim();
+                    p.strip_prefix(&format!("{w}="))?.trim()
+                }
+            };
+            if v.contains('i') && !v.contains("\\pi") && !v.contains("\\int") {
+                return None;
+            }
+            (!v.is_empty() && !v.contains("\\text")).then(|| v.to_owned())
+        })
+        .collect();
+    let defs = Defs::from_rows(others);
+    let read = |t: &str| -> Option<Sym> {
+        match crate::parse(t).ok()? {
+            Statement::Expr(e) => convert::to_sym(&e, &defs).ok(),
+            _ => None,
+        }
+    };
+    // Where the nest settles: iterate w ↦ c w d at a sample point.
+    let step = read(&format!("{c}{w}{d}"));
+    let sample = |n: &str| match n {
+        "x" | "t" | "y" => Some(0.7),
+        _ => None,
+    };
+    let settles = step.as_ref().and_then(|g| {
+        let mut v = 0.5;
+        for _ in 0..2000 {
+            let next = g.eval(&|n: &str| if n == w { Some(v) } else { sample(n) });
+            if !next.is_finite() {
+                return None;
+            }
+            v = next;
+        }
+        Some(v)
+    });
+    let pick = match (roots.len(), settles) {
+        (0, _) => None,
+        (1, _) => Some(roots[0].clone()),
+        (_, Some(v)) => roots
+            .iter()
+            .filter_map(|r| Some((r, read(r)?.eval(&sample))))
+            .filter(|(_, rv)| rv.is_finite())
+            .min_by(|a, b| (a.1 - v).abs().total_cmp(&(b.1 - v).abs()))
+            .map(|(r, _)| r.clone()),
+        _ => None,
+    };
+    let Some(root) = pick else {
+        return Some(implicit(format!(
+            "The nest repeats forever, so it is a solution of ${eq}$, but Solve couldn't tell which solution it settles on"
+        )));
+    };
+    let mut steps = vec![Step {
+        note: format!(
+            "The nest ${shown_nest}$ repeats forever, so its inside is the nest again: call it ${w}$, then ${w}$ solves"
+        ),
+        latex: eq.clone(),
+    }];
+    steps.extend(r.steps.into_iter());
+    if roots.len() > 1 {
+        steps.push(Step {
+            note: format!("Repeating the nest from any start settles on this solution, so the nest is"),
+            latex: format!("{w}={root}"),
+        });
+    }
+    let row = format!("{head}\\left({root}\\right){tail}");
+    steps.push(Step {
+        note: format!("Put ${w}$ in for the nest"),
+        latex: row.clone(),
+    });
+    Some(Ok((row, steps)))
+}
