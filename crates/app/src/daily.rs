@@ -168,6 +168,74 @@ pub fn day_date(day: u64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+/// Sydney's offset from UTC, in seconds, at `utc` (seconds since 1970):
+/// UTC+11 on daylight time (first Sunday of October, 2 am standard time,
+/// to first Sunday of April, 3 am daylight time), else UTC+10.
+pub fn sydney_offset(utc: i64) -> i64 {
+    const STD: i64 = 10 * 3600;
+    const DST: i64 = 11 * 3600;
+    let local_std = utc + STD;
+    let (y, _, _) = civil_from_days(local_std.div_euclid(86_400));
+    // Both changes happen at 2 am standard time (3 am daylight = 2 am std).
+    let first_sunday = |m: i64| {
+        let first = days_from_civil(y, m, 1);
+        // 1970-01-01 was a Thursday; Sunday is (days + 4) % 7 == 0.
+        first + (7 - (first + 4).rem_euclid(7)) % 7
+    };
+    let ends = first_sunday(4) * 86_400 + 2 * 3600;
+    let starts = first_sunday(10) * 86_400 + 2 * 3600;
+    if local_std < ends || local_std >= starts {
+        DST
+    } else {
+        STD
+    }
+}
+
+/// The site's day number at `utc` (seconds since 1970): its days start at
+/// midnight in Sydney.
+pub fn site_day(utc: i64) -> u64 {
+    let local = utc + sydney_offset(utc);
+    let days = local.div_euclid(86_400) - days_from_civil(2025, 9, 16) + 1;
+    days.max(1) as u64
+}
+
+/// When day `day` comes out, as UTC seconds since 1970: midnight at the
+/// start of it in Sydney.
+pub fn release_time(day: u64) -> i64 {
+    let midnight = (days_from_civil(2025, 9, 16) + day as i64 - 1) * 86_400;
+    // The offset just before midnight is the one in force at midnight
+    // (Sydney never changes its clocks at midnight).
+    midnight - sydney_offset(midnight - 11 * 3600)
+}
+
+/// Whether the archive holds every one of the day's problems.
+pub fn has_day(archive: &Value, day: u64) -> bool {
+    archive["days"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|d| d["day"].as_u64() == Some(day))
+        .and_then(|d| d["problems"].as_array())
+        .is_some_and(|ps| {
+            PAGES.iter().all(|page| {
+                ps.iter().any(|p| {
+                    p["kind"] == page.kind
+                        && p["level"] == page.level
+                        && p["latex"].as_str().is_some_and(|l| !l.is_empty())
+                })
+            })
+        })
+}
+
+/// How long to wait before trying again after the `tries`th automatic
+/// fetch of a day came back without all of it (the site can be slow to put
+/// a day up, or the computer offline), in seconds. None once it is time to
+/// give up until the next day.
+pub fn retry_after(tries: u32) -> Option<i64> {
+    const WAITS: [i64; 8] = [120, 300, 600, 1800, 3600, 3600, 7200, 7200];
+    WAITS.get(tries.saturating_sub(1) as usize).copied()
+}
+
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
@@ -191,10 +259,11 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
     (y, m, d)
 }
 
-/// The archive: `{ fetchOnOpen, lastFetch, days: [{ day, date, problems }] }`,
-/// newest day first. Fetching on open is off until it is turned on.
+/// The archive: `{ autoFetch, lastFetch, days: [{ day, date, problems }] }`,
+/// newest day first. With `autoFetch` on (the default) the app saves each
+/// day's problems as soon as the site puts them up.
 pub fn empty() -> Value {
-    json!({ "fetchOnOpen": false, "days": [] })
+    json!({ "autoFetch": true, "days": [] })
 }
 
 pub fn path() -> Option<PathBuf> {
@@ -223,7 +292,9 @@ pub fn write(archive: &Value) -> Result<(), String> {
 /// A file's archive with anything malformed left out.
 fn tidy(v: &Value) -> Value {
     let mut out = empty();
-    out["fetchOnOpen"] = Value::Bool(v["fetchOnOpen"] == true);
+    // Archives from before automatic fetching had "fetch when the app
+    // opens", off by default: they get automatic fetching on.
+    out["autoFetch"] = Value::Bool(v["autoFetch"].as_bool().unwrap_or(true));
     if let Some(t) = v["lastFetch"].as_str() {
         out["lastFetch"] = Value::String(t.to_owned());
     }
@@ -449,10 +520,69 @@ mod tests {
     }
 
     #[test]
-    fn fetching_on_open_starts_off() {
-        assert_eq!(empty()["fetchOnOpen"], false);
-        assert_eq!(tidy(&json!({}))["fetchOnOpen"], false);
-        assert_eq!(tidy(&json!({"fetchOnOpen": true}))["fetchOnOpen"], true);
+    fn automatic_fetching_starts_on() {
+        assert_eq!(empty()["autoFetch"], true);
+        assert_eq!(tidy(&json!({}))["autoFetch"], true);
+        assert_eq!(tidy(&json!({"fetchOnOpen": false}))["autoFetch"], true);
+        assert_eq!(tidy(&json!({"autoFetch": false}))["autoFetch"], false);
+    }
+
+    fn utc(y: i64, m: i64, d: i64, h: i64, min: i64) -> i64 {
+        days_from_civil(y, m, d) * 86_400 + h * 3600 + min * 60
+    }
+
+    #[test]
+    fn sydney_clock_changes() {
+        // 2026: daylight time ends Sun 5 April 3 am, starts Sun 4 October 2 am.
+        assert_eq!(sydney_offset(utc(2026, 1, 10, 0, 0)), 11 * 3600);
+        assert_eq!(sydney_offset(utc(2026, 4, 4, 15, 59)), 11 * 3600);
+        assert_eq!(sydney_offset(utc(2026, 4, 4, 16, 0)), 10 * 3600);
+        assert_eq!(sydney_offset(utc(2026, 7, 1, 0, 0)), 10 * 3600);
+        assert_eq!(sydney_offset(utc(2026, 10, 3, 15, 59)), 10 * 3600);
+        assert_eq!(sydney_offset(utc(2026, 10, 3, 16, 0)), 11 * 3600);
+        assert_eq!(sydney_offset(utc(2026, 12, 27, 1, 0)), 11 * 3600);
+    }
+
+    #[test]
+    fn days_start_at_sydney_midnight() {
+        // 27 December 2026 in Sydney is day 468; it starts 26 Dec 13:00 UTC.
+        assert_eq!(day_date(468), "2026-12-27");
+        assert_eq!(site_day(utc(2026, 12, 26, 12, 59)), 467);
+        assert_eq!(site_day(utc(2026, 12, 26, 13, 0)), 468);
+        assert_eq!(release_time(468), utc(2026, 12, 26, 13, 0));
+        // In winter Sydney is UTC+10: 1 July 2026 starts 30 June 14:00 UTC.
+        let july = (days_from_civil(2026, 7, 1) - days_from_civil(2025, 9, 16) + 1) as u64;
+        assert_eq!(release_time(july), utc(2026, 6, 30, 14, 0));
+        assert_eq!(site_day(utc(2026, 6, 30, 13, 59)), july - 1);
+        assert_eq!(site_day(utc(2026, 6, 30, 14, 0)), july);
+        // Each release is the start of its own day.
+        for day in 400..800 {
+            assert_eq!(site_day(release_time(day)), day);
+            assert_eq!(site_day(release_time(day) - 1), day - 1);
+        }
+    }
+
+    #[test]
+    fn a_day_is_had_once_all_its_problems_are() {
+        let mut archive = empty();
+        for (i, page) in PAGES.iter().enumerate() {
+            assert!(!has_day(&archive, 9));
+            add(
+                &mut archive,
+                &Captured::Puzzle {
+                    day: 9,
+                    kind: page.kind.into(),
+                    level: page.level.into(),
+                    title: String::new(),
+                    slug: String::new(),
+                    latex: format!("x^{i}"),
+                },
+            );
+        }
+        assert!(has_day(&archive, 9));
+        assert!(!has_day(&archive, 10));
+        assert_eq!(retry_after(1), Some(120));
+        assert_eq!(retry_after(99), None);
     }
 
     #[test]

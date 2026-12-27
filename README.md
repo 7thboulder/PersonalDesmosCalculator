@@ -185,6 +185,23 @@ on the right. What you type is graphed as you type it:
   offer their roots. Every antiderivative is checked by differentiating
   it before it is shown. **Add to graph** puts the answer in a new row,
   and functions from other rows can be used.
+- **Curve analysis** (the Solve panel's **Curve analysis** chip, or
+  Ctrl+Alt+A on a row or document line): everything about a function's
+  graph at once, listed one finding per line with the working below in
+  sections that open when clicked. Domain (from the function as typed,
+  so (x² − 4)/(x − 2) keeps its hole) and range, symmetry and period,
+  intercepts, where it increases and decreases from a sign chart of f′,
+  local and absolute extrema (corners and cusps included), concavity and
+  inflection points from f″, vertical, horizontal and slant asymptotes
+  with their limits, and holes and jumps. Periodic functions are worked
+  over one period and written with k (sin x: zeros at x = kπ). Letters
+  with sliders take their slider values. An implicit curve such as
+  x³ + y³ = 6xy gets its symmetry, intercepts, dy/dx, horizontal and
+  vertical tangents, local tops and bottoms and singular points; with
+  |…| and symmetry it works in the first quadrant and reflects, and a
+  letter without a value stays in the answers (|xyⁿ| = x² + |y| has
+  horizontal tangents at (±4^{n/(2n−1)}/2, ±4^{1/(2n−1)})). A **+** beside
+  a line adds its points or asymptotes to the graph.
 - Solve also solves differential equations exactly, with steps:
   first order by direct integration, integrating factors, separating the
   variables, Bernoulli, exact (with an integrating factor if needed) and
@@ -266,8 +283,32 @@ on the right. What you type is graphed as you type it:
   worked out exactly when it can; with only a start, d'Alembert's
   formula for waves and the heat kernel for an infinite rod. **General
   solution** ignores the rows. Every answer is put back into the PDE and
-  its conditions before it is shown, and the PDE and condition rows show
-  a grey note in the graph instead of an error.
+  its conditions before it is shown. Laplace's equation and other PDEs
+  with no time derivative show a grey note in the graph instead of an
+  error.
+- Live PDE simulation: any equation that gives a time derivative of u,
+  `u_t = …` or `u_tt = …` (also as ∂ fractions), plays out on the graph
+  when you press Play under it, linear or not, including ones Solve can't do:
+  heat and waves, damped waves (`u_tt = c^2 u_xx - 0.2u_t`), Burgers
+  (`u_t + u u_x = 0.05u_xx`), KdV (`u_t + 6u u_x + u_xxx = 0`), beams
+  (`u_tt = -u_xxxx`), reaction–diffusion (`u_t = 0.1∇²u + u - u^3`). The
+  right side can read u, u_x to u_xxxx, u_y to u_yyyy, u_xy, ∇²u, x, y,
+  t and sliders; moving a slider works the same moment out again under
+  the new value. The same condition rows set it up: `u(x,0)=f(x)` is the
+  starting shape (from 0 without one), `u_t(x,0)=g(x)` a wave's starting
+  speed, `u(a,t)=…` holds an end (it may move with t), `u_x(a,t)=…` sets
+  its slope, and `u(-π,t)=u(π,t)` joins the ends in a ring. The ends
+  given set the region; an axis without them runs from -10 to 10 with
+  free ends. u(x,t) draws as a moving curve; u(x,y,t) (any y, or `∇²`)
+  colors the plane blue to red in 2D and is a moving surface in 3D. Under
+  the row: Play/pause, ⟲ back to the start, speed 0.05× to 100×, the time
+  (with "slowed to keep up" when the grid is too much for real time), and
+  a time slider from the start to an end you type (10 by default) that
+  goes to any moment; playing stops at the end. Going back starts from
+  the nearest saved moment, so it is quick. On
+  321 points along a line or 121 × 121 in the plane, with Runge–Kutta
+  steps, or Runge–Kutta–Chebyshev ones when diffusion makes the grid stiff;
+  big grids use every core. A solution that blows up stops with a message.
 - Infinite sums and products in Solve: Giac's exact value when it has one
   (`Σ 1/n! = e`), or the partial sum or product up to N and its limit as
   N → ∞ (`∏ (1 - 1/n^2) = (N+1)/(2N) → 1/2`); a numeric value otherwise.

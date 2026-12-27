@@ -15,7 +15,10 @@ mod gui;
 mod headless;
 mod interact;
 mod interact3;
+mod pdesim;
+mod practice;
 mod python;
+mod record;
 mod solve;
 mod ui;
 mod update;
@@ -29,6 +32,10 @@ USAGE:
     graphcalc --render-png FILE [WxH] [LATEX...] [--select=N] [--hover=X,Y] [--3d]
                                        graph the LaTeX rows (default y=sin x)
                                        offscreen to a PNG and exit
+    graphcalc --record OUT.gif|OUT.mp4 [WxH] [LATEX...] [--open=FILE] [--motion=JSON]
+              [--seconds=N] [--fps=N] [--3d] [--view=X,Y,W] [--deep-view=X,Y,W]
+                                       export an animation offscreen: a slider
+                                       sweep, a 3D spin or a zoom (see record.rs)
     graphcalc --bench [WxH] [FRAMES]   time a simulated slider drag (analyze,
                                        build and GPU render per frame) against
                                        the 60 fps budget
@@ -55,6 +62,7 @@ USAGE:
     graphcalc --dump-panel-html FILE [--mac]
                                        save the expression panel page, for testing
                                        it in a browser (--mac: as the Mac build has it)
+    graphcalc --practice               answer practice messages (JSON lines on stdin)
     graphcalc --export-desmos FILE     print a graph as Desmos's Calc.setState
                                        takes it (warnings go to stderr)
     graphcalc --check                  check a document's steps, read as JSON on
@@ -101,6 +109,18 @@ fn run(args: &[String]) -> Result<(), String> {
                 _ => (1200, 800),
             };
             headless::render_png(path, w, h, rest)
+        }
+        Some("--record") => {
+            let path = args.get(1).ok_or("--record needs a file name")?;
+            let mut rest = &args[2..];
+            let (w, h) = match rest.first().map(|s| parse_size(s)) {
+                Some(Ok(size)) => {
+                    rest = &rest[1..];
+                    size
+                }
+                _ => (800, 600),
+            };
+            record::record_cli(path, w, h, rest)
         }
         Some("--analyze") => {
             let mut input = String::new();
@@ -259,6 +279,16 @@ fn run(args: &[String]) -> Result<(), String> {
             };
             headless::bench_suite(frames)
         }
+        Some("--bench-fractal") => {
+            // --bench-fractal [FRAMES] [LATEX...]
+            let frames = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(10);
+            let skip = if args.get(1).is_some_and(|n| n.parse::<u32>().is_ok()) {
+                2
+            } else {
+                1
+            };
+            headless::bench_fractal(&args[skip.min(args.len())..], frames)
+        }
         Some("--bench-suite-3d") => {
             let frames = match args.get(1) {
                 Some(n) => n.parse().map_err(|_| format!("bad frame count: {n}"))?,
@@ -287,6 +317,28 @@ fn run(args: &[String]) -> Result<(), String> {
                 eprintln!("warning: {w}");
             }
             println!("{state}");
+            Ok(())
+        }
+        Some("--practice") => {
+            // Answers practice messages as the panel sends them, one JSON
+            // object a line on stdin, with the scripts the app would run.
+            let mut record = practice::empty();
+            for line in std::io::stdin().lines() {
+                let line = line.map_err(|e| e.to_string())?;
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let msg: serde_json::Value =
+                    serde_json::from_str(&line).map_err(|e| format!("bad JSON: {e}"))?;
+                let script = match msg["type"].as_str() {
+                    Some("practiceSave") => {
+                        record = practice::tidy(&msg["record"]);
+                        None
+                    }
+                    _ => practice::reply(&msg, &mut record),
+                };
+                println!("{}", script.unwrap_or_default());
+            }
             Ok(())
         }
         Some("--dump-panel-html") => {

@@ -75,6 +75,76 @@ jobs:
           name: giac-worker
           path: giac-build/giac-worker.exe
 
+  # The tests, side by side with the release build below (they don't need
+  # it): formatting, every crate's tests, Solve with the real Giac worker,
+  # and the Python tests with the Python the exe carries.
+  test:
+    runs-on: windows-latest
+    needs: giac
+    # The same as the build's, so the tests see the app it builds.
+    env:
+      GIAC_WORKER: ${{ github.workspace }}\giac-build\giac-worker.exe
+      GRAPHCALC_BUILD: ${{ github.run_number }}
+      GRAPHCALC_CHANNEL: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'main' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get the Giac worker
+        uses: actions/download-artifact@v4
+        with:
+          name: giac-worker
+          path: giac-build
+
+      - name: Cache cargo
+        # Keeps the dependencies only, not the workspace's own crates, which
+        # change with every push anyway.
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      - name: Run tests
+        run: cargo test --workspace
+
+      - name: Solve with Giac
+        # The same Solve the app runs, with the real worker: answers come
+        # back, read correctly and pass their numeric checks.
+        env:
+          GRAPHCALC_GIAC: ${{ github.workspace }}\giac-build\giac-worker.exe
+        run: cargo test -p app giac_answers -- --nocapture
+
+      - name: Cache the Python bundle
+        id: python-cache
+        uses: actions/cache@v4
+        with:
+          path: python.zip
+          key: python-windows-${{ hashFiles('python/pack.py') }}
+
+      - name: Set up Python for packing
+        if: steps.python-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Pack Python, numpy and scipy
+        if: steps.python-cache.outputs.cache-hit != 'true'
+        run: python python/pack.py x86_64-pc-windows-msvc python.zip
+
+      - name: Python Stop on Windows
+        # The Python tests (stop mid-sleep, mid-loop, mid-question; killed if
+        # ignored) with the Python the exe carries, unpacked the way the app
+        # unpacks it.
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force py-unpacked | Out-Null
+          tar -xf python.zip -C py-unpacked
+          $env:GRAPHCALC_PYTHON = (Resolve-Path py-unpacked/python/python.exe).Path
+          $env:GRAPHCALC_PYTHON_LOG = "$PWD\python-log.txt"
+          cargo test -p app --bin graphcalc python:: -- --nocapture
+          $code = $LASTEXITCODE
+          if (Test-Path python-log.txt) { Get-Content python-log.txt }
+          exit $code
+
   build:
     runs-on: windows-latest
     needs: giac
@@ -94,27 +164,7 @@ jobs:
           path: giac-build
 
       - name: Cache cargo
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: windows-cargo-${{ hashFiles('Cargo.lock') }}
-          restore-keys: windows-cargo-
-
-      - name: Check formatting
-        run: cargo fmt --all --check
-
-      - name: Run tests
-        run: cargo test --workspace
-
-      - name: Solve with Giac
-        # The same Solve the app runs, with the real worker: answers come
-        # back, read correctly and pass their numeric checks.
-        env:
-          GRAPHCALC_GIAC: ${{ github.workspace }}\giac-build\giac-worker.exe
-        run: cargo test -p app giac_answers -- --nocapture
+        uses: Swatinem/rust-cache@v2
 
       - name: Cache the Python bundle
         uses: actions/cache@v4
@@ -131,6 +181,16 @@ jobs:
         # The exe carries this zip and unpacks it the first time a script runs.
         shell: pwsh
         run: if (-not (Test-Path python.zip)) { python python/pack.py x86_64-pc-windows-msvc python.zip }
+
+      - name: Bring the changelog up to date
+        # The app's Changelog shows CHANGELOG.md; this adds any merged pull
+        # request missing from it (and, for a pull request build, that one).
+        # A failure here keeps the file as committed and the build goes on.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: python3 tools/changelog.py ${PR:+--pr "$PR"} || python tools/changelog.py ${PR:+--pr "$PR"} || true
 
       - name: Build release exe
         env:
@@ -164,19 +224,6 @@ jobs:
             Write-Output "run $i : $($out.ms) ms in all; $($out.output.Trim()); error: $($out.error)"
             if ($p.ExitCode -ne 0 -or $out.error) { exit 1 }
           }
-
-      - name: Python Stop on Windows
-        # The Python tests (stop mid-sleep, mid-loop, mid-question; killed if
-        # ignored) with the Python the step above unpacked.
-        shell: pwsh
-        run: |
-          $py = Get-ChildItem "$env:LOCALAPPDATA\graphcalc" -Recurse -Filter python.exe | Select-Object -First 1
-          $env:GRAPHCALC_PYTHON = $py.FullName
-          $env:GRAPHCALC_PYTHON_LOG = "$PWD\python-log.txt"
-          cargo test -p app --bin graphcalc python:: -- --nocapture
-          $code = $LASTEXITCODE
-          if (Test-Path python-log.txt) { Get-Content python-log.txt }
-          exit $code
 
       - name: Offscreen render check
         # Runners have no GPU, so this exercises wgpu's software fallback (WARP).
@@ -217,7 +264,8 @@ jobs:
 
       - name: Slider benchmark
         # Simulates dragging a slider that nine curves depend on. On the
-        # software adapter only the app's own per-frame work is judged.
+        # software adapter only the app's own per-frame work is judged, so
+        # it draws just 10 frames and times all 600 slider positions alone.
         shell: pwsh
         run: |
           $p = Start-Process -FilePath ./target/release/graphcalc.exe `
@@ -228,7 +276,8 @@ jobs:
 
       - name: Implicit benchmark
         # Eleven implicit and shaded relations, alone and all at once, then a
-        # slider every one of them depends on. Judged the same way as above.
+        # slider every one of them depends on. Judged the same way as above,
+        # 10 frames each on the software adapter.
         shell: pwsh
         run: |
           $p = Start-Process -FilePath ./target/release/graphcalc.exe `
@@ -240,19 +289,41 @@ jobs:
       - name: Window smoke test
         # Opens the real window, adds a slider through the panel and plays it,
         # screenshots the desktop while it runs, and fails unless the panel
-        # reached the engine and curves were drawn.
+        # reached the engine and curves were drawn. The app closes itself
+        # after 20 s; if it hasn't a minute later it has hung, so the step
+        # says what it can about the hang (a second screenshot, whether the
+        # window still answers, how busy it is) and fails instead of waiting
+        # out the job's 6 hours.
+        timeout-minutes: 3
         shell: pwsh
         run: |
           $p = Start-Process -FilePath ./target/release/graphcalc.exe `
             -ArgumentList '--smoke-test','20','smoke.txt' -PassThru
-          Start-Sleep -Seconds 14
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          $g = [System.Drawing.Graphics]::FromImage($bmp)
-          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-          $bmp.Save("$PWD/window.png")
-          $p.WaitForExit()
+          function Shot($file) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("$PWD/$file")
+          }
+          Start-Sleep -Seconds 14
+          Shot 'window.png'
+          if (-not $p.WaitForExit(60000)) {
+            $p.Refresh()
+            Shot 'window-hung.png'
+            $cpu = $p.TotalProcessorTime.TotalSeconds
+            Start-Sleep -Seconds 5
+            $p.Refresh()
+            "HUNG: the app was still open 74 s after starting (it closes itself at 20 s)."
+            "window answering: $($p.Responding); window title: '$($p.MainWindowTitle)'"
+            "CPU used: {0:N1} s in all, {1:N1} s in the last 5 s (near 5 = busy loop, near 0 = waiting or deadlocked)" -f `
+              $p.TotalProcessorTime.TotalSeconds, ($p.TotalProcessorTime.TotalSeconds - $cpu)
+            "threads: $($p.Threads.Count)"
+            if (Test-Path smoke.txt) { Get-Content smoke.txt } else { "no smoke.txt (written only when the app finishes)" }
+            Stop-Process -Id $p.Id -Force
+            exit 1
+          }
           Get-Content smoke.txt
           if ($p.ExitCode -ne 0) { exit 1 }
 
@@ -275,6 +346,7 @@ jobs:
             render.png
             block.png
             window.png
+            window-hung.png
             smoke.txt
             bench.txt
             bench-implicit.txt
@@ -372,14 +444,7 @@ jobs:
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
       - name: Cache cargo
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: macos-cargo-${{ hashFiles('Cargo.lock') }}
-          restore-keys: macos-cargo-
+        uses: Swatinem/rust-cache@v2
 
       - name: Run tests
         run: cargo test --workspace
@@ -402,6 +467,16 @@ jobs:
 
       - name: Pack Python, numpy and scipy (Apple chips)
         run: test -f python-mac.zip || python3 python/pack.py aarch64-apple-darwin python-mac.zip
+
+      - name: Bring the changelog up to date
+        # The app's Changelog shows CHANGELOG.md; this adds any merged pull
+        # request missing from it (and, for a pull request build, that one).
+        # A failure here keeps the file as committed and the build goes on.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: python3 tools/changelog.py ${PR:+--pr "$PR"} || python tools/changelog.py ${PR:+--pr "$PR"} || true
 
       - name: Build release programs
         # Python goes in the Apple-chip half only; Intel Macs say scripts
@@ -441,6 +516,7 @@ jobs:
         # Opens the real window as a person would (through the .app), adds a
         # slider through the panel and plays it, screenshots the screen,
         # and fails unless the panel reached the engine and curves were drawn.
+        timeout-minutes: 3
         run: |
           "dist/Graphing Calculator.app/Contents/MacOS/graphcalc" --smoke-test 20 "$PWD/smoke.txt" &
           pid=$!
@@ -474,13 +550,18 @@ jobs:
   # Publishes the builds for the Update menu, once the Windows build has
   # passed. The Mac zip is added when the Mac build ran and passed; Windows
   # copies only ever take the .exe and Mac copies only the zip.
+  #
+  # A pull request's build also waits for its tests to pass. On main the
+  # merged pull request already passed them, so a failing test there shows
+  # as a red check but doesn't hold the build back from the Update menu.
   publish:
     runs-on: ubuntu-latest
-    needs: [build, build-mac]
+    needs: [build, build-mac, test]
     if: >-
       always() && needs.build.result == 'success' &&
       (github.event_name != 'pull_request' && github.ref == 'refs/heads/main' ||
-       github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+       github.event_name == 'pull_request' && needs.test.result == 'success' &&
+       github.event.pull_request.head.repo.full_name == github.repository)
     steps:
       - name: Get the Windows build
         uses: actions/download-artifact@v4

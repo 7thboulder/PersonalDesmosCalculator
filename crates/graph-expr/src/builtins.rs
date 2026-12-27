@@ -544,7 +544,7 @@ impl Builtin {
             Varp => stats::varp(a),
             Mad => stats::mad(a),
             Cov | Covp | Corr | Spearman => {
-                if a.len() % 2 != 0 {
+                if !a.len().is_multiple_of(2) {
                     return f64::NAN;
                 }
                 let (l, r) = a.split_at(a.len() / 2);

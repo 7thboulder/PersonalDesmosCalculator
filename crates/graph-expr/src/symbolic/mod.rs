@@ -5,6 +5,7 @@
 pub mod complex;
 pub(crate) mod convert;
 pub mod cplx;
+pub mod curve;
 pub mod diff;
 mod extrema;
 pub mod feed;
@@ -22,6 +23,7 @@ mod nth;
 pub mod ode;
 mod parametric;
 pub mod pde;
+mod piecewise;
 pub mod poly;
 pub mod sets;
 pub mod solve;
@@ -129,6 +131,17 @@ pub struct Report {
     /// The answer as a row that can be added to the graph.
     pub answer: Option<String>,
     pub error: Option<String>,
+    /// Findings listed one per line, as curve analysis gives them.
+    pub summary: Vec<SummaryLine>,
+}
+
+/// One finding of a report that lists several: a label, the maths, and
+/// a row the graph can draw for it when there is one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SummaryLine {
+    pub label: String,
+    pub latex: String,
+    pub row: Option<String>,
 }
 
 /// The working being written down, or thrown away when `quiet`.
@@ -625,6 +638,7 @@ fn choices(form: &Form) -> Vec<Choice> {
                 out.push(choice(&format!("diff:{v}"), &format!("d/d{x}")));
                 if names.len() == 1 {
                     out.push(choice("critical", "Maximum and minimum"));
+                    out.push(choice("analyze", "Curve analysis"));
                 }
             }
             out.push(choice(&format!("int:{v}"), &format!("∫ d{x}")));
@@ -644,6 +658,10 @@ fn choices(form: &Form) -> Vec<Choice> {
         Form::Function { body, var: v, .. } => {
             out.push(choice(&format!("roots:{v}"), "Roots"));
             expr_ops(body, Some(v), &mut out);
+            // f(x) = ax² with a slider: still a curve in x.
+            if !out.iter().any(|c| c.op == "analyze") {
+                out.push(choice("analyze", "Curve analysis"));
+            }
         }
         Form::Relation(l, _, r) => {
             let mut names = l.names();
@@ -657,11 +675,15 @@ fn choices(form: &Form) -> Vec<Choice> {
                 "y" => 1,
                 _ => 2,
             });
+            let curve = names.iter().any(|v| v == "x") && names.iter().any(|v| v == "y");
             for v in names {
                 out.push(choice(
                     &format!("solve:{v}"),
                     &format!("Solve for ${}$", name(&v)),
                 ));
+            }
+            if curve {
+                out.push(choice("analyze", "Curve analysis"));
             }
         }
         Form::Ode { .. } => {
@@ -826,6 +848,11 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
         };
     }
     sets::set_domains(domains);
+    // {x<0: -x, x}, typed here or in a function another row defines: each
+    // piece on its own, put back together by where it holds.
+    if let Some(r) = piecewise::run(source, others, &defs, op, initial) {
+        return r;
+    }
     // f(a), f'(a), f''(a) of f = g⁻¹ (a row f(x) = g^{-1}(x)).
     if let Some(r) = inverse::run(source, others, &defs) {
         return r;
@@ -1011,7 +1038,33 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
         Some((k, v)) => (k.to_owned(), v.to_owned()),
         None => (op.clone(), String::new()),
     };
+    let mut summary: Vec<SummaryLine> = Vec::new();
+    let mut listed =
+        |found: Result<Vec<SummaryLine>, String>| -> Result<(String, Option<String>), String> {
+            let lines = found?;
+            let joined = lines
+                .iter()
+                .map(|l| format!("\\text{{{}: }}{}", l.label, l.latex))
+                .collect::<Vec<_>>()
+                .join(",\\ ");
+            summary = lines;
+            for l in &mut summary {
+                l.latex = curve::short_decimals(&l.latex);
+            }
+            Ok((joined, None))
+        };
     let outcome: Result<(String, Option<String>), String> = match (&form, kind.as_str()) {
+        (Form::Function { body, var: fv }, "analyze") => {
+            let fname = function_name(source);
+            listed(curve::explicit(body, fv, &fname, others, &mut st))
+        }
+        (Form::Expr(body), "analyze") => {
+            let v = main_var(body).unwrap_or_else(|| "x".into());
+            listed(curve::explicit(body, &v, "f", others, &mut st))
+        }
+        (Form::Relation(l, Relation::Eq, r), "analyze") => {
+            listed(curve::implicit(l, r, others, &mut st))
+        }
         (Form::Relation(l, rel, r), "solve") => {
             st.push(format!("Solve for ${}$", name(&v)), source.to_owned());
             if *rel == Relation::Eq {
@@ -1112,6 +1165,7 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
         return report;
     }
     report.steps = st.list;
+    report.summary = summary;
     match outcome {
         Ok((result, answer)) => {
             report.result = Some(result);
@@ -1478,7 +1532,7 @@ pub fn polish(report: &mut Report, others: &[String]) {
         || cplx::is_complex_op(&report.op)
         || vecalc::is_vector_op(&report.op)
         || fourier::is_fourier_op(&report.op)
-        || matches!(report.op.as_str(), "max" | "min" | "critical")
+        || matches!(report.op.as_str(), "max" | "min" | "critical" | "analyze")
     {
         return;
     }
@@ -3094,8 +3148,8 @@ pub(crate) fn split_top(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut depth = 0i32;
     let mut cur = String::new();
-    let mut chars = s.chars().peekable();
-    while let Some(c) = chars.next() {
+    let chars = s.chars().peekable();
+    for c in chars {
         match c {
             '{' | '(' | '[' => depth += 1,
             '}' | ')' | ']' => depth -= 1,
@@ -3230,7 +3284,7 @@ fn equation(l: Sym, r: Sym, v: &str, st: &mut Steps) -> Done {
         }
         within.sort_by(|a, b| a.value().total_cmp(&b.value()));
         if !within.is_empty() {
-            let list: Vec<String> = within.iter().map(|w| with_approx(w)).collect();
+            let list: Vec<String> = within.iter().map(with_approx).collect();
             st.push(
                 "The solutions from $0$ up to $2\\pi$ are".to_owned(),
                 format!("{xs}={}", list.join(",\\ ")),

@@ -1552,7 +1552,11 @@ fn zeta_int(k: i128) -> Option<Sym> {
     if k < 0 {
         let m = (-k) as usize;
         let b = bernoulli(m + 1)?;
-        let sign = if m % 2 == 0 { Q::ONE } else { Q::int(-1) };
+        let sign = if m.is_multiple_of(2) {
+            Q::ONE
+        } else {
+            Q::int(-1)
+        };
         return Some(Sym::Num(sign.mul(b)?.div(Q::int(m as i128 + 1))?));
     }
     if k % 2 == 1 || k > 30 {
@@ -1835,6 +1839,12 @@ pub fn modulus(m: Order) -> Sym {
 
 /// Multiplies out products and whole-number powers of sums.
 pub fn expand(s: &Sym) -> Sym {
+    // Multiplying out can grow without end (L'Hôpital on a big quotient).
+    // Past Solve's time budget the expression is left as it is, which is
+    // still equal to it, and the solve stops at its next check.
+    if super::out_of_time() {
+        return s.clone();
+    }
     match s {
         Sym::Add(xs) => add(xs.iter().map(expand).collect()),
         Sym::Mul(xs) => {

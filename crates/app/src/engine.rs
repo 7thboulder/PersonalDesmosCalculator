@@ -177,6 +177,19 @@ pub struct GraphHeat {
     pub opacity: f32,
 }
 
+/// A PDE row's live simulation, with how the row asks it to run and look.
+pub struct GraphSim {
+    pub row: u64,
+    pub sim: std::sync::Mutex<crate::pdesim::Sim>,
+    pub playing: bool,
+    /// Times real time.
+    pub speed: f64,
+    pub color: [f32; 4],
+    pub width: f32,
+    pub style: LineStyle,
+    pub opacity: f32,
+}
+
 /// One polygon ready to draw.
 /// A segment, line, circle, angle mark or other geometric object, drawn
 /// for the current view (lines reach its edges).
@@ -467,6 +480,29 @@ pub struct GraphPoints3 {
     pub color: [f32; 4],
     pub size: f32,
 }
+
+/// A line through points in space, such as a system's trajectory.
+pub struct GraphPath3 {
+    pub row: u64,
+    pub points: Vec<[f64; 3]>,
+    pub color: [f32; 4],
+    pub width: f32,
+}
+
+/// `lyapunov(f)`: the Lyapunov exponent of x → f(r, x) for each r across
+/// the view, worked out for the view as it is drawn.
+pub struct GraphLyapunov {
+    pub row: u64,
+    pub program: graph_expr::Program,
+    pub start: f64,
+    pub color: [f32; 4],
+    pub width: f32,
+    pub style: LineStyle,
+}
+
+/// How big a section's or an orbit's dots are when the row doesn't say:
+/// thousands of them, so far smaller than a point's.
+const CLOUD_DOT: f32 = 2.5;
 
 /// A polygon's outline in a 3D graph (its fill is a surface).
 pub struct GraphPolygon3 {
@@ -859,6 +895,8 @@ pub struct Engine {
     pub points3: Vec<GraphPoints3>,
     pub curves3: Vec<GraphCurve3>,
     pub polygons3: Vec<GraphPolygon3>,
+    pub paths3: Vec<GraphPath3>,
+    pub lyapunovs: Vec<GraphLyapunov>,
     pub fractals: Vec<GraphFractal>,
     /// Flat or 3D, as the panel last said.
     pub mode: Mode,
@@ -866,7 +904,8 @@ pub struct Engine {
     /// with plain numbers can be dragged, and points show their names.
     pub geometry: bool,
     /// Surface meshes for the current view, by surface and range.
-    meshes: Vec<(u64, Mesh)>,
+    /// The bool is true for a draft mesh (see `mesh_draft`).
+    meshes: Vec<(u64, Mesh, bool)>,
     /// The 3D points' and curves' lines, by rows and range. They are in box
     /// coordinates, so turning the box keeps them.
     lines3: Option<(u64, Vec<three::LineVertex>)>,
@@ -899,9 +938,16 @@ pub struct Engine {
     /// The view is moving: fractals draw one sample per pixel, quickly,
     /// and smooth again once it stops.
     pub fractal_draft: bool,
+    /// The graph is changing frame after frame (a slider dragged or
+    /// playing, a zoom): equations in space and solids are meshed on a
+    /// coarser grid, an eighth of the work, and again in full once it stops.
+    pub mesh_draft: bool,
     /// The last reference orbit worked out with more digits than f64,
     /// kept while it stays in view, as it is slow to work out.
     deep_orbit: std::sync::Mutex<Option<deep::CachedOrbit>>,
+    /// Live simulations of PDE rows, kept across updates so a slider
+    /// moved mid-run carries on from where it got to.
+    pub sims: Vec<GraphSim>,
 }
 
 impl Engine {
@@ -950,6 +996,7 @@ impl Engine {
                 seeds: r["seeds"].as_str().map(str::to_owned),
                 axes: crate::solve::ode_axes(&r["axes"]),
                 start: crate::solve::ode_start(&r["start"]),
+                section: section_input(&r["section"]),
                 derivs: r["derivs"]
                     .as_array()
                     .map_or(&[][..], Vec::as_slice)
@@ -1070,7 +1117,54 @@ impl Engine {
         self.points3.clear();
         self.curves3.clear();
         self.polygons3.clear();
+        self.paths3.clear();
+        self.lyapunovs.clear();
         self.fractals.clear();
+        let mut old_sims: Vec<GraphSim> = std::mem::take(&mut self.sims);
+        for (row, result) in rows.iter().zip(&results) {
+            if let Some(spec) = &result.pde {
+                if !(row["hidden"].as_bool().unwrap_or(false)
+                    || row["folderHidden"].as_bool().unwrap_or(false))
+                {
+                    let sim = match old_sims.iter().position(|g| g.row == result.id) {
+                        Some(i) => {
+                            let old = old_sims.swap_remove(i);
+                            let mut sim = old.sim.into_inner().unwrap_or_else(|e| e.into_inner());
+                            if sim.key == crate::pdesim::reset_key(spec) {
+                                if sim.spec != *spec {
+                                    sim.retune(spec.clone());
+                                }
+                                sim
+                            } else {
+                                crate::pdesim::Sim::new(spec.clone())
+                            }
+                        }
+                        None => crate::pdesim::Sim::new(spec.clone()),
+                    };
+                    let settings = &row["sim"];
+                    let mut sim = sim;
+                    let end = settings["end"]
+                        .as_f64()
+                        .unwrap_or(spec.t0 + crate::pdesim::DEFAULT_SPAN);
+                    if end != sim.end {
+                        sim.set_end(end);
+                    }
+                    self.sims.push(GraphSim {
+                        row: result.id,
+                        sim: std::sync::Mutex::new(sim),
+                        // Nothing runs until Play is pressed.
+                        playing: settings["playing"].as_bool().unwrap_or(false),
+                        speed: settings["speed"].as_f64().unwrap_or(1.0).clamp(0.0, 1000.0),
+                        color: style_color(row),
+                        width: style_width(row),
+                        style: style_line(row),
+                        opacity: row["opacity"]
+                            .as_f64()
+                            .map_or(1.0, |o| o.clamp(0.0, 1.0) as f32),
+                    });
+                }
+            }
+        }
         for (row, result) in rows.iter().zip(&results) {
             if row["hidden"].as_bool().unwrap_or(false)
                 || row["folderHidden"].as_bool().unwrap_or(false)
@@ -1093,8 +1187,70 @@ impl Engine {
                     style,
                 });
             }
-            let starts: Vec<Vec<f64>> = result.seeds.iter().map(|s| s.state.clone()).collect();
-            for ode in &result.odes {
+            // With a section on, the dots replace the solution curves.
+            let starts: Vec<Vec<f64>> = match &result.section {
+                Some(_) => Vec::new(),
+                None => result.seeds.iter().map(|s| s.state.clone()).collect(),
+            };
+            let flat = self.mode == Mode::Flat;
+            let cloud_size = row["pointSize"]
+                .as_f64()
+                .map_or(CLOUD_DOT, |s| s.clamp(1.0, 40.0) as f32);
+            if let Some(section) = &result.section {
+                if flat {
+                    let [a, b] = result.ode_axes;
+                    let points: Vec<[f64; 2]> = section
+                        .points
+                        .iter()
+                        .filter_map(|q| Some([*q.get(a)?, *q.get(b)?]))
+                        .collect();
+                    let mut dots = GraphPoints::styled(result.id, points, row);
+                    dots.size = cloud_size;
+                    dots.dots = true;
+                    dots.line = None;
+                    self.points.push(dots);
+                } else {
+                    let points: Vec<[f64; 3]> = section
+                        .points
+                        .iter()
+                        .filter(|q| q.len() == 4)
+                        .map(|q| [q[1], q[2], q[3]])
+                        .collect();
+                    self.points3.push(GraphPoints3 {
+                        row: result.id,
+                        points,
+                        drag: None,
+                        color,
+                        size: cloud_size,
+                    });
+                }
+            }
+            for path in &result.paths3 {
+                self.paths3.push(GraphPath3 {
+                    row: result.id,
+                    points: path.clone(),
+                    color,
+                    width,
+                });
+            }
+            if !result.cloud.is_empty() {
+                let mut dots = GraphPoints::styled(result.id, result.cloud.clone(), row);
+                dots.size = cloud_size;
+                dots.dots = true;
+                dots.line = None;
+                self.points.push(dots);
+            }
+            if let Some(l) = &result.lyapunov {
+                self.lyapunovs.push(GraphLyapunov {
+                    row: result.id,
+                    program: l.program.clone(),
+                    start: l.start,
+                    color,
+                    width,
+                    style,
+                });
+            }
+            for ode in result.odes.iter().filter(|_| flat) {
                 self.odes.push(GraphOde {
                     ode: ode.clone(),
                     starts: starts.clone(),
@@ -1107,7 +1263,8 @@ impl Engine {
                 });
             }
             // Each initial point is a dot of its own, so it can be dragged.
-            for (i, seed) in result.seeds.iter().enumerate() {
+            // (In space, the starts are the row's 3D points.)
+            for (i, seed) in result.seeds.iter().enumerate().filter(|_| flat) {
                 let mut dot = GraphPoints::styled(result.id, vec![seed.at], row);
                 dot.dots = true;
                 dot.line = None;
@@ -1616,6 +1773,28 @@ impl Engine {
     ) -> R {
         let ((x0, x1), (y0, y1)) = (vp.x_range(), vp.y_range());
         *self.last_view.lock().unwrap_or_else(|e| e.into_inner()) = Some([x0, x1, y0, y1]);
+        self.advance_sims();
+        // Simulations on a line draw u against x; in the plane, colors.
+        let mut sim_lines: Vec<(Vec<[f64; 2]>, &GraphSim)> = Vec::new();
+        let mut sim_grids: Vec<(Vec<f64>, Vec<f64>, Vec<f64>, f64, f32)> = Vec::new();
+        for g in &self.sims {
+            let Ok(sim) = g.sim.lock() else { continue };
+            if sim.spec.dims == 1 {
+                sim_lines.push((sim.line(), g));
+            } else {
+                sim_grids.push(sim_grid(&sim, g.opacity));
+            }
+        }
+        let maps: Vec<graph_core::ColorMap> = sim_grids
+            .iter()
+            .map(|(xs, ys, values, scale, opacity)| graph_core::ColorMap {
+                xs,
+                ys,
+                values,
+                scale: *scale,
+                opacity: *opacity * SIM_OPACITY,
+            })
+            .collect();
         let fns: Vec<_> = self
             .curves
             .iter()
@@ -1747,6 +1926,14 @@ impl Engine {
             dots: false,
             line: Some((c.width, LineStyle::Solid)),
         }));
+        points.extend(sim_lines.iter().map(|(line, g)| Points {
+            points: line,
+            color: g.color,
+            size: 0.0,
+            style: PointStyle::Filled,
+            dots: false,
+            line: Some((g.width, g.style)),
+        }));
         points.extend(geo_lines.iter().map(|(line, g)| Points {
             points: line,
             color: g.color,
@@ -1783,6 +1970,23 @@ impl Engine {
                 kind: graph_core::scene::MarkKind::Note,
                 label: Some(shade.note.clone()),
             });
+        }
+        let exponents: Vec<std::sync::Arc<Vec<Vec<[f64; 2]>>>> = self
+            .lyapunovs
+            .iter()
+            .map(|l| self.lyapunov_lines(l, vp))
+            .collect();
+        for (l, lines) in self.lyapunovs.iter().zip(&exponents) {
+            for line in lines.iter() {
+                points.push(Points {
+                    points: line,
+                    color: l.color,
+                    size: 0.0,
+                    style: PointStyle::Filled,
+                    dots: false,
+                    line: Some((l.width, l.style)),
+                });
+            }
         }
         let fns: Vec<OdeFns> = self.odes.iter().map(|o| OdeFns::of(&o.ode)).collect();
         // A vector field's arrows read it at t = 0.
@@ -1839,6 +2043,7 @@ impl Engine {
             polygons: &polygons,
             points: &points,
             fields: &fields,
+            maps: &maps,
             marks: &marks,
             grid: self.grid.clone(),
             steps: if self.mode == Mode::Flat {
@@ -1883,13 +2088,86 @@ impl Engine {
         lines
     }
 
+    /// A `lyapunov(f)` row's curve over `vp`: the exponent at each pixel
+    /// column's r, broken where the orbit escapes. Kept while the view and
+    /// the function stay the same.
+    fn lyapunov_lines(
+        &self,
+        l: &GraphLyapunov,
+        vp: &Viewport,
+    ) -> std::sync::Arc<Vec<Vec<[f64; 2]>>> {
+        let (x0, x1) = vp.x_range();
+        let columns = (vp.width_px.max(1.0) as usize).clamp(2, 4000);
+        let mut key = mix(0x1a9u64, mix(l.program.fingerprint(), l.start.to_bits()));
+        for v in [x0, x1, columns as f64] {
+            key = mix(key, v.to_bits());
+        }
+        let mut cache = self.streamlines.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, lines)) = cache.iter().find(|(k, _)| *k == key) {
+            return lines.clone();
+        }
+        drop(cache);
+        let program = &l.program;
+        let rs: Vec<f64> = (0..=columns)
+            .map(|i| x0 + (x1 - x0) * i as f64 / columns as f64)
+            .collect();
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let chunk = rs.len().div_ceil(threads);
+        let values: Vec<f64> = std::thread::scope(|s| {
+            let jobs: Vec<_> = rs
+                .chunks(chunk.max(1))
+                .map(|part| {
+                    s.spawn(move || {
+                        part.iter()
+                            .map(|&r| {
+                                graph_expr::chaos::lyapunov(
+                                    &|x| program.eval2(r, x),
+                                    l.start,
+                                    graph_expr::chaos::LYAPUNOV_SETTLE,
+                                    graph_expr::chaos::LYAPUNOV_STEPS,
+                                )
+                            })
+                            .collect::<Vec<f64>>()
+                    })
+                })
+                .collect();
+            jobs.into_iter()
+                .flat_map(|j| j.join().unwrap_or_default())
+                .collect()
+        });
+        let mut lines: Vec<Vec<[f64; 2]>> = Vec::new();
+        let mut line = Vec::new();
+        for (&r, &v) in rs.iter().zip(&values) {
+            if v.is_finite() {
+                line.push([r, v]);
+            } else if !line.is_empty() {
+                lines.push(std::mem::take(&mut line));
+            }
+        }
+        if !line.is_empty() {
+            lines.push(line);
+        }
+        let lines = std::sync::Arc::new(lines);
+        let mut cache = self.streamlines.lock().unwrap_or_else(|e| e.into_inner());
+        cache.push((key, lines.clone()));
+        if cache.len() > 16 {
+            cache.remove(0);
+        }
+        lines
+    }
+
     /// Each 3D surface with its mesh for the view last drawn, for picking
     /// what the mouse clicked. Empty until a frame has been drawn.
+    /// Some surface was last meshed as a draft, to redo in full.
+    pub fn has_draft_meshes(&self) -> bool {
+        self.meshes.iter().any(|(_, _, coarse)| *coarse)
+    }
+
     pub fn surface_meshes(&self) -> impl Iterator<Item = (&GraphSurface, &Mesh)> {
         let ready = self.meshes.len() == self.surfaces.len();
         self.surfaces
             .iter()
-            .zip(self.meshes.iter().map(|(_, m)| m))
+            .zip(self.meshes.iter().map(|(_, m, _)| m))
             .filter(move |_| ready)
     }
 
@@ -1897,11 +2175,54 @@ impl Engine {
     /// to keep redrawing.
     #[cfg_attr(not(gui), allow(dead_code))]
     pub fn animating(&self) -> bool {
-        self.mode == Mode::Flat
-            && self
-                .odes
+        self.sims
+            .iter()
+            .any(|g| g.sim.lock().is_ok_and(|s| s.busy(g.playing)))
+            || (self.mode == Mode::Flat
+                && self
+                    .odes
+                    .iter()
+                    .any(|o| o.vector.is_some_and(|v| v.particles)))
+    }
+
+    /// Steps every playing simulation up to the wall clock.
+    pub fn advance_sims(&self) {
+        let now = clock();
+        for g in &self.sims {
+            if let Ok(mut sim) = g.sim.lock() {
+                sim.advance(now, g.playing, g.speed);
+            }
+        }
+    }
+
+    /// Moves row `id`'s simulation to time `t`, as its time slider does.
+    pub fn seek_sim(&mut self, id: u64, t: f64) {
+        for g in &mut self.sims {
+            if g.row == id && t.is_finite() {
+                g.sim.get_mut().unwrap_or_else(|e| e.into_inner()).seek(t);
+            }
+        }
+    }
+
+    /// Where each simulation has got to, for the panel: its time, whether
+    /// it is keeping up with real time, and any failure.
+    pub fn sim_status(&self) -> Value {
+        Value::Array(
+            self.sims
                 .iter()
-                .any(|o| o.vector.is_some_and(|v| v.particles))
+                .filter_map(|g| {
+                    let sim = g.sim.lock().ok()?;
+                    Some(json!({
+                        "id": g.row,
+                        "t": crate::pdesim::short(sim.shown_t()),
+                        "value": sim.shown_t(),
+                        "ended": sim.ended(),
+                        "slowed": sim.slowed,
+                        "error": sim.error,
+                    }))
+                })
+                .collect(),
+        )
     }
 
     /// The grid lines of the view that complex rows drawn as grids carry
@@ -2006,10 +2327,25 @@ impl Engine {
                 mix(mix(s.key, color), range)
             })
             .collect();
-        let mut kept: Vec<(u64, Mesh)> = Vec::with_capacity(keys.len());
+        let mut kept: Vec<(u64, Mesh, bool)> = Vec::with_capacity(keys.len());
+        let draft = self.mesh_draft;
+        let fine = if draft {
+            three::IMPLICIT_SAMPLES / 2
+        } else {
+            three::IMPLICIT_SAMPLES
+        };
         for (s, &key) in self.surfaces.iter().zip(&keys) {
             let color = shown_color(s.color);
-            let mesh = match self.meshes.iter().position(|(k, _)| *k == key) {
+            // A draft is kept while drafting, and redone in full after.
+            let found = self
+                .meshes
+                .iter()
+                .position(|(k, _, coarse)| *k == key && (draft || !coarse));
+            let coarse = found.map_or(
+                draft && matches!(s.shape, Shape::Implicit(_) | Shape::Solid { .. }),
+                |i| self.meshes[i].2,
+            );
+            let mesh = match found {
                 Some(i) => self.meshes.swap_remove(i).1,
                 None => match &s.shape {
                     Shape::Explicit(p) => {
@@ -2018,12 +2354,12 @@ impl Engine {
                     }
                     Shape::Implicit(p) => {
                         let f = |x: f64, y: f64, z: f64| p.eval3(x, y, z);
-                        three::implicit_mesh(view, &f, color, three::IMPLICIT_SAMPLES)
+                        three::implicit_mesh(view, &f, color, fine)
                     }
                     Shape::Solid { program, above } => {
                         let sign = if *above { -1.0 } else { 1.0 };
                         let f = |x: f64, y: f64, z: f64| sign * program.eval3(x, y, z);
-                        three::solid_mesh(view, &f, color, three::IMPLICIT_SAMPLES)
+                        three::solid_mesh(view, &f, color, fine)
                     }
                     Shape::Polygon(corners) => three::polygon_mesh(view, corners, color),
                     Shape::Facets(facets) => {
@@ -2047,10 +2383,42 @@ impl Engine {
                     }
                 },
             };
-            kept.push((key, mesh));
+            kept.push((key, mesh, coarse));
         }
         self.meshes = kept;
-        let meshes: Vec<&Mesh> = self.meshes.iter().map(|(_, m)| m).collect();
+        // Simulations in the plane are surfaces z = u; on a line, a curve
+        // in the xz plane. Both change every frame while they play.
+        self.advance_sims();
+        let mut sim_meshes: Vec<Mesh> = Vec::new();
+        let mut sim_lines: Vec<three::LineVertex> = Vec::new();
+        let mut sims_key = 0u64;
+        for g in &self.sims {
+            let Ok(sim) = g.sim.lock() else { continue };
+            sims_key = mix(mix(sims_key, sim.generation), sim.key);
+            if sim.spec.dims == 2 {
+                let f = |x: f64, y: f64| sim.sample(x, y);
+                sim_meshes.push(three::surface_mesh(
+                    view,
+                    &f,
+                    shown_color(g.color),
+                    three::SURFACE_SAMPLES,
+                ));
+            } else {
+                let [lo, hi] = sim.spec.domain[0];
+                three::curve_3d(
+                    view,
+                    &|t| t,
+                    &|_| 0.0,
+                    &|t| sim.sample(t, 0.0),
+                    (lo, hi),
+                    g.width * scale,
+                    g.color,
+                    &mut sim_lines,
+                );
+            }
+        }
+        let mut meshes: Vec<&Mesh> = self.meshes.iter().map(|(_, m, _)| m).collect();
+        meshes.extend(sim_meshes.iter());
         let selected = self.selected;
         let lines_key = mix(
             mix(self.generation, range),
@@ -2066,17 +2434,48 @@ impl Engine {
         };
         if !matches!(&self.lines3, Some((k, _)) if *k == lines_key) {
             let mut lines = Vec::new();
-            for c in &self.curves3 {
-                three::curve_3d(
-                    view,
-                    &|t| c.x.eval(t),
-                    &|t| c.y.eval(t),
-                    &|t| c.z.eval(t),
-                    c.domain,
-                    c.width * scale * bold(c.row),
-                    c.color,
-                    &mut lines,
-                );
+            // Each curve is a few thousand segments: split them over the
+            // cores, keeping their order.
+            let threads = std::thread::available_parallelism()
+                .map_or(1, |n| n.get())
+                .min(self.curves3.len())
+                .max(1);
+            let per = self.curves3.len().div_ceil(threads).max(1);
+            let parts: Vec<Vec<_>> = std::thread::scope(|scope| {
+                let jobs: Vec<_> = self
+                    .curves3
+                    .chunks(per)
+                    .map(|chunk| {
+                        scope.spawn(move || {
+                            let mut part = Vec::new();
+                            for c in chunk {
+                                three::curve_3d(
+                                    view,
+                                    &|t| c.x.eval(t),
+                                    &|t| c.y.eval(t),
+                                    &|t| c.z.eval(t),
+                                    c.domain,
+                                    c.width * scale * bold(c.row),
+                                    c.color,
+                                    &mut part,
+                                );
+                            }
+                            part
+                        })
+                    })
+                    .collect();
+                jobs.into_iter()
+                    .map(|j| j.join().unwrap_or_default())
+                    .collect()
+            });
+            lines.reserve(parts.iter().map(Vec::len).sum());
+            for part in parts {
+                lines.extend(part);
+            }
+            for p in &self.paths3 {
+                let width = p.width * scale * bold(p.row);
+                let color = p.color;
+                three::path_3d(view, &p.points, width, &|_| color, &mut lines);
             }
             for p in &self.polygons3 {
                 let width = p.width * scale * bold(p.row);
@@ -2093,7 +2492,12 @@ impl Engine {
         }
         let style = three::BoxStyle::of(&self.grid);
         let lines = three::box_lines(view, scale, &style);
-        let marks = self.lines3.as_ref().map_or(&[][..], |(_, l)| &l[..]);
+        let mut marks = self.lines3.as_ref().map_or(&[][..], |(_, l)| &l[..]);
+        let joined: Vec<three::LineVertex>;
+        if !sim_lines.is_empty() {
+            joined = marks.iter().copied().chain(sim_lines).collect();
+            marks = &joined;
+        }
         let fractals = self.fractals_3d(view);
         // Numbers behind a 3D fractal are hidden, as behind a surface: a ray
         // marched on the CPU, with a budget so turning stays smooth.
@@ -2123,10 +2527,13 @@ impl Engine {
             reach: view.reach as f32,
             depth: view.depth_terms().map(|v| v as f32),
             surfaces: &meshes,
-            surfaces_key: keys.iter().fold(keys.len() as u64, |k, &v| mix(k, v)),
+            surfaces_key: mix(
+                keys.iter().fold(keys.len() as u64, |k, &v| mix(k, v)),
+                sims_key,
+            ),
             lines: &lines,
             marks,
-            marks_key: lines_key,
+            marks_key: mix(lines_key, sims_key),
             fractals: &fractals,
             rays: (!fractals.is_empty()).then(|| {
                 let (axes, focal, eye) = view.camera();
@@ -2360,6 +2767,17 @@ impl Engine {
                         .iterations
                         .or(explicit)
                         .unwrap_or_else(auto_iterations);
+                    // mandelbrot() keeps its own quick shader while f32
+                    // still holds a pixel's offset, following an orbit
+                    // worked out with as many digits as the view needs.
+                    if matches!(f.fractal, Fractal::Mandelbrot { .. })
+                        && units_per_px > 1e-34
+                        && !f.style.converge
+                    {
+                        if let Some(e) = self.deep_escape(f, r, origin, units_per_px, size, n) {
+                            return Some(e);
+                        }
+                    }
                     self.perturbed(f, r, origin, units_per_px, size, n)
                 })
                 .collect();
@@ -2437,6 +2855,53 @@ impl Engine {
     /// digits as `units_per_px` needs, and its offset from `center`. The
     /// last one is kept while it stays in view, since trig and exp at a
     /// few hundred bits take a while.
+    /// mandelbrot() in an extreme zoom's view, drawn by the escape shader
+    /// around the many-digit orbit of the view's centre.
+    fn deep_escape(
+        &self,
+        f: &GraphFractal,
+        r: &graph_expr::Recurrence,
+        origin: [f64; 2],
+        units_per_px: f64,
+        size: (u32, u32),
+        iterations: u32,
+    ) -> Option<graph_render::Fractal> {
+        let anchor = self.anchor.as_ref()?;
+        let half = [size.0 as f64 / 2.0, size.1 as f64 / 2.0];
+        let center = [
+            origin[0] + half[0] * units_per_px,
+            origin[1] - half[1] * units_per_px,
+        ];
+        let half_world = [half[0] * units_per_px, half[1] * units_per_px];
+        // The escape shader's own bailout, so the orbit runs as far.
+        let (offset, orbits) = self.big_reference(
+            r,
+            anchor,
+            center,
+            half_world,
+            units_per_px,
+            iterations,
+            4096.0,
+            false,
+            true,
+        )?;
+        Some(graph_render::Fractal::Escape(graph_render::Escape {
+            orbits,
+            start_len: 0,
+            julia: false,
+            reference_px: [
+                (half[0] + offset[0] / units_per_px) as f32,
+                (half[1] - offset[1] / units_per_px) as f32,
+            ],
+            units_per_px: units_per_px as f32,
+            iterations,
+            color: f.color,
+            power: 2,
+            palette: f.style.palette.clone(),
+            aa: self.fractal_aa(),
+        }))
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn big_reference(
         &self,
@@ -2456,7 +2921,9 @@ impl Engine {
         for p in r.step.iter().chain(&r.start) {
             p.fingerprint().hash(&mut h);
         }
-        (iterations, bailout2.to_bits(), converge, bits).hash(&mut h);
+        // Not the number of steps, which changes with every frame of a
+        // zoom: an orbit worked out for more (or one that escaped) serves.
+        (bailout2.to_bits(), converge, bits).hash(&mut h);
         let key = h.finish();
         let mut cache = self.deep_orbit.lock().ok()?;
         let offset_of = |point: &deep::Anchor| {
@@ -2466,9 +2933,12 @@ impl Engine {
         if let Some(c) = cache.as_ref().filter(|c| c.key == key) {
             let o = offset_of(&c.point);
             let inside = o[0].abs() <= half_world[0] && o[1].abs() <= half_world[1];
+            let escaped = c.orbit.len() <= c.iterations as usize;
+            let enough = escaped || c.iterations >= iterations;
             let full = c.orbit.len() > iterations as usize;
-            if inside && (full || rebase || c.chosen) {
-                return Some((o, c.orbit.clone()));
+            if inside && enough && (full || rebase || c.chosen) {
+                let keep = c.orbit.len().min(iterations as usize + 1);
+                return Some((o, c.orbit[..keep].to_vec()));
             }
         }
         let mut eval = deep::BigEval::new(bits)?;
@@ -2478,10 +2948,13 @@ impl Engine {
             deep::candidate_offsets(half_world)
         };
         let start = std::time::Instant::now();
+        // A quarter more steps than asked, as zooming in asks a few more
+        // each frame and this one can then serve the frames that follow.
+        let ahead = iterations.saturating_add(iterations / 4);
         let mut best: Option<(deep::Anchor, Vec<[f32; 2]>)> = None;
         for o in offsets {
             let point = anchor.shifted([center[0] + o[0], center[1] + o[1]], bits);
-            let orbit = eval.orbit(r, &point, iterations, bailout2, converge);
+            let orbit = eval.orbit(r, &point, ahead, bailout2, converge);
             let full = orbit.len() > iterations as usize;
             if best.as_ref().is_none_or(|(_, b)| orbit.len() > b.len()) {
                 best = Some((point, orbit));
@@ -2496,9 +2969,11 @@ impl Engine {
             key,
             point,
             orbit: orbit.clone(),
+            iterations: ahead,
             chosen: true,
         });
-        Some((o, orbit))
+        let keep = orbit.len().min(iterations as usize + 1);
+        Some((o, orbit[..keep].to_vec()))
     }
 
     /// A typed fractal zoomed in past f32: the GPU follows each pixel's
@@ -2689,6 +3164,33 @@ impl Engine {
     }
 }
 
+/// A simulation in the plane as a color map's grid: its coordinates, its
+/// values (joined ends repeat their first row or column), its color scale
+/// and opacity.
+fn sim_grid(sim: &crate::pdesim::Sim, opacity: f32) -> (Vec<f64>, Vec<f64>, Vec<f64>, f64, f32) {
+    use graph_expr::pdesim::Side;
+    let wrap_x = matches!(sim.spec.sides[0], Side::Periodic);
+    let wrap_y = matches!(sim.spec.sides[2], Side::Periodic);
+    let mut xs = sim.xs.clone();
+    let mut ys = sim.ys.clone();
+    if wrap_x {
+        xs.push(sim.spec.domain[0][1]);
+    }
+    if wrap_y {
+        ys.push(sim.spec.domain[1][1]);
+    }
+    let (nx, ny) = (xs.len(), ys.len());
+    let mut values = Vec::with_capacity(nx * ny);
+    for j in 0..ny {
+        let j = if j == sim.ny { 0 } else { j };
+        for i in 0..nx {
+            let i = if i == sim.nx { 0 } else { i };
+            values.push(sim.at(i, j));
+        }
+    }
+    (xs, ys, values, sim.scale, opacity)
+}
+
 /// The orbit of z → z² + c from `z`, in f64, until it escapes or has
 /// taken `iterations` steps.
 fn orbit(mut z: [f64; 2], c: [f64; 2], iterations: u32, power: u32) -> Vec<[f32; 2]> {
@@ -2715,6 +3217,7 @@ type Fn3<'a> = Box<dyn Fn(f64, f64, f64) -> f64 + Sync + 'a>;
 enum OdeFns<'a> {
     One(Fn1<'a>),
     Two(Fn3<'a>, Fn3<'a>),
+    Many(usize, Box<graph_expr::chaos::Flow<'a>>),
 }
 
 impl<'a> OdeFns<'a> {
@@ -2728,6 +3231,7 @@ impl<'a> OdeFns<'a> {
                 Box::new(move |t, x, y| f.eval3(x, y, t)),
                 Box::new(move |t, x, y| g.eval3(x, y, t)),
             ),
+            Ode::System3 { .. } => OdeFns::Many(3, ode.flow().expect("a system is a flow")),
         }
     }
 
@@ -2745,6 +3249,10 @@ impl<'a> OdeFns<'a> {
                 f: f.as_ref(),
                 g: g.as_ref(),
                 autonomous: !(pf.uses_z() || pg.uses_z()),
+            },
+            (OdeFns::Many(n, f), _) => Equation::Flow {
+                n: *n,
+                f: f.as_ref(),
             },
             _ => unreachable!("made by OdeFns::of"),
         }
@@ -2801,6 +3309,8 @@ fn field_3d(view: &View3, field: &GraphField3, scale: f32, out: &mut Vec<three::
 
 /// How opaque a heat map is at its strongest.
 const HEAT_OPACITY: f32 = 0.7;
+/// How strongly a simulation in the plane colors it at full size.
+const SIM_OPACITY: f32 = 0.85;
 
 /// The value a heat map shows at full color: the size most of the view's
 /// values stay under, so one spike does not wash the rest out.
@@ -2887,6 +3397,19 @@ fn check_rows(inputs: &[RowInput], steps: &[bool]) -> Vec<Option<Value>> {
 }
 
 /// A calculus tool row's menu settings.
+/// A differential equation's Poincaré section, as the panel sends it:
+/// `{"every": true, "latex": "2\\pi", "points": "2000"}`, or nothing when off.
+fn section_input(v: &Value) -> Option<graph_expr::SectionInput> {
+    if !v.is_object() {
+        return None;
+    }
+    Some(graph_expr::SectionInput {
+        every: v["every"].as_bool().unwrap_or(false),
+        latex: v["latex"].as_str().unwrap_or("").to_owned(),
+        points: v["points"].as_str().unwrap_or("").to_owned(),
+    })
+}
+
 fn tool_options(tool: &Value) -> graph_expr::ToolOptions {
     graph_expr::ToolOptions {
         method: tool["method"].as_str().map(str::to_owned),
@@ -3085,6 +3608,14 @@ fn row_json(r: &RowAnalysis, defined: &HashMap<&str, u64>, degrees: bool) -> Val
             .chain(r.polygons.iter().map(|_| "polygon"))
             .chain(r.points.iter().take(1).map(|_| "point"))
             .collect::<Vec<_>>(),
+        // A PDE simulated live: the panel shows its play bar.
+        "pde": r.pde.as_ref().map(|p| json!({
+            "dims": p.dims,
+            "order": p.order,
+            "unknown": p.unknown,
+            "noStart": p.no_start,
+            "t0": p.t0,
+        })),
         // A complex plot's style menu offers Colors or Grid.
         "complex": !r.complex.is_empty(),
         // An escape-time fractal's style menu offers a gradient; one typed
@@ -3139,15 +3670,23 @@ fn row_json(r: &RowAnalysis, defined: &HashMap<&str, u64>, degrees: bool) -> Val
             "names": r.ode_names,
             "axes": r.ode_axes,
             "autonomous": r.ode_autonomous,
+            // A system drawn in space: its starts are 3D points and there
+            // are no axes to choose.
+            "space": r.parameter.is_some(),
             // Where each start is, so changing the axes can keep it.
             "states": r.seeds_fixed.then(|| r.seeds.iter().map(|s| &s.state).collect::<Vec<_>>()),
             "error": r.seeds_error,
             "derivsError": r.derivs_error,
         })),
+        "section": r.section.as_ref().map(|s| json!({
+            "error": s.error,
+            "count": s.points.len(),
+        })),
         "parameter": r.parameter.as_ref().map(|p| json!({
             "name": p.name,
             "latex": name_latex(p.name),
             "default": match p.name {
+                _ if r.ode.is_some() => ["0", "50"],
                 "theta" if degrees => ["0", "2160"],
                 "theta" => ["0", "12\\pi"],
                 _ => ["0", "1"],
@@ -3257,6 +3796,53 @@ mod tests {
             .expect("div F shades the plane");
         // div (x², y) = 2x + 1, about 20 across most of a ±13 view.
         assert!(heat.complex && heat.line_px > 5.0, "{}", heat.line_px);
+    }
+
+    #[test]
+    fn chaos_rows_draw_sections_orbits_and_exponents() {
+        let lorenz = "x'=10\\left(y-x\\right),y'=x\\left(28-z\\right)-y,z'=xy-\\frac{8}{3}z";
+        let mut engine = Engine::default();
+        let reply = engine.update(&json!([
+            {"id": 1, "latex": lorenz, "seeds": "\\left(1,1\\right)", "derivs": ["", "27"],
+             "section": {"every": false, "latex": "z=27", "points": "200"}},
+            {"id": 2, "latex": "P\\left(x,y\\right)=\\left(1-1.4x^{2}+y,0.3x\\right)", "hidden": true},
+            {"id": 3, "latex": "\\operatorname{orbit}\\left(P,\\left(0,0\\right),1000\\right)"},
+            {"id": 4, "latex": "f\\left(r,x\\right)=rx\\left(1-x\\right)"},
+            {"id": 5, "latex": "\\operatorname{lyapunov}\\left(f\\right)"},
+        ]));
+        assert_eq!(reply[0]["section"]["count"], 200, "{}", reply[0]);
+        assert_eq!(reply[0]["ode"]["space"], false);
+        // The section's dots replace the solution curves.
+        assert!(engine.odes.iter().all(|o| o.starts.is_empty()));
+        let dots: Vec<&GraphPoints> = engine.points.iter().filter(|p| p.row == 1).collect();
+        assert!(dots
+            .iter()
+            .any(|p| p.points.len() == 200 && p.size == CLOUD_DOT));
+        let orbit: Vec<&GraphPoints> = engine.points.iter().filter(|p| p.row == 3).collect();
+        assert_eq!(orbit.len(), 1);
+        assert_eq!(orbit[0].points.len(), 1001);
+        assert_eq!(engine.lyapunovs.len(), 1);
+        let mut vp = Viewport::new(400.0, 300.0);
+        vp.center = [3.0, 0.0];
+        vp.units_per_px = 2.0 / 400.0;
+        let lines = engine.lyapunov_lines(&engine.lyapunovs[0], &vp);
+        let at4 = lines.iter().flatten().last().unwrap();
+        assert!(
+            (at4[0] - 4.0).abs() < 1e-9 && (at4[1] - 2f64.ln()).abs() < 0.05,
+            "{at4:?}"
+        );
+
+        // In 3D the system's path is drawn through space.
+        let mut engine = Engine::default();
+        engine.mode = Mode::ThreeD;
+        let reply =
+            engine.update(&json!([{"id": 1, "latex": lorenz, "seeds": "\\left(1,1,1\\right)"}]));
+        assert_eq!(reply[0]["error"], Value::Null, "{}", reply[0]);
+        assert_eq!(reply[0]["ode"]["space"], true);
+        assert_eq!(reply[0]["parameter"]["default"][1], "50");
+        assert_eq!(engine.paths3.len(), 1);
+        assert_eq!(engine.points3.len(), 1);
+        assert!(engine.odes.is_empty());
     }
 
     #[test]

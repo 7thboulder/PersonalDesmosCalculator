@@ -699,6 +699,23 @@ button.icon:disabled { color: #bbb; cursor: default; }
 }
 .row .slice .slice-at { width: 3.5em; }
 .row .slice .slice-range { flex: 1; min-width: 60px; }
+/* A PDE's live simulation: play, start again, speed and the time. */
+.row .sim-bar { display: none; align-items: center; gap: 6px; padding: 0 0 8px 12px; color: #666; font-size: 13px; flex-wrap: wrap; }
+.row.has-sim .sim-bar { display: flex; }
+.row .sim-bar button {
+  font: inherit; font-size: 13px; color: #333; background: #f2f2f2; border: 1px solid #ddd;
+  border-radius: 4px; padding: 1px 7px; cursor: pointer; min-width: 26px;
+}
+.row .sim-bar button:hover { background: #e8e8e8; }
+.row .sim-bar .sim-speed { min-width: 3.2em; text-align: center; }
+.row .sim-bar .sim-time { color: #333; font-variant-numeric: tabular-nums; margin-left: 4px; }
+.row .sim-bar { padding-right: 36px; }
+.row .sim-bar .sim-break { flex-basis: 100%; height: 0; }
+.row .sim-bar .sim-range { flex: 1; min-width: 80px; margin: 0; }
+.row .sim-bar .sim-end { font: inherit; font-size: 13px; width: 3.5em; border: none; border-bottom: 1px solid #ccc; background: transparent; color: #333; }
+.row .sim-bar .sim-end:focus { outline: none; border-bottom-color: #2f72dc; }
+.row .sim-bar .sim-note { flex-basis: 100%; font-size: 12px; color: #888; }
+.row .sim-bar .sim-note.bad { color: #c4372f; }
 /* Which quantity each axis shows: horizontal y, vertical y'. */
 .row .phase {
   display: none;
@@ -719,6 +736,34 @@ button.icon:disabled { color: #bbb; cursor: default; }
   padding: 0 2px;
 }
 .row .phase select:focus { outline: none; border-bottom-color: #2f72dc; }
+
+/* A differential equation's Poincaré section: every T, or where z = 27. */
+.row .section {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 0 0 8px 12px;
+  color: #666;
+  font-size: 13px;
+}
+.row.has-seeds .section { display: flex; }
+.row .section select, .row .section .sec-points {
+  font: inherit;
+  font-size: 14px;
+  color: #333;
+  border: none;
+  border-bottom: 1px solid #ccc;
+  background: transparent;
+  padding: 0 2px;
+}
+.row .section select:focus, .row .section .sec-points:focus { outline: none; border-bottom-color: #2f72dc; }
+.row .section .bound { min-width: 40px; border: none; border-bottom: 1px solid #ccc; padding: 0 2px; }
+.row .section .bound.mq-focused { border-bottom-color: #2f72dc; box-shadow: none; }
+.row .section:not(.on) .sec-field, .row .section:not(.on) .sec-count { display: none; }
+.row .section.bad .bound { border-bottom-color: #e0832e; }
+.row .section .sec-points { width: 4em; }
+.row .section .sec-note { color: #999; }
 
 /* ---- Points and lines toggles ---- */
 #style-menu .toggles { display: none; gap: 12px; margin: 6px 0 2px; }
@@ -1105,17 +1150,17 @@ button.icon:disabled { color: #bbb; cursor: default; }
 #style-menu.has-riemann .riemann-options, #style-menu.has-revolve .revolve-options { display: block; }
 #style-menu .riemann-options .styles button, #style-menu .revolve-options .styles button { width: auto; flex: 1; font: inherit; font-size: 12px; }
 #style-menu .revolve-options .revolve-at { width: 60px; }
-#calc-tools, #fractal-tools {
+#calc-tools, #fractal-tools, #chaos-tools {
   display: none; position: fixed; z-index: 21; top: 40px; left: 200px; padding: 4px 0;
   border: 1px solid #ccc; border-radius: 6px; background: #fff; box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18);
 }
-#calc-tools.open, #fractal-tools.open { display: block; }
-#calc-tools button, #fractal-tools button {
+#calc-tools.open, #fractal-tools.open, #chaos-tools.open { display: block; }
+#calc-tools button, #fractal-tools button, #chaos-tools button {
   display: block; width: 210px; padding: 7px 12px; border: 0; background: transparent;
   text-align: left; font-size: 14px; color: #333; cursor: pointer;
 }
-#calc-tools button:hover, #fractal-tools button:hover { background: #eef3fc; }
-#fractal-tools .tool-menu-head { font-size: 11px; color: #888; padding: 6px 12px 2px; border-top: 1px solid #eee; margin-top: 4px; }
+#calc-tools button:hover, #fractal-tools button:hover, #chaos-tools button:hover { background: #eef3fc; }
+#fractal-tools .tool-menu-head, #chaos-tools .tool-menu-head { font-size: 11px; color: #888; padding: 6px 12px 2px; border-top: 1px solid #eee; margin-top: 4px; }
 #style-menu .field-options { display: none; }
 #style-menu.has-field .field-options { display: block; }
 #style-menu .field-options .styles button { width: auto; flex: 1; font: inherit; font-size: 12px; }
@@ -1409,6 +1454,36 @@ button.icon:disabled { color: #bbb; cursor: default; }
 }
 .steps-close:hover { color: #333; }
 .steps-list { margin: 0; padding-left: 22px; }
+.steps-list li.hidden { display: none; }
+.steps-list .step-heading {
+  list-style: none;
+  margin: 8px 0 4px -16px;
+  font-weight: 600;
+  color: #2f4f86;
+  cursor: pointer;
+  user-select: none;
+}
+.steps-list .step-heading::before { content: "\25BE  "; }
+.steps-list .step-heading.shut::before { content: "\25B8  "; }
+.steps-list.sectioned { border-top: 1px solid #dde5f3; padding-top: 4px; }
+.steps-summary { margin-bottom: 6px; }
+.summary-item { padding: 3px 0; }
+.summary-item + .summary-item { border-top: 1px solid #edf1f8; }
+.summary-label { font-size: 11px; font-weight: 600; color: #667; }
+.summary-math { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.summary-math > span { flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; padding: 1px 0; }
+.summary-add {
+  flex: none;
+  font: 12px "Segoe UI", Arial, sans-serif;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  background: #fff;
+  cursor: pointer;
+}
+.summary-add:hover { background: #eef3fb; border-color: #9bb7e0; }
 .steps-list li { margin: 0 0 6px; }
 .step-note { color: #555; }
 .step-math { font-size: 15px; overflow-x: auto; padding: 2px 0; }
@@ -1485,6 +1560,32 @@ button.icon:disabled { color: #bbb; cursor: default; }
   text-align: center;
   padding: 0;
   min-width: 0.6em;
+}
+
+/* Piecewise definitions, one piece per line in a tall brace. */
+.mq-math-mode .mq-piecewise-body {
+  display: inline-block;
+  vertical-align: middle;
+}
+.mq-math-mode .mq-piecewise-table {
+  display: inline-table;
+  vertical-align: middle;
+  border-collapse: collapse;
+  margin-left: 0.15em;
+}
+.mq-math-mode .mq-piecewise-table td {
+  text-align: left;
+  padding: 0.08em 0;
+  white-space: nowrap;
+}
+.mq-math-mode .mq-piecewise-value { padding-right: 0.9em !important; }
+.mq-math-mode .mq-piecewise-cell { display: inline-block; min-width: 0.5em; }
+.mq-math-mode .mq-piecewise-word {
+  font-family: Symbola, "Times New Roman", serif;
+  font-style: normal;
+}
+.mq-math-mode .mq-piecewise-condition .mq-piecewise-word:first-child:not(:last-child) {
+  padding-right: 0.35em;
 }
 
 /* Dragging a row by its tab: it lifts above the others, which slide aside. */
@@ -1918,3 +2019,95 @@ button.update-toggle.has-update::after {
 .color-swatches span { width: 22px; height: 22px; border-radius: 4px; border: 1px solid rgba(0,0,0,.2); }
 #style-menu .color-name { display: flex; align-items: center; gap: 6px; margin: 4px 0 2px; }
 #style-menu .color-latex { width: 90px; font: inherit; padding: 2px 4px; border: 1px solid #ccc; border-radius: 3px; }
+/* A field not made into a MathQuill field yet (app.js lazyCell): its
+   number as text, in MathQuill's own face and size, so nothing moves when it
+   becomes one. */
+/* min-height keeps an empty one as tall as an empty field. */
+.lazy-cell {
+  min-height: 1.2em;
+  vertical-align: middle;
+  font-family: "Times New Roman", Symbola, serif;
+  font-size: 115%;
+  display: inline-block;
+  line-height: 1;
+  padding: 2px;
+  white-space: nowrap;
+}
+
+/* The changelog (Updates menu → Changelog). */
+#changelog .box { width: 560px; height: 82vh; max-height: 82vh; display: flex; flex-direction: column; padding: 12px 16px 8px; font-size: 13px; overflow: hidden; }
+#changelog .cl-head { display: flex; align-items: baseline; gap: 10px; }
+#changelog .cl-head h2 { margin: 2px 0 8px; font-size: 16px; }
+#changelog .cl-this { color: #888; font-size: 12px; flex: 1; }
+#changelog .cl-close { border: 0; background: transparent; font-size: 20px; line-height: 1; color: #777; cursor: pointer; padding: 0 2px; }
+#changelog .cl-close:hover { color: #222; }
+#changelog .cl-search { font: inherit; padding: 5px 8px; border: 1px solid #ccc; border-radius: 4px; }
+#changelog .cl-count { color: #888; font-size: 12px; margin: 6px 0 2px; }
+#changelog .cl-list { flex: 1; overflow-y: auto; margin: 0 -16px; padding: 0 16px 8px; }
+#changelog .cl-month { margin: 14px 0 4px; font-size: 11px; color: #777; letter-spacing: 0.05em; text-transform: uppercase; position: sticky; top: 0; background: #fff; padding: 4px 0; }
+#changelog .cl-entry, #changelog .cl-pending { padding: 8px 0; border-top: 1px solid #eee; }
+#changelog .cl-pending { margin-top: 8px; padding: 8px 10px; border: 1px solid #cfe0fb; border-radius: 6px; background: #f3f7fe; }
+#changelog .cl-title { font-weight: 600; color: #222; }
+#changelog .cl-meta { color: #888; font-size: 12px; margin-top: 1px; }
+#changelog ul { margin: 4px 0 0; padding-left: 18px; color: #333; }
+#changelog li { margin: 2px 0; line-height: 1.4; }
+#changelog code { font-family: Consolas, Menlo, monospace; font-size: 12px; background: #f2f2f2; padding: 0 3px; border-radius: 3px; }
+#changelog .cl-new, #changelog .cl-pr-build { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; background: #2f72dc; color: #fff; font-size: 11px; font-weight: 600; vertical-align: 1px; }
+#changelog .cl-pr-build { background: #e2a12a; }
+#changelog .cl-entry.fresh { background: linear-gradient(90deg, #eef3fc, #fff 60%); margin: 0 -16px; padding: 8px 16px; }
+#changelog .cl-update { margin-left: 8px; padding: 2px 10px; border: 1px solid #2f72dc; border-radius: 4px; background: #2f72dc; color: #fff; font: inherit; font-size: 12px; cursor: pointer; }
+#changelog .cl-empty { color: #888; text-align: center; margin-top: 30px; }
+/* ---- GIF and video export (record.js) ---- */
+#record .box { width: 330px; }
+#record .rec-head { margin: 10px 0 4px; font: 600 11px "Segoe UI", Arial, sans-serif; color: #777; letter-spacing: 0.05em; text-transform: uppercase; }
+#record .seg { display: flex; }
+#record .seg button {
+  flex: 1;
+  padding: 4px 6px;
+  border: 1px solid #bbb;
+  border-left-width: 0;
+  background: #f7f7f7;
+  font: inherit;
+  cursor: pointer;
+}
+#record .seg button:first-child { border-left-width: 1px; border-radius: 4px 0 0 4px; }
+#record .seg button:last-child { border-radius: 0 4px 4px 0; }
+#record .seg button.on { background: #2f72dc; border-color: #2f72dc; color: #fff; }
+#record .rec-part { margin-top: 8px; }
+#record .rec-line { display: block; margin: 6px 0; }
+#record .rec-line input[type=text] { width: 64px; padding: 2px 4px; border: 1px solid #bbb; border-radius: 3px; font: inherit; }
+#record .rec-line select { font: inherit; padding: 1px 2px; max-width: 200px; }
+#record .rec-check { display: block; margin: 6px 0; }
+#record .rec-note { color: #666; line-height: 1.4; margin: 4px 0; }
+#record .rec-sub { color: #888; }
+#record .rec-error { color: #c0392b; margin: 6px 0 0; min-height: 0; }
+#record .rec-error:empty { display: none; }
+#record .rec-progress, #record .rec-done { display: none; }
+#record.working .rec-form, #record.finished .rec-form { display: none; }
+#record.working .rec-progress, #record.finished .rec-done { display: block; }
+#record .rec-bar { height: 8px; margin: 12px 0 6px; border-radius: 4px; background: #e6e6e6; overflow: hidden; }
+#record .rec-bar div { height: 100%; width: 0; background: #2f72dc; transition: width 0.1s; }
+#record .rec-count { color: #555; }
+#record .rec-saved { line-height: 1.4; overflow-wrap: anywhere; }
+#record .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+#record .buttons button { padding: 5px 14px; border: 1px solid #bbb; border-radius: 4px; background: #f4f4f4; cursor: pointer; }
+#record .buttons .go, #record .buttons .open-file { background: #2f72dc; border-color: #2f72dc; color: #fff; }
+#rec-pill {
+  display: none;
+  position: fixed;
+  left: 12px;
+  bottom: 44px;
+  z-index: 40;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px 5px 12px;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+  font: 600 12px "Segoe UI", Arial, sans-serif;
+  color: #333;
+}
+#rec-pill.open { display: flex; }
+#rec-pill .dot { width: 10px; height: 10px; border-radius: 50%; background: #e03c31; animation: rec-blink 1s steps(2, start) infinite; }
+@keyframes rec-blink { to { visibility: hidden; } }
+#rec-pill .rec-stop { padding: 3px 12px; border: 0; border-radius: 12px; background: #e03c31; color: #fff; font: inherit; cursor: pointer; }

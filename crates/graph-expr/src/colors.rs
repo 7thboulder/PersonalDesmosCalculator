@@ -24,10 +24,9 @@ pub fn as_point(latex: &str) -> Option<(String, bool)> {
     };
     let (rest, hsv) = if let Some(r) = call.strip_prefix(RGB) {
         (r, false)
-    } else if let Some(r) = call.strip_prefix(HSV) {
-        (r, true)
     } else {
-        return None;
+        let r = call.strip_prefix(HSV)?;
+        (r, true)
     };
     // The call's own \right) must be the last thing in the row.
     let mut depth = 1usize;

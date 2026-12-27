@@ -365,7 +365,17 @@
     }
   });
 
-  window.geometry = { mode: mode, click: click, tools: GROUPS };
+  // Chooses a tool by its id, as its toolbar button does (the command palette).
+  function pick(id) {
+    for (var g = 0; g < GROUPS.length; g++) {
+      for (var t = 0; t < GROUPS[g].tools.length; t++) {
+        if (GROUPS[g].tools[t].id === id) { choose(GROUPS[g].tools[t], g); return true; }
+      }
+    }
+    return false;
+  }
+
+  window.geometry = { mode: mode, click: click, tools: GROUPS, pick: pick };
   window.engine.geoClick = click;
   window.engine.movePoint = movePoint;
   window.engine.glide = glide;

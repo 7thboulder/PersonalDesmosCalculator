@@ -16,13 +16,14 @@
   var statusEl = document.getElementById('daily-status');
   var fetchBtn = document.getElementById('daily-fetch');
   var autoBox = document.getElementById('daily-auto');
+  var nextEl = document.getElementById('daily-next');
   var addSelBtn = document.getElementById('daily-add-selected');
   var pickBox = document.getElementById('daily-pick');
   var pickList = pickBox.querySelector('.daily-pick-list');
   var pickSearch = pickBox.querySelector('.daily-pick-search');
   var pickWhat = pickBox.querySelector('.daily-pick-what');
 
-  var archive = { fetchOnOpen: false, days: [] };
+  var archive = { autoFetch: true, days: [] };
   var busy = false;
   var rendered = false;           // the list is drawn and up to date
   var revealed = {};              // problem key -> { hints: [bool, bool], solution: bool }
@@ -347,7 +348,7 @@
   }
 
   function render() {
-    autoBox.checked = !!archive.fetchOnOpen;
+    autoBox.checked = archive.autoFetch !== false;
     fetchBtn.disabled = busy;
     if (!showing()) { rendered = false; return; }
     rendered = true;
@@ -722,6 +723,19 @@
 
   // ---- Fetching and settings ----------------------------------------------
 
+  // "today at 6:00 AM", "tomorrow at 6:00 AM", by the local clock.
+  function whenText(ms) {
+    var t = new Date(ms), now = new Date();
+    var time = t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    var day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    var then = new Date(t.getFullYear(), t.getMonth(), t.getDate());
+    var diff = Math.round((then - day) / 86400000);
+    var name = diff === 0 ? 'today' : diff === 1 ? 'tomorrow' : WEEKDAYS[t.getDay()];
+    return name + ' at ' + time;
+  }
+
+  function dailyButton() { return document.querySelector('#views button[data-view="daily"]'); }
+
   function setStatus(text, error) {
     statusEl.textContent = text || '';
     statusEl.classList.toggle('error', !!error);
@@ -736,8 +750,8 @@
   });
 
   autoBox.addEventListener('change', function () {
-    archive.fetchOnOpen = autoBox.checked;
-    send({ type: 'dailySetting', fetchOnOpen: autoBox.checked });
+    archive.autoFetch = autoBox.checked;
+    send({ type: 'dailySetting', autoFetch: autoBox.checked });
   });
 
   // ---- Showing the page ----------------------------------------------------
@@ -749,8 +763,11 @@
   }
 
   function toggle(on) {
+    // Practice shares this page's place; any change of view leaves it.
+    document.body.classList.remove('practice-view');
     var was = showing();
     document.body.classList.toggle('daily-view', on);
+    if (on && dailyButton()) dailyButton().classList.remove('daily-new');
     setViewButtons(on ? 'daily' : 'doc');
     if (!on) closePick();
     if (on && (!was || !rendered)) render();
@@ -784,12 +801,26 @@
       fetchBtn.disabled = true;
       setStatus('Fetching ' + (p.at + 1) + ' of ' + p.total + ': ' + (KIND[p.kind] || p.kind) + ' (' + level(p.level) + ')…');
     },
+    schedule: function (s) {
+      nextEl.textContent = s.auto && s.next ? 'Next problems ' + whenText(s.next) + '.' : '';
+      nextEl.title = s.auto ? 'Saved automatically while the app is open' : '';
+    },
     fetched: function (r) {
       busy = false;
       if (r.archive) archive = r.archive;
       rendered = false;
       render();
-      if (r.error) { setStatus(r.error, true); return; }
+      if (r.error) { setStatus(r.error, !r.auto); return; }
+      if (r.auto) {
+        if (r.complete) {
+          setStatus('Today\'s problems were saved automatically.');
+          if (!showing() && dailyButton()) dailyButton().classList.add('daily-new');
+        } else {
+          setStatus('Today\'s problems aren\'t all up yet (or the site didn\'t answer). Will try again soon.');
+          if (r.saved && !showing() && dailyButton()) dailyButton().classList.add('daily-new');
+        }
+        return;
+      }
       var msg = 'Saved ' + r.saved + (r.saved === 1 ? ' problem' : ' problems') + '.';
       if ((r.failed || []).length) {
         msg += ' These didn\'t load: ' + r.failed.map(function (f) {
@@ -806,6 +837,9 @@
       setStatus('');
       if (window.doc) window.doc.show(true);
     },
+    // For the practice page.
+    staticMath: staticMath,
+    richText: richText,
     // For tests.
     statement: statement,
     solveRequest: solveRequest,

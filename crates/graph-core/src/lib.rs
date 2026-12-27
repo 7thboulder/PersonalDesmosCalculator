@@ -25,8 +25,8 @@ pub use poi::{
 };
 pub use sample::{sample_parametric, Axis};
 pub use scene::{
-    build_scene, build_scene_cached, Curve, Implicit, LineCache, Mark, MarkKind, Parametric, Plot,
-    PointStyle, Points, Polygon, Scene, SlopeField,
+    build_scene, build_scene_cached, ColorMap, Curve, Implicit, LineCache, Mark, MarkKind,
+    Parametric, Plot, PointStyle, Points, Polygon, Scene, SlopeField,
 };
 pub use tess::{LineStyle, Vertex};
 pub use text::TextAtlas;

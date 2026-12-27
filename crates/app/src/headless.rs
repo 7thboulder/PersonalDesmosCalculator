@@ -246,6 +246,14 @@ pub fn render_png(path: &str, width: u32, height: u32, latex: &[String]) -> Resu
             vp.show_range((x0, x1), (y0, y1));
         }
     }
+    // --sim-time=T runs each PDE simulation T forward before drawing.
+    if let Some(t) = flag("--sim-time=").and_then(|t| t.parse::<f64>().ok()) {
+        for g in &engine.sims {
+            if let Ok(mut sim) = g.sim.lock() {
+                sim.run_for(t);
+            }
+        }
+    }
     if let (Some(_), Some(normal)) = (flag("--fit"), engine.axes.normal) {
         let (center, units) = crate::axes::fit(normal, vp.y_scale, width as f64, height as f64);
         vp.center = center;
@@ -299,7 +307,7 @@ pub fn render_png(path: &str, width: u32, height: u32, latex: &[String]) -> Resu
         // --bounds=XMIN,XMAX,YMIN,YMAX,ZMIN,ZMAX sets the box's range.
         if let Some(b) = flag("--bounds=") {
             let b: Vec<f64> = b.split(',').filter_map(|v| v.parse().ok()).collect();
-            for (axis, pair) in b.chunks_exact(2).take(3).enumerate() {
+            for (axis, pair) in b.as_chunks::<2>().0.iter().take(3).enumerate() {
                 view.set_bounds(axis, pair[0], pair[1]);
             }
         }
@@ -424,6 +432,12 @@ const BENCH_ROWS: &[&str] = &[
 /// Frame budget at 60 frames per second.
 const BUDGET: Duration = Duration::from_micros(16_667);
 
+/// Frames a benchmark draws on a software or virtual adapter. Each one
+/// costs a few hundred milliseconds of per-pixel shading there that isn't
+/// judged, so a few are enough for the app's own times (the slider sweep
+/// still times every one of its positions without drawing).
+const SOFTWARE_FRAMES: u32 = 10;
+
 /// The implicit benchmark set: the graphs Phase 2 is judged on, from a
 /// plain conic to curves that fold across the whole view. Each is timed on
 /// its own, then all of them together.
@@ -473,6 +487,11 @@ pub fn bench_implicit(width: u32, height: u32, frames: u32) -> Result<(), String
     // say nothing about a real graphics card; there only the app's own work
     // is judged, and the per-pixel times are printed for information.
     let software = emulated_gpu(&gpu);
+    let frames = if software {
+        frames.min(SOFTWARE_FRAMES)
+    } else {
+        frames
+    };
     println!(
         "implicit benchmark on {} at {width}x{height}, {frames} frames each{}",
         gpu.describe(),
@@ -690,13 +709,22 @@ pub fn bench_sliders(width: u32, height: u32, frames: u32) -> Result<(), String>
     let mut text = TextAtlas::system();
     let mut engine = Engine::default();
     let mut latex: Vec<String> = BENCH_ROWS.iter().map(|s| s.to_string()).collect();
+    // A software rasterizer (WARP on CI runners, llvmpipe) draws on the
+    // CPU, so it draws only a few frames; every slider position is still
+    // timed below, without drawing.
+    let software = emulated_gpu(&gpu);
+    let drawn = if software {
+        frames.min(SOFTWARE_FRAMES)
+    } else {
+        frames
+    };
 
-    let mut times = Vec::with_capacity(frames as usize);
+    let mut times = Vec::with_capacity(drawn as usize);
     let (mut cpu, mut gpu_time) = (Duration::ZERO, Duration::ZERO);
-    let mut cpu_times = Vec::with_capacity(frames as usize);
+    let mut cpu_times = Vec::with_capacity(drawn as usize);
     let mut vertices_seen = 0;
-    for i in 0..frames {
-        let a = -10.0 + 20.0 * i as f64 / frames.max(2) as f64;
+    for i in 0..drawn {
+        let a = -10.0 + 20.0 * i as f64 / drawn.max(2) as f64;
         latex[0] = format!("a={a:.2}");
         let start = Instant::now();
         engine.update(&rows(&latex));
@@ -737,10 +765,9 @@ pub fn bench_sliders(width: u32, height: u32, frames: u32) -> Result<(), String>
     let avg = times.iter().sum::<Duration>() / times.len().max(1) as u32;
     let p95 = times[(times.len() * 95 / 100).min(times.len() - 1)];
     let max = *times.last().unwrap_or(&Duration::ZERO);
-    // A software adapter (WARP on CI runners, llvmpipe) rasterizes on the
-    // CPU, so its GPU time says nothing about a real graphics card. There the
-    // check is on the app's own work: analysis and scene building.
-    let software = emulated_gpu(&gpu);
+    // A software adapter rasterizes on the CPU, so its GPU time says
+    // nothing about a real graphics card. There the check is on the app's
+    // own work: analysis and scene building.
     if software {
         // The software rasterizer shares the CPU with the app, so analysis
         // and building are timed again on their own, with no frames being
@@ -768,14 +795,14 @@ pub fn bench_sliders(width: u32, height: u32, frames: u32) -> Result<(), String>
     let judged = if software { cpu_p95 } else { p95 };
     let pass = judged <= BUDGET;
     println!(
-        "slider benchmark on {}: {frames} frames at {width}x{height}, {} rows, up to {vertices_seen} vertices\n\
+        "slider benchmark on {}: {drawn} frames drawn at {width}x{height}, {frames} slider positions, {} rows, up to {vertices_seen} vertices\n\
          average {:.2} ms (analyze and build {:.2} ms, GPU {:.2} ms), 95th percentile {:.2} ms, \
          worst {:.2} ms (budget {:.2} ms)\n{}{}",
         gpu.describe(),
         BENCH_ROWS.len(),
         ms(avg),
-        ms(cpu / frames.max(1)),
-        ms(gpu_time / frames.max(1)),
+        ms(cpu / drawn.max(1)),
+        ms(gpu_time / drawn.max(1)),
         ms(p95),
         ms(max),
         ms(BUDGET),
@@ -878,6 +905,151 @@ pub const SUITE: &[(&str, &str)] = &[
     ("parametric", include_str!("../../../bench/parametric.json")),
     ("polar", include_str!("../../../bench/polar.json")),
 ];
+
+/// Times zooming into a fractal: at each depth, `frames` frames each 5%
+/// deeper than the last toward a point of the Mandelbrot set's seahorse
+/// valley, drawn as the window draws a view that keeps changing (one
+/// sample a pixel). Below 1e-14 a pixel goes by extreme zoom's anchor.
+/// `rows` are the graph's rows (LaTeX); none means mandelbrot().
+pub fn bench_fractal(rows: &[String], frames: u32) -> Result<(), String> {
+    // A point on the set's edge to 60 digits, in the seahorse valley, or
+    // GRAPHCALC_FRACTAL_AT=X,Y.
+    let at = std::env::var("GRAPHCALC_FRACTAL_AT").unwrap_or_else(|_| {
+        "-0.7436438870371587047521915061146980611600132784582211524365859,0.131825904205311970493132056385139".into()
+    });
+    let (x_text, y_text) = at.split_once(',').ok_or("GRAPHCALC_FRACTAL_AT=X,Y")?;
+    let (x_at, y_at) = (x_text.trim(), y_text.trim());
+    let size = std::env::var("GRAPHCALC_SIZE").unwrap_or_default();
+    let (width, height) = size
+        .split_once('x')
+        .and_then(|(w, h)| Some((w.trim().parse().ok()?, h.trim().parse().ok()?)))
+        .filter(|&(w, h): &(u32, u32)| w > 0 && h > 0)
+        .unwrap_or((800, 500));
+    let gpu = Gpu::new(&new_instance(), None)?;
+    let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+    let mut renderer = GraphRenderer::new(&gpu, format);
+    let mut shader = ShadingRenderer::new(&gpu);
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("fractal bench target"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let target = texture.create_view(&Default::default());
+    let area = Area {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    };
+    let text = TextAtlas::system();
+    let latex: Vec<String> = if rows.is_empty() {
+        vec!["\\operatorname{mandelbrot}\\left(\\right)".into()]
+    } else {
+        rows.to_vec()
+    };
+    let rows: Vec<serde_json::Value> = latex
+        .iter()
+        .enumerate()
+        .map(|(i, l)| json!({ "id": i + 1, "latex": l }))
+        .collect();
+    let mut engine = Engine::default();
+    engine.update(&serde_json::Value::Array(rows));
+    engine.grid.extreme_zoom = true;
+    // GRAPHCALC_DRAFT=0 draws every sample, as once the view stops.
+    engine.fractal_draft = std::env::var("GRAPHCALC_DRAFT").map_or(true, |v| v != "0");
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    println!(
+        "fractal zoom on {} at {width}x{height}, {frames} frames a depth (ms a frame)",
+        gpu.describe()
+    );
+    println!("{:>8} {:>8} {:>8} {:>8}", "width", "cpu", "frame", "worst");
+    let empty = graph_core::Scene {
+        vertices: Vec::new(),
+        grid_after: 0,
+        shade_after: 0,
+    };
+    let [x, y] = [
+        x_at.parse::<f64>().unwrap_or(0.0),
+        y_at.parse::<f64>().unwrap_or(0.0),
+    ];
+    // GRAPHCALC_DEPTHS=4,1e-6 picks the depths.
+    let depths: Vec<f64> = std::env::var("GRAPHCALC_DEPTHS")
+        .ok()
+        .map(|d| d.split(',').filter_map(|v| v.trim().parse().ok()).collect())
+        .filter(|d: &Vec<f64>| !d.is_empty())
+        .unwrap_or_else(|| vec![4.0, 1e-2, 1e-4, 1e-6, 1e-9, 1e-13, 1e-20, 1e-30]);
+    let first = depths[0];
+    for depth in depths.iter().copied() {
+        let (mut cpu, mut total, mut worst) = (Duration::ZERO, Duration::ZERO, Duration::ZERO);
+        for i in 0..frames {
+            let w = depth * 0.95f64.powi(i as i32);
+            let mut vp = Viewport::new(width as f64, height as f64);
+            vp.units_per_px = w / width as f64;
+            if vp.units_per_px < crate::deep::ANCHOR_BELOW {
+                // The anchor stays put while the view zooms, as in the window.
+                let keep = engine
+                    .anchor
+                    .as_ref()
+                    .is_some_and(|a| a.bits() >= crate::deep::bits_for(vp.units_per_px));
+                if !keep {
+                    engine.anchor = crate::deep::Anchor::parse(
+                        x_at,
+                        y_at,
+                        crate::deep::bits_for(vp.units_per_px),
+                    );
+                }
+                vp.extreme = true;
+                vp.center = [0.0, 0.0];
+            } else {
+                engine.anchor = None;
+                vp.center = [x, y];
+            }
+            let start = Instant::now();
+            let fractals = engine.fractals(vp.to_world(0.0, 0.0), vp.units_per_px, (width, height));
+            let c = start.elapsed();
+            renderer.draw_scene(
+                &gpu,
+                &target,
+                (width, height),
+                area,
+                &empty,
+                &text,
+                &[],
+                &fractals,
+                &mut shader,
+            );
+            gpu.device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .map_err(|e| e.to_string())?;
+            let t = start.elapsed();
+            // The first frame builds the shaders.
+            if depth == first && i == 0 {
+                continue;
+            }
+            cpu += c;
+            total += t;
+            worst = worst.max(t);
+        }
+        let n = if depth == first { frames - 1 } else { frames }.max(1);
+        println!(
+            "{:>8.0e} {:>8.2} {:>8.1} {:>8.1}",
+            depth,
+            ms(cpu / n),
+            ms(total / n),
+            ms(worst)
+        );
+    }
+    Ok(())
+}
 
 /// Times each suite graph as bench/desmos-bench.js times it in Desmos:
 /// opening it, then `frames` frames each of moving slider `a`, panning and
@@ -1129,8 +1301,8 @@ pub fn bench_suite_3d(frames: u32) -> Result<(), String> {
         gpu.describe()
     );
     println!(
-        "{:<11} {:>8} {:>13} {:>13} {:>13}",
-        "graph", "open", "slider", "turn", "zoom"
+        "{:<11} {:>8} {:>13} {:>13} {:>13} {:>13}",
+        "graph", "open", "slider", "settle", "turn", "zoom"
     );
     let only = std::env::var("GRAPHCALC_SUITE").unwrap_or_default();
     for (name, state) in SUITE_3D {
@@ -1204,20 +1376,31 @@ pub fn bench_suite_3d(frames: u32) -> Result<(), String> {
             let n = frames.max(1);
             Ok::<_, String>((cpu / n, total / n))
         };
+        // Dragging a slider or zooming changes the graph frame after
+        // frame, so the app drafts surfaces then (Engine::mesh_draft), and
+        // meshes them in full once it stops: "settle" is that last frame.
+        engine.mesh_draft = true;
         let slider_t = run(&mut engine, &mut |i, _, rows| {
             let a = 0.5 + 2.0 * f64::from(i) / f64::from(frames.max(1));
             rows[slider]["latex"] = json!(format!("a={a:.4}"));
             true
         })?;
+        engine.mesh_draft = false;
         engine.update(&serde_json::Value::Array(rows.clone()));
         let turn_t = run(&mut engine, &mut |_, view, _| {
             view.turn_px(4.0, 0.0);
             false
         })?;
+        engine.mesh_draft = true;
         let zoom_t = run(&mut engine, &mut |_, view, _| {
             view.zoom(1.0 / 1.01);
             false
         })?;
+        engine.mesh_draft = false;
+        // Let go of the slider: its last value, meshed in full.
+        let mut last = rows.clone();
+        last[slider]["latex"] = json!("a=2.5");
+        let settle_t = frame(&mut engine, &fresh_view(), Some(&last))?;
         let cell = |(cpu, total): (Duration, Duration)| {
             if software {
                 format!("{:.1} cpu", ms(cpu))
@@ -1226,10 +1409,11 @@ pub fn bench_suite_3d(frames: u32) -> Result<(), String> {
             }
         };
         println!(
-            "{:<11} {:>8.1} {:>13} {:>13} {:>13}",
+            "{:<11} {:>8.1} {:>13} {:>13} {:>13} {:>13}",
             name,
             ms(open),
             cell(slider_t),
+            cell(settle_t),
             cell(turn_t),
             cell(zoom_t)
         );
@@ -1412,6 +1596,88 @@ pub fn desmos_script() -> String {
     )
 }
 
+/// Times typing into each suite graph (and FILE, if given): a new row
+/// typed one character at a time, as the panel sends it on each key. Each
+/// key is the window's own work before it can draw: analysis, then the
+/// scene. Prints the mean and worst key.
+pub fn bench_typing(file: Option<&str>) -> Result<(), String> {
+    let (width, height) = (1600.0, 1000.0);
+    let mut text = TextAtlas::system();
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    let typed = [
+        "y",
+        "y=",
+        "y=x",
+        "y=x^2",
+        "y=x^2+",
+        "y=x^2+\\sin",
+        "y=x^2+\\sin\\left(\\right)",
+        "y=x^2+\\sin\\left(a\\right)",
+        "y=x^2+\\sin\\left(ax\\right)",
+    ];
+    let mut graphs: Vec<(String, String)> = SUITE
+        .iter()
+        .map(|(n, s)| ((*n).to_owned(), (*s).to_owned()))
+        .collect();
+    if let Some(path) = file {
+        let s = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+        graphs.push((path.to_owned(), s));
+    }
+    println!(
+        "{:<11} {:>10} {:>10} {:>10} {:>10}",
+        "graph", "mean key", "worst key", "analysis", "scene"
+    );
+    for (name, state) in graphs {
+        let (rows, view, _) = crate::files::open_any(&state)?;
+        let mut rows = rows.as_array().cloned().unwrap_or_default();
+        for (i, r) in rows.iter_mut().enumerate() {
+            r["id"] = json!(i + 1);
+        }
+        let mut vp = Viewport::new(width, height);
+        if let Some(v) = &view {
+            v.apply(&mut vp);
+        }
+        let mut engine = Engine::default();
+        engine.update(&serde_json::Value::Array(rows.clone()));
+        let mut lines = LineCache::default();
+        engine.with_plot(&vp, 1.0, |plot| {
+            build_scene_cached(&vp, 1.0, plot, &mut text, &mut lines)
+        });
+        rows.push(json!({ "id": rows.len() + 1, "latex": "" }));
+        let last = rows.len() - 1;
+        let (mut total, mut worst, mut analysis, mut scene) = (
+            Duration::ZERO,
+            Duration::ZERO,
+            Duration::ZERO,
+            Duration::ZERO,
+        );
+        for latex in typed {
+            rows[last]["latex"] = json!(latex);
+            let start = Instant::now();
+            engine.update(&serde_json::Value::Array(rows.clone()));
+            let analyzed = start.elapsed();
+            std::hint::black_box(engine.with_plot(&vp, 1.0, |plot| {
+                build_scene_cached(&vp, 1.0, plot, &mut text, &mut lines)
+            }));
+            let key = start.elapsed();
+            analysis += analyzed;
+            scene += key - analyzed;
+            total += key;
+            worst = worst.max(key);
+        }
+        let n = typed.len() as u32;
+        println!(
+            "{:<11} {:>10.1} {:>10.1} {:>10.1} {:>10.1}",
+            name,
+            ms(total / n),
+            ms(worst),
+            ms(analysis / n),
+            ms(scene / n)
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1504,86 +1770,4 @@ mod tests {
             "bench/desmos-bench.js is out of date: run `graphcalc --desmos-script bench/desmos-bench.js`"
         );
     }
-}
-
-/// Times typing into each suite graph (and FILE, if given): a new row
-/// typed one character at a time, as the panel sends it on each key. Each
-/// key is the window's own work before it can draw: analysis, then the
-/// scene. Prints the mean and worst key.
-pub fn bench_typing(file: Option<&str>) -> Result<(), String> {
-    let (width, height) = (1600.0, 1000.0);
-    let mut text = TextAtlas::system();
-    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
-    let typed = [
-        "y",
-        "y=",
-        "y=x",
-        "y=x^2",
-        "y=x^2+",
-        "y=x^2+\\sin",
-        "y=x^2+\\sin\\left(\\right)",
-        "y=x^2+\\sin\\left(a\\right)",
-        "y=x^2+\\sin\\left(ax\\right)",
-    ];
-    let mut graphs: Vec<(String, String)> = SUITE
-        .iter()
-        .map(|(n, s)| ((*n).to_owned(), (*s).to_owned()))
-        .collect();
-    if let Some(path) = file {
-        let s = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-        graphs.push((path.to_owned(), s));
-    }
-    println!(
-        "{:<11} {:>10} {:>10} {:>10} {:>10}",
-        "graph", "mean key", "worst key", "analysis", "scene"
-    );
-    for (name, state) in graphs {
-        let (rows, view, _) = crate::files::open_any(&state)?;
-        let mut rows = rows.as_array().cloned().unwrap_or_default();
-        for (i, r) in rows.iter_mut().enumerate() {
-            r["id"] = json!(i + 1);
-        }
-        let mut vp = Viewport::new(width, height);
-        if let Some(v) = &view {
-            v.apply(&mut vp);
-        }
-        let mut engine = Engine::default();
-        engine.update(&serde_json::Value::Array(rows.clone()));
-        let mut lines = LineCache::default();
-        engine.with_plot(&vp, 1.0, |plot| {
-            build_scene_cached(&vp, 1.0, plot, &mut text, &mut lines)
-        });
-        rows.push(json!({ "id": rows.len() + 1, "latex": "" }));
-        let last = rows.len() - 1;
-        let (mut total, mut worst, mut analysis, mut scene) = (
-            Duration::ZERO,
-            Duration::ZERO,
-            Duration::ZERO,
-            Duration::ZERO,
-        );
-        for latex in typed {
-            rows[last]["latex"] = json!(latex);
-            let start = Instant::now();
-            engine.update(&serde_json::Value::Array(rows.clone()));
-            let analyzed = start.elapsed();
-            std::hint::black_box(engine.with_plot(&vp, 1.0, |plot| {
-                build_scene_cached(&vp, 1.0, plot, &mut text, &mut lines)
-            }));
-            let key = start.elapsed();
-            analysis += analyzed;
-            scene += key - analyzed;
-            total += key;
-            worst = worst.max(key);
-        }
-        let n = typed.len() as u32;
-        println!(
-            "{:<11} {:>10.1} {:>10.1} {:>10.1} {:>10.1}",
-            name,
-            ms(total / n),
-            ms(worst),
-            ms(analysis / n),
-            ms(scene / n)
-        );
-    }
-    Ok(())
 }
