@@ -121,6 +121,7 @@ fn pw(a: Q, n: i64) -> Q {
 fn rect(r: &mut Rng) -> Done {
     let (a, bb) = (r.int(0, 1), r.int(2, 3));
     let (c, d) = (r.int(0, 1), r.int(1, 3));
+    let d = if d <= c { c + 1 } else { d };
     let m = r.int(1, 3);
     let n = r.int(0, 2);
     let k = r.int(1, 4);
@@ -133,6 +134,7 @@ fn rect(r: &mut Rng) -> Done {
     b.text("Evaluate").math(integral.clone());
     b.hint("Integrate in $y$ first, holding $x$ fixed, then in $x$.")
         .hint("Over a rectangle a product $g(x)h(y)$ splits into $\\int g\\,dx\\cdot\\int h\\,dy$.")
+        .idea("A double integral over a rectangle is two single integrals, one inside the other. Fubini's theorem says the order doesn't matter. When the integrand is a product $g(x)h(y)$, it even splits into a product of two separate integrals.")
         .step(
             "Integrate in $y$.",
             format!(
@@ -141,6 +143,7 @@ fn rect(r: &mut Rng) -> Done {
                 iy.latex()
             ),
         )
+        .why("Hold $x$ fixed: the $x$ factor is a constant for the inner integral.")
         .step(
             "Then in $x$.",
             format!(
@@ -151,7 +154,12 @@ fn rect(r: &mut Rng) -> Done {
                 ix.latex()
             ),
         )
+        .why("The inner result is a number times the $x$ factor, so integrate that over $x$.")
         .step("Multiply.", ans.latex());
+    b.verify(
+        "Size check: the answer is the rectangle's area times the average value of the integrand over it.",
+        format!("\\left({bb}-{a}\\right)\\left({d}-{c}\\right)\\cdot\\overline{{f}}={}", ans.latex()),
+    );
     b.check(&[&integral], ans.f());
     b.done(&Lin::q(ans))
 }
@@ -167,10 +175,20 @@ fn rect_exp(r: &mut Rng) -> Done {
     b.text("Evaluate").math(integral.clone());
     b.hint("Do the $y$ integral first: $x$ is exactly what $e^{xy}$ needs.")
         .hint("$\\int_0^b xe^{xy}\\,dy=e^{bx}-1$.")
+        .idea("$xe^{xy}$ is easy to integrate in $y$ (the $x$ in front is exactly the chain-rule factor) but awkward in $x$ (it needs parts). So choose the order that makes the inner integral easy: $y$ first.")
         .step(
             "Integrate in $y$.",
             format!(
                 "\\int_{{0}}^{{{bb}}}xe^{{xy}}dy=\\left[e^{{xy}}\\right]_{{0}}^{{{bb}}}=e^{{{}}}-1",
+                q(bb).times("x")
+            ),
+        )
+        .why("$\\frac{\\partial}{\\partial y}e^{xy}=xe^{xy}$, so the antiderivative in $y$ is just $e^{xy}$.")
+        .step(
+            "Then in $x$: antiderivative first.",
+            format!(
+                "\\int\\left(e^{{{}}}-1\\right)dx=\\frac{{e^{{{}}}}}{{{bb}}}-x",
+                q(bb).times("x"),
                 q(bb).times("x")
             ),
         )
@@ -181,7 +199,12 @@ fn rect_exp(r: &mut Rng) -> Done {
                 q(bb).times("x"),
                 ans.latex()
             ),
-        );
+        )
+        .why("Evaluate from $0$ to the top: at $x=0$ the exponential is $1$, which is where the extra constant comes from.");
+    b.verify(
+        "Positivity check: the integrand is positive on the rectangle, so the answer must be too.",
+        format!("{}\\approx {}", ans.latex(), super::kit::dec(ans.value())),
+    );
     b.check(&[&integral], ans.value());
     b.done(&ans)
 }
@@ -200,9 +223,19 @@ fn boxed(r: &mut Rng) -> Done {
     b.text("Evaluate").math(integral.clone());
     b.hint("Integrate one variable at a time, innermost first.")
         .hint("Over a box, the integral of a product is the product of three single integrals.")
+        .idea("Over a box with an integrand that is a product $x^{p}y^{q}z^{s}$, the triple integral separates completely into three single integrals multiplied together. No order of integration needs choosing.")
         .step("Split into three single integrals.", format!("\\int_{{0}}^{{{a}}}{}dx\\cdot\\int_{{0}}^{{{bb}}}{}dy\\cdot\\int_{{0}}^{{{c}}}{}dz", mono(&[("x", p)]), mono(&[("y", qq)]), mono(&[("z", s)])))
+        .why("Each factor depends on one variable only, and the limits are constants, so each factor can be pulled out of the integrals over the other variables.")
         .step("Each one.", format!("{}\\cdot{}\\cdot{}", fx.latex(), fy.latex(), fz.latex()))
+        .why("Power rule on each: $\\int_0^{a}x^{p}dx=\\frac{a^{p+1}}{p+1}$.")
         .step("Multiply.", ans.latex());
+    b.verify(
+        "Size check: volume of the box times the average of the integrand.",
+        format!(
+            "{a}\\cdot{bb}\\cdot{c}\\cdot\\overline{{f}}={}",
+            ans.latex()
+        ),
+    );
     b.check(&[&integral], ans.f());
     b.done(&Lin::q(ans))
 }
@@ -222,9 +255,16 @@ fn triangle(r: &mut Rng) -> Done {
     ));
     b.hint("Describe $R$: for each $x$ from 0 to the right edge, $y$ runs from 0 up to the line $y=x$.")
         .hint(format!("So the integral is $\\int_0^{{{a}}}\\int_0^{{x}}{f}\\,dy\\,dx$."))
+        .idea("For a region that isn't a rectangle, the limits of the inner integral depend on the outer variable. Sketch the triangle: for each $x$ between $0$ and $a$, $y$ runs from the bottom edge $0$ up to the slanted edge $y=x$.")
         .step("Set up the limits.", format!("\\int_{{0}}^{{{a}}}\\int_{{0}}^{{x}}{f}\\,dy\\,dx"))
+        .why("Draw a vertical line at a fixed $x$: it enters the triangle at $y=0$ and leaves at $y=x$.")
         .step("Integrate in $y$.", format!("\\int_{{0}}^{{{a}}}\\frac{{{}}}{{{}}}dx", mono(&[("x", m + n + 1)]), n + 1))
+        .why(format!("$\\int_0^{{x}}y^{{{n}}}dy=\\frac{{x^{{{}}}}}{{{}}}$, then multiply by the $x$ factor.", n + 1, n + 1))
         .step("Then in $x$.", ans.latex());
+    b.verify(
+        "Same answer with the other order: $\\int_0^{a}\\int_y^{a}\\dots\\,dx\\,dy$ describes the same triangle.",
+        format!("{}", ans.latex()),
+    );
     b.check(
         &[&format!(
             "\\int_{{0}}^{{{a}}}\\int_{{0}}^{{x}}{f}\\,dy\\,dx"
@@ -265,15 +305,23 @@ fn swap(r: &mut Rng) -> Done {
         .math(integral.clone());
     b.hint("Sketch the region, then describe it with $x$ on the outside instead.")
         .hint("After swapping, the inner integral in $y$ just multiplies by its length.")
+        .idea("$e^{x^{2}}$ (or $e^{x^{3}}$) has no elementary antiderivative, so the inner $dx$ integral is stuck. But the region can be described the other way round. With $x$ outside, the inner integral is in $y$, where the integrand is constant, and it produces exactly the factor that makes the $x$ integral a substitution.")
         .step(
             "Swap the order: the same region, described with $x$ outside.",
             swapped,
         )
+        .why("Sketch it: the bounds describe a region between the $x$-axis and a curve; read it again with vertical slices instead of horizontal ones.")
         .step(
             "Integrate in $y$.",
             format!("\\int_{{0}}^{{{a}}}{inner}\\,dx"),
         )
-        .step("Substitute $u$ = the exponent.", ans.latex());
+        .why("The integrand doesn't involve $y$, so the inner integral is the integrand times the length of the slice.")
+        .step("Substitute $u$ = the exponent.", ans.latex())
+        .why("$\\frac{d}{dx}e^{x^{k}}=kx^{k-1}e^{x^{k}}$, which is the integrand up to the factor $k$.");
+    b.verify(
+        "Positivity check: the integrand is positive, and the region has positive area.",
+        format!("{}\\approx {}", ans.latex(), super::kit::dec(ans.value())),
+    );
     b.check(&[&integral], ans.value());
     b.done(&ans)
 }
@@ -324,11 +372,22 @@ fn polar(r: &mut Rng) -> Done {
         .hint(format!(
             "The disk is $0\\le r\\le{rad}$, $0\\le\\theta\\le2\\pi$."
         ))
+        .idea("A disk is a rectangle in polar coordinates: $0\\le r\\le R$, $0\\le\\theta\\le 2\\pi$. And $x^{2}+y^{2}$ is simply $r^{2}$. The one thing to remember is the area element $dA=r\\,dr\\,d\\theta$: a small polar box has width $r\\,d\\theta$, not $d\\theta$.")
         .step("Change to polar coordinates.", polar_form.clone())
+        .why("The extra $r$ is the Jacobian of $(r,\\theta)\\mapsto(r\\cos\\theta,r\\sin\\theta)$.")
+        .step(
+            "Nothing depends on $\\theta$, so its integral is a factor $2\\pi$.",
+            polar_form.replace("\\int_{0}^{2\\pi}", "2\\pi").replace("\\,d\\theta", ""),
+        )
         .step(
             "The $\\theta$ integral gives $2\\pi$; integrate in $r$.",
             ans.latex(),
-        );
+        )
+        .why(if gauss { "With $u=r^{2}$, $r\\,dr=\\frac{1}{2}du$: the $r$ from $dA$ is exactly what $e^{-r^{2}}$ needs." } else { "A plain power of $r$, one higher than the integrand's because of the $r$ in $dA$." });
+    b.verify(
+        "Letting the radius grow, the Gaussian version tends to $\\pi$, the famous $\\iint e^{-(x^{2}+y^{2})}dA=\\pi$ that gives $\\int e^{-x^{2}}dx=\\sqrt{\\pi}$.",
+        format!("{}\\approx {}", ans.latex(), super::kit::dec(ans.value())),
+    );
     b.check(
         &[&polar_form.replace("\\theta", "t").replace("dt", "dt")],
         ans.value(),
@@ -362,12 +421,19 @@ fn between(r: &mut Rng) -> Done {
         "The curves meet at $x=0$ and $x={c}$; in between the line is on top."
     ))
     .hint(format!("So the integral is ${set}$."))
+    .idea("The region between two curves is bounded below by one and above by the other. First find where they cross, which gives the $x$ limits. Then for each $x$ the vertical slice runs from the lower curve to the upper one.")
     .step(
         "Where the curves meet.",
         format!("x^{{2}}={line}\\Rightarrow x=0,\\ {c}"),
     )
+    .why("Between the crossings the line is above the parabola; check at a point in between.")
     .step("Set up the limits.", set.clone())
+    .why("Inner limits are the curves, from bottom ($y=x^{2}$) to top; outer limits are the crossing points.")
     .step("Integrate in $y$, then in $x$.", ans.latex());
+    b.verify(
+        "With the integrand $1$, this would give the area between the curves, a useful sanity check of the limits.",
+        format!("\\text{{area}}=\\int_{{0}}^{{{c}}}\\left({line}-x^{{2}}\\right)dx={}", Q::new((c * c * c) as i128, 6).latex()),
+    );
     b.check(&[&set], ans.f());
     b.done(&Lin::q(ans))
 }
@@ -398,8 +464,20 @@ fn tetra(r: &mut Rng) -> Done {
     ));
     b.hint("For each $x$, $y$ runs up to where the plane meets $z=0$; for each $(x,y)$, $z$ runs up to the plane.")
         .hint(format!("$\\int_0^{{{a}}}\\int_0^{{{ytop}}}\\int_0^{{{ztop}}}{f}\\,dz\\,dy\\,dx$"))
+        .idea("The solid is the corner cut off by the plane $\\frac{x}{a}+\\frac{y}{b}+\\frac{z}{c}=1$. Set up the limits from the inside out: $z$ from the floor up to the plane, then $y$ across the shadow triangle in the $xy$-plane, then $x$ along its base.")
         .step("Set up the limits.", set.clone())
-        .step(if f == "1" { "The volume of a tetrahedron is $\\frac{abc}{6}$." } else { "Integrate in $z$, then $y$, then $x$." }, ans.latex());
+        .step("Integrate in $z$: the height of the solid above each point.", format!("\\int_{{0}}^{{{a}}}\\int_{{0}}^{{{ytop}}}{}\\,dy\\,dx", if f == "1" { ztop.clone() } else if f == "x" { format!("x\\cdot {ztop}") } else { format!("\\frac{{1}}{{2}}\\left({ztop}\\right)^{{2}}") }))
+        .why("For $z$ as the integrand, $\\int_0^{h}z\\,dz=\\frac{h^{2}}{2}$.")
+        .why("Solve the plane for $z$ to get the top; setting $z=0$ gives the shadow's edge $y=b\\left(1-\\frac{x}{a}\\right)$.")
+        .step(if f == "1" { "The volume of a tetrahedron is $\\frac{abc}{6}$." } else { "Integrate in $z$, then $y$, then $x$." }, ans.latex())
+        .why("Then the remaining double integral over the shadow triangle, inner limits first.");
+    b.verify(
+        "The volume of this corner is one sixth of the box $a\\times b\\times c$.",
+        format!(
+            "V=\\frac{{{a}\\cdot{bb}\\cdot{c}}}{{6}}={}",
+            Q::new((a * bb * c) as i128, 6).latex()
+        ),
+    );
     b.check(&[&set], ans.f());
     b.done(&Lin::q(ans))
 }
@@ -417,7 +495,9 @@ fn cylindrical(r: &mut Rng) -> Done {
     ));
     b.hint("Cylindrical coordinates: $x^2+y^2=r^2$, $dV=r\\,dz\\,dr\\,d\\theta$.")
         .hint("The limits are constants, so it splits into three single integrals.")
+        .idea("A cylinder is a box in cylindrical coordinates: $r$ from $0$ to $R$, $\\theta$ all the way round, $z$ from $0$ to $h$. The volume element is $r\\,dr\\,d\\theta\\,dz$, the polar $r$ again. With an integrand that is a product of separate pieces, the integral splits into three single integrals.")
         .step("Change coordinates.", set.clone())
+        .why("$x^{2}+y^{2}=r^{2}$, and the extra $r$ comes from $dV=r\\,dr\\,d\\theta\\,dz$.")
         .step(
             "Split.",
             format!(
@@ -426,7 +506,12 @@ fn cylindrical(r: &mut Rng) -> Done {
                 h * h
             ),
         )
+        .why(format!("$\\int_0^{{2\\pi}}d\\theta=2\\pi$, $\\int_0^{{{rad}}}r^{{3}}dr=\\frac{{{rad}^{{4}}}}{{4}}$, $\\int_0^{{{h}}}z\\,dz=\\frac{{{h}^{{2}}}}{{2}}$."))
         .step("Multiply.", ans.latex());
+    b.verify(
+        "Size check: the cylinder's volume $\\pi R^{2}h$ times the average of $zr^{2}$.",
+        format!("{}\\approx {}", ans.latex(), super::kit::dec(ans.value())),
+    );
     b.check(&[&set.replace("\\theta", "t")], ans.value());
     b.done(&ans)
 }
@@ -449,9 +534,16 @@ fn spherical(r: &mut Rng) -> Done {
     ));
     b.hint("Spherical coordinates: $x^2+y^2+z^2=\\rho^2$ and $dV=\\rho^2\\sin\\phi\\,d\\rho\\,d\\phi\\,d\\theta$.")
         .hint("The angles give $\\int_0^{2\\pi}d\\theta\\int_0^\\pi\\sin\\phi\\,d\\phi=4\\pi$.")
+        .idea("A ball is a box in spherical coordinates: $\\rho$ from $0$ to $R$, $\\phi$ from $0$ to $\\pi$, $\\theta$ from $0$ to $2\\pi$, with $dV=\\rho^{2}\\sin\\phi\\,d\\rho\\,d\\phi\\,d\\theta$. A function of the distance from the centre only needs the $\\rho$ integral; the angles together just give $4\\pi$, the area of the unit sphere.")
         .step("Change coordinates.", set)
+        .why("$x^{2}+y^{2}+z^{2}=\\rho^{2}$, and the volume element adds $\\rho^{2}\\sin\\phi$.")
         .step("The angles give $4\\pi$.", format!("4\\pi\\int_{{0}}^{{{rad}}}\\rho^{{{}}}d\\rho", 2 * k + 2))
+        .why("$\\int_0^{\\pi}\\sin\\phi\\,d\\phi=2$ and $\\int_0^{2\\pi}d\\theta=2\\pi$.")
         .step("Integrate in $\\rho$.", ans.latex());
+    b.verify(
+        "With the integrand $1$ the same steps give $\\frac{4}{3}\\pi R^{3}$, the volume of a ball.",
+        format!("{}", ans.latex()),
+    );
     b.check(
         &[&format!("\\int_{{0}}^{{2\\pi}}\\int_{{0}}^{{\\pi}}\\int_{{0}}^{{{rad}}}p^{{{}}}\\sin\\left(s\\right)\\,dp\\,ds\\,dt", 2 * k + 2)],
         ans.value(),
@@ -497,9 +589,17 @@ fn centroid(r: &mut Rng) -> Done {
     let dy = if dens == "1" { "y" } else { "xy" };
     b.hint("$m=\\iint\\rho\\,dA$, $\\bar x=\\frac{1}{m}\\iint x\\rho\\,dA$, $\\bar y=\\frac{1}{m}\\iint y\\rho\\,dA$.")
         .hint(format!("Each is $\\int_0^{{{a}}}\\int_0^{{x^2}}\\dots\\,dy\\,dx$."))
+        .idea("The centre of mass is the average position, weighted by density: $\\bar x=\\frac{\\iint x\\rho\\,dA}{\\iint\\rho\\,dA}$, and the same for $\\bar y$. So three double integrals over the same region: the mass and the two moments.")
         .step("Mass.", format!("{}={}", set(dens), mass.latex()))
+        .why("Mass is the integral of the density over the region; the region is under $y=x^{2}$, so $y$ goes from $0$ to $x^{2}$.")
         .step("Moment about the $y$-axis, then divide.", format!("{}={}\\Rightarrow\\bar{{x}}={}", set(dx), mx.latex(), xbar.latex()))
-        .step("Moment about the $x$-axis, then divide.", format!("{}={}\\Rightarrow\\bar{{y}}={}", set(dy), my.latex(), ybar.latex()));
+        .why("Each bit of mass is weighted by its distance $x$ from the $y$-axis.")
+        .step("Moment about the $x$-axis, then divide.", format!("{}={}\\Rightarrow\\bar{{y}}={}", set(dy), my.latex(), ybar.latex()))
+        .why("Weighted by $y$ instead. Dividing by the mass turns the moments into average positions.");
+    b.verify(
+        "The centre of mass must lie inside the region's bounding box, and towards the side where more mass is.",
+        format!("0<\\bar{{x}}={}<{a}", xbar.latex()),
+    );
     b.check(&[&set(dens)], mass.f())
         .check(&[&set(dx)], mx.f())
         .check(&[&set(dy)], my.f());
@@ -537,9 +637,16 @@ fn jacobian(r: &mut Rng) -> Done {
     ));
     b.hint("Let $u=x+y$, $v=x-y$: the square becomes $-a\\le u,v\\le a$.")
         .hint("$\\left|\\frac{\\partial(x,y)}{\\partial(u,v)}\\right|=\\frac{1}{2}$.")
+        .idea("The integrand and the region are both simple in $u=x+y$ and $v=x-y$: the region is a square in $u,v$ and the integrand is a product. Changing variables needs the Jacobian: areas in the $xy$-plane are $\\frac{1}{2}$ of areas in the $uv$-plane, because the map $(x,y)\\mapsto(u,v)$ has determinant $-2$.")
         .step("Change variables: $u=x+y$, $v=x-y$, $dA=\\frac{1}{2}du\\,dv$.", format!("\\frac{{1}}{{2}}\\int_{{-{a}}}^{{{a}}}u^{{{what}}}du\\int_{{-{a}}}^{{{a}}}e^{{v}}dv"))
+        .why("$\\left|\\frac{\\partial(u,v)}{\\partial(x,y)}\\right|=\\left|\\det\\begin{pmatrix}1&1\\\\1&-1\\end{pmatrix}\\right|=2$, so $dA=\\frac{1}{2}du\\,dv$.")
         .step("Each single integral.", format!("\\frac{{1}}{{2}}\\cdot{}\\cdot\\left(e^{{{a}}}-e^{{-{a}}}\\right)", (q(2) * pw(q(a), what + 1) / q(what + 1)).latex()))
+        .why("The region $|x+y|\\le a$, $|x-y|\\le a$ becomes the square $-a\\le u,v\\le a$, and the integrand splits.")
         .step("Simplify.", ans.latex());
+    b.verify(
+        "If the power of $u$ is odd, the $u$ integral is over a symmetric interval and gives $0$.",
+        format!("{}", ans.latex()),
+    );
     b.check(&[&format!("\\int_{{-{a}}}^{{{a}}}\\int_{{-\\left({a}-\\left|x\\right|\\right)}}^{{{a}-\\left|x\\right|}}{f}\\,dy\\,dx")], ans.value());
     b.done(&ans)
 }
@@ -583,9 +690,16 @@ fn inertia(r: &mut Rng) -> Done {
         } else {
             "The limits are all constants."
         })
+        .idea("The moment of inertia about the $z$-axis adds up mass times squared distance from the axis: $I_z=\\iiint r^{2}\\,dV$ for unit density. Cylindrical coordinates fit, since the distance to the axis is just $r$. For a cone the radius grows with height, so the $r$ limit depends on $z$.")
         .step("Mass (= volume).", vol.latex())
+        .why("With density $1$, mass and volume are the same number.")
         .step("Set up $I_z$.", set.clone())
+        .why("The integrand $r^{2}$ is the squared distance to the axis, and the extra $r$ is from $dV$.")
         .step("Integrate.", format!("I_{{z}}={}", iz.latex()));
+    b.verify(
+        "Compare with the textbook formulas: $\\frac{1}{2}MR^{2}$ for a cylinder, $\\frac{3}{10}MR^{2}$ for a cone.",
+        format!("I_{{z}}={}", iz.latex()),
+    );
     b.check(&[&set.replace("\\theta", "t")], iz.value());
     b.done_parts()
 }

@@ -184,7 +184,9 @@ fn round4(v: f64) -> f64 {
 /// is `A`, a coefficient 1 before a letter or function goes (`1x''`,
 /// `e^{-1t}`, `1\sin`), and `+-` is `-`. Values never change.
 pub fn tidy(s: &str) -> String {
-    let s = single_brackets(&over_one(s));
+    let s = unwrap_whole(&minus_minus(&single_brackets(&over_one(&braces(
+        &spacing(s),
+    )))));
     let s = s.replace("+-", "-").replace("+\\left(-", "+\\left(-");
     let b = s.as_bytes();
     let mut out = String::with_capacity(s.len());
@@ -199,6 +201,105 @@ pub fn tidy(s: &str) -> String {
         i += ch.len_utf8();
     }
     out
+}
+
+/// `-\frac{-a}{b}` is `\frac{a}{b}` when the top is a single term.
+fn minus_minus(s: &str) -> String {
+    const PAT: &str = "-\\frac{-";
+    let mut s = s.to_string();
+    let mut from = 0;
+    while let Some(k) = s[from..].find(PAT) {
+        let at = from + k;
+        let top = at + PAT.len();
+        // The rest of the numerator, up to its closing brace.
+        let mut d = 0i32;
+        let mut end = None;
+        let mut single = true;
+        for (j, c) in s[top..].char_indices() {
+            match c {
+                '{' => d += 1,
+                '}' if d == 0 => {
+                    end = Some(top + j);
+                    break;
+                }
+                '}' => d -= 1,
+                '+' | '-' if d == 0 => single = false,
+                _ => {}
+            }
+        }
+        match end {
+            Some(_) if single => {
+                // The inner minus goes; the outer one becomes a plus,
+                // which is not needed at the start or after a sign.
+                s.replace_range(top - 1..top, "");
+                let lead = s[..at].trim_end();
+                let plain = lead.is_empty()
+                    || lead.ends_with(['+', '=', '(', '{', ',', '&'])
+                    || lead.ends_with("\\left(");
+                s.replace_range(at..at + 1, if plain { "" } else { "+" });
+                from = at;
+            }
+            _ => from = top,
+        }
+    }
+    s
+}
+
+/// MathQuill shows nothing at all for `\,` `\;` `\:` `\!`, so they go
+/// (a `\\` row break is kept).
+fn spacing(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(ch) = rest.chars().next() {
+        if rest.starts_with("\\\\") {
+            out.push_str("\\\\");
+            rest = &rest[2..];
+            continue;
+        }
+        if ch == '\\' && rest[1..].starts_with([',', ';', ':', '!']) {
+            if !out.ends_with(' ') {
+                out.push(' ');
+            }
+            rest = &rest[2..];
+            continue;
+        }
+        out.push(ch);
+        rest = &rest[ch.len_utf8()..];
+    }
+    out
+}
+
+/// MathQuill only reads set braces as `\left\{` … `\right\}`.
+fn braces(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 16);
+    let mut rest = s;
+    while let Some(ch) = rest.chars().next() {
+        if rest.starts_with("\\{") || rest.starts_with("\\}") {
+            let cmd = if rest.starts_with("\\{") {
+                "\\left"
+            } else {
+                "\\right"
+            };
+            if !out.ends_with(cmd) {
+                out.push_str(cmd);
+            }
+            out.push_str(&rest[..2]);
+            rest = &rest[2..];
+            continue;
+        }
+        out.push(ch);
+        rest = &rest[ch.len_utf8()..];
+    }
+    out
+}
+
+/// `\left(A\right)` as the whole of the text is just `A`.
+fn unwrap_whole(s: &str) -> String {
+    if s.starts_with("\\left(") && s.ends_with("\\right)") && closing(s, 0) == Some(s.len() - 7) {
+        s[6..s.len() - 7].to_string()
+    } else {
+        s.to_string()
+    }
 }
 
 /// Whether the `1` at `i` is a coefficient that can go.
@@ -405,6 +506,21 @@ mod tests {
 
     #[test]
     fn tidy_drops_leftover_ones() {
+        assert_eq!(tidy("y'=-\\frac{-12}{12}"), "y'=\\frac{12}{12}");
+        assert_eq!(
+            tidy("\\mathcal{L}\\{y\\}=\\left\\{a\\right\\}"),
+            "\\mathcal{L}\\left\\{y\\right\\}=\\left\\{a\\right\\}"
+        );
+        assert_eq!(tidy("-\\frac{-x+1}{2}"), "-\\frac{-x+1}{2}");
+        assert_eq!(tidy("a+-\\frac{-3}{4}"), "a+\\frac{3}{4}");
+        assert_eq!(
+            tidy("\\left(1-\\cos\\left(2\\right)\\right)"),
+            "1-\\cos\\left(2\\right)"
+        );
+        assert_eq!(
+            tidy("\\left(x\\right)\\left(y\\right)"),
+            "\\left(x\\right)\\left(y\\right)"
+        );
         assert_eq!(tidy("1x''+1x'+1.25x=0"), "x''+x'+1.25x=0");
         assert_eq!(
             tidy("e^{-1t}\\sin\\left(1t\\right)"),
@@ -420,15 +536,15 @@ mod tests {
             "x_{1}+10x+\\frac{1}{x}+2^{1}+0.1x+1\\cdot 5"
         );
         assert_eq!(tidy("3x^{2}y+-1ye^{-1xy}"), "3x^{2}y-ye^{-xy}");
-        assert_eq!(tidy("\\cos(1x)=\\Re\\,e^{i1x}"), "\\cos(x)=\\Re\\,e^{ix}");
+        assert_eq!(tidy("\\cos(1x)=\\Re\\,e^{i1x}"), "\\cos(x)=\\Re e^{ix}");
         assert_eq!(tidy("1+1i"), "1+i");
         assert_eq!(
             tidy("\\sin\\left(\\left(x-2t\\right)\\right)"),
             "\\sin\\left(x-2t\\right)"
         );
         assert_eq!(
-            tidy("\\left(\\left(a\\right)+\\left(b\\right)\\right)"),
-            "\\left(\\left(a\\right)+\\left(b\\right)\\right)"
+            tidy("x=\\left(\\left(a\\right)+\\left(b\\right)\\right)"),
+            "x=\\left(\\left(a\\right)+\\left(b\\right)\\right)"
         );
         assert_eq!(subst("5e^{-0.5t}\\sin\\left(x\\right)+\\sin x+x^{2}-x", &[("t", "0.2"), ("x", "-1")]),
             "5e^{-0.5\\cdot 0.2}\\sin\\left(-1\\right)+\\sin \\left(-1\\right)+\\left(-1\\right)^{2}-\\left(-1\\right)");

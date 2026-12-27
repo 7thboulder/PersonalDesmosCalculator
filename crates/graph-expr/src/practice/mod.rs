@@ -145,6 +145,11 @@ pub enum Line {
 pub struct Step {
     pub note: String,
     pub latex: String,
+    /// Why this step is the right move: the reasoning behind it.
+    pub why: String,
+    /// A heading over the steps that follow (a part of the problem), with
+    /// no working of its own.
+    pub heading: bool,
 }
 
 /// Rows the engine evaluates numerically; the last must come to `want`.
@@ -255,6 +260,10 @@ pub struct Problem {
     pub value: f64,
     pub hints: Vec<String>,
     pub steps: Vec<Step>,
+    /// The key idea: how to recognise the method and why it works.
+    pub idea: String,
+    /// Ways to check the answer once it's found.
+    pub verify: Vec<Step>,
     pub checks: Vec<Check>,
     /// A physics problem's scene, to open in Physics mode.
     pub scene: Option<crate::physics::scene::Scene>,
@@ -318,6 +327,8 @@ pub(crate) struct Build {
     lines: Vec<Line>,
     hints: Vec<String>,
     steps: Vec<Step>,
+    idea: String,
+    verify: Vec<Step>,
     checks: Vec<Check>,
     parts: Vec<Part>,
     pub(crate) graph: Option<Graph>,
@@ -332,6 +343,8 @@ impl Build {
             lines: Vec::new(),
             hints: Vec::new(),
             steps: Vec::new(),
+            idea: String::new(),
+            verify: Vec::new(),
             checks: Vec::new(),
             parts: Vec::new(),
             graph: None,
@@ -428,6 +441,44 @@ impl Build {
         self.steps.push(Step {
             note: note.into(),
             latex: latex.into(),
+            why: String::new(),
+            heading: false,
+        });
+        self
+    }
+
+    /// The reasoning behind the last step.
+    pub fn why(&mut self, why: impl Into<String>) -> &mut Self {
+        if let Some(s) = self.steps.last_mut() {
+            s.why = why.into();
+        }
+        self
+    }
+
+    /// The key idea, shown above the steps.
+    pub fn idea(&mut self, idea: impl Into<String>) -> &mut Self {
+        self.idea = idea.into();
+        self
+    }
+
+    /// A heading over the steps that follow, as a part's name.
+    pub fn heading(&mut self, text: impl Into<String>) -> &mut Self {
+        self.steps.push(Step {
+            note: text.into(),
+            latex: String::new(),
+            why: String::new(),
+            heading: true,
+        });
+        self
+    }
+
+    /// A way to check the answer, shown after the steps.
+    pub fn verify(&mut self, note: impl Into<String>, latex: impl Into<String>) -> &mut Self {
+        self.verify.push(Step {
+            note: note.into(),
+            latex: latex.into(),
+            why: String::new(),
+            heading: false,
         });
         self
     }
@@ -480,6 +531,8 @@ impl Build {
             value,
             hints: std::mem::take(&mut self.hints),
             steps: std::mem::take(&mut self.steps),
+            idea: std::mem::take(&mut self.idea),
+            verify: std::mem::take(&mut self.verify),
             checks: std::mem::take(&mut self.checks),
             scene: self.scene.take(),
         }
@@ -494,6 +547,8 @@ pub(crate) struct Done {
     value: f64,
     hints: Vec<String>,
     steps: Vec<Step>,
+    idea: String,
+    verify: Vec<Step>,
     checks: Vec<Check>,
     scene: Option<crate::physics::scene::Scene>,
     parts: Vec<Part>,
@@ -527,10 +582,12 @@ impl Template {
         for h in &mut d.hints {
             *h = tidy_text(h);
         }
-        for s in &mut d.steps {
+        for s in d.steps.iter_mut().chain(d.verify.iter_mut()) {
             s.note = tidy_text(&s.note);
             s.latex = tidy(&s.latex);
+            s.why = tidy_text(&s.why);
         }
+        d.idea = tidy_text(&d.idea);
         for p in &mut d.parts {
             p.answer = tidy(&p.answer);
             p.ask = tidy_text(&p.ask);
@@ -552,6 +609,8 @@ impl Template {
             value: d.value,
             hints: d.hints,
             steps: d.steps,
+            idea: d.idea,
+            verify: d.verify,
             checks: d.checks,
             scene: d.scene,
             parts: d.parts,

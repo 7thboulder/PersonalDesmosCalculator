@@ -152,9 +152,24 @@ fn laplace(r: &mut Rng) -> Done {
     );
     b.hint("The transform is linear: transform each term.")
         .hint("$\\mathcal{L}\\{t^n\\}=\\frac{n!}{s^{n+1}}$, $\\mathcal{L}\\{e^{ct}\\}=\\frac{1}{s-c}$, $\\mathcal{L}\\{\\sin\\omega t\\}=\\frac{\\omega}{s^2+\\omega^2}$.")
+        .idea("The Laplace transform $\\mathcal{L}\\{f\\}(s)=\\int_0^{\\infty}f(t)e^{-st}dt$ turns functions of time into functions of $s$. It is linear, so a sum is transformed term by term, and each basic function has a standard transform worth knowing: powers, exponentials, sines and cosines.")
+        .step(
+            "Split it up: the transform of a sum is the sum of the transforms.",
+            format!("\\mathcal{{L}}\\{{f\\}}={}\\mathcal{{L}}\\{{t^{{{n}}}\\}}{}\\mathcal{{L}}\\{{{}\\}}{}\\mathcal{{L}}\\{{\\sin\\left({}\\right)\\}}", if a == 1 { String::new() } else { a.to_string() }, signed_times(bb, ""), et(c), signed_times(d, ""), if w == 1 { "t".to_string() } else { format!("{w}t") }).replace("t^{1}", "t"),
+        )
+        .why("Linearity: $\\mathcal{L}\\{af+bg\\}=a\\mathcal{L}\\{f\\}+b\\mathcal{L}\\{g\\}$, because the defining integral is linear.")
+        .step(
+            "Each one from the table.",
+            format!("\\mathcal{{L}}\\{{t^{{{n}}}\\}}=\\frac{{{fact}}}{{s^{{{}}}}},\\ \\mathcal{{L}}\\{{{}\\}}=\\frac{{1}}{{{}}},\\ \\mathcal{{L}}\\{{\\sin\\left({}\\right)\\}}=\\frac{{{w}}}{{s^{{2}}+{}}}", n + 1, et(c), s_minus(c), if w == 1 { "t".to_string() } else { format!("{w}t") }, w * w).replace("t^{1}", "t"),
+        )
+        .why("$t^{n}$: integrate by parts $n$ times, giving $\\frac{n!}{s^{n+1}}$. $e^{ct}$: $\\int_0^\\infty e^{-(s-c)t}dt=\\frac{1}{s-c}$ for $s>c$. $\\sin$: the imaginary part of $\\frac{1}{s-i\\omega}$.")
         .step("Term by term from the table.", format!("F(s)={big}"));
     // The engine's own integral, at two values of s.
     for s in [c.max(0) as f64 + 2.0, c.max(0) as f64 + 3.5] {
+        b.verify(
+        "Large-$s$ check: every term of a transform must tend to $0$ as $s\\to\\infty$, and these all do.",
+        format!("F(s)\\to 0"),
+    );
         b.checks(
             vec![
                 format!("f\\left(t\\right)={f}"),
@@ -222,6 +237,12 @@ fn inverse(r: &mut Rng) -> Done {
     b.part_function("", "", "f(t)=", expr_at(&["t"], sol.clone(), t_samples()));
     b.hint("Split $F$ into partial fractions $\\frac{A}{s-a}+\\frac{B}{s-b}$.")
         .hint("$\\mathcal{L}^{-1}\\{\\frac{1}{s-a}\\}=e^{at}$.")
+        .idea("To undo a Laplace transform, rewrite $F(s)$ as a sum of entries from the table. A fraction with a factored bottom splits into partial fractions, and each $\\frac{A}{s-a}$ is the transform of $Ae^{at}$. The roots of the bottom become the exponents in time.")
+        .step(
+            "Factor the bottom and split into simple fractions with unknown tops.",
+            format!("{big}=\\frac{{A}}{{{}}}+\\frac{{B}}{{{}}}", s_minus(a), s_minus(bb)),
+        )
+        .why("Each simple fraction $\\frac{1}{s-a}$ is the transform of an exponential $e^{at}$, so this split is the inverse transform in disguise.")
         .step(
             "Partial fractions.",
             format!(
@@ -231,8 +252,16 @@ fn inverse(r: &mut Rng) -> Done {
             )
             .replace("+-", "-"),
         )
+        .why(format!("Cover-up: at $s={a}$ the rest of $F$ is ${alpha}$, and at $s={bb}$ it is ${beta}$."))
         .step("Invert each.", format!("f(t)={sol}"));
     for s in [3.5, 5.0] {
+        b.verify(
+            "Initial value check: $f(0)=\\lim_{s\\to\\infty}sF(s)$, the coefficient of $s$ on top.",
+            format!(
+                "f\\left(0\\right)={}={coef_s}",
+                Q::int(alpha).latex() + &signed_times(beta, "")
+            ),
+        );
         b.checks(
             vec![
                 format!("f\\left(t\\right)={sol}"),
@@ -298,8 +327,23 @@ fn fourier_coef(r: &mut Rng) -> Done {
         "$f$ is odd, so every $a_n=0$; $b_n=\\frac{2}{\\pi}\\int_0^\\pi f(x)\\sin nx\\,dx$."
     })
     .hint("Integrate by parts, and use $\\cos n\\pi=(-1)^n$.")
+    .idea("A Fourier series writes a function on $[-\\pi,\\pi]$ as a sum of sines and cosines. Because these are orthogonal, each coefficient is a single integral of $f$ against one sine or cosine. Symmetry saves half the work: odd functions have only sines, even functions only cosines.")
     .step("The coefficient formula.", format!("{coef_name}={int}"))
-    .step("Integrate by parts.", format!("{coef_name}={coef}"));
+    .why("The sines and cosines are orthogonal on $[-\\pi,\\pi]$, so integrating $f$ against one of them picks out its coefficient alone.")
+    .step(
+        if even { "$f$ is even, so double the integral over $[0,\\pi]$." } else { "$x\\sin nx$ is even, so double the integral over $[0,\\pi]$." },
+        format!("{coef_name}=\\frac{{2}}{{\\pi}}\\int_{{0}}^{{\\pi}}{}{}dx", if kind == 1 { "x" } else { f }, if even { "\\cos\\left(nx\\right)" } else { "\\sin\\left(nx\\right)" }),
+    )
+    .why(if even { "On $[0,\\pi]$, $|x|=x$; evenness also makes every $b_n$ zero, since $f\\sin nx$ is odd." } else { "$f$ is odd, so every $a_n$ is $0$: $f\\cos nx$ is odd and integrates to $0$." })
+    .step("Integrate by parts.", format!("{coef_name}={coef}"))
+    .why("By parts, the boundary terms give $\\cos n\\pi=(-1)^{n}$; the leftover integral of $\\sin$ or $\\cos$ over whole periods vanishes or gives another boundary term.");
+    b.verify(
+        "Check with $n=1$: work the integral numerically and compare with the formula at $n=1$.",
+        format!(
+            "{coef_name}\\text{{ at }}n=1:\\ {}",
+            subst(coef, &[("n", "1")])
+        ),
+    );
     for n in [1, 2, 3] {
         let v = match kind {
             0 => 2.0 * (-1f64).powi(n + 1) / n as f64,
@@ -403,12 +447,16 @@ fn laplace_ode(r: &mut Rng) -> Done {
             s_minus(a),
             s_minus(bb)
         ))
+        .idea("The Laplace transform turns derivatives into multiplication by $s$ (plus the starting values): $\\mathcal{L}\\{y'\\}=sY-y(0)$. So a linear ODE with its initial conditions becomes an algebra problem for $Y(s)$. Solve for $Y$, split it into partial fractions, and read $y(t)$ off the table.")
         .step(
             "Transform the equation and gather the $Y$ terms.",
             format!("\\left({den}\\right)Y={ys_num}"),
         )
+        .why("$\\mathcal{L}\\{y''\\}=s^{2}Y-sy(0)-y'(0)$ and $\\mathcal{L}\\{y'\\}=sY-y(0)$; the initial conditions arrive automatically, no constants to fit later.")
         .step("Solve for $Y$.", format!("Y={ybig}"))
-        .step("Partial fractions and invert.", format!("y(t)={sol}"));
+        .why(format!("The bottom is the characteristic polynomial; it factors as $({})({})$.", s_minus(a), s_minus(bb)))
+        .step("Partial fractions and invert.", format!("y(t)={sol}"))
+        .why("Each $\\frac{A}{s-r}$ inverts to $Ae^{rt}$, and the roots of the bottom are the exponents.");
     let defs = vec![format!("Y\\left(t\\right)={sol}")];
     for t in ["0.3", "0.9"] {
         b.checks(
@@ -431,6 +479,10 @@ fn laplace_ode(r: &mut Rng) -> Done {
             0.0,
         );
     }
+    b.verify(
+        "The initial conditions hold: at $t=0$ the exponentials are $1$.",
+        format!("y\\left(0\\right)={alpha}{}={y0}", signed_times(beta, "")),
+    );
     b.checks(
         vec![
             format!("f\\left(t\\right)={sol}"),
@@ -498,6 +550,7 @@ fn shift(r: &mut Rng) -> Done {
             "$G$ is the transform of $\\{}({wt})$.",
             if cosine { "cos" } else { "sin" }
         ))
+        .idea("The first shifting theorem: multiplying by $e^{at}$ in time shifts the transform, $\\mathcal{L}\\{e^{at}g\\}=G(s-a)$. Going backwards, a bottom like $(s+3)^{2}+4$ (an unfactorable quadratic after completing the square) signals a damped sine or cosine.")
         .step(
             "The transform without the exponential.",
             if cosine {
@@ -506,10 +559,20 @@ fn shift(r: &mut Rng) -> Done {
                 format!("\\frac{{{w}}}{{s^{{2}}+{}}}", w * w)
             },
         )
+        .why("Read the problem as an exponential times a familiar function; the familiar part's transform comes from the table.")
+        .step(
+            "Multiplying by $e^{at}$ shifts the transform.",
+            "\\mathcal{L}\\left\\{e^{at}g\\left(t\\right)\\right\\}=\\int_{0}^{\\infty}g\\left(t\\right)e^{-\\left(s-a\\right)t}dt=G\\left(s-a\\right)".to_string(),
+        )
+        .why("The exponential combines with $e^{-st}$, which is the same as using $s-a$ in place of $s$.")
         .step(
             format!("Replace $s$ by ${sa}$."),
             format!("\\mathcal{{L}}\\left\\{{{f}\\right\\}}={big}"),
         );
+    b.verify(
+        "The poles moved: the transform of the plain cosine or sine blows up at $s=\\pm wi$; after the shift, at $s=a\\pm wi$, so the real part gives the growth or decay rate.",
+        format!("s={a}\\pm {w}i"),
+    );
     b.checks(
         vec![
             format!("f\\left(t\\right)={f}"),
@@ -569,8 +632,16 @@ fn step(r: &mut Rng) -> Done {
     );
     b.hint("Second shifting theorem: $\\mathcal{L}\\{H(t-c)g(t-c)\\}=e^{-cs}G(s)$.")
         .hint(format!("$\\frac{{1}}{{s^2+{wsq}}}$ is the transform of $\\frac{{\\sin {w}t}}{{{w}}}$."))
+        .idea("The second shifting theorem: a factor $e^{-cs}$ in the transform means a delay by $c$ in time. So invert the rest as usual, then shift that function right by $c$ and switch it on at $t=c$ with the unit step $H(t-c)$. Before $t=c$ the function is $0$.")
         .step("Without the delay.", format!("\\mathcal{{L}}^{{-1}}\\left\\{{\\frac{{1}}{{s^{{2}}+{wsq}}}\\right\\}}=\\frac{{\\sin\\left({w}t\\right)}}{{{w}}}"))
-        .step(format!("Delay it by {c}."), format!("f(t)={sol}"));
+        .why(format!("$\\mathcal{{L}}\\{{\\sin\\omega t\\}}=\\frac{{\\omega}}{{s^{{2}}+\\omega^{{2}}}}$, so dividing by $\\omega={w}$ matches the top."))
+        .step(format!("Delay it by {c}."), format!("f(t)={sol}"))
+        .why(format!("$e^{{-{c}s}}$ means: replace $t$ by $t-{c}$, and switch on at $t={c}$ with the step $H(t-{c})$."))
+        .step(format!("Put in $t={}$, where the step is on.", num(value_at)), format!("f\\left({}\\right)={}", num(value_at), if w == 1 { "\\sin\\left(1\\right)".to_string() } else { format!("\\frac{{\\sin\\left({w}\\right)}}{{{w}}}") }));
+    b.verify(
+        format!("Before the delay the function is $0$: $f(t)=0$ for $t<{c}$."),
+        format!("f\\left({}\\right)=0", num(c as f64 - 0.5)),
+    );
     b.checks(
         vec![
             format!("f\\left(t\\right)={sol}"),
@@ -631,9 +702,25 @@ fn fourier(r: &mut Rng) -> Done {
         1 => ("Only $-a<x<a$ contributes: $\\int_{-a}^{a}e^{-i\\omega x}dx$.", "$\\frac{e^{i\\omega a}-e^{-i\\omega a}}{i\\omega}=\\frac{2\\sin a\\omega}{\\omega}$."),
         _ => ("Complete the square in the exponent: $-ax^2-i\\omega x=-a\\left(x+\\frac{i\\omega}{2a}\\right)^2-\\frac{\\omega^2}{4a}$.", "$\\int e^{-au^2}du=\\sqrt{\\pi/a}$."),
     };
-    b.hint(h1).hint(h2).step(
+    b.hint(h1).hint(h2);
+    b.idea("The Fourier transform measures how much of each frequency $\\omega$ is in $f$. For an even function it is real. Each standard shape has a standard transform: a two-sided exponential gives a Lorentzian, a box gives $\\frac{\\sin}{\\omega}$, and a Gaussian gives another Gaussian. Narrow in $x$ always means wide in $\\omega$.");
+    b.step(
+        "Write the definition.",
+        format!("\\hat{{f}}\\left(\\omega\\right)=\\int_{{-\\infty}}^{{\\infty}}{}e^{{-i\\omega x}}dx", if kind == 1 { "1_{|x|<a}".to_string() } else { f.clone() }),
+    )
+    .why(match kind { 0 => "$f$ is even, so the sine part of $e^{-i\\omega x}=\\cos\\omega x-i\\sin\\omega x$ integrates to $0$; only $2\\int_0^\\infty f\\cos\\omega x\\,dx$ is left.", 1 => "The box is zero outside $(-a,a)$, so only that interval contributes.", _ => "Combine the exponents into one: $-ax^{2}-i\\omega x$." })
+    .step(
+        match kind { 0 => "Use $\\int_0^\\infty e^{-ax}\\cos\\omega x\\,dx=\\frac{a}{a^{2}+\\omega^{2}}$.", 1 => "Integrate the exponential directly.", _ => "Complete the square and use the Gaussian integral." },
+        match kind { 0 => format!("2\\cdot\\frac{{{a}}}{{{}+\\omega^{{2}}}}", a * a), 1 => format!("\\left[\\frac{{e^{{-i\\omega x}}}}{{-i\\omega}}\\right]_{{-{a}}}^{{{a}}}=\\frac{{e^{{i{a}\\omega}}-e^{{-i{a}\\omega}}}}{{i\\omega}}"), _ => format!("e^{{-\\frac{{\\omega^{{2}}}}{{{}}}}}\\int e^{{-{a}u^{{2}}}}du", 4 * a) },
+    )
+    .why(match kind { 0 => "That integral is the real part of $\\int_0^\\infty e^{-(a-i\\omega)x}dx=\\frac{1}{a-i\\omega}$.", 1 => "$e^{i\\theta}-e^{-i\\theta}=2i\\sin\\theta$ turns it into a real sine.", _ => "Shifting the contour by $\\frac{i\\omega}{2a}$ doesn't change the Gaussian integral, $\\sqrt{\\pi/a}$." })
+    .step(
         "Work out the integral.",
         format!("\\hat{{f}}\\left(\\omega\\right)={big}"),
+    );
+    b.verify(
+        "At $\\omega=0$ the transform is the total area under $f$.",
+        format!("\\hat{{f}}\\left(0\\right)=\\int_{{-\\infty}}^{{\\infty}}f\\,dx"),
     );
     let real = match kind {
         0 => format!("2\\int_{{0}}^{{\\infty}}e^{{-{a}x}}\\cos\\left(1.3x\\right)dx"),
@@ -692,8 +779,16 @@ fn convolution(r: &mut Rng) -> Done {
     );
     b.hint("Either integrate directly, or multiply the transforms: $\\mathcal{L}\\{f*g\\}=F(s)G(s)$.")
         .hint(format!("$F(s)G(s)=\\frac{{1}}{{({})({})}}$; split it in partial fractions.", s_minus(a), s_minus(bb)))
+        .idea("The convolution $(f*g)(t)=\\int_0^{t}f(\\tau)g(t-\\tau)d\\tau$ mixes two functions by sliding one past the other. Its Laplace transform is just the product $F(s)G(s)$. Multiplying two simple fractions and splitting them again is quicker than doing the integral.")
         .step("Transforms multiply.", format!("\\frac{{1}}{{\\left({}\\right)\\left({}\\right)}}=\\frac{{1}}{{{d}}}\\left(\\frac{{1}}{{{}}}-\\frac{{1}}{{{}}}\\right)", s_minus(a), s_minus(bb), s_minus(a), s_minus(bb)))
-        .step("Invert.", format!("(f*g)(t)={sol}"));
+        .why("The convolution theorem: $\\mathcal{L}\\{f*g\\}=F(s)G(s)$, so a hard integral in time is a product in $s$.")
+        .step("Invert.", format!("(f*g)(t)={sol}"))
+        .why("Each simple fraction inverts to an exponential.")
+        .step("Put in $t=1$.", format!("(f*g)(1)={}", subst(&sol, &[("t", "1")])));
+    b.verify(
+        "Direct check: $\\int_0^{t}e^{a\\tau}e^{b(t-\\tau)}d\\tau=e^{bt}\\int_0^{t}e^{(a-b)\\tau}d\\tau$ gives the same answer.",
+        format!("(f*g)(t)={sol}"),
+    );
     b.check(
         &[&format!(
             "\\int_{{0}}^{{1}}e^{{{a}u}}e^{{{bb}\\left(1-u\\right)}}du"
@@ -752,8 +847,16 @@ fn step_ode(r: &mut Rng) -> Done {
     );
     b.hint("$\\mathcal{L}\\{H(t-c)\\}=\\frac{e^{-cs}}{s}$.")
         .hint(format!("$\\frac{{1}}{{s(s^2+{wsq})}}=\\frac{{1}}{{{wsq}}}\\left(\\frac{{1}}{{s}}-\\frac{{s}}{{s^2+{wsq}}}\\right)$."))
+        .idea("A force switched on at $t=c$ is a unit step $H(t-c)$, whose transform $\\frac{e^{-cs}}{s}$ carries the delay as a factor $e^{-cs}$. Solve the algebra as usual, invert without that factor, then delay the answer by $c$. Nothing happens before the switch.")
         .step("Transform: $(s^2+\\omega^2)Y=\\frac{e^{-cs}}{s}$.", format!("Y={ybig}"))
+        .why("$\\mathcal{L}\\{H(t-c)\\}=\\frac{e^{-cs}}{s}$, and zero initial conditions mean no extra terms.")
+        .step("Partial fractions without the delay.", format!("\\frac{{1}}{{s\\left(s^{{2}}+{wsq}\\right)}}=\\frac{{1}}{{{wsq}}}\\left(\\frac{{1}}{{s}}-\\frac{{s}}{{s^{{2}}+{wsq}}}\\right)"))
+        .why(format!("These invert to $\\frac{{1}}{{{wsq}}}\\left(1-\\cos {w}t\\right)$."))
         .step("Partial fractions, then delay by $c$.", format!("y={sol}"));
+    b.verify(
+        "Before the switch, nothing moves: $y=0$ for $t<c$. Afterwards the mass oscillates about the new balance point $\\frac{1}{\\omega^{2}}$.",
+        format!("0\\le y\\le\\frac{{2}}{{{wsq}}}"),
+    );
     b.checks(
         vec![
             format!("Y\\left(t\\right)={sol}"),
@@ -800,9 +903,16 @@ fn parseval(r: &mut Rng) -> Done {
     );
     b.hint("$b_n=\\frac{1}{\\pi}\\int_{-\\pi}^{\\pi}f(x)\\sin nx\\,dx$.")
         .hint("Parseval: $\\frac{1}{\\pi}\\int_{-\\pi}^{\\pi}f^2\\,dx=\\frac{a_0^2}{2}+\\sum(a_n^2+b_n^2)$.")
+        .idea("Parseval's identity says the energy of a function equals the energy of its Fourier coefficients: $\\frac{1}{\\pi}\\int_{-\\pi}^{\\pi}f^{2}dx=\\frac{a_0^{2}}{2}+\\sum(a_n^{2}+b_n^{2})$. Use it with a function whose coefficients you know, and an infinite sum turns into an easy integral. With $f=x$ it gives Euler's $\\sum\\frac{1}{n^{2}}=\\frac{\\pi^{2}}{6}$.")
         .step("The coefficients.", format!("b_{{n}}={coef}"))
+        .why("$f=kx$ is odd, so only sine terms; by parts, $b_n=\\frac{2k(-1)^{n+1}}{n}$.")
         .step("Parseval's identity.", format!("\\sum b_{{n}}^{{2}}=\\frac{{1}}{{\\pi}}\\int_{{-\\pi}}^{{\\pi}}{}x^{{2}}dx={}", k * k, sum.latex()))
+        .why("Think of the sines as perpendicular axes: the squared length of $f$ is the sum of its squared components, like Pythagoras.")
         .step(format!("$b_n^2=\\frac{{{}}}{{n^2}}$, so divide by {}.", 4 * k * k, 4 * k * k), "\\sum\\frac{1}{n^{2}}=\\frac{\\pi^{2}}{6}");
+    b.verify(
+        "Partial sums creep up to it: $1+\\frac{1}{4}+\\frac{1}{9}\\approx 1.361$, and $\\frac{\\pi^{2}}{6}\\approx 1.645$.",
+        "\\frac{\\pi^{2}}{6}\\approx 1.6449".to_string(),
+    );
     b.check(
         &[&format!(
             "\\frac{{1}}{{\\pi}}\\int_{{-\\pi}}^{{\\pi}}{}x^{{2}}dx",
@@ -865,12 +975,20 @@ fn integral_eq(r: &mut Rng) -> Done {
     );
     b.hint("The integral is the convolution $\\sin * y$, whose transform is $\\frac{Y}{s^2+1}$.")
         .hint("Solve $Y=F+\\frac{Y}{s^2+1}$ for $Y$.")
+        .idea("The integral $\\int_0^{t}\\sin(t-\\tau)y(\\tau)d\\tau$ is a convolution $\\sin*y$. Under the Laplace transform it becomes the product $\\frac{1}{s^{2}+1}Y$, so the integral equation turns into a linear equation for $Y$.")
         .step(
             "Transform: the integral is a convolution.",
             format!("Y=\\mathcal{{L}}\\left\\{{{f}\\right\\}}+\\frac{{Y}}{{s^{{2}}+1}}"),
         )
+        .why("$\\mathcal{L}\\{\\sin t\\}=\\frac{1}{s^{2}+1}$ and the convolution theorem multiplies transforms.")
         .step("Solve for $Y$.", format!("Y={ybig}"))
-        .step("Split and invert.", format!("y(t)={sol}"));
+        .why("$Y\\left(1-\\frac{1}{s^{2}+1}\\right)=F$, and $1-\\frac{1}{s^{2}+1}=\\frac{s^{2}}{s^{2}+1}$.")
+        .step("Split and invert.", format!("y(t)={sol}"))
+        .why("Split into powers of $\\frac{1}{s}$; $\\mathcal{L}^{-1}\\left\\{\\frac{1}{s^{k+1}}\\right\\}=\\frac{t^{k}}{k!}$.");
+    b.verify(
+        "At $t=0$ the integral is $0$, so $y(0)$ must equal the forcing term's value there.",
+        format!("y\\left(0\\right)={}", subst(&sol, &[("t", "0")])),
+    );
     b.checks(
         vec![format!("y\\left(t\\right)={sol}"), format!("y\\left(1.3\\right)-{}-\\int_{{0}}^{{1.3}}\\sin\\left(1.3-u\\right)y\\left(u\\right)du", if lin { format!("{a}\\cdot1.3") } else { a.to_string() })],
         0.0,
@@ -922,11 +1040,22 @@ fn fourier_ode(r: &mut Rng) -> Done {
     );
     b.hint("Transforming turns $u''$ into $-\\omega^2\\hat u$, and $\\delta$ into 1.")
         .hint("$e^{-a|x|}$ has transform $\\frac{2a}{a^2+\\omega^2}$.")
+        .idea("The Fourier transform turns $\\frac{d}{dx}$ into multiplication by $i\\omega$, so $u''$ becomes $-\\omega^{2}\\hat u$ and the ODE becomes an algebraic equation. The point source $\\delta$ transforms to $1$. Solve for $\\hat u$ and recognise it as a known transform; the answer decays both ways from the source.")
         .step(
             "Transform.",
-            format!("-\\omega^{{2}}\\hat{{u}}-{asq}\\hat{{u}}=-1\\Rightarrow\\hat{{u}}={ubig}"),
+            format!("-\\omega^{{2}}\\hat{{u}}-{}\\hat{{u}}=-1\\Rightarrow\\hat{{u}}={ubig}", if asq == 1 { String::new() } else { asq.to_string() }),
         )
+        .why("$\\widehat{u''}=(i\\omega)^{2}\\hat u=-\\omega^{2}\\hat u$, and $\\hat\\delta=1$; the ODE becomes algebra.")
+        .step(
+            "Match a known transform pair.",
+            format!("\\mathcal{{F}}\\left\\{{e^{{-{}\\left|x\\right|}}\\right\\}}=\\frac{{{}}}{{\\omega^{{2}}+{asq}}}", if a == 1 { String::new() } else { a.to_string() }, 2 * a),
+        )
+        .why(format!("Our $\\hat u$ is this divided by ${}$.", 2 * a))
         .step("Invert with the known pair.", format!("u(x)={sol}"));
+    b.verify(
+        "Jump check: $u'$ jumps by $-1$ across $x=0$ (from $\\frac{1}{2}$ to $-\\frac{1}{2}$), which is exactly what $-\\delta$ requires.",
+        format!("u'\\left(0^{{+}}\\right)-u'\\left(0^{{-}}\\right)=-1"),
+    );
     b.checks(
         vec![
             format!("u\\left(x\\right)={sol}"),
@@ -957,11 +1086,19 @@ fn periodic(r: &mut Rng) -> Done {
     );
     b.hint("For period $p$: $\\mathcal{L}\\{f\\}=\\frac{1}{1-e^{-ps}}\\int_0^p f(t)e^{-st}dt$.")
         .hint("$1-e^{-2as}=(1-e^{-as})(1+e^{-as})$.")
+        .idea("A periodic function is one period repeated forever. Its Laplace transform is the transform of one period divided by $1-e^{-ps}$, because each repeat is a delayed copy and the delays form a geometric series. For a square wave the result simplifies by a difference of squares.")
         .step(
             "One period's integral.",
             format!("\\int_{{0}}^{{{a}}}e^{{-st}}dt=\\frac{{1-e^{{-{a}s}}}}{{s}}"),
         )
+        .why("Each later period is the first one delayed by a multiple of $p$, and the delays add up to a geometric series $\\sum e^{-kps}=\\frac{1}{1-e^{-ps}}$.")
+        .step("Factor the bottom.", format!("1-e^{{-{}s}}=\\left(1-e^{{-{}s}}\\right)\\left(1+e^{{-{}s}}\\right)", if a == 1 { "2".to_string() } else { (2 * a).to_string() }, if a == 1 { String::new() } else { a.to_string() }, if a == 1 { String::new() } else { a.to_string() }))
+        .why("Difference of squares, with $e^{-2as}=(e^{-as})^{2}$.")
         .step("Divide by $1-e^{-ps}$ and cancel.", format!("F(s)={big}"));
+    b.verify(
+        "Average check: for small $s$ the transform behaves like $\\frac{\\text{average}}{s}$; the square wave's average is $\\frac{1}{2}$.",
+        "sF(s)\\to\\frac{1}{2}".to_string(),
+    );
     b.check(
         &[&format!(
             "\\sum_{{k=0}}^{{40}}\\int_{{{}k}}^{{{}k+{a}}}e^{{-1.5t}}dt-\\left({}\\right)",

@@ -260,10 +260,14 @@ fn cooling(r: &mut Rng) -> Done {
     );
     b.hint("The rate is $T'$; it is negative while the coffee is hotter than the room.")
         .hint("Let $u=T-T_{room}$: then $u'=-ku$, so $u$ decays exponentially.")
+        .idea("Newton's law of cooling: the temperature changes at a rate proportional to the gap from room temperature, $T'=-k(T-T_{room})$. The gap $u=T-T_{room}$ obeys $u'=-ku$, plain exponential decay. So the coffee approaches room temperature quickly at first and more and more slowly, never quite reaching it.")
+        .heading("Part 1: set up the equation")
         .step(
             "Newton's law of cooling.",
             format!("T'=-{}\\left(T-{}\\right)", num(k), num(ta)),
         )
+        .why("The rate $T'$ is negative while the coffee is hotter than the room, so the minus sign makes it cool down; $k$ sets how fast.")
+        .heading("Part 2: solve it")
         .step(
             format!(
                 "With $u=T-{}$, $u'=-{}u$, so $u=Ce^{{-{}t}}$.",
@@ -273,13 +277,20 @@ fn cooling(r: &mut Rng) -> Done {
             ),
             format!("T={}+Ce^{{-{}t}}", num(ta), num(k)),
         )
+        .why("The room temperature is a constant, so $u'=T'$; the equation for $u$ has no constant term, which is what makes it a pure exponential.")
         .step(
             format!("$T(0)={}$ gives $C={}$.", num(t0), num(d)),
             format!("T(t)={sol}"),
         )
+        .why("At $t=0$ the exponential is $1$, so $C$ is the starting gap.")
+        .heading("Part 3: the number")
         .step(
             format!("Put in $t={}$.", num(t1)),
             format!("T\\left({}\\right)\\approx {}", num(t1), dec(value)),
+        )
+        .verify(
+            "Sense check: the answer is between room temperature and the starting temperature, and the gap has shrunk by the factor $e^{-kt}$.",
+            format!("{}<T\\left({}\\right)<{}", num(ta), num(t1), num(t0)),
         );
     let defs = vec![format!("X\\left(t\\right)={sol}")];
     residual_checks(
@@ -347,10 +358,21 @@ fn rc(r: &mut Rng) -> Done {
     );
     b.hint("Around the loop: battery voltage = voltage across the resistor ($RI=Rq'$) + across the capacitor ($q/C$).")
         .hint(format!("The time constant is $RC={}$ s.", num(tau)))
+        .idea("Kirchhoff's voltage law says the battery's voltage is shared between the resistor ($RI=Rq'$) and the capacitor ($\\frac{q}{C}$). As the capacitor fills, its voltage rises and less is left to push current through the resistor, so the charging slows down: exponential approach to $q=CV$ with time constant $RC$.")
+        .heading("Part 1: set up the equation")
         .step("Kirchhoff's voltage law.", eq)
+        .why("The current is the rate charge arrives on the capacitor, $I=q'$, which turns the circuit law into a differential equation for $q$.")
+        .heading("Part 2: solve it")
         .step("A first-order linear equation: the charge rises to $CV$ with time constant $RC$.", format!("q=CV+Ae^{{-\\frac{{t}}{{{}}}}}", num(tau)))
+        .why(format!("Dividing by $R$: $q'+\\frac{{q}}{{RC}}=\\frac{{V}}{{R}}$. The constant solution is $q=CV$, and the rest decays like $e^{{-t/RC}}$ with $RC={}$ s.", num(tau)))
         .step("$q(0)=0$ gives $A=-CV$.", format!("q(t)={sol}"))
-        .step("Differentiate for the current, and put in the time.", format!("I={}e^{{-\\frac{{t}}{{{}}}}}\\Rightarrow I\\left({}\\right)\\approx {}", num(v / res), num(tau), num(t1), dec(i1)));
+        .why("An uncharged capacitor at the start: $q(0)=0$.")
+        .heading("Part 3: the number")
+        .step("Differentiate for the current, and put in the time.", format!("I={}e^{{-\\frac{{t}}{{{}}}}}\\Rightarrow I\\left({}\\right)\\approx {}", num(v / res), num(tau), num(t1), dec(i1)))
+        .verify(
+            "At $t=0$ the capacitor has no voltage, so the whole battery drives the resistor: $I(0)=\\frac{V}{R}$. The current then only decays.",
+            format!("I\\left(0\\right)=\\frac{{{}}}{{{}}}={}",  num(v), num(res), num(v / res)),
+        );
     let defs = vec![format!("X\\left(t\\right)={sol}")];
     residual_checks(
         &mut b,
@@ -414,15 +436,26 @@ fn rl(r: &mut Rng) -> Done {
     );
     b.hint("The inductor's voltage is $LI'$, the resistor's $RI$; they add to the battery's.")
         .hint(format!("The current rises to $V/R={}$ A.", num(imax)))
+        .idea("An inductor resists changes in current: its voltage is $LI'$. When the switch closes, the current can't jump, so it starts at $0$ and rises towards the steady value $\\frac{V}{R}$ (where $I'=0$ and the inductor does nothing), with time constant $\\frac{L}{R}$.")
+        .heading("Part 1: set up the equation")
         .step("Kirchhoff's voltage law.", eq)
+        .why("Around the loop, the battery voltage equals the inductor's $LI'$ plus the resistor's $RI$.")
+        .heading("Part 2: solve it")
         .step(
             "Linear, first order: the steady current plus a decaying part.",
             format!("I={}+Ae^{{-{}t}}", num(imax), num(k)),
         )
+        .why(format!("Setting $I'=0$ gives the steady current $\\frac{{V}}{{R}}={}$ A; the rest decays like $e^{{-Rt/L}}$ with $\\frac{{R}}{{L}}={}$.", num(imax), num(k)))
         .step("$I(0)=0$.", format!("I(t)={sol}"))
+        .why("The current through an inductor can't change instantly, so it starts at $0$.")
+        .heading("Part 3: the number")
         .step(
             "Put in the time.",
             format!("I\\left({}\\right)\\approx {}", num(t1), dec(value)),
+        )
+        .verify(
+            "Sense check: the current is between $0$ and the steady value $\\frac{V}{R}$.",
+            format!("0<I<{}", num(imax)),
         );
     let defs = vec![format!("X\\left(t\\right)={sol}")];
     residual_checks(
@@ -495,15 +528,26 @@ fn mixing(r: &mut Rng) -> Done {
             num(vol),
             num(rate)
         ))
+        .idea("Track the amount of salt $A$, not the concentration. Salt flows in at (concentration in) × (flow rate) and flows out at (current concentration $\\frac{A}{V}$) × (flow rate). Because the outflow grows with $A$, the amount settles at the level where in and out balance: the tank's concentration matches the incoming one.")
+        .heading("Part 1: set up the equation")
         .step("Rate in minus rate out.", eq)
+        .why("The volume stays the same because flow in equals flow out, so the concentration leaving is $\\frac{A}{V}$ with a fixed $V$.")
+        .heading("Part 2: solve it")
         .step(
             "Linear, first order: it settles at $A=cV$.",
             format!("A={}+Ce^{{-{}t}}", num(full), num(k)),
         )
+        .why(format!("Setting $A'=0$: rate in = rate out at $A=cV={}$. The difference from that decays like $e^{{-rt/V}}$.", num(full)))
         .step(format!("$A(0)={}$.", num(a0)), format!("A(t)={sol}"))
+        .why("At $t=0$ the exponential is $1$, which fixes the constant.")
+        .heading("Part 3: the number")
         .step(
             "Put in the time.",
             format!("A\\left({}\\right)\\approx {}", num(t1), dec(value)),
+        )
+        .verify(
+            "Sense check: the amount moves from its starting value towards the balance level and stays between them.",
+            format!("A\\to {}\\text{{ kg as }}t\\to\\infty", num(full)),
         );
     let defs = vec![format!("X\\left(t\\right)={sol}")];
     residual_checks(
@@ -583,18 +627,29 @@ fn sho(r: &mut Rng) -> Done {
             "$\\omega=\\sqrt{{k/m}}={}$, so $x=A\\cos\\omega t+B\\sin\\omega t$.",
             ws
         ))
+        .idea("A spring pulls back in proportion to the stretch, $F=-kx$, so the acceleration is always towards the middle and proportional to the distance from it. That's simple harmonic motion: $x''=-\\omega^{2}x$ with $\\omega=\\sqrt{k/m}$, solved by sines and cosines. The starting position sets the cosine part and the starting velocity sets the sine part.")
+        .heading("Part 1: set up the equation")
         .step("Newton's second law: $mx''=-kx$.", eq)
+        .why("The only horizontal force is the spring's, $-kx$; the minus sign means it always points back towards equilibrium.")
+        .heading("Part 2: solve it")
         .step(
             "The characteristic roots are $\\pm i\\omega$.",
             format!("\\omega=\\sqrt{{\\frac{{{}}}{{{}}}}}={ws}", num(k), num(m)),
         )
+        .why("$mr^{2}+k=0$ gives $r=\\pm i\\omega$; complex roots with no real part mean oscillation that never dies down.")
         .step(
             "$x(0)$ gives $A$; $x'(0)=B\\omega$ gives $B$.",
             format!("x(t)={sol}"),
         )
+        .why("$x=A\\cos\\omega t+B\\sin\\omega t$: at $t=0$ only $A$ survives; differentiating, only $B\\omega$ survives.")
+        .heading("Part 3: the number")
         .step(
             "Put in the time.",
             format!("x\\left({}\\right)\\approx {}", num(t1), dec(value)),
+        )
+        .verify(
+            "Energy check: the swing never goes further than the amplitude $\\sqrt{x_0^{2}+(v_0/\\omega)^{2}}$.",
+            format!("\\left|x\\right|\\le {}", dec((x0 * x0 + bv * bv).sqrt())),
         );
     let defs = vec![format!("X\\left(t\\right)={sol}")];
     residual_checks(
@@ -685,7 +740,11 @@ fn damped(r: &mut Rng) -> Done {
             num(g),
             ws
         ))
+        .idea("Add a damping force $-cx'$ that opposes the motion. The characteristic equation $mr^{2}+cr+k=0$ now has complex roots with a negative real part $-\\gamma$: the block still oscillates, at a slightly lower frequency, but the swings shrink inside the envelope $e^{-\\gamma t}$.")
+        .heading("Part 1: set up the equation")
         .step("Newton's second law.", eq)
+        .why("Two forces: the spring's $-kx$ and the damper's $-cx'$, which is proportional to the speed and always against it.")
+        .heading("Part 2: solve it")
         .step(
             "Characteristic equation.",
             format!(
@@ -697,13 +756,20 @@ fn damped(r: &mut Rng) -> Done {
                 ws
             ),
         )
+        .why(format!("The discriminant $c^{{2}}-4mk$ is negative (underdamped), so $r=-\\gamma\\pm\\omega i$ with $\\gamma=\\frac{{c}}{{2m}}={}$.", num(g)))
         .step(
             "$x(0)$ gives $A$; $x'(0)=0$ gives $-\\gamma A+\\omega B=0$.",
             format!("x(t)={sol}"),
         )
+        .why("The product rule on $e^{-\\gamma t}(A\\cos\\omega t+B\\sin\\omega t)$ at $t=0$ gives $-\\gamma A+\\omega B$; released from rest, that is $0$.")
+        .heading("Part 3: the number")
         .step(
             "Put in the time.",
             format!("x\\left({}\\right)\\approx {}", num(t1), dec(value)),
+        )
+        .verify(
+            "Sense check: the size stays inside the decaying envelope.",
+            format!("\\left|x\\right|\\le {}e^{{-{}t}}\\sqrt{{1+\\left(\\frac{{{}}}{{{}}}\\right)^{{2}}}}", num(x0), num(g), num(g), num(w)),
         );
     let defs = vec![format!("X\\left(t\\right)={sol}")];
     residual_checks(
@@ -797,7 +863,11 @@ fn driven(r: &mut Rng) -> Done {
         .hint(format!(
             "$A=\\frac{{F_0}}{{m(\\omega^2-\\Omega^2)}}$ with $\\omega={ws}$."
         ))
+        .idea("A periodic push at frequency $\\Omega$ gives a steady response at the same frequency, $x_p=A\\cos\\Omega t$. Starting from rest, the natural oscillation at $\\omega$ is also excited, so the motion is the sum of the two. When $\\Omega$ is close to $\\omega$ that sum shows beats.")
+        .heading("Part 1: set up the equation")
         .step("Newton's second law with the driving force.", eq)
+        .why("The spring's force $-kx$ plus the external push $F_0\\cos\\Omega t$; there is no damping here.")
+        .heading("Part 2: solve it")
         .step(
             "The particular solution.",
             format!(
@@ -812,13 +882,20 @@ fn driven(r: &mut Rng) -> Done {
                 ))
             ),
         )
+        .why(format!("Put $A\\cos\\Omega t$ in: $(k-m\\Omega^{{2}})A=F_0$, so $A=\\frac{{F_0}}{{m(\\omega^{{2}}-\\Omega^{{2}})}}$. It grows as $\\Omega$ approaches $\\omega={ws}$."))
         .step(
             "Add $C_1\\cos\\omega t+C_2\\sin\\omega t$ and fit $x(0)=0$, $x'(0)=0$.",
             format!("x(t)={sol}"),
         )
+        .why("At $t=0$: $C_1+A=0$; the velocity is $0$ automatically for cosines, so $C_2=0$.")
+        .heading("Part 3: the number")
         .step(
             "Put in the time.",
             format!("x\\left({}\\right)\\approx {}", num(t1), dec(value)),
+        )
+        .verify(
+            "Both cosines start at $1$, so the difference starts at $0$, as it should for a start from rest.",
+            "x\\left(0\\right)=0".to_string(),
         );
     let defs = vec![format!("X\\left(t\\right)={sol}")];
     residual_checks(
@@ -902,10 +979,21 @@ fn rlc(r: &mut Rng) -> Done {
     );
     b.hint("$Lq''+Rq'+\\frac{q}{C}=0$: like a damped spring, with $L$ for mass, $R$ for damping and $1/C$ for stiffness.")
         .hint(format!("The roots are $-{}\\pm {ws}i$.", num(g)))
+        .idea("An RLC circuit obeys the same equation as a damped spring: inductance $L$ plays the mass, resistance $R$ the damping, and $\\frac{1}{C}$ the stiffness. With a small resistance the charge sloshes back and forth between the plates while the oscillation decays.")
+        .heading("Part 1: set up the equation")
         .step("Kirchhoff's voltage law.", eq)
+        .why("The voltages around the loop add to zero: $LI'+RI+\\frac{q}{C}=0$, and $I=q'$.")
+        .heading("Part 2: solve it")
         .step("Characteristic roots.", format!("r=-{}\\pm {ws}i", num(g)))
+        .why(format!("$Lr^{{2}}+Rr+\\frac{{1}}{{C}}=0$; the real part $-\\frac{{R}}{{2L}}=-{}$ sets the decay.", num(g)))
         .step("Fit $q(0)$ and $q'(0)=0$.", format!("q(t)={sol}"))
-        .step("Differentiate: the cosine terms cancel.", format!("I=-\\frac{{{}}}{{{ws}}}e^{{-{}t}}\\sin\\left({ws}t\\right)\\approx {}\\text{{ at }}t={}", num(q0 * (g * g + w * w)), num(g), dec(value), num(t1)));
+        .why("$q'(0)=I(0)=0$: no current flows at the moment the circuit is closed.")
+        .heading("Part 3: the number")
+        .step("Differentiate: the cosine terms cancel.", format!("I=-\\frac{{{}}}{{{ws}}}e^{{-{}t}}\\sin\\left({ws}t\\right)\\approx {}\\text{{ at }}t={}", num(q0 * (g * g + w * w)), num(g), dec(value), num(t1)))
+        .verify(
+            "The minus sign means current flows to discharge the capacitor, and $I(0)=0$ as required.",
+            "I\\left(0\\right)=0".to_string(),
+        );
     let defs = vec![format!("X\\left(t\\right)={sol}")];
     residual_checks(
         &mut b,
@@ -970,14 +1058,20 @@ fn pendulum(r: &mut Rng) -> Done {
         "Along the arc, gravity's pull is $-mg\\sin\\theta$ and the acceleration is $L\\theta''$.",
     )
     .hint(format!("$\\omega=\\sqrt{{g/L}}={ws}$."))
+    .idea("Gravity's part along the arc is $-mg\\sin\\theta$, which pulls the bob back towards the bottom. For small swings $\\sin\\theta\\approx\\theta$, which turns the equation into simple harmonic motion with $\\omega=\\sqrt{g/L}$. The period $2\\pi\\sqrt{L/g}$ doesn't depend on the mass or on the (small) amplitude.")
+    .heading("Part 1: set up the equation")
     .step(
         "Newton's second law along the arc, then $\\sin\\theta\\approx\\theta$.",
         eq,
     )
+    .why("Along the arc $s=L\\theta$, so $mL\\theta''=-mg\\sin\\theta$; the mass cancels.")
+    .heading("Part 2: solve it")
     .step(
         "Simple harmonic motion, released from rest.",
         format!("\\theta(t)={sol}"),
     )
+    .why("Released from rest, so there is no sine term; the amplitude is the starting angle.")
+    .heading("Part 3: the number")
     .step(
         "One swing there and back takes $2\\pi/\\omega$.",
         format!(
@@ -985,7 +1079,12 @@ fn pendulum(r: &mut Rng) -> Done {
             two_pi_over(w),
             dec(period)
         ),
-    );
+    )
+    .verify(
+            "A longer pendulum swings more slowly: the period grows like $\\sqrt{L}$.",
+            format!("T=2\\pi\\sqrt{{\\frac{{{}}}{{9.8}}}}\\approx {}", num(len), dec(period)),
+        )
+    .why("$\\cos(\\omega t)$ repeats when $\\omega t$ grows by $2\\pi$.");
     let defs = vec![format!("X\\left(t\\right)={sol}")];
     residual_checks(
         &mut b,
@@ -1054,8 +1153,14 @@ fn drag_fall(r: &mut Rng) -> Done {
             "The terminal velocity is $mg/b={}$ m/s; the distance is $\\int_0^t v\\,dt$.",
             num(vt)
         ))
+        .idea("Air resistance proportional to speed means the faster it falls, the harder the air pushes back. The speed rises towards the terminal speed $v_T=\\frac{mg}{b}$, where drag balances weight. Velocity first, from a first-order linear equation, then integrate the velocity for the distance.")
+        .heading("Part 1: set up the equation")
         .step("Newton's second law.", eq)
+        .why("Down is positive: weight $mg$ down, drag $bv$ up.")
+        .heading("Part 2: solve it")
         .step("Linear, first order, from rest.", format!("v(t)={sol}"))
+        .why(format!("Setting $v'=0$ gives the terminal speed $\\frac{{mg}}{{b}}={}$; from rest, the speed approaches it like $1-e^{{-bt/m}}$.", num(vt)))
+        .heading("Part 3: the distance")
         .step(
             "Integrate the velocity for the distance.",
             format!(
@@ -1065,9 +1170,14 @@ fn drag_fall(r: &mut Rng) -> Done {
                 num(k)
             ),
         )
+        .why("Distance is the area under the velocity curve; $x(0)=0$ fixes the constant.")
         .step(
             "Put in the time.",
             format!("x\\left({}\\right)\\approx {}", num(t1), dec(dist)),
+        )
+        .verify(
+            "Sense check: it falls less far than with no air ($\\frac{1}{2}gt^{2}$) and less than at terminal speed the whole time.",
+            format!("x<\\min\\left(\\frac{{1}}{{2}}\\cdot 9.8\\cdot{}^{{2}},\\ {}\\cdot{}\\right)", num(t1), num(vt), num(t1)),
         );
     let defs = vec![format!("X\\left(t\\right)={sol}")];
     residual_checks(
@@ -1169,10 +1279,21 @@ fn coupled2(r: &mut Rng) -> Done {
     );
     b.hint("The middle spring stretches by $x_2-x_1$; the outer ones by $x_1$ and $-x_2$.")
         .hint("Add and subtract the equations: $x_1+x_2$ and $x_1-x_2$ each move at one frequency (the normal modes).")
+        .idea("Each block feels its outer spring and the shared middle spring, so the two equations are coupled. Adding and subtracting them decouples them: $x_1+x_2$ (the blocks moving together, middle spring never stretched) swings at $\\omega=\\sqrt{k/m}$, and $x_1-x_2$ (moving opposite, middle spring working hard) at $\\sqrt{3k/m}$. These are the normal modes; any motion is a mix of them.")
+        .heading("Part 1: set up the equations")
         .step("Forces on each block.", format!("{e1},\\ {e2}"))
+        .why("The middle spring is stretched by $x_2-x_1$, so it pulls block 1 forward by $k(x_2-x_1)$ and block 2 back by the same amount.")
+        .heading("Part 2: solve them")
         .step("Normal modes: in step ($\\omega=\\sqrt{k/m}$) and opposite ($\\omega=\\sqrt{3k/m}$).", format!("x_{{1}}+x_{{2}}={}\\cos\\left({w1}\\right),\\ x_{{1}}-x_{{2}}={}\\cos\\left({w2}\\right)", num(a), num(a)))
+        .why("In step, the middle spring does nothing, so each block has only its outer spring: $\\omega^{2}=\\frac{k}{m}$. Opposite, the middle spring stretches twice as much, adding $2k$: $\\omega^{2}=\\frac{3k}{m}$.")
         .step("Half the sum and half the difference.", format!("x_{{1}}={x1}"))
-        .step("And $x_2$ at the time.", format!("x_{{2}}\\left({}\\right)\\approx {}", num(t1), dec(value)));
+        .why("$x_1=\\frac{(x_1+x_2)+(x_1-x_2)}{2}$ and $x_2=\\frac{(x_1+x_2)-(x_1-x_2)}{2}$.")
+        .heading("Part 3: the number")
+        .step("And $x_2$ at the time.", format!("x_{{2}}\\left({}\\right)\\approx {}", num(t1), dec(value)))
+        .verify(
+            "Only block 1 is pulled aside at the start, so $x_2(0)=\\frac{a}{2}(1-1)=0$. Energy then sloshes between the blocks (beats).",
+            "x_{2}\\left(0\\right)=0".to_string(),
+        );
     let defs = vec![
         format!("X\\left(t\\right)={x1}"),
         format!("Y\\left(t\\right)={half}\\left(\\cos\\left({w1}\\right)-\\cos\\left({w2}\\right)\\right)"),
@@ -1262,14 +1383,19 @@ fn drag_projectile(r: &mut Rng) -> Done {
             "Vertically the velocity tends to $-g/k=-{}$ m/s.",
             num(G / k)
         ))
+        .idea("With drag proportional to velocity, $\\vec F=-k m\\vec v$, the horizontal and vertical motions still separate, because each component of drag only depends on that component of velocity. Each direction is a first-order linear equation for its velocity: solve for the velocity, then integrate for the position.")
+        .heading("Part 1: set up the equations")
         .step(
             "Newton's second law per component.",
             format!("{e1},\\ {e2}"),
         )
+        .why("Per unit mass: horizontally only drag $-kx'$; vertically gravity $-g$ and drag $-ky'$.")
+        .heading("Part 2: solve them")
         .step(
             format!("Horizontally: $x'={}e^{{-{ks}t}}$, then integrate.", num(u)),
             format!("x(t)={xsol}"),
         )
+        .why("$x''=-kx'$ means the horizontal speed decays exponentially; it never quite stops, but the distance levels off at $\\frac{u}{k}$.")
         .step(
             format!(
                 "Vertically: $y'=\\left({}+{}\\right)e^{{-{ks}t}}-{}$, then integrate.",
@@ -1283,9 +1409,15 @@ fn drag_projectile(r: &mut Rng) -> Done {
                 num(G / k)
             ),
         )
+        .why("The vertical speed tends to the terminal value $-\\frac{g}{k}$ (falling). The constant is fixed by the launch speed.")
+        .heading("Part 3: the number")
         .step(
             "Put in the time.",
             format!("y\\left({}\\right)\\approx {}", num(t1), dec(value)),
+        )
+        .verify(
+            "With no drag it would be at $wt-\\frac{1}{2}gt^{2}$; drag only takes height away, so the answer must be lower.",
+            format!("y<{}\\cdot{}-4.9\\cdot{}^{{2}}={}", num(w), num(t1), num(t1), num(w * t1 - 4.9 * t1 * t1)),
         );
     let defs = vec![
         format!("X\\left(t\\right)={xsol}"),
@@ -1368,7 +1500,11 @@ fn terminal(r: &mut Rng) -> Done {
         num(vt)
     ))
     .hint("Separate: $\\int\\frac{dv}{v_T^2-v^2}=\\int\\frac{g}{v_T^2}dt$, which gives artanh.")
+    .idea("Quadratic drag $kv^{2}$ grows fast with speed, and the falling object approaches the terminal speed $v_T$ where drag equals weight. The equation $v'=g\\left(1-\\frac{v^{2}}{v_T^{2}}\\right)$ is separable, and partial fractions (or the artanh integral) give $v=v_T\\tanh\\frac{gt}{v_T}$.")
+    .heading("Part 1: set up the equation")
     .step("Newton's second law.", eq)
+    .why("Down is positive: weight $mg$ down, drag $kv^{2}$ up.")
+    .heading("Part 2: solve it")
     .step(
         "Divide by $m$ and separate.",
         format!(
@@ -1377,14 +1513,21 @@ fn terminal(r: &mut Rng) -> Done {
             num(vt * vt)
         ),
     )
+    .why("Setting $v'=0$ gives $v_T^{2}=\\frac{mg}{k}$; dividing by $m$ writes the equation in terms of $v_T$.")
     .step(
         "Integrate: $\\frac{1}{v_T}\\operatorname{artanh}\\frac{v}{v_T}=\\frac{g}{v_T^2}t$.",
         format!("v(t)={sol}"),
     )
+    .why("$\\int\\frac{dv}{v_T^{2}-v^{2}}=\\frac{1}{v_T}\\operatorname{artanh}\\frac{v}{v_T}$, and $v(0)=0$ means no constant.")
+    .heading("Part 3: the number")
     .step(
         "Put in the time.",
         format!("v\\left({}\\right)\\approx {}", num(t1), dec(value)),
-    );
+    )
+    .verify(
+            "Early on $\\tanh x\\approx x$, so $v\\approx gt$ like free fall; later $\\tanh\\to 1$, so $v\\to v_T$.",
+            format!("v\\left({}\\right)<v_T={}", num(t1), num(vt)),
+        );
     let defs = vec![format!("X\\left(t\\right)={sol}")];
     residual_checks(
         &mut b,
@@ -1407,9 +1550,15 @@ fn terminal(r: &mut Rng) -> Done {
 }
 
 fn rocket(r: &mut Rng) -> Done {
-    let m0: f64 = r.pick(&[100.0, 200.0, 500.0]);
-    let al: f64 = r.pick(&[1.0, 2.0, 5.0]);
-    let u: f64 = r.pick(&[200.0, 300.0, 500.0]);
+    // The thrust must beat the weight at the start, or it never lifts off.
+    let (m0, al, u) = loop {
+        let m0: f64 = r.pick(&[100.0, 200.0, 500.0]);
+        let al: f64 = r.pick(&[1.0, 2.0, 5.0]);
+        let u: f64 = r.pick(&[1000.0, 2000.0, 2500.0]);
+        if u * al > 1.5 * G * m0 {
+            break (m0, al, u);
+        }
+    };
     let mut t1: f64 = r.pick(&[10.0, 20.0]);
     while al * t1 > 0.6 * m0 {
         t1 /= 2.0;
@@ -1462,14 +1611,24 @@ fn rocket(r: &mut Rng) -> Done {
     );
     b.hint("Thrust is (burn rate) × (exhaust speed); weight is $m(t)g$.")
         .hint("Divide by $m(t)$: $v'=\\frac{u\\alpha}{m_0-\\alpha t}-g$, then integrate.")
+        .idea("A rocket pushes exhaust backwards and the exhaust pushes it forwards: the thrust is (mass burnt per second) × (exhaust speed). Unlike a car, the rocket gets lighter as it burns, so the same thrust gives more and more acceleration. Dividing by the changing mass and integrating gives the rocket equation with a logarithm, minus the speed lost to gravity.")
+        .heading("Part 1: set up the equation")
         .step("Thrust minus weight equals $m(t)v'$.", eq)
+        .why("Newton's second law for the rocket body: thrust $u\\alpha$ up, weight $m(t)g$ down.")
+        .heading("Part 2: solve it")
         .step(
             "Divide by $m(t)$ and integrate from 0.",
             format!("v(t)={sol}"),
         )
+        .why("$\\int_0^{t}\\frac{u\\alpha}{m_0-\\alpha s}ds=u\\ln\\frac{m_0}{m_0-\\alpha t}$; the gravity part integrates to $gt$.")
+        .heading("Part 3: the number")
         .step(
             "Put in the time.",
             format!("v\\left({}\\right)\\approx {}", num(t1), dec(value)),
+        )
+        .verify(
+            "Lift-off check: the thrust beats the starting weight, so $v'(0)>0$.",
+            format!("{}>9.8\\cdot{}", num(u * al), num(m0)),
         );
     let defs = vec![format!("X\\left(t\\right)={sol}")];
     for t in ["1", "5", "9"] {
@@ -1565,18 +1724,29 @@ fn two_tanks(r: &mut Rng) -> Done {
     );
     b.hint("Each tank: rate in minus rate out; what leaves tank 1 goes into tank 2.")
         .hint("Solve for $A_1$ first, then $A_2$ is first-order linear with $A_1$ as its input.")
+        .idea("Tank 1 receives clean water, so its salt simply drains away exponentially. Everything that leaves tank 1 flows into tank 2, so tank 1's solution is tank 2's input. Tank 2 first fills with salt, then drains: its amount rises, peaks where in = out, and falls.")
+        .heading("Part 1: set up the equations")
         .step("Rates in and out.", format!("{e1},\\ {e2}"))
+        .why("Each outflow carries (amount ÷ volume) × flow rate; tank 1's outflow appears with a plus sign in tank 2's equation.")
+        .heading("Part 2: solve them")
         .step(
             "Tank 1 just drains.",
             format!("A_{{1}}={}e^{{-{}t}}", num(a0), num(k1)),
         )
+        .why("Its equation doesn't involve $A_2$, so solve it on its own.")
         .step(
             "Tank 2, with an integrating factor and $A_2(0)=0$.",
             format!("A_{{2}}(t)={sol}"),
         )
+        .why("$A_2'+k_2A_2=k_1A_1(t)$ is linear with an exponential input, so $A_2$ is a difference of two exponentials, starting at $0$.")
+        .heading("Part 3: the number")
         .step(
             format!("$A_2$ is largest where $A_2'=0$: $k_1e^{{-k_1t}}=k_2e^{{-k_2t}}$."),
             format!("t=\\frac{{\\ln(k_1/k_2)}}{{k_1-k_2}}\\approx {}", dec(tmax)),
+        )
+        .verify(
+            "At the peak, salt enters tank 2 exactly as fast as it leaves, so $A_2'=0$ there.",
+            format!("t_{{max}}=\\frac{{\\ln\\left(k_1/k_2\\right)}}{{k_1-k_2}}\\approx {}", dec(tmax)),
         );
     let defs = vec![
         format!("X\\left(t\\right)={}e^{{-{}t}}", num(a0), num(k1)),
@@ -1644,10 +1814,21 @@ fn pendulum_large(r: &mut Rng) -> Done {
     );
     b.hint("Energy: $\\frac{1}{2}L\\theta'^2=g(\\cos\\theta-\\cos\\theta_0)$ gives $\\theta'$ at each angle.")
         .hint("A quarter period is $\\int_0^{\\theta_0}\\frac{d\\theta}{\\theta'}$, or $T=4\\sqrt{L/g}\\,K(\\sin\\frac{\\theta_0}{2})$.")
+        .idea("For big swings $\\sin\\theta\\approx\\theta$ is no longer good, and the equation has no solution in elementary functions. But energy is conserved, which gives the angular speed at every angle. The time for a quarter swing is then $\\int\\frac{d\\theta}{\\theta'}$, which a substitution turns into the complete elliptic integral $K$. High swings take longer than the small-angle formula says.")
+        .heading("Part 1: set up the equation")
         .step("Newton's second law along the arc.", eq)
+        .why("Gravity's part along the arc is $-mg\\sin\\theta$; with $s=L\\theta$ the mass cancels.")
+        .heading("Part 2: solve it")
         .step("Energy gives the speed at each angle.", format!("\\theta'^{{2}}=\\frac{{2\\cdot 9.8}}{{{}}}\\left(\\cos\\theta-\\cos\\theta_{{0}}\\right)", num(len)))
+        .why("Kinetic energy gained equals the drop in height $L(\\cos\\theta-\\cos\\theta_0)$ times $mg$; it starts from rest at $\\theta_0$.")
         .step("The period is four quarter-swings; with $\\sin\\frac{\\theta}{2}=k\\sin\\phi$, $k=\\sin\\frac{\\theta_0}{2}$, it becomes an elliptic integral.", format!("T=4\\sqrt{{\\frac{{{}}}{{9.8}}}}K\\left({}\\right)\\approx {}", num(len), dec((th0 / 2.0).sin()), dec(period)))
-        .step("Compare: small swings would take", format!("2\\pi\\sqrt{{\\frac{{{}}}{{9.8}}}}\\approx {}", num(len), dec(small)));
+        .why("The substitution removes the square-root blow-up at the turning point, leaving $K(k)=\\int_0^{\\pi/2}\\frac{d\\phi}{\\sqrt{1-k^{2}\\sin^{2}\\phi}}$.")
+        .heading("Part 3: compare")
+        .step("Compare: small swings would take", format!("2\\pi\\sqrt{{\\frac{{{}}}{{9.8}}}}\\approx {}", num(len), dec(small)))
+        .verify(
+            "The large-swing period is longer than $2\\pi\\sqrt{L/g}$, because near the top the bob moves slowly.",
+            format!("{}>{}", dec(period), dec(small)),
+        );
     b.motion = Some(motion(
         "pendulum",
         vec![len],
@@ -1712,10 +1893,21 @@ fn resonance(r: &mut Rng) -> Done {
     );
     b.hint("The steady state is $x_p=A\\cos(\\Omega t-\\delta)$.")
         .hint("Put $x_p$ in: $A=\\frac{F_0}{\\sqrt{(k-m\\Omega^2)^2+(c\\Omega)^2}}$; maximise it by minimising the root.")
+        .idea("Driven at frequency $\\Omega$, a damped spring settles into a steady oscillation at that frequency, whatever the start. Its amplitude depends on how close $\\Omega$ is to the natural frequency: the spring term $k-m\\Omega^{2}$ nearly cancels there, so only damping limits the response. That peak is resonance.")
+        .heading("Part 1: set up the equation")
         .step("Newton's second law.", eq)
+        .why("Spring $-kx$, damping $-cx'$, and the periodic push $F_0\\cos\\Omega t$.")
+        .heading("Part 2: the amplitude")
         .step("Steady-state amplitude.", format!("A=\\frac{{{}}}{{\\sqrt{{\\left({}-{}\\Omega^{{2}}\\right)^{{2}}+\\left({}\\Omega\\right)^{{2}}}}}}", num(f0), num(k), num(m), num(c)))
+        .why("Put $x_p=A\\cos(\\Omega t-\\delta)$ in: the cosine and sine parts give $(k-m\\Omega^{2})$ and $c\\Omega$, which add like the sides of a right triangle.")
         .step(format!("At $\\Omega={}$.", num(om)), format!("A=\\frac{{{}}}{{\\sqrt{{{}}}}}\\approx {}", num(f0), num(inside), dec(a)))
-        .step("The root is smallest where its derivative in $\\Omega^2$ is 0.", format!("\\Omega^{{2}}=\\frac{{k}}{{m}}-\\frac{{c^{{2}}}}{{2m^{{2}}}}={}", num(wr2)));
+        .heading("Part 3: the peak")
+        .step("The root is smallest where its derivative in $\\Omega^2$ is 0.", format!("\\Omega^{{2}}=\\frac{{k}}{{m}}-\\frac{{c^{{2}}}}{{2m^{{2}}}}={}", num(wr2)))
+        .verify(
+            "With no damping the peak would be at the natural frequency $\\frac{k}{m}$; damping moves it a little lower.",
+            format!("\\Omega^{{2}}={}<\\frac{{k}}{{m}}={}", num(wr2), num(k / m)),
+        )
+        .why("Write the square as a quadratic in $\\Omega^{2}$ and find its vertex. Damping shifts the peak slightly below $\\sqrt{k/m}$.");
     let wd = om;
     let ph = (c * wd).atan2(k - m * wd * wd);
     b.motion = Some(motion(
@@ -1774,10 +1966,21 @@ fn orbit(r: &mut Rng) -> Done {
     );
     b.hint("Energy per unit mass $\\frac{v^2}{2}-\\frac{GM}{r}=-\\frac{GM}{2a}$ gives the semi-major axis $a$.")
         .hint("Kepler's third law in these units: $T^2=a^3$. The start is one end of the ellipse; the other end is $2a-1$ away.")
+        .idea("Gravity pulls towards the sun with strength $\\frac{GM}{r^{2}}$, and the orbit is an ellipse. Two conserved quantities do the work: energy fixes the semi-major axis $a$ (the vis-viva equation), and Kepler's third law then gives the period. In units of AU and years, $GM=4\\pi^{2}$ and $T^{2}=a^{3}$.")
+        .heading("Part 1: set up the equations")
         .step("Gravity points to the origin with size $GM/r^2$.", format!("{e1},\\ {e2}"))
+        .why("The force is $-\\frac{GM}{r^{2}}$ along $\\frac{\\vec r}{r}$, so each component is $-GM\\frac{x}{r^{3}}$.")
+        .heading("Part 2: the orbit's size")
         .step("Vis-viva at the start: $v^2=GM\\left(\\frac{2}{r}-\\frac{1}{a}\\right)$.", format!("a=\\frac{{1}}{{2-{}}}={}", num(f * f), dec(a)))
+        .why("At $r=1$ with speed $v=f\\cdot 2\\pi$, $v^{2}=4\\pi^{2}\\left(2-\\frac{1}{a}\\right)$ gives $\\frac{1}{a}=2-f^{2}$.")
         .step("Kepler's third law.", format!("T=a^{{\\frac{{3}}{{2}}}}\\approx {}", dec(period)))
-        .step("The start is at one end of the major axis.", format!("r=2a-1\\approx {}", dec(other)));
+        .why("$T^{2}=\\frac{4\\pi^{2}}{GM}a^{3}=a^{3}$ in these units.")
+        .heading("Part 3: the other end")
+        .step("The start is at one end of the major axis.", format!("r=2a-1\\approx {}", dec(other)))
+        .verify(
+            format!("Launched {} than circular speed, the planet is at its {} point, so the far end is {}.", if f > 1.0 { "faster" } else { "slower" }, if f > 1.0 { "closest" } else { "farthest" }, if f > 1.0 { "further out" } else { "further in" }),
+            format!("r={}", dec(other)),
+        );
     b.motion = Some(motion(
         "path",
         vec![1.0],
@@ -1831,9 +2034,20 @@ fn predator_prey(r: &mut Rng) -> Done {
     );
     b.hint("Equilibrium: both rates are 0 with $x,y\\neq0$.")
         .hint("There is no formula for $x(t)$: step the system forward numerically (RK4, or an ODE row in the calculator).")
+        .idea("In the Lotka-Volterra model rabbits $x$ grow on their own and are eaten when they meet foxes (the $xy$ term); foxes die out on their own and grow by eating. The equations have no formula solution, but they have an equilibrium where both stay constant, and the populations cycle around it. A number at a given time needs a numerical method.")
+        .heading("Part 1: set up the equations")
         .step("The model.", format!("{e1},\\ {e2}"))
+        .why("Meetings between rabbits and foxes happen at a rate proportional to $xy$: that term takes rabbits away and adds foxes.")
+        .heading("Part 2: the equilibrium")
         .step("$y'=0$ with $y\\ne0$ gives $x=c/d$; $x'=0$ gives $y=a/b$.", format!("\\left(x,y\\right)=\\left({},{}\\right)", num(c / d), num(a / bb)))
-        .step("Numerically (RK4, small steps).", format!("x\\left({}\\right)\\approx {}", num(t1), dec(value)));
+        .why("At the equilibrium both rates are $0$; the populations circle around this point.")
+        .heading("Part 3: the number")
+        .step("Numerically (RK4, small steps).", format!("x\\left({}\\right)\\approx {}", num(t1), dec(value)))
+        .verify(
+            "Conserved quantity check: $V=dx-c\\ln x+by-a\\ln y$ stays the same along the solution, which is why the orbits are closed loops.",
+            format!("x\\left({}\\right)\\approx {}", num(t1), dec(value)),
+        )
+        .why("RK4 takes four slope samples per step and combines them; with small steps it is very accurate for smooth equations like these.");
     b.motion = Some(motion(
         "plot",
         vec![],
@@ -1933,11 +2147,22 @@ fn coupled3(r: &mut Rng) -> Done {
     );
     b.hint("The matrix of the system is $\\frac{k}{m}$ times $\\begin{pmatrix}-2&1&0\\\\1&-2&1\\\\0&1&-2\\end{pmatrix}$.")
         .hint("Its eigenvalues are $-(2-\\sqrt2)$, $-2$, $-(2+\\sqrt2)$ with eigenvectors $(1,\\sqrt2,1)$, $(1,0,-1)$, $(1,-\\sqrt2,1)$.")
+        .idea("Three equal masses joined by four equal springs have three normal modes: shapes that move in step at a single frequency. They come from the eigenvectors of the stiffness matrix: $(1,\\sqrt2,1)$ all together (slowest), $(1,0,-1)$ ends opposite with the middle still, and $(1,-\\sqrt2,1)$ alternating (fastest). Split the start into modes, let each swing at its own frequency, and add.")
+        .heading("Part 1: set up the equations")
         .step("Newton's second law for each block.", e.join(",\\ "))
+        .why("Each inner spring stretches by the difference of its neighbours' displacements; the outer springs by $x_1$ and $-x_3$.")
+        .heading("Part 2: solve them")
         .step("Normal modes: $\\omega^2=\\frac{k}{m}(2-\\sqrt2),\\ 2\\frac{k}{m},\\ \\frac{k}{m}(2+\\sqrt2)$.", format!("\\omega={}\\sqrt{{2-\\sqrt{{2}}}},\\ {}\\sqrt{{2}},\\ {}\\sqrt{{2+\\sqrt{{2}}}}", sc, sc, sc))
+        .why("The matrix is $\\frac{k}{m}\\begin{pmatrix}2&-1&0\\\\-1&2&-1\\\\0&-1&2\\end{pmatrix}$, with eigenvalues $2-\\sqrt2$, $2$, $2+\\sqrt2$.")
         .step("Write the start as a mix of the modes.", format!("\\left({},0,0\\right)=\\frac{{{}}}{{4}}\\left(1,\\sqrt{{2}},1\\right)+\\frac{{{}}}{{2}}\\left(1,0,-1\\right)+\\frac{{{}}}{{4}}\\left(1,-\\sqrt{{2}},1\\right)", num(a), num(a), num(a), num(a)))
+        .why("The modes are orthogonal, so each weight is (start · mode) ÷ (mode · mode).")
         .step("Each mode swings at its own frequency.", format!("x_{{1}}={x1},\\ x_{{3}}={x3}"))
-        .step("Put in the time.", format!("x_{{3}}\\left({}\\right)\\approx {}", num(t1), dec(value)));
+        .heading("Part 3: the number")
+        .step("Put in the time.", format!("x_{{3}}\\left({}\\right)\\approx {}", num(t1), dec(value)))
+        .verify(
+            "At $t=0$ every cosine is $1$, so $x_3(0)=\\frac{a}{4}-\\frac{a}{2}+\\frac{a}{4}=0$: only block 1 was pulled aside.",
+            "x_{3}\\left(0\\right)=0".to_string(),
+        );
     let defs = vec![
         format!("X\\left(t\\right)={x1}"),
         format!("Y\\left(t\\right)=\\frac{{{}\\sqrt{{2}}}}{{4}}\\left(\\cos\\left({}\\right)-\\cos\\left({}\\right)\\right)", num(a), wl[0], wl[2]),
@@ -2031,9 +2256,20 @@ fn double_pendulum(r: &mut Rng) -> Done {
     );
     b.hint("With masses $m$ and lengths $L$: $T=\\frac{1}{2}mL^2\\left(2\\theta_1'^2+\\theta_2'^2+2\\theta_1'\\theta_2'\\cos(\\theta_1-\\theta_2)\\right)$, $V=-mgL(2\\cos\\theta_1+\\cos\\theta_2)$.")
         .hint("Solve the two equations for $\\theta_1''$ and $\\theta_2''$ at each step, then step forward with RK4.")
+        .idea("A double pendulum is a classic chaotic system: tiny changes in the start grow quickly, and there is no formula for the motion. Lagrange's method gives the equations most cleanly: write the kinetic and potential energy in the two angles and apply $\\frac{d}{dt}\\frac{\\partial L}{\\partial\\theta'}=\\frac{\\partial L}{\\partial\\theta}$. Then solve numerically.")
+        .heading("Part 1: set up the equations")
         .step("Lagrange's equations, divided by $mL^2$.", format!("{e1},\\ {e2}"))
+        .why("Forces in the rods never have to be found: Lagrange's equations only use energies, and the rods do no work.")
+        .heading("Part 2: solve them")
         .step("They are linear in $\\theta_1''$, $\\theta_2''$: solve that 2×2 system each step (its determinant is $2-\\cos^2(\\theta_1-\\theta_2)>0$).", "\\theta_{1}''=\\frac{r_{1}-\\cos\\left(\\Delta\\right)r_{2}}{2-\\cos^{2}\\left(\\Delta\\right)}")
-        .step("Numerically (RK4, small steps).", format!("\\theta_{{1}}\\left({}\\right)\\approx {}", num(t1), dec(value)));
+        .why("Both angular accelerations appear in both equations, so solve the pair at each step. The determinant never vanishes, so this always works.")
+        .heading("Part 3: the number")
+        .step("Numerically (RK4, small steps).", format!("\\theta_{{1}}\\left({}\\right)\\approx {}", num(t1), dec(value)))
+        .verify(
+            "Energy check: with no friction, $T+V$ stays at its starting value; a good numerical solution keeps it nearly constant.",
+            format!("\\theta_{{1}}\\left({}\\right)\\approx {}", num(t1), dec(value)),
+        )
+        .why("Because of chaos, the step size matters more here than usual: halving it should not change the answer to the digits shown.");
     b.motion = Some(motion(
         "double",
         vec![len, len],
@@ -2104,9 +2340,20 @@ fn two_loop(r: &mut Rng) -> Done {
     );
     b.hint("Each loop: the battery's voltage equals the drops $L I'$ and $R\\times$(current through it) around it.")
         .hint("In the steady state the inductors carry no voltage ($I'=0$).")
+        .idea("Treat each loop with Kirchhoff's voltage law, using loop currents: the shared resistor carries the difference $I_1-I_2$. That gives two coupled first-order equations because of the inductors. Long after switching on, the currents stop changing, the inductors act like plain wires, and the circuit becomes simple resistor arithmetic.")
+        .heading("Part 1: set up the equations")
         .step("Kirchhoff's voltage law, loop by loop.", format!("{e1},\\ {e2}"))
+        .why("Inductor voltage $LI'$, resistor voltage $R\\times$(current through it); the shared resistor sees $I_1-I_2$.")
+        .heading("Part 2: the steady state")
         .step("Steady state: $I'=0$.", format!("{}\\left(I_{{1}}-I_{{2}}\\right)={},\\ {}I_{{2}}={}\\left(I_{{1}}-I_{{2}}\\right)\\Rightarrow I_{{2}}={},\\ I_{{1}}={}", num(rr), num(v), num(r2), num(rr), num(v / r2), num(i1)))
-        .step("A linear system with constant input: eigenvalues of its matrix, or step it numerically.", format!("I_{{2}}\\left({}\\right)\\approx {}", num(t1), dec(value)));
+        .why("With $I'=0$ the equations are algebraic: solve the two linear equations.")
+        .heading("Part 3: the number")
+        .step("A linear system with constant input: eigenvalues of its matrix, or step it numerically.", format!("I_{{2}}\\left({}\\right)\\approx {}", num(t1), dec(value)))
+        .verify(
+            format!("Sense check: $I_2$ starts at $0$ (inductors stop the current jumping) and heads for its steady value {}.", num(v / r2)),
+            format!("I_{{2}}\\left(0\\right)=0,\\ I_{{2}}\\to {}", num(v / r2)),
+        )
+        .why("$\\vec I'=A\\vec I+\\vec b$: the solution is the steady state plus a mix of $e^{\\lambda t}$ terms from the eigenvalues of $A$, all negative, so it settles.");
     b.motion = Some(motion(
         "plot",
         vec![],

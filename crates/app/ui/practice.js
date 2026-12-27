@@ -598,18 +598,7 @@
         staticMath(span('', ans), answerLatex(parts(p)[0]));
       }
     }
-    if (c.state.solution) {
-      var box2 = div('dsolve daily-dsolve', rev);
-      var list = document.createElement('ol');
-      list.className = 'dsolve-steps';
-      (p.steps || []).forEach(function (stp) {
-        var li = document.createElement('li');
-        if (stp.note) richText(div('note', li), stp.note);
-        if (stp.latex) staticMath(span('', div('math', li)), stp.latex);
-        list.appendChild(li);
-      });
-      box2.appendChild(list);
-    }
+    if (c.state.solution) drawSolution(p, rev);
     el.classList.toggle('practice-right', !!c.state.solved);
     el.classList.toggle('practice-missed', !!(c.attempt && c.attempt.status === 'missed'));
     el.classList.toggle('practice-locked', !!c.state.locked);
@@ -618,6 +607,44 @@
       if (f && f[focusAt[1]]) f[focusAt[1]].focus();
     } else if (workingFocus != null && workingFocus >= 0 && c.state.working && c.state.working.fields[workingFocus]) {
       c.state.working.fields[workingFocus].focus();
+    }
+  }
+
+  // The worked solution: the key idea, the steps (each with why it's the
+  // right move), headed by part, and how to check the answer.
+  function drawSolution(p, parent) {
+    var box = div('dsolve daily-dsolve practice-solution', parent);
+    if (p.idea) {
+      var idea = div('practice-idea', box);
+      span('practice-sol-label', idea, 'The idea');
+      richText(div('', idea), p.idea);
+    }
+    var list = null;
+    (p.steps || []).forEach(function (stp) {
+      if (stp.heading) {
+        richText(div('practice-sol-heading', box), stp.note);
+        list = null;
+        return;
+      }
+      if (!list) {
+        list = document.createElement('ol');
+        list.className = 'dsolve-steps';
+        box.appendChild(list);
+      }
+      var li = document.createElement('li');
+      if (stp.note) richText(div('note', li), stp.note);
+      if (stp.latex) staticMath(span('', div('math', li)), stp.latex);
+      if (stp.why) richText(div('practice-why', li), stp.why);
+      list.appendChild(li);
+    });
+    if ((p.verify || []).length) {
+      var v = div('practice-verify', box);
+      span('practice-sol-label', v, 'Check the answer');
+      p.verify.forEach(function (stp) {
+        var row = div('practice-verify-row', v);
+        if (stp.note) richText(div('note', row), stp.note);
+        if (stp.latex) staticMath(span('', div('math', row)), stp.latex);
+      });
     }
   }
 

@@ -85,11 +85,9 @@ pub fn problem_json(p: &Problem) -> Value {
             Line::Math(m) => json!({ "type": "math", "latex": m }),
         })
         .collect();
-    let steps: Vec<Value> = p
-        .steps
-        .iter()
-        .map(|s| json!({ "note": s.note, "latex": s.latex }))
-        .collect();
+    let step = |s: &practice::Step| json!({ "note": s.note, "latex": s.latex, "why": s.why, "heading": s.heading });
+    let steps: Vec<Value> = p.steps.iter().map(step).collect();
+    let verify: Vec<Value> = p.verify.iter().map(step).collect();
     json!({
         "template": p.template,
         "seed": p.seed,
@@ -102,6 +100,8 @@ pub fn problem_json(p: &Problem) -> Value {
         "value": p.value,
         "hints": p.hints,
         "steps": steps,
+        "idea": p.idea,
+        "verify": verify,
         "scene": p.scene.as_ref().map(crate::physics::scene_json),
         "parts": parts_json(p),
         "graph": p.graph.as_ref().map(|g| json!({

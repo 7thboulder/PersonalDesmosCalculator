@@ -295,9 +295,18 @@ fn heat_sines(r: &mut Rng) -> Done {
     );
     b.hint("Separate variables: each $\\sin(n\\pi x/L)$ decays on its own at rate $k(n\\pi/L)^2$.")
         .hint("The start is already a sum of two modes, so the solution is the same sum with each mode's decay.")
+        .idea("Separation of variables looks for solutions $X(x)T(t)$. The zero ends force $X$ to be a sine that fits a whole number of half-waves in the rod, and each such mode decays at its own rate, faster for more wiggles. Since the equation is linear, a start made of a few sine modes just evolves mode by mode.")
+        .heading("Part 1: find u")
         .step("Separation of variables: $u=X(x)T(t)$ gives $X''=-\\lambda X$, $T'=-k\\lambda T$, with $X(0)=X(L)=0$.", "X_{n}=\\sin\\left(\\frac{n\\pi x}{L}\\right),\\ T_{n}=e^{-k\\left(\\frac{n\\pi}{L}\\right)^{2}t}")
+        .why("Putting $XT$ in and dividing by $kXT$ gives $\\frac{T'}{kT}=\\frac{X''}{X}$; one side depends only on $t$ and the other only on $x$, so both equal a constant $-\\lambda$.")
         .step("Match the start term by term.", format!("u(x,t)={sol}"))
-        .step("Put in the point.", format!("u\\approx {}", dec(value)));
+        .why("At $t=0$ every exponential is $1$, so each sine in the start keeps its coefficient and gets its own decay factor.")
+        .heading("Part 2: the value")
+        .step("Put in the point.", format!("u\\approx {}", dec(value)))
+        .verify(
+            "Check: each term solves the heat equation ($u_t$ and $ku_{xx}$ both give the same multiple), is $0$ at both ends, and the sum is the start at $t=0$.",
+            format!("u\\approx {}", dec(value)),
+        );
     pde_checks(
         &mut b,
         "x,t",
@@ -396,6 +405,8 @@ fn wave_sines(r: &mut Rng) -> Done {
     );
     b.hint("The wave speed is $c=\\sqrt{T/\\rho}$.")
         .hint("A single mode $\\sin(n\\pi x/L)$ released from rest swings as $\\cos(cn\\pi t/L)$.")
+        .idea("The wave equation comes from Newton's law on a small piece of string: the tension pulls harder where the string is more curved, so $u_{tt}=c^{2}u_{xx}$ with $c=\\sqrt{T/\\rho}$. Separating variables gives standing waves $\\sin(kx)\\cos(ckt)$; a start that is one mode stays that shape and just oscillates.")
+        .heading("Part 1: find u")
         .step(
             "Newton's second law on a small piece of string.",
             format!(
@@ -405,11 +416,18 @@ fn wave_sines(r: &mut Rng) -> Done {
                 num(c)
             ),
         )
+        .why("The vertical part of the tension changes along the piece by $Tu_{xx}dx$, and that accelerates mass $\\rho\\,dx$.")
         .step(
             "Separate variables; the start is one mode, from rest.",
             format!("u(x,t)={sol}"),
         )
-        .step("Put in the point.", format!("u\\approx {}", dec(value)));
+        .why("From rest means $u_t(x,0)=0$, so only the cosine in time appears.")
+        .heading("Part 2: the value")
+        .step("Put in the point.", format!("u\\approx {}", dec(value)))
+        .verify(
+            "At $t=0$ the cosine is $1$, giving back the starting shape.",
+            format!("u\\left(x,0\\right)={shape}"),
+        );
     pde_checks(
         &mut b,
         "x,t",
@@ -485,12 +503,21 @@ fn transport(r: &mut Rng) -> Done {
     );
     b.hint("Along lines $x-ct=$ constant, $u$ doesn't change.")
         .hint("So $u(x,t)=f(x-ct)$: the start slides along at speed $c$.")
+        .idea("$u_t+cu_x=0$ says $u$ doesn't change for an observer moving at speed $c$: along the lines $x-ct=\\text{const}$ (the characteristics), $\\frac{du}{dt}=u_t+cu_x=0$. So the starting shape slides along unchanged at speed $c$.")
+        .heading("Part 1: find u")
         .step(
             "Characteristics: $\\frac{dx}{dt}=c$, and $\\frac{du}{dt}=0$ along them.",
             format!("x-{}=\\text{{const}}", times(c, "t")).replace("--", "+"),
         )
+        .why("By the chain rule, along a path with $x'=c$, $\\frac{d}{dt}u(x(t),t)=u_x c+u_t$, which is $0$ by the equation.")
         .step("Carry the start along.", format!("u(x,t)={sol}"))
-        .step("Put in the point.", format!("u\\approx {}", dec(value)));
+        .why("The value at $(x,t)$ is the starting value at the foot of the line through it, $x-ct$.")
+        .heading("Part 2: the value")
+        .step("Put in the point.", format!("u\\approx {}", dec(value)))
+        .verify(
+            "Put it back in: $u_t=-cf'(x-ct)$ and $u_x=f'(x-ct)$, so $u_t+cu_x=0$.",
+            format!("u\\left({},{}\\right)=f\\left({}\\right)", num(x1), num(t1), num(x1 - c * t1)),
+        );
     pde_checks(
         &mut b,
         "x,t",
@@ -580,10 +607,19 @@ fn heat_insulated(r: &mut Rng) -> Done {
     );
     b.hint("With insulated ends the modes are cosines, $\\cos(n\\pi x/L)$, including the constant $n=0$.")
         .hint("No heat escapes, so the rod settles to the average starting temperature.")
+        .idea("Insulated ends mean no heat flows out: $u_x=0$ there. That picks cosine modes instead of sines, including the constant mode $n=0$, which never decays. So the rod's average temperature stays the same forever, while every wiggle around it dies out.")
+        .heading("Part 1: find u")
         .step("Separate variables with $X'(0)=X'(L)=0$: $X_{n}=\\cos\\frac{n\\pi x}{L}$, $n=0,1,2,…$", "X_{0}=1,\\ X_{n}=\\cos\\left(\\frac{n\\pi x}{L}\\right)")
+        .why("$X'=0$ at both ends allows $\\cos\\frac{n\\pi x}{L}$ (slope $0$ at $0$ and $L$), and $\\lambda=0$ gives the constant.")
         .step("Match the start; the constant term doesn't decay.", format!("u(x,t)={sol}"))
+        .why("The constant has $\\lambda=0$, so its time factor is $e^{0}=1$.")
         .step("Put in the point.", format!("u\\approx {}", dec(value)))
-        .step("As $t\\to\\infty$ only the constant is left.", format!("u\\to {}", num(a)));
+        .heading("Part 2: the value")
+        .step("As $t\\to\\infty$ only the constant is left.", format!("u\\to {}", num(a)))
+        .verify(
+            "Heat is conserved: the average over the rod is the constant term at every time.",
+            format!("\\frac{{1}}{{L}}\\int_{{0}}^{{L}}u\\,dx={}", num(a)),
+        );
     pde_checks(
         &mut b,
         "x,t",
@@ -692,9 +728,18 @@ fn dalembert(r: &mut Rng) -> Done {
     );
     b.hint("d'Alembert: $u=\\frac{f(x-ct)+f(x+ct)}{2}+\\frac{1}{2c}\\int_{x-ct}^{x+ct}g(s)\\,ds$.")
         .hint(format!("Here $c={}$.", num(c)))
+        .idea("On an infinite string, the wave equation's general solution is two shapes travelling in opposite directions at speed $c$: $u=F(x-ct)+G(x+ct)$. Fitting the starting shape $f$ and starting velocity $g$ gives d'Alembert's formula: the shape splits into two halves moving apart, and the velocity adds an averaged integral.")
+        .heading("Part 1: find u")
         .step("d'Alembert's formula.", "u=\\frac{f\\left(x-ct\\right)+f\\left(x+ct\\right)}{2}+\\frac{1}{2c}\\int_{x-ct}^{x+ct}g\\left(s\\right)ds")
+        .why("In the variables $\\xi=x-ct$, $\\eta=x+ct$, the equation becomes $u_{\\xi\\eta}=0$, so $u$ is a function of $\\xi$ plus a function of $\\eta$.")
         .step("Put in $f$ and $g$ and integrate.", format!("u(x,t)={sol}"))
-        .step("Put in the point.", format!("u\\approx {}", dec(value)));
+        .why("The integral of $g$ over $[x-ct,x+ct]$ collects the initial velocity that has had time to reach $x$.")
+        .heading("Part 2: the value")
+        .step("Put in the point.", format!("u\\approx {}", dec(value)))
+        .verify(
+            "At $t=0$ the two halves of $f$ add back to $f$, and the integral over a zero-width interval is $0$.",
+            "u\\left(x,0\\right)=f\\left(x\\right)".to_string(),
+        );
     pde_checks(
         &mut b,
         "x,t",
@@ -773,6 +818,8 @@ fn characteristics(r: &mut Rng) -> Done {
         "So $x=x_{{0}}e^{{{}}}$ and $u$ is constant along each: $u=f(x_0)$.",
         times(a, "t")
     ))
+    .idea("A first-order equation $u_t+a(x)u_x=0$ is solved by characteristics: curves along which $u$ is constant. Here they satisfy $\\frac{dx}{dt}=-ax$, so they shrink (or grow) exponentially towards $0$. Follow the curve through $(x,t)$ back to $t=0$ and read off the starting value.")
+    .heading("Part 1: find u")
     .step(
         "Characteristic curves.",
         format!(
@@ -780,11 +827,18 @@ fn characteristics(r: &mut Rng) -> Done {
             times(a, "x")
         ),
     )
+    .why("Along a curve with $x'=a(x)$, $\\frac{d}{dt}u=u_t+x'u_x=0$; solving $x'=-ax$ gives $x=x_0e^{-at}$.")
     .step(
         "$u$ keeps its starting value along each curve.",
         format!("u(x,t)={sol}"),
     )
-    .step("Put in the point.", format!("u\\approx {}", dec(value)));
+    .why("So $u(x,t)=f(x_0)$ with $x_0=xe^{at}$ found by running the curve backwards.")
+    .heading("Part 2: the value")
+    .step("Put in the point.", format!("u\\approx {}", dec(value)))
+    .verify(
+            "Put it back in: $u_t=af'\\cdot xe^{at}$ and $-axu_x=-ax\\cdot f'e^{at}$ cancel.",
+            format!("u\\approx {}", dec(value)),
+        );
     pde_checks(
         &mut b,
         "x,t",
@@ -821,7 +875,11 @@ fn heat_steady(r: &mut Rng) -> Done {
     } else {
         "\\frac{\\pi x}{2}".to_string()
     };
-    let steady = format!("{}{}", num(t_left), plus_times(slope, "x"));
+    let steady = if t_left == 0.0 {
+        times(slope, "x")
+    } else {
+        format!("{}{}", num(t_left), plus_times(slope, "x"))
+    };
     let rate = k * (PI / len).powi(2);
     let rate_tex = if len == 1.0 {
         times(k, "\\pi^{2}t")
@@ -886,10 +944,20 @@ fn heat_steady(r: &mut Rng) -> Done {
     );
     b.hint("The steady state has $u_{xx}=0$: a straight line between the end temperatures.")
         .hint("Subtract it: $v=u-u_s$ has zero ends and solves the heat equation, so it is a sum of decaying sine modes.")
+        .idea("With the ends held at different temperatures, the rod settles to a straight-line steady state (where $u_t=0$, so $u''=0$). Subtract it: the difference $v=u-u_s$ has zero ends and solves the plain heat equation, so it decays mode by mode. Solution = steady state + decaying transient.")
+        .heading("Part 1: find u")
         .step("Heat equation.", eq.clone())
+        .why("$k$ is the diffusivity: heat flows from hot to cold at a rate set by the curvature of the temperature profile.")
         .step("Steady state: $u_s''=0$ with the end values.", format!("u_{{s}}={steady}"))
+        .why("A function with $u''=0$ is a straight line; the end temperatures fix it.")
         .step("$v=u-u_s$ starts as one sine mode and decays.", format!("u(x,t)={sol}"))
-        .step("Put in the middle.", format!("u\\approx {}", dec(value)));
+        .why("$v(x,0)=f(x)-u_s(x)$ is a single sine here, so it keeps its shape and decays at rate $k\\left(\\frac{\\pi}{L}\\right)^{2}$.")
+        .heading("Part 2: the value")
+        .step("Put in the middle.", format!("u\\approx {}", dec(value)))
+        .verify(
+            "As $t\\to\\infty$ the transient vanishes and the middle tends to the average of the two ends.",
+            format!("u\\left(\\frac{{L}}{{2}},\\infty\\right)={}", num((t_left + t_right) / 2.0)),
+        );
     pde_checks(
         &mut b,
         "x,t",
@@ -998,20 +1066,30 @@ fn heat_fourier(r: &mut Rng) -> Done {
     );
     b.hint("$b_n=\\frac{2}{\\pi}\\int_0^\\pi f(x)\\sin(nx)\\,dx$.")
         .hint("At $t>0$ the terms shrink like $e^{-kn^2t}$, so a few terms give 4 decimal places.")
+        .idea("When the start isn't a single sine, expand it in a Fourier sine series: any reasonable shape on $[0,\\pi]$ with zero ends is a sum of $\\sin(nx)$ modes. Each mode then decays independently like $e^{-kn^{2}t}$. Higher modes die out fast, so after a short time only the first few terms matter.")
+        .heading("Part 1: find u")
         .step(
             "Separation of variables with zero ends.",
             format!("u=\\sum_{{n=1}}^{{\\infty}}b_{{n}}e^{{-{decay}}}\\sin\\left(nx\\right)"),
         )
+        .why("Same modes as for a single sine; linearity lets us add infinitely many of them.")
         .step(
             "The sine coefficients of the start.",
             format!(
                 "b_{{n}}=\\frac{{2}}{{\\pi}}\\int_{{0}}^{{\\pi}}{f}\\sin\\left(nx\\right)dx={bn}"
             ),
         )
+        .why("The sines are orthogonal on $[0,\\pi]$: $\\int_0^{\\pi}\\sin mx\\sin nx\\,dx=0$ for $m\\ne n$ and $\\frac{\\pi}{2}$ for $m=n$, which is where the $\\frac{2}{\\pi}$ comes from. The integral is done by parts.")
+        .heading("Part 2: the value")
         .step(
             "Sum the series at the point.",
             format!("u\\left({x1t},{}\\right)\\approx {}", num(t1), dec(value)),
-        );
+        )
+        .verify(
+            "The first term alone is already close: the $n=1$ mode dominates once $t$ is not tiny.",
+            format!("u\\approx {}", dec(value)),
+        )
+        .why("The terms shrink like $e^{-kn^{2}t}$, so a handful of terms is plenty; at $x=\\frac{\\pi}{2}$ the even modes vanish.");
     for n in ["1", "2", "3"] {
         b.checks(
             vec![format!(
@@ -1080,9 +1158,18 @@ fn wave_plucked(r: &mut Rng) -> Done {
     );
     b.hint("$b_n=2\\int_0^1 f(x)\\sin(n\\pi x)\\,dx$; split the integral at the peak.")
         .hint("The series converges slowly. d'Alembert's formula with the odd, period-2 extension of the shape gives the exact value.")
+        .idea("A plucked string starts as a triangle and at rest. You can expand the triangle in sine modes, but there's a shortcut: d'Alembert's picture. The triangle splits into two half-size triangles moving apart at speed $c$, reflecting (upside down) at the fixed ends. That is the odd periodic extension $F$ travelling both ways.")
+        .heading("Part 1: find u")
         .step("Separation of variables, released from rest.", "u=\\sum_{n=1}^{\\infty}b_{n}\\cos\\left(cn\\pi t\\right)\\sin\\left(n\\pi x\\right)")
+        .why("Zero ends give $\\sin(n\\pi x)$, and from rest only $\\cos(cn\\pi t)$ in time.")
         .step("The sine coefficients.", format!("b_{{n}}={bn}"))
-        .step("The same solution as two half-waves moving apart: $u=\\frac{F(x-ct)+F(x+ct)}{2}$, $F$ the odd periodic extension.", format!("u\\left({},{}\\right)=\\frac{{F\\left({}\\right)+F\\left({}\\right)}}{{2}}={}", num(x1), num(t1), num(x1 - c * t1), num(x1 + c * t1), num(value)));
+        .why("The triangle is symmetric about the middle, so the even modes vanish: $\\sin\\frac{n\\pi}{2}=0$ for even $n$.")
+        .heading("Part 2: the value, the quick way")
+        .step("The same solution as two half-waves moving apart: $u=\\frac{F(x-ct)+F(x+ct)}{2}$, $F$ the odd periodic extension.", format!("u\\left({},{}\\right)=\\frac{{F\\left({}\\right)+F\\left({}\\right)}}{{2}}={}", num(x1), num(t1), num(x1 - c * t1), num(x1 + c * t1), num(value)))
+        .verify(
+            "The series and d'Alembert must agree; summing the first few series terms gives the same value to the digits shown.",
+            format!("u\\approx {}", num(value)),
+        );
     b.checks(
         vec![format!(
             "2\\int_{{0}}^{{1}}{f0}\\sin\\left(3\\pi x\\right)dx"
@@ -1155,9 +1242,18 @@ fn laplace_rect(r: &mut Rng) -> Done {
     );
     b.hint("Separate: $X''=-\\lambda X$ with zero sides gives $\\sin(n\\pi x)$; then $Y''=n^2\\pi^2Y$ with $Y(0)=0$ gives $\\sinh(n\\pi y)$.")
         .hint("Scale so the top edge matches.")
+        .idea("Laplace's equation $u_{xx}+u_{yy}=0$ describes a steady state, such as the temperature of a plate whose edges are held fixed. Separating variables, a sine in $x$ (to vanish on the sides) must pair with $\\sinh$ in $y$ (to vanish on the bottom). The top edge's data picks which modes appear.")
+        .heading("Part 1: find u")
         .step("Separation of variables.", "u=\\sum b_{n}\\sin\\left(n\\pi x\\right)\\sinh\\left(n\\pi y\\right)")
+        .why("$\\frac{X''}{X}=-\\frac{Y''}{Y}$; $X=\\sin(n\\pi x)$ forces $Y''=n^{2}\\pi^{2}Y$, and $Y(0)=0$ gives $\\sinh$.")
         .step("Only one mode is on the top edge; divide by its sinh there.", format!("u(x,y)={sol}"))
-        .step("Put in the point.", format!("u\\approx {}", dec(value)));
+        .why("At the top $y=H$ the series must equal the given data; with one sine there, only that $n$ survives, with $b_n\\sinh(n\\pi H)$ equal to its amplitude.")
+        .heading("Part 2: the value")
+        .step("Put in the point.", format!("u\\approx {}", dec(value)))
+        .verify(
+            "Maximum principle: a solution of Laplace's equation takes its largest and smallest values on the edge, so inside it's smaller than the top's amplitude.",
+            format!("\\left|u\\right|\\le {}", num(a)),
+        );
     pde_checks(
         &mut b,
         "x,y",
@@ -1256,10 +1352,20 @@ fn heat_2d(r: &mut Rng) -> Done {
     );
     b.hint("The modes are $\\sin(m\\pi x)\\sin(n\\pi y)$; each decays at rate $k\\pi^2(m^2+n^2)$.")
         .hint("The start is already two modes.")
+        .idea("In two dimensions separation of variables gives products $\\sin(m\\pi x)\\sin(n\\pi y)$, each decaying at rate $k\\pi^{2}(m^{2}+n^{2})$. The plate's start is a mix of two modes, so the solution is the same mix with decay factors. The higher mode fades faster, so the plate's shape smooths out.")
+        .heading("Part 1: find u")
         .step("The heat equation in two dimensions.", eq.clone())
+        .why("Heat spreads in both directions, so the Laplacian $u_{xx}+u_{yy}$ replaces $u_{xx}$.")
         .step("Separate: $u=X(x)Y(y)T(t)$.", "u_{mn}=\\sin\\left(m\\pi x\\right)\\sin\\left(n\\pi y\\right)e^{-k\\pi^{2}\\left(m^{2}+n^{2}\\right)t}")
+        .why("Each of $X$ and $Y$ must vanish on its edges, giving sines; the time factor decays at $k$ times the sum of the squared wavenumbers.")
         .step("Match the start.", format!("u={sol}"))
-        .step("Put in the point.", format!("u\\approx {}", dec(value)));
+        .why("Each mode in the start gets its own decay factor, as in one dimension.")
+        .heading("Part 2: the value")
+        .step("Put in the point.", format!("u\\approx {}", dec(value)))
+        .verify(
+            "At $t=0$ the exponentials are $1$, giving the start back; the edges stay at $0$ because every sine vanishes there.",
+            format!("u\\approx {}", dec(value)),
+        );
     pde_checks(
         &mut b,
         "x,y,t",
@@ -1374,9 +1480,18 @@ fn wave_2d(r: &mut Rng) -> Done {
     );
     b.hint("$c^2=T/\\rho$, and $u_{tt}=c^2\\nabla^2u$.")
         .hint(format!("The mode $\\sin(m\\pi x)\\sin(n\\pi y)$ oscillates at $\\omega=c\\pi\\sqrt{{m^2+n^2}}$; here $m={m}$, $n={n}$."))
+        .idea("A square drum skin obeys the 2D wave equation. Its modes are $\\sin(m\\pi x)\\sin(n\\pi y)$, each vibrating at angular frequency $c\\pi\\sqrt{m^{2}+n^{2}}$. Unlike a string, these frequencies aren't whole-number multiples of the lowest one, which is why a drum doesn't sound like a clear musical note.")
+        .heading("Part 1: find u")
         .step("The wave equation in two dimensions.", format!("{eq},\\ c=\\sqrt{{\\frac{{{}}}{{{}}}}}={}", num(tension), num(rho), num(c)))
+        .why("Tension per length over mass per area gives the wave speed $c=\\sqrt{T/\\rho}$.")
         .step("One mode, from rest.", format!("u={sol}"))
-        .step("Frequency in Hz is $\\omega/2\\pi$.", format!("f=\\frac{{c\\sqrt{{{s}}}}}{{2}}\\approx {}", dec(freq)));
+        .why("The start is one mode and at rest, so it keeps that shape and oscillates with $\\cos(\\omega t)$, where putting the mode in gives $\\omega^{2}=c^{2}\\pi^{2}(m^{2}+n^{2})$.")
+        .heading("Part 2: the frequency")
+        .step("Frequency in Hz is $\\omega/2\\pi$.", format!("f=\\frac{{c\\sqrt{{{s}}}}}{{2}}\\approx {}", dec(freq)))
+        .verify(
+            "The lowest mode $(1,1)$ has $f=\\frac{c}{\\sqrt{2}}$; any other mode is higher.",
+            format!("f\\approx {}\\ \\text{{Hz}}", dec(freq)),
+        );
     pde_checks(
         &mut b,
         "x,y,t",
@@ -1465,10 +1580,20 @@ fn advection_diffusion(r: &mut Rng) -> Done {
     );
     b.hint("In a frame moving with the river, $\\xi=x-vt$, it is the plain heat equation.")
         .hint("A Gaussian $e^{-x^2}$ stays Gaussian: its width grows as $1+4kt$ and its height falls to keep the total.")
+        .idea("Dye in a river is carried downstream (advection, $vu_x$) and spreads out (diffusion, $ku_{xx}$). Moving with the water removes the advection, leaving a plain heat equation. A Gaussian start stays Gaussian: it widens, its peak drops so the total amount of dye stays the same, and the whole thing drifts at speed $v$.")
+        .heading("Part 1: find u")
         .step("Carried at speed $v$, spread at rate $k$.", eq.clone())
+        .why("The total amount $\\int u\\,dx$ is conserved by both terms.")
         .step("Move with the river: $\\xi=x-vt$ turns it into $u_t=ku_{\\xi\\xi}$.", "u_{t}=ku_{\\xi\\xi}")
+        .why("With $\\xi=x-vt$, the chain rule turns $u_t+vu_x$ into the time derivative at fixed $\\xi$.")
         .step("The heat kernel from a Gaussian start.", format!("u={sol}"))
-        .step("The peak rides at $x=vt$ with height $1/\\sqrt{1+4kt}$.", format!("x={},\\ u_{{max}}\\approx {}", num(v * t1), dec(peak)));
+        .why("A Gaussian of variance $\\sigma^{2}$ diffusing for time $t$ becomes a Gaussian of variance $\\sigma^{2}+2kt$; the height shrinks to keep the area.")
+        .heading("Part 2: the peak")
+        .step("The peak rides at $x=vt$ with height $1/\\sqrt{1+4kt}$.", format!("x={},\\ u_{{max}}\\approx {}", num(v * t1), dec(peak)))
+        .verify(
+            "Area check: $\\int\\frac{1}{\\sqrt{1+4kt}}e^{-\\frac{\\xi^{2}}{1+4kt}}d\\xi=\\sqrt{\\pi}$ at every time.",
+            format!("u_{{max}}={}\\approx {}", format!("\\frac{{1}}{{\\sqrt{{{}}}}}", num(1.0 + 4.0 * k * t1)), dec(peak)),
+        );
     pde_checks(
         &mut b,
         "x,t",
@@ -1548,10 +1673,20 @@ fn heat_source(r: &mut Rng) -> Done {
     );
     b.hint("The steady state solves $ku_s''+q=0$ with zero ends.")
         .hint("$v=u-u_s$ solves the plain heat equation with zero ends and starts at $-u_s$: expand $x(1-x)$ in sines.")
+        .idea("A heat source inside the rod (with the ends kept at $0$) means the rod warms up to a steady curved profile, where the source exactly balances heat lost through the ends. As before, split $u$ into the steady state and a transient: the transient solves the plain heat equation with zero ends and starts at minus the steady state, since the rod starts cold.")
+        .heading("Part 1: find u")
         .step("Heat equation plus a source.", eq)
+        .why("$q$ is heat added per unit time everywhere along the rod.")
         .step("Steady state: $u_s''=-q/k$.", format!("u_{{s}}={steady}"))
+        .why("$0=ku_s''+q$ means $u_s$ is a downward parabola; zero ends make it $\\frac{q}{2k}x(1-x)$.")
         .step("Sine series of the start of $v$: $x(1-x)=\\sum\\frac{4(1-(-1)^n)}{n^3\\pi^3}\\sin(n\\pi x)$.", format!("u={}\\left(x\\left(1-x\\right)-\\sum_{{n=1}}^{{\\infty}}\\frac{{4\\left(1-\\left(-1\\right)^{{n}}\\right)}}{{n^{{3}}\\pi^{{3}}}}e^{{-{}n^{{2}}\\pi^{{2}}t}}\\sin\\left(n\\pi x\\right)\\right)", num(c), num(k)))
-        .step("At the middle.", format!("u\\approx {}", dec(value)));
+        .why("$v=u-u_s$ starts at $-u_s$ because $u(x,0)=0$; expand $x(1-x)$ in sines (only odd $n$ survive) and let each decay.")
+        .heading("Part 2: the value")
+        .step("At the middle.", format!("u\\approx {}", dec(value)))
+        .verify(
+            "Sense check: the middle is warming towards the steady value but hasn't reached it.",
+            format!("0<u<u_{{s}}\\left(\\frac{{1}}{{2}}\\right)={}", num(c / 4.0)),
+        );
     b.graph = graph(
         vec![
             format!("u_{{t}}={}u_{{xx}}+{}", num(k), num(q)),
