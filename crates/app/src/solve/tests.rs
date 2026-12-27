@@ -1,4 +1,3 @@
-
 use super::*;
 
 /// Derivatives in the thousands skip Giac, which would only wait out
