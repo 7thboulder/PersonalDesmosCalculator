@@ -238,6 +238,9 @@ fn normalize(saved: &Value) -> Value {
         // installed build hasn't been started yet.
         "previous": saved["previous"].as_str(),
         "installed": saved["installed"].as_str(),
+        // The newest changelog entry (pull request number) seen when the
+        // changelog was last opened; newer ones are marked New.
+        "changelogSeen": saved["changelogSeen"].as_u64(),
     })
 }
 
@@ -838,6 +841,8 @@ mod tests {
             normalize(&json!({"intervalMinutes": 7}))["intervalMinutes"],
             60
         );
+        assert!(normalize(&Value::Null)["changelogSeen"].is_null());
+        assert_eq!(normalize(&json!({"changelogSeen": 110}))["changelogSeen"], 110);
     }
 
     #[test]

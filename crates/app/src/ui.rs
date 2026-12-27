@@ -13,6 +13,10 @@ const DAILY_STYLE: &str = include_str!("../ui/daily.css");
 const PRACTICE_SCRIPT: &str = include_str!("../ui/practice.js");
 const PRACTICE_STYLE: &str = include_str!("../ui/practice.css");
 const UPDATE_SCRIPT: &str = include_str!("../ui/update.js");
+const CHANGELOG_SCRIPT: &str = include_str!("../ui/changelog.js");
+/// The repository's CHANGELOG.md, which CI brings up to date before each
+/// build (tools/changelog.py).
+const CHANGELOG: &str = include_str!("../../../CHANGELOG.md");
 const GEOMETRY_SCRIPT: &str = include_str!("../ui/geometry.js");
 const FRACTAL_SCRIPT: &str = include_str!("../ui/fractal.js");
 const PYTHON_SCRIPT: &str = include_str!("../ui/script.js");
@@ -56,7 +60,18 @@ pub fn panel_html_for(mac: bool) -> String {
         .replace("{{GEOMETRY_SCRIPT}}", GEOMETRY_SCRIPT)
         .replace("{{FRACTAL_SCRIPT}}", FRACTAL_SCRIPT)
         .replace("{{PYTHON_SCRIPT}}", PYTHON_SCRIPT)
+        .replace("{{CHANGELOG_SCRIPT}}", CHANGELOG_SCRIPT)
         .replace("{{SCRIPT}}", SCRIPT)
+        // Last, so nothing the changelog quotes is taken for a placeholder.
+        .replace("{{CHANGELOG_JSON}}", &changelog_json())
+}
+
+/// The changelog as a script's string. Every `<` is written as \u003c so
+/// no `</script>` or `<!--` in it can end or confuse the script tag.
+fn changelog_json() -> String {
+    serde_json::to_string(CHANGELOG)
+        .unwrap_or_else(|_| "\"\"".into())
+        .replace('<', "\\u003c")
 }
 
 pub fn base64(bytes: &[u8]) -> String {
@@ -106,6 +121,7 @@ mod tests {
             ("daily.js", DAILY_SCRIPT),
             ("practice.js", PRACTICE_SCRIPT),
             ("update.js", UPDATE_SCRIPT),
+            ("changelog.js", CHANGELOG_SCRIPT),
             ("geometry.js", GEOMETRY_SCRIPT),
             ("fractal.js", FRACTAL_SCRIPT),
             ("script.js", PYTHON_SCRIPT),
@@ -123,6 +139,30 @@ mod tests {
                 assert!(seen.insert(name.clone()), "{file} declares {name} twice");
             }
         }
+    }
+
+    /// changelog.js reads "## #N · YYYY-MM-DD · Title" headings; a heading
+    /// in any other shape would drop that entry from the app.
+    #[test]
+    fn changelog_entries_have_the_shape_the_app_reads() {
+        let mut count = 0;
+        for line in CHANGELOG.lines().filter(|l| l.starts_with("## ")) {
+            let rest = line.strip_prefix("## #").expect(line);
+            let mut parts = rest.splitn(3, " · ");
+            let pr = parts.next().unwrap_or("");
+            let date = parts.next().unwrap_or("");
+            let title = parts.next().unwrap_or("");
+            assert!(pr.parse::<u64>().is_ok(), "bad PR number: {line}");
+            let d: Vec<&str> = date.split('-').collect();
+            assert!(
+                d.len() == 3 && d[0].len() == 4 && d[1].len() == 2 && d[2].len() == 2,
+                "bad date: {line}"
+            );
+            assert!(!title.trim().is_empty(), "no title: {line}");
+            count += 1;
+        }
+        assert!(count > 100, "only {count} changelog entries");
+        assert!(!changelog_json().contains('<'));
     }
 
     #[test]
@@ -143,10 +183,13 @@ mod tests {
             "{{PRACTICE_STYLE}}",
             "{{PRACTICE_SCRIPT}}",
             "{{UPDATE_SCRIPT}}",
+            "{{CHANGELOG_SCRIPT}}",
+            "{{CHANGELOG_JSON}}",
         ] {
             assert!(!html.contains(name), "unfilled placeholder {name}");
         }
         assert!(!html.contains("__SYMBOLA_WOFF2__"));
+        assert!(html.contains("window.CHANGELOG_MD = \""));
         // WebView2 refuses inline pages over 2 MB.
         assert!(html.len() < 2_000_000, "panel is {} bytes", html.len());
     }

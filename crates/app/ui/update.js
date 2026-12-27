@@ -104,6 +104,11 @@
       ? (s.previous || 'The build before this one')
       : 'No previous version is kept yet';
 
+    var fresh = window.changelog ? window.changelog.newCount() : 0;
+    menu.querySelector('.up-cl-name').textContent = fresh
+      ? fresh + (fresh === 1 ? ' new change' : ' new changes') + ' since you last looked'
+      : 'What changed in each build';
+
     var dot = !!(found && found.update) || status.pending;
     toggles.forEach(function (t) { t.classList.toggle('has-update', dot); });
   }
@@ -151,6 +156,7 @@
     else if (what === 'pr' && found && found.prs.length) { closeMenu(); offer(found.prs[0], found.prs[0].changes); }
     else if (what === 'prs') { closeMenu(); pickPr(); }
     else if (what === 'back') { closeMenu(); confirmBack(); }
+    else if (what === 'changelog') { closeMenu(); if (window.changelog) window.changelog.open(); }
   });
 
   // ---- Checking ---------------------------------------------------------------
@@ -267,8 +273,14 @@
       var first = !status;
       var before = status && JSON.stringify(status.settings);
       status = s;
+      if (window.changelog) window.changelog.settle(s.settings);
       if (first || before !== JSON.stringify(s.settings)) schedule(first);
       render();
+    },
+    // For the changelog: this exe's details and the last check's result.
+    state: function () { return { status: status, found: found }; },
+    offerUpdate: function () {
+      if (found && found.update) offer(found.update, found.changes);
     },
     checked: function (result) {
       checking = false;

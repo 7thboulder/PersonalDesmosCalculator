@@ -182,6 +182,16 @@ jobs:
         shell: pwsh
         run: if (-not (Test-Path python.zip)) { python python/pack.py x86_64-pc-windows-msvc python.zip }
 
+      - name: Bring the changelog up to date
+        # The app's Changelog shows CHANGELOG.md; this adds any merged pull
+        # request missing from it (and, for a pull request build, that one).
+        # A failure here keeps the file as committed and the build goes on.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: python3 tools/changelog.py ${PR:+--pr "$PR"} || python tools/changelog.py ${PR:+--pr "$PR"} || true
+
       - name: Build release exe
         env:
           PYTHON_ZIP: ${{ github.workspace }}\python.zip
@@ -434,6 +444,16 @@ jobs:
 
       - name: Pack Python, numpy and scipy (Apple chips)
         run: test -f python-mac.zip || python3 python/pack.py aarch64-apple-darwin python-mac.zip
+
+      - name: Bring the changelog up to date
+        # The app's Changelog shows CHANGELOG.md; this adds any merged pull
+        # request missing from it (and, for a pull request build, that one).
+        # A failure here keeps the file as committed and the build goes on.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: python3 tools/changelog.py ${PR:+--pr "$PR"} || python tools/changelog.py ${PR:+--pr "$PR"} || true
 
       - name: Build release programs
         # Python goes in the Apple-chip half only; Intel Macs say scripts

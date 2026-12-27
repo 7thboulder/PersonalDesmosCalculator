@@ -2016,3 +2016,27 @@ button.update-toggle.has-update::after {
   padding: 2px;
   white-space: nowrap;
 }
+
+/* The changelog (Updates menu → Changelog). */
+#changelog .box { width: 560px; height: 82vh; max-height: 82vh; display: flex; flex-direction: column; padding: 12px 16px 8px; font-size: 13px; overflow: hidden; }
+#changelog .cl-head { display: flex; align-items: baseline; gap: 10px; }
+#changelog .cl-head h2 { margin: 2px 0 8px; font-size: 16px; }
+#changelog .cl-this { color: #888; font-size: 12px; flex: 1; }
+#changelog .cl-close { border: 0; background: transparent; font-size: 20px; line-height: 1; color: #777; cursor: pointer; padding: 0 2px; }
+#changelog .cl-close:hover { color: #222; }
+#changelog .cl-search { font: inherit; padding: 5px 8px; border: 1px solid #ccc; border-radius: 4px; }
+#changelog .cl-count { color: #888; font-size: 12px; margin: 6px 0 2px; }
+#changelog .cl-list { flex: 1; overflow-y: auto; margin: 0 -16px; padding: 0 16px 8px; }
+#changelog .cl-month { margin: 14px 0 4px; font-size: 11px; color: #777; letter-spacing: 0.05em; text-transform: uppercase; position: sticky; top: 0; background: #fff; padding: 4px 0; }
+#changelog .cl-entry, #changelog .cl-pending { padding: 8px 0; border-top: 1px solid #eee; }
+#changelog .cl-pending { margin-top: 8px; padding: 8px 10px; border: 1px solid #cfe0fb; border-radius: 6px; background: #f3f7fe; }
+#changelog .cl-title { font-weight: 600; color: #222; }
+#changelog .cl-meta { color: #888; font-size: 12px; margin-top: 1px; }
+#changelog ul { margin: 4px 0 0; padding-left: 18px; color: #333; }
+#changelog li { margin: 2px 0; line-height: 1.4; }
+#changelog code { font-family: Consolas, Menlo, monospace; font-size: 12px; background: #f2f2f2; padding: 0 3px; border-radius: 3px; }
+#changelog .cl-new, #changelog .cl-pr-build { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; background: #2f72dc; color: #fff; font-size: 11px; font-weight: 600; vertical-align: 1px; }
+#changelog .cl-pr-build { background: #e2a12a; }
+#changelog .cl-entry.fresh { background: linear-gradient(90deg, #eef3fc, #fff 60%); margin: 0 -16px; padding: 8px 16px; }
+#changelog .cl-update { margin-left: 8px; padding: 2px 10px; border: 1px solid #2f72dc; border-radius: 4px; background: #2f72dc; color: #fff; font: inherit; font-size: 12px; cursor: pointer; }
+#changelog .cl-empty { color: #888; text-align: center; margin-top: 30px; }
