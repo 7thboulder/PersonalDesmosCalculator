@@ -63,7 +63,7 @@ pub enum Arg {
 /// How deeply integrals may nest.
 pub const MAX_LOCALS: usize = 4;
 /// How many further values a program can read, as [`Arg::Extra`].
-pub const MAX_EXTRA: usize = 6;
+pub const MAX_EXTRA: usize = 12;
 /// Locals first, then the extra values.
 const SLOTS: usize = MAX_LOCALS + MAX_EXTRA;
 
