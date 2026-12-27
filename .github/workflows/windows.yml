@@ -327,6 +327,38 @@ jobs:
           Get-Content smoke.txt
           if ($p.ExitCode -ne 0) { exit 1 }
 
+      - name: DIAG screenshots
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          function Dump($file, $tag) {
+            if (-not (Test-Path $file)) { "no $file"; return }
+            $img = [System.Drawing.Image]::FromFile("$PWD/$file")
+            $w = 800; $h = [int]($img.Height * $w / $img.Width)
+            $small = New-Object System.Drawing.Bitmap $img, $w, $h
+            $small.Save("$PWD/$tag-small.png", [System.Drawing.Imaging.ImageFormat]::Png)
+            $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD/$tag-small.png"))
+            "BEGIN64 $tag"
+            for ($i = 0; $i -lt $b64.Length; $i += 4000) { "B64 " + $b64.Substring($i, [Math]::Min(4000, $b64.Length - $i)) }
+            "END64 $tag"
+          }
+          function Shot($file) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("$PWD/$file")
+          }
+          Dump 'window.png' 'smoke'
+          # A normal start, as a user has it (fresh profile).
+          $p = Start-Process -FilePath ./target/release/graphcalc.exe -PassThru
+          Start-Sleep -Seconds 15
+          Shot 'normal.png'
+          Dump 'normal.png' 'normal'
+          Stop-Process -Id $p.Id -Force
+
       - name: Report exe size
         shell: pwsh
         run: '"graphcalc.exe is {0:N1} MB" -f ((Get-Item ./target/release/graphcalc.exe).Length / 1MB)'
