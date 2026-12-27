@@ -31,7 +31,12 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
         }
     };
     let latex = latex.as_str();
+    // f(x) = ax³ + bx² + cx + d with conditions on f on other rows: the
+    // coefficients first.
+    let (rows, latex, mut fitted) = coefficient_rows(&rows, id, latex, degrees);
+    let latex = latex.as_str();
     let (rows, mut worked) = constant_rows(&rows, id, latex, degrees);
+    worked.splice(0..0, fitted.drain(..));
     worked.splice(0..0, unnested);
     let mut reply = reply_core(&rows, id, latex, op, degrees);
     if !worked.is_empty() && reply["error"].is_null() {
@@ -168,6 +173,232 @@ fn unnest_rows(
         }
     }
     Ok((Value::Array(all), own, steps))
+}
+
+/// The pieces of a row split at its top-level commas.
+fn split_top(latex: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut cur = String::new();
+    for ch in latex.chars() {
+        match ch {
+            '{' | '(' | '[' => depth += 1,
+            '}' | ')' | ']' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(std::mem::take(&mut cur));
+                continue;
+            }
+            _ => {}
+        }
+        cur.push(ch);
+    }
+    out.push(cur);
+    out.into_iter()
+        .map(|p| p.trim().to_owned())
+        .filter(|p| !p.is_empty())
+        .collect()
+}
+
+/// A row `f(x) = …` whose right side has unknown coefficients (letters no
+/// other row defines), and conditions on f on other rows (f(2) = 9,
+/// f'(1) = 0, ∫₀¹ f(x) dx = 5/4, also several on one row with commas): each
+/// condition becomes an equation in the coefficients, they are solved
+/// together, and the values go in as rows `a = 1`. When row `id` is itself
+/// the conditions, it becomes that system of equations.
+fn coefficient_rows(
+    rows: &Value,
+    id: u64,
+    latex: &str,
+    degrees: bool,
+) -> (Value, String, Vec<symbolic::Step>) {
+    use graph_expr::ast::{Expr, Relation, Statement};
+    let none = || (rows.clone(), latex.to_owned(), Vec::new());
+    let Some(all) = rows.as_array() else {
+        return none();
+    };
+    let texts: Vec<(u64, String)> = all
+        .iter()
+        .filter_map(|r| Some((r["id"].as_u64()?, r["latex"].as_str()?.to_owned())))
+        .collect();
+    // Names other rows define as plain letters.
+    let defined: Vec<String> = texts
+        .iter()
+        .filter_map(|(_, l)| match graph_expr::parse(l) {
+            Ok(Statement::Relation(Expr::Var(n), Relation::Eq, _)) => Some(n),
+            _ => None,
+        })
+        .collect();
+    for (def_id, def) in &texts {
+        if *def_id == id {
+            continue;
+        }
+        let Ok(Statement::Relation(Expr::Apply(f, params), Relation::Eq, _)) =
+            graph_expr::parse(def)
+        else {
+            continue;
+        };
+        let [Expr::Var(p)] = params.as_slice() else {
+            continue;
+        };
+        let Some((_, body)) = def.split_once('=') else {
+            continue;
+        };
+        let mut unknowns: Vec<String> = names_read(body)
+            .into_iter()
+            .filter(|n| {
+                n != p
+                    && n.chars().count() == 1
+                    && n.chars().all(|c| c.is_ascii_alphabetic())
+                    && !matches!(n.as_str(), "e" | "i" | "x" | "y" | "z" | "t")
+                    && !defined.contains(n)
+                    && n != &f
+            })
+            .collect();
+        unknowns.sort();
+        if unknowns.is_empty() || unknowns.len() > 6 {
+            continue;
+        }
+        let calls = |piece: &str| {
+            [format!("{f}\\left("), format!("{f}("), format!("{f}'")]
+                .iter()
+                .any(|c| piece.contains(c.as_str()))
+        };
+        // Condition rows: every piece an equation that reads f.
+        let mut cond_rows: Vec<u64> = Vec::new();
+        let mut pieces: Vec<String> = Vec::new();
+        for (rid, l) in &texts {
+            if rid == def_id {
+                continue;
+            }
+            let ps = split_top(l);
+            let all_conditions = !ps.is_empty()
+                && ps.iter().all(|q| {
+                    calls(q)
+                        && matches!(
+                            graph_expr::parse(q),
+                            Ok(Statement::Relation(_, Relation::Eq, _))
+                        )
+                        && !q.starts_with(&format!("{f}\\left({p}\\right)"))
+                });
+            if all_conditions {
+                cond_rows.push(*rid);
+                pieces.extend(ps);
+            }
+        }
+        if pieces.len() < unknowns.len() {
+            continue;
+        }
+        // Each side with f's body put in, from Solve on the definition alone.
+        let only_def = json!([{"id": *def_id, "latex": def}]);
+        let side = |text: &str| -> Option<String> {
+            let text = text.trim();
+            if !calls(text) {
+                return Some(text.to_owned());
+            }
+            let mut rows = only_def.as_array().cloned().unwrap_or_default();
+            rows.push(json!({"id": 1_000_000u64, "latex": text}));
+            let reply = reply_core(&Value::Array(rows), 1_000_000, text, None, degrees);
+            if !reply["error"].is_null() {
+                return None;
+            }
+            let r = reply["result"].as_str()?;
+            let exact = r.split("\\approx").next().unwrap_or(r).trim();
+            let v = exact.rsplit('=').next().unwrap_or(exact).trim().to_owned();
+            (!v.is_empty() && !v.contains("\\text") && !calls(&v)).then_some(v)
+        };
+        let mut equations = Vec::new();
+        let mut ok = true;
+        for q in &pieces {
+            let Some((l, r)) = q.split_once('=') else {
+                ok = false;
+                break;
+            };
+            match (side(l), side(r)) {
+                (Some(a), Some(b)) => equations.push(format!("{a}={b}")),
+                _ => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if !ok {
+            continue;
+        }
+        let system = equations.join(",");
+        let letters = unknowns.join(", ");
+        let mut steps = vec![symbolic::Step {
+            note: format!(
+                "Each condition on ${f}$ is an equation in its unknown coefficients ${letters}$: put ${f}$'s formula in"
+            ),
+            latex: equations.join(",\\quad "),
+        }];
+        if cond_rows.contains(&id) {
+            // The conditions are what was asked: solve that system.
+            let kept: Vec<Value> = all
+                .iter()
+                .filter(|r| r["id"].as_u64() != Some(*def_id))
+                .map(|r| {
+                    let mut r = r.clone();
+                    if r["id"].as_u64() == Some(id) {
+                        r["latex"] = Value::String(system.clone());
+                    }
+                    r
+                })
+                .collect();
+            return (Value::Array(kept), system, steps);
+        }
+        let solved = reply_core(
+            &json!([{"id": 1u64, "latex": system}]),
+            1,
+            &system,
+            None,
+            degrees,
+        );
+        let Some(result) = solved["result"]
+            .as_str()
+            .filter(|_| solved["error"].is_null())
+        else {
+            continue;
+        };
+        let mut values: Vec<(String, String)> = Vec::new();
+        for part in result.split(',') {
+            let part = part.trim().trim_start_matches("\\ ").trim();
+            let Some((n, v)) = part.split_once('=') else {
+                continue;
+            };
+            let (n, v) = (n.trim().to_owned(), v.trim().to_owned());
+            if unknowns.contains(&n)
+                && names_read(&v)
+                    .iter()
+                    .all(|m| matches!(m.as_str(), "e" | "pi" | "i"))
+            {
+                values.push((n, v));
+            }
+        }
+        if values.len() != unknowns.len() {
+            continue;
+        }
+        steps.push(symbolic::Step {
+            note: "Solve these equations together".into(),
+            latex: result.to_owned(),
+        });
+        let mut next = texts.iter().map(|(i, _)| *i).max().unwrap_or(0) + 2000;
+        let mut out: Vec<Value> = all
+            .iter()
+            .filter(|r| !r["id"].as_u64().is_some_and(|i| cond_rows.contains(&i)))
+            .cloned()
+            .collect();
+        let at = out
+            .iter()
+            .position(|r| r["id"].as_u64() == Some(id))
+            .unwrap_or(out.len());
+        for (k, (n, v)) in values.iter().enumerate() {
+            out.insert(at + k, json!({"id": next, "latex": format!("{n}={v}")}));
+            next += 1;
+        }
+        return (Value::Array(out), latex.to_owned(), steps);
+    }
+    none()
 }
 
 /// The names a row reads.

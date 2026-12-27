@@ -117,7 +117,10 @@ pub fn letters_of(latex: &str, others: &[String]) -> Option<Letters> {
     if !plain_letter(p) || names.iter().any(|n| n == "y" || n.starts_with("y'")) {
         return None;
     }
-    let var = if uses("t") || p == "x" || !uses("x") {
+    // (t')² = 2x⁹t' − x⁴: t is the unknown, so x is the variable.
+    let var = if p == "t" {
+        "x"
+    } else if uses("t") || p == "x" || !uses("x") {
         "t"
     } else {
         "x"

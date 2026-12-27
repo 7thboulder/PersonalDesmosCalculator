@@ -297,7 +297,10 @@ fn derivatives_info(toks: Vec<Tok>) -> (Vec<Tok>, Option<(String, bool)>) {
     };
     // A Greek letter can be the unknown too, as θ in θ'' = -sin θ.
     let unknown = |t: Option<&Tok>| match t {
-        Some(Tok::Letter(l)) if l == "x" || l == "y" || l == "z" || greek_unknown(l) => {
+        // t too, as in (t')² = 2x⁹t' − x⁴ (bare t' is an error otherwise).
+        Some(Tok::Letter(l))
+            if l == "x" || l == "y" || l == "z" || l == "t" || greek_unknown(l) =>
+        {
             Some(l.clone())
         }
         _ => None,
