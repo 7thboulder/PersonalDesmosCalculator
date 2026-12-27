@@ -842,7 +842,10 @@ mod tests {
             60
         );
         assert!(normalize(&Value::Null)["changelogSeen"].is_null());
-        assert_eq!(normalize(&json!({"changelogSeen": 110}))["changelogSeen"], 110);
+        assert_eq!(
+            normalize(&json!({"changelogSeen": 110}))["changelogSeen"],
+            110
+        );
     }
 
     #[test]

@@ -1565,7 +1565,12 @@ impl Running {
             Some("updateInit") => self.update_reply("init", crate::update::status()),
             Some("updateSettings") => {
                 let mut settings = crate::update::read_settings();
-                for key in ["autoCheck", "autoInstall", "intervalMinutes", "changelogSeen"] {
+                for key in [
+                    "autoCheck",
+                    "autoInstall",
+                    "intervalMinutes",
+                    "changelogSeen",
+                ] {
                     if !value[key].is_null() {
                         settings[key] = value[key].clone();
                     }
