@@ -289,8 +289,10 @@ jobs:
       - name: Window smoke test
         # Opens the real window, adds a slider through the panel and plays it,
         # screenshots the desktop while it runs, and fails unless the panel
-        # reached the engine and curves were drawn. The app closes itself
-        # after 20 s; if it hasn't a minute later it has hung, so the step
+        # reached the engine, curves were drawn and the window's own picture
+        # of its graph (smoke-graph.png) shows them, not white. The app
+        # closes itself after 20 s; if it hasn't a minute later it has hung,
+        # so the step
         # says what it can about the hang (a second screenshot, whether the
         # window still answers, how busy it is) and fails instead of waiting
         # out the job's 6 hours.
@@ -300,36 +302,15 @@ jobs:
           $p = Start-Process -FilePath ./target/release/graphcalc.exe `
             -ArgumentList '--smoke-test','20','smoke.txt' -PassThru
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $refs = [System.Drawing.Bitmap].Assembly.Location, [System.Drawing.Rectangle].Assembly.Location
-          Add-Type -ReferencedAssemblies $refs -TypeDefinition @'
-          using System;
-          using System.Drawing;
-          public static class Ink {
-              // Pixels in the area that are coloured (a curve) and that
-              // are not near white (curves, grid lines, axes, labels).
-              public static int[] Count(Bitmap bmp, Rectangle a) {
-                  int colored = 0, inked = 0;
-                  for (int y = a.Top; y < a.Bottom; y++)
-                      for (int x = a.Left; x < a.Right; x++) {
-                          Color c = bmp.GetPixel(x, y);
-                          int hi = Math.Max(c.R, Math.Max(c.G, c.B)), lo = Math.Min(c.R, Math.Min(c.G, c.B));
-                          if (hi - lo >= 80) colored++;
-                          if (lo < 200) inked++;
-                      }
-                  return new[] { colored, inked };
-              }
-          }
-          '@
           function Shot($file) {
             $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
             $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
             $g = [System.Drawing.Graphics]::FromImage($bmp)
             $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
             $bmp.Save("$PWD/$file")
-            $bmp
           }
           Start-Sleep -Seconds 14
-          $shot = Shot 'window.png'
+          Shot 'window.png'
           if (-not $p.WaitForExit(60000)) {
             $p.Refresh()
             Shot 'window-hung.png'
@@ -347,27 +328,6 @@ jobs:
           }
           Get-Content smoke.txt
           if ($p.ExitCode -ne 0) { exit 1 }
-          # The app says where its graph is on the screen. A white graph, as
-          # once seen on a real PC with every engine check passing, has
-          # nothing coloured there in the 14 s screenshot.
-          $m = Select-String -Path smoke.txt -Pattern 'graph on screen: (-?\d+),(-?\d+),(-?\d+),(-?\d+)'
-          if (-not $m) { "no graph position in smoke.txt"; exit 1 }
-          $v = $m.Matches[0].Groups | Select-Object -Skip 1 | ForEach-Object { [int]$_.Value }
-          $area = [System.Drawing.Rectangle]::FromLTRB(
-            [Math]::Max(0, $v[0] + 10), [Math]::Max(0, $v[1] + 40),
-            [Math]::Min($shot.Width, $v[2] - 10), [Math]::Min($shot.Height, $v[3] - 10))
-          if ($area.Width -lt 50 -or $area.Height -lt 50) { "graph is off the screen: $area"; exit 1 }
-          $graph = [Ink]::Count($shot, $area)
-          "graph area $area : $($graph[0]) coloured pixels, $($graph[1]) not white"
-          # DIAG (temporary): the screenshot, half size, as base64.
-          $half = New-Object System.Drawing.Bitmap $shot, ([int]($shot.Width / 2)), ([int]($shot.Height / 2))
-          $ms = New-Object System.IO.MemoryStream
-          $half.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-          "DIAG BEGIN"; [Convert]::ToBase64String($ms.ToArray()) -split '(.{4000})' | Where-Object { $_ }; "DIAG END"
-          if ($graph[0] -lt 40 -or $graph[1] -lt 300) {
-            "BLANK GRAPH: the graph shows no curve in window.png, though the engine says it drew."
-            exit 1
-          }
 
       - name: Screenshot tests
         # Draws the graphs in screenshots/cases.json on the software adapter
@@ -403,6 +363,7 @@ jobs:
             window.png
             window-hung.png
             smoke.txt
+            smoke-graph.png
             bench.txt
             bench-implicit.txt
             shots/

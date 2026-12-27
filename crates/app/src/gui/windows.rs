@@ -347,3 +347,69 @@ pub mod dialogs {
         }
     }
 }
+
+/// The window's client area as the screen shows it (graph, panel and all),
+/// as RGBA rows, through PrintWindow's full-content mode, which also
+/// captures GPU-drawn content and works while other windows cover it.
+pub fn capture_window(window: &winit::window::Window) -> Option<(u32, u32, Vec<u8>)> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Gdi::{
+        CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
+        ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+    };
+    use windows_sys::Win32::Storage::Xps::PrintWindow;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    // PW_CLIENTONLY | PW_RENDERFULLCONTENT
+    const FLAGS: u32 = 1 | 2;
+    let hwnd = match window.window_handle().map(|h| h.as_raw()) {
+        Ok(RawWindowHandle::Win32(h)) => h.hwnd.get() as *mut core::ffi::c_void,
+        _ => return None,
+    };
+    // SAFETY: plain GDI calls on this process's own window; every object
+    // made here is released before returning.
+    unsafe {
+        let mut rect: RECT = std::mem::zeroed();
+        if GetClientRect(hwnd, &mut rect) == 0 {
+            return None;
+        }
+        let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        let screen = GetDC(hwnd);
+        let dc = CreateCompatibleDC(screen);
+        let bmp = CreateCompatibleBitmap(screen, w, h);
+        let old = SelectObject(dc, bmp);
+        let printed = PrintWindow(hwnd, dc, FLAGS) != 0;
+        SelectObject(dc, old);
+        let mut info: BITMAPINFO = std::mem::zeroed();
+        info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        info.bmiHeader.biWidth = w;
+        info.bmiHeader.biHeight = -h;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB;
+        let mut pixels = vec![0u8; w as usize * h as usize * 4];
+        let rows = GetDIBits(
+            dc,
+            bmp,
+            0,
+            h as u32,
+            pixels.as_mut_ptr().cast(),
+            &mut info,
+            DIB_RGB_COLORS,
+        );
+        DeleteObject(bmp);
+        DeleteDC(dc);
+        ReleaseDC(hwnd, screen);
+        if !printed || rows == 0 {
+            return None;
+        }
+        for p in pixels.chunks_exact_mut(4) {
+            p.swap(0, 2);
+            p[3] = 255;
+        }
+        Some((w as u32, h as u32, pixels))
+    }
+}

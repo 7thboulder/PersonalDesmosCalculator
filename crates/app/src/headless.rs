@@ -33,7 +33,7 @@ fn rows(latex: &[String]) -> serde_json::Value {
 ///
 /// `--select=N` among the rows selects row N (from 0), so its points of
 /// interest show, and `--hover=X,Y` puts the mouse at that world point.
-fn write_png(path: &str, width: u32, height: u32, pixels: &[u8]) -> Result<(), String> {
+pub(crate) fn write_png(path: &str, width: u32, height: u32, pixels: &[u8]) -> Result<(), String> {
     let file = std::fs::File::create(path).map_err(|e| format!("{path}: {e}"))?;
     let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
     encoder.set_color(png::ColorType::Rgba);

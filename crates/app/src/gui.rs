@@ -532,11 +532,6 @@ impl Running {
         // layer, which needs no transparency.
         #[cfg(target_os = "macos")]
         let _ = options.opaque_window;
-        // The smoke test checks a screenshot of the graph, so nothing (such
-        // as the runner's console) may cover it.
-        if options.smoke_test.is_some() {
-            attributes = attributes.with_window_level(winit::window::WindowLevel::AlwaysOnTop);
-        }
         let window = Arc::new(
             event_loop
                 .create_window(attributes)
@@ -3283,6 +3278,43 @@ fn clamp_list_width(width: f64, window_width: f64) -> f64 {
     width.round().clamp(PANEL_MIN_WIDTH, max)
 }
 
+/// Whether the window's own picture of its graph area shows curves, and
+/// what was seen; the picture is saved as smoke-graph.png beside the report.
+#[cfg(windows)]
+fn graph_shown(s: &Running, report: &std::path::Path) -> (bool, String) {
+    let Some((w, h, pixels)) = platform::capture_window(&s.window) else {
+        return (false, "could not capture the window".to_owned());
+    };
+    let area = s.graph_area();
+    let png = report.with_file_name("smoke-graph.png");
+    let _ = crate::headless::write_png(&png.to_string_lossy(), w, h, &pixels);
+    // Inside the graph, away from its edges and the corner buttons.
+    let (x0, x1) = (area.x + 10, (area.x + area.width).min(w).saturating_sub(10));
+    let (y0, y1) = (
+        area.y + 50,
+        (area.y + area.height).min(h).saturating_sub(10),
+    );
+    let (mut colored, mut white, mut all) = (0usize, 0usize, 0usize);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = &pixels[(y as usize * w as usize + x as usize) * 4..][..3];
+            let (hi, lo) = (*p.iter().max().unwrap(), *p.iter().min().unwrap());
+            colored += usize::from(hi - lo >= 80);
+            white += usize::from(lo >= 245);
+            all += 1;
+        }
+    }
+    (
+        colored >= 40 && white * 2 > all,
+        format!("{colored} coloured and {white} white of {all} pixels in the graph"),
+    )
+}
+
+#[cfg(not(windows))]
+fn graph_shown(_: &Running, _: &std::path::Path) -> (bool, String) {
+    (true, "not checked on this platform".to_owned())
+}
+
 fn finish_smoke_test(state: Option<&Running>, path: &std::path::Path) -> Result<(), String> {
     let (ok, report) = match state {
         None => (false, "window did not start".to_owned()),
@@ -3294,24 +3326,22 @@ fn finish_smoke_test(state: Option<&Running>, path: &std::path::Path) -> Result<
                 (Some(a), Some(b)) if b > a => (tail.len() - 1) as f64 / (*b - *a).as_secs_f64(),
                 _ => 0.0,
             };
-            // Where the graph is on the screen, so the CI step can check
-            // its screenshot of it isn't blank.
-            let area = s.graph_area();
-            let at = s.window.inner_position().unwrap_or_default();
-            let (left, top) = (at.x + area.x as i32, at.y + area.y as i32);
+            // What the window really shows where the graph is: a white
+            // graph (once seen on a real PC with every check above
+            // passing) has no coloured pixels there.
+            let shown = graph_shown(s, path);
             (
-                s.panel_ready && s.frames > 0 && s.engine.drawn() > 0,
+                s.panel_ready && s.frames > 0 && s.engine.drawn() > 0 && shown.0,
                 format!(
                     "adapter: {}\nframes rendered: {}\npanel ready: {}\nrows from panel: {:?}\n\
                      curves drawn: {}\nframes per second while a slider plays: {fps:.1}\n\
-                     graph on screen: {left},{top},{},{}\n",
+                     graph as shown: {}\n",
                     s.gpu.describe(),
                     s.frames,
                     s.panel_ready,
                     s.engine.latex,
                     s.engine.drawn(),
-                    left + area.width as i32,
-                    top + area.height as i32,
+                    shown.1,
                 ),
             )
         }
