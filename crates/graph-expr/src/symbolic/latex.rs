@@ -389,6 +389,10 @@ fn power(b: &Sym, e: &Sym) -> (String, Level) {
     let base = match b {
         Sym::Fn(..) | Sym::Pow(..) => format!("\\left({}\\right)", base.0),
         Sym::Num(q) if !q.is_int() => format!("\\left({}\\right)", base.0),
+        // A fraction raised to a power keeps its brackets: (a/b)^{3/2}.
+        Sym::Mul(_) if base.0.starts_with("\\frac") || base.0.starts_with('-') => {
+            format!("\\left({}\\right)", base.0)
+        }
         _ => wrap(base, Level::Atom),
     };
     (format!("{base}^{{{}}}", write(e).0), Level::Power)

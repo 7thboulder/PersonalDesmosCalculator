@@ -5947,6 +5947,47 @@ impl Env {
                 problems.error("An action can only be run, not used in a calculation");
                 Val::nan()
             }
+            Expr::Apply(name, all) if name == crate::parser::PARTIAL_AT && !all.is_empty() => {
+                // ∂F/∂x(a, b): F's partial derivative with F's variables set
+                // to the point.
+                let mut vars = Vec::new();
+                let mut inner_e = &all[0];
+                while let Expr::Derivative(v, b) = inner_e {
+                    vars.push(v.clone());
+                    inner_e = b;
+                }
+                let f = match inner_e {
+                    Expr::Var(f) if self.funcs.contains_key(f) => Rc::clone(&self.funcs[f]),
+                    _ => {
+                        problems.error("A partial derivative at a point needs a defined function");
+                        return Val::nan();
+                    }
+                };
+                let params = f.params.clone();
+                if params.len() != all.len() - 1 {
+                    problems.error(format!("This function takes {} arguments", params.len()));
+                    return Val::nan();
+                }
+                let map = |v: &String| -> String {
+                    if params.contains(v) {
+                        return v.clone();
+                    }
+                    match ["x", "y", "z"].iter().position(|w| w == v) {
+                        Some(k) if k < params.len() => params[k].clone(),
+                        _ => v.clone(),
+                    }
+                };
+                let rebuilt = vars
+                    .iter()
+                    .rev()
+                    .fold(inner_e.clone(), |b, v| Expr::Derivative(map(v), Box::new(b)));
+                let mut inner = bindings.clone();
+                for (p, a) in params.iter().zip(&all[1..]) {
+                    let v = go!(a);
+                    inner.insert(p.clone(), v);
+                }
+                self.lower_with(&rebuilt, &inner, free, depth, problems, visiting)
+            }
             Expr::Apply(name, args) => {
                 let is_function = self.funcs.contains_key(name) && !bindings.contains_key(name);
                 if is_function {

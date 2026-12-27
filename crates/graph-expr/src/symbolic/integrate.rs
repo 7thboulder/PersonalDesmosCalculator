@@ -310,6 +310,32 @@ fn table(e: &Sym, v: &str) -> Option<(Sym, String)> {
     let ln_abs = |s: Sym| func(Func::Ln, func(Func::Abs, s));
     let f = |g: Func| func(g, x.clone());
     let out = |r: Sym, note: &str| Some((r, note.to_owned()));
+    // e^{ax² + bx + c}: completing the square gives erf (a < 0) or erfi
+    // (a > 0), the Gaussian integral.
+    if let Sym::Pow(b, k) = e {
+        if **b == var("e") {
+            if let Some(c) = poly::coeffs(k, v).filter(|c| c.len() == 3 && c.iter().all(Sym::is_constant)) {
+                let (a, bb, cc) = (c[2].clone(), c[1].clone(), c[0].clone());
+                let av = a.value();
+                if av != 0.0 && av.is_finite() {
+                    let r = sqrt(if av < 0.0 { neg(a.clone()) } else { a.clone() });
+                    let shift = add2(x.clone(), div(bb.clone(), mul2(n(2), a.clone())));
+                    let outside = exp(sub(cc, div(powi(bb, 2), mul2(n(4), a.clone()))));
+                    let (g, note) = if av < 0.0 {
+                        (Func::Erf, "Complete the square in the exponent: the Gaussian integral $\\int e^{-a^{2}u^{2}}du=\\frac{\\sqrt{\\pi}}{2a}\\operatorname{erf}(au)$")
+                    } else {
+                        (Func::Erfi, "Complete the square in the exponent: $\\int e^{a^{2}u^{2}}du=\\frac{\\sqrt{\\pi}}{2a}\\operatorname{erfi}(au)$")
+                    };
+                    let res = mul(vec![
+                        div(sqrt(pi()), mul2(n(2), r.clone())),
+                        outside,
+                        func(g, mul2(r, shift)),
+                    ]);
+                    return out(super::nice(&res), note);
+                }
+            }
+        }
+    }
     match e {
         Sym::Var(_) => out(
             div(powi(x.clone(), 2), n(2)),

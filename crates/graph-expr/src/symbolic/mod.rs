@@ -1722,8 +1722,12 @@ pub fn with_sliders(report: &mut Report, others: &[String]) {
     let mut sliders: Vec<(String, Sym, String)> = Vec::new();
     for o in others {
         if let Ok(Statement::Relation(Expr::Var(name), Relation::Eq, value)) = crate::parse(o) {
-            if value.as_literal().is_some() {
-                if let Ok(v) = to_sym(&value, &defs) {
+            if value.as_literal().is_some() || name != "x" && name != "y" {
+                if let Ok(v) = to_sym(&value, &defs)
+                    .ok()
+                    .filter(|v| v.names().is_empty() && v.value().is_finite())
+                    .ok_or(())
+                {
                     let shown = o
                         .split_once('=')
                         .map(|(_, r)| r.trim().to_owned())
@@ -3324,7 +3328,9 @@ pub fn solution_definition(
         .is_some();
     let calls = |letter: &str| {
         let compact: String = wanted.chars().filter(|c| !c.is_whitespace()).collect();
-        compact.contains(&format!("{letter}(")) || compact.contains(&format!("{letter}\\left("))
+        compact.contains(&format!("{letter}("))
+            || compact.contains(&format!("{letter}\\left("))
+            || compact.contains(&format!("{letter}'"))
     };
     if ode {
         // With no starting point only a solution with no constant left
@@ -3358,12 +3364,42 @@ pub fn solution_definition(
                 &root
             }
         };
-        if body.contains("c_{") || body.contains('C') {
-            return None;
-        }
+        let mut steps = r.steps;
+        let fixed;
+        let body = if body.contains("c_{") || body.contains('C') {
+            // A row C = 0 (or any number) picks the constant.
+            let defs = Defs::from_rows(others);
+            let Ok(Statement::Expr(e)) = crate::parse(body) else {
+                return None;
+            };
+            let g = to_sym(&e, &defs).ok()?;
+            if !g.has("C") || g.names().iter().any(|n| n.starts_with("c_")) {
+                return None;
+            }
+            let (row, value) = others.iter().find_map(|o| {
+                let (l, rv) = o.split_once('=')?;
+                if l.trim() != "C" {
+                    return None;
+                }
+                let Ok(Statement::Expr(e)) = crate::parse(rv.trim()) else {
+                    return None;
+                };
+                let v = to_sym(&e, &Defs::default()).ok()?;
+                v.is_constant().then(|| (o.clone(), v))
+            })?;
+            let put = nice(&g.subs_var("C", &value));
+            fixed = latex::latex(&tidy::final_form(&put, &mut Steps::quiet()));
+            steps.push(Step {
+                note: format!("Put in ${row}$ from its row"),
+                latex: format!("y={fixed}"),
+            });
+            fixed.as_str()
+        } else {
+            body
+        };
         let v = crate::parser::greek_unknown_of(latex).map_or("x".to_owned(), |(_, v)| v);
         let v = if v == "t" { "x" } else { v.as_str() }.to_owned();
-        return Some((format!("y\\left({v}\\right)={body}"), r.steps));
+        return Some((format!("y\\left({v}\\right)={body}"), steps));
     }
     // u(x,t) = … from a partial differential equation and its conditions.
     pde::read(latex, others)?.ok()?;

@@ -128,6 +128,19 @@ fn value_at(s: &Sym, v: &str, a: &Sym) -> Option<Sym> {
 
 /// The two-sided limit of `body` at x = a as a finite value, with working;
 /// None when the working here can't reach it.
+/// The limit of `body` as `v` goes to ±∞ (by `sign`), when the working
+/// finds a finite one; letters other than `v` stay letters.
+pub(crate) fn limit_at_infinity(body: &Sym, v: &str, sign: i8, st: &mut Steps) -> Option<Sym> {
+    let mark = st.mark();
+    match at_infinity(body, v, sign, st) {
+        Some(Answer::Value(s)) => Some(s),
+        _ => {
+            st.undo(mark);
+            None
+        }
+    }
+}
+
 pub(crate) fn finite_limit(body: &Sym, v: &str, a: &Sym, st: &mut Steps) -> Option<Sym> {
     let mark = st.mark();
     match at_point(body, v, a, 0, st) {

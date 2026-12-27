@@ -4,6 +4,10 @@
 use graph_expr::{cas, symbolic};
 use serde_json::{json, Value};
 
+/// The stack for a thread that runs Solve: its working recurses deeply on
+/// big rows (sums of sums), past the 1 MB a Windows main thread has.
+pub const STACK: usize = 512 << 20;
+
 /// The panel's reply for row `id`, whose LaTeX is `latex`. The other rows
 /// supply functions the row may use.
 #[cfg_attr(not(gui), allow(dead_code))]
@@ -14,6 +18,161 @@ pub fn reply(rows: &Value, id: u64, latex: &str, op: Option<&str>) -> Value {
 /// As `reply`, with angles in degrees when `degrees` is set, as the graph's
 /// degree mode has them.
 pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: bool) -> Value {
+    // Rows that name a constant worked out from others (c = −F″(0) + F″(π/2),
+    // β = f(−3), a = c/√2): their exact values, put in where this row reads them.
+    let (rows, worked) = constant_rows(rows, id, latex, degrees);
+    let mut reply = reply_core(&rows, id, latex, op, degrees);
+    if !worked.is_empty() && reply["error"].is_null() {
+        if let Some(steps) = reply["steps"].as_array_mut() {
+            let mut first: Vec<Value> = worked
+                .iter()
+                .map(|s| json!({"note": s.note, "latex": s.latex}))
+                .collect();
+            first.append(steps);
+            *steps = first;
+        }
+    }
+    reply
+}
+
+/// The names a row reads.
+fn names_read(latex: &str) -> Vec<String> {
+    use graph_expr::ast::Statement;
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |n: &str, _: bool| {
+        if !out.iter().any(|o| o == n) {
+            out.push(n.to_owned());
+        }
+    };
+    match graph_expr::parse(latex) {
+        Ok(Statement::Expr(e)) => e.visit_names(&mut add),
+        Ok(Statement::Relation(a, _, b)) => {
+            a.visit_names(&mut add);
+            b.visit_names(&mut add);
+        }
+        _ => {}
+    }
+    out
+}
+
+/// `rows` with each row `name = …` that row `id` reads (directly or
+/// through other such rows) and whose right side is a constant worked out
+/// from the other rows (not a plain number, which Solve already puts in)
+/// replaced by `name = value`, and the steps that say so.
+fn constant_rows(rows: &Value, id: u64, latex: &str, degrees: bool) -> (Value, Vec<symbolic::Step>) {
+    use graph_expr::ast::{Expr, Relation, Statement};
+    let Some(all) = rows.as_array() else {
+        return (rows.clone(), Vec::new());
+    };
+    // Each candidate: (row index, name, right side).
+    let mut candidates: Vec<(usize, String, String)> = Vec::new();
+    for (k, r) in all.iter().enumerate() {
+        if r["id"].as_u64() == Some(id) || r["matrix"].is_array() {
+            continue;
+        }
+        let Some(l) = r["latex"].as_str() else { continue };
+        let Ok(Statement::Relation(Expr::Var(name), Relation::Eq, value)) = graph_expr::parse(l)
+        else {
+            continue;
+        };
+        if value.as_literal().is_some()
+            || matches!(name.as_str(), "x" | "y" | "z" | "t" | "e" | "pi" | "i")
+            || l.contains('\'') && symbolic::feed::is_ode(l)
+        {
+            continue;
+        }
+        let Some((_, rhs)) = l.split_once('=') else { continue };
+        candidates.push((k, name, rhs.trim().to_owned()));
+    }
+    if candidates.is_empty() {
+        return (rows.clone(), Vec::new());
+    }
+    // The names row `id` needs, following the chain through candidates.
+    let mut wanted = names_read(latex);
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for (_, name, rhs) in &candidates {
+            if wanted.contains(name) {
+                for n in names_read(rhs) {
+                    if !wanted.contains(&n) {
+                        wanted.push(n);
+                        grew = true;
+                    }
+                }
+            }
+        }
+    }
+    candidates.retain(|(_, name, _)| wanted.contains(name));
+    // A name defined on two rows is ambiguous: leave it to Solve.
+    let names: Vec<&String> = candidates.iter().map(|(_, n, _)| n).collect();
+    if names.iter().enumerate().any(|(i, n)| names[..i].contains(n)) {
+        return (rows.clone(), Vec::new());
+    }
+    let mut current = all.clone();
+    let mut steps = Vec::new();
+    let mut left = candidates;
+    // Work out those that read no other unresolved candidate first.
+    for _ in 0..8 {
+        if left.is_empty() {
+            break;
+        }
+        let pending: Vec<String> = left.iter().map(|(_, n, _)| n.clone()).collect();
+        let (ready, wait): (Vec<_>, Vec<_>) = left.into_iter().partition(|(_, name, rhs)| {
+            names_read(rhs).iter().all(|n| n == name || !pending.contains(n))
+        });
+        if ready.is_empty() {
+            break;
+        }
+        left = wait;
+        for (k, name, _) in ready {
+            let own = current[k].clone();
+            let Some(row_id) = own["id"].as_u64() else { continue };
+            let Some(l) = own["latex"].as_str().map(str::to_owned) else { continue };
+            // Its value from the rows other than the one being solved.
+            let without: Vec<Value> = current
+                .iter()
+                .filter(|r| r["id"].as_u64() != Some(id))
+                .cloned()
+                .collect();
+            let reply = reply_core(&Value::Array(without), row_id, &l, None, degrees);
+            // The value after the last `=` of the result: `√2c/2 = 5√2/2`
+            // once the constants it reads are put in.
+            let Some(result) = reply["result"]
+                .as_str()
+                .or(reply["answer"].as_str())
+                .filter(|_| reply["error"].is_null())
+            else {
+                continue;
+            };
+            let exact = result.split("\\approx").next().unwrap_or(result).trim();
+            let answer = exact.rsplit('=').next().unwrap_or(exact).trim().to_owned();
+            if answer.is_empty() || answer.contains("\\text") {
+                continue;
+            }
+            // Only a constant: no letters left.
+            let Ok(Statement::Expr(e)) = graph_expr::parse(&answer) else { continue };
+            if !names_read(&answer).iter().all(|n| matches!(n.as_str(), "e" | "pi" | "i")) {
+                continue;
+            }
+            let _ = e;
+            steps.push(symbolic::Step {
+                note: format!("Work out ${}$ on its row first", l),
+                latex: format!("{}={answer}", l.split_once('=').map_or("", |(a, _)| a).trim()),
+            });
+            let mut row = own.clone();
+            row["latex"] = Value::String(format!(
+                "{}={answer}",
+                l.split_once('=').map_or("", |(a, _)| a).trim()
+            ));
+            current[k] = row;
+            let _ = &name;
+        }
+    }
+    (Value::Array(current), steps)
+}
+
+fn reply_core(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: bool) -> Value {
     // M dx + N dy = 0 rows are differential equations, dy/dx = −M/N.
     let as_ode = |l: String| symbolic::feed::differential_form(&l).unwrap_or(l);
     let mut others: Vec<String> = rows

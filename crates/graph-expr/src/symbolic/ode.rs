@@ -685,28 +685,51 @@ pub(crate) fn apply_conditions(
             vec![c]
         }
         Sol::Explicit(fs) => {
-            // The branch that can pass through the point.
-            let f = fs
-                .iter()
-                .find(|f| {
-                    let at = nice(&f.subs_var(x, x0));
-                    n > 1 || {
-                        let c = pick_root(solve::solve(
-                            at,
-                            cond.values[0].clone(),
-                            &consts[0],
-                            &mut Steps::quiet(),
-                            0,
-                        ));
-                        c.is_some_and(|c| {
-                            let back = f.subs_var(&consts[0], &c).subs_var(x, x0);
-                            let (a, b) = (back.value(), cond.values[0].value());
-                            !(a.is_finite() && b.is_finite())
-                                || (a - b).abs() < 1e-7 * b.abs().max(1.0)
+            // The branch that can pass through the point: one with a
+            // constant that really puts it through the point (squaring can
+            // bring in constants that don't), else the first that might.
+            let meets = |f: &Sym, c: &Sym| {
+                let back = f.subs_var(&consts[0], c).subs_var(x, x0);
+                let (a, b) = (back.value(), cond.values[0].value());
+                a.is_finite() && b.is_finite() && (a - b).abs() < 1e-7 * b.abs().max(1.0)
+            };
+            let roots_of = |f: &Sym| {
+                all_roots(solve::solve(
+                    nice(&f.subs_var(x, x0)),
+                    cond.values[0].clone(),
+                    &consts[0],
+                    &mut Steps::quiet(),
+                    0,
+                ))
+            };
+            let sure = if n == 1 {
+                fs.iter().find(|f| roots_of(f).iter().any(|c| meets(f, c))).cloned()
+            } else {
+                None
+            };
+            let f = sure
+                .or_else(|| {
+                    fs.iter()
+                        .find(|f| {
+                            let at = nice(&f.subs_var(x, x0));
+                            n > 1 || {
+                                let c = pick_root(solve::solve(
+                                    at,
+                                    cond.values[0].clone(),
+                                    &consts[0],
+                                    &mut Steps::quiet(),
+                                    0,
+                                ));
+                                c.is_some_and(|c| {
+                                    let back = f.subs_var(&consts[0], &c).subs_var(x, x0);
+                                    let (a, b) = (back.value(), cond.values[0].value());
+                                    !(a.is_finite() && b.is_finite())
+                                        || (a - b).abs() < 1e-7 * b.abs().max(1.0)
+                                })
+                            }
                         })
-                    }
+                        .cloned()
                 })
-                .cloned()
                 .or_else(|| fs.first().cloned())?;
             let mut eqs: Vec<(Sym, Sym)> = Vec::new();
             let mut ds = vec![f.clone()];
@@ -742,11 +765,15 @@ pub(crate) fn apply_conditions(
                     0,
                 ));
                 let first = roots.first().cloned()?;
-                let good = roots.iter().find(|c| {
+                let solves = |c: &Sym| {
                     eq.is_none_or(|(eq, order)| {
                         verify_near(eq, dep, x, order, &f.subs_var(&consts[0], c), x0)
                     })
-                });
+                };
+                let good = roots
+                    .iter()
+                    .find(|c| meets(&f, c) && solves(c))
+                    .or_else(|| roots.iter().find(|c| solves(c)));
                 if let (Some(good), true) = (good, roots.len() > 1) {
                     if *good != first {
                         let bad: Vec<String> = roots
@@ -1107,7 +1134,7 @@ fn finish_conditions(
     Some(out)
 }
 
-fn all_roots(o: Outcome) -> Vec<Sym> {
+pub(crate) fn all_roots(o: Outcome) -> Vec<Sym> {
     match o {
         Outcome::Roots(rs) => {
             // A constant only fixed up to a period (C = kπ in tan(x + C))
@@ -1271,7 +1298,9 @@ fn first_order(eq: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -> O
             exact(&m, &nn, dep, x, ctx, st)
         }),
         Box::new(|st, ctx| homogeneous(&f, dep, x, ctx, st)),
+        Box::new(|st, ctx| shifted_homogeneous(&f, dep, x, ctx, st)),
         Box::new(|st, ctx| linear_combination(&f, dep, x, ctx, st)),
+        Box::new(|st, ctx| substituted(&f, dep, x, ctx, st)),
         Box::new(|st, ctx| {
             // y' = −P/Q as P dx + Q dy = 0, for an integrating factor of
             // the original pair.
@@ -1836,6 +1865,244 @@ fn homogeneous(f: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -> Op
         eq_latex(&l, &rhs),
     );
     Some(explicit(l, rhs, dep, &[c], st).unwrap_or_else(|(l, r)| Sol::Implicit(l, r)))
+}
+
+/// y′ = F((a₁x + b₁y + c₁)/(a₂x + b₂y + c₂)) with the lines crossing at
+/// (h, k): x = X + h, y = Y + k makes it homogeneous in X and Y.
+fn shifted_homogeneous(
+    f: &Sym,
+    dep: &str,
+    x: &str,
+    ctx: &mut Ctx,
+    st: &mut Steps,
+) -> Option<Sol> {
+    let (top, bottom) = num_den(f);
+    let line = |s: &Sym| -> Option<(Sym, Sym, Sym)> {
+        let cx = poly::coeffs(s, x)?;
+        if cx.len() != 2 || !cx[1].is_constant() {
+            return None;
+        }
+        let cy = poly::coeffs(&cx[0], dep)?;
+        if cy.len() != 2 || !cy.iter().all(Sym::is_constant) {
+            return None;
+        }
+        Some((cx[1].clone(), cy[1].clone(), cy[0].clone()))
+    };
+    let (a1, b1, c1) = line(&expand(&top))?;
+    let (a2, b2, c2) = line(&expand(&bottom))?;
+    if c1.is_zero() && c2.is_zero() {
+        return None;
+    }
+    let det = nice(&sub(mul2(a1.clone(), b2.clone()), mul2(a2.clone(), b1.clone())));
+    if det.is_zero() {
+        return None;
+    }
+    // a₁h + b₁k + c₁ = 0 and a₂h + b₂k + c₂ = 0.
+    let h = nice(&div(sub(mul2(b1.clone(), c2.clone()), mul2(b2.clone(), c1.clone())), det.clone()));
+    let k = nice(&div(sub(mul2(a2.clone(), c1.clone()), mul2(a1.clone(), c2.clone())), det));
+    let shifted = nice(
+        &f.subs_var(x, &add2(var(x), h.clone()))
+            .subs_var(dep, &add2(var(dep), k.clone())),
+    );
+    st.push(
+        format!(
+            "The lines on top and bottom cross at $\\left({},{}\\right)$: shift there with ${}={}+{}$, ${}={}+{}$, which leaves only $\\frac{{d{}}}{{d{}}}$ in the new letters",
+            latex(&h),
+            latex(&k),
+            name(x),
+            name(x),
+            latex(&h),
+            name(dep),
+            name(dep),
+            latex(&k),
+            name(dep),
+            name(x),
+        ),
+        eq_latex(&var(&dname(dep, 1)), &shifted),
+    );
+    let sol = homogeneous(&shifted, dep, x, ctx, st)?;
+    let back_x = sub(var(x), h.clone());
+    let back_y = sub(var(dep), k.clone());
+    let sol = match sol {
+        Sol::Explicit(fs) => Sol::Explicit(
+            fs.iter()
+                .map(|g| nice(&add2(g.subs_var(x, &back_x), k.clone())))
+                .collect(),
+        ),
+        Sol::Implicit(l, r) => {
+            let at = |s: &Sym| {
+                nice(
+                    &s.subs_var(dep, &var("\u{3}y"))
+                        .subs_var(x, &back_x)
+                        .subs_var("\u{3}y", &back_y),
+                )
+            };
+            Sol::Implicit(at(&l), at(&r))
+        }
+    };
+    st.push(
+        format!("Shift back to ${}$ and ${}$", name(x), name(dep)),
+        match &sol {
+            Sol::Explicit(fs) => fs
+                .iter()
+                .map(|g| eq_latex(&var(dep), g))
+                .collect::<Vec<_>>()
+                .join("\\quad\\text{or}\\quad "),
+            Sol::Implicit(l, r) => eq_latex(l, r),
+        },
+    );
+    Some(sol)
+}
+
+/// top/bottom with a factor of the bottom, polynomial in `t` with
+/// constant coefficients, dividing the top exactly (coefficients of the top
+/// may hold other letters): the quotient.
+fn cancel_in(s: &Sym, t: &str) -> Option<Sym> {
+    let (top, bottom) = num_den(s);
+    let rest: Vec<Sym> = bottom.factors().into_iter().filter(|f| !f.has(t)).collect();
+    let b = nice(&div(bottom.clone(), mul(rest.clone())));
+    let cb = poly::coeffs(&expand(&b), t)?;
+    if cb.len() < 2 || !cb.iter().all(Sym::is_constant) {
+        return None;
+    }
+    let mut ct = poly::coeffs(&expand(&top), t)?;
+    if ct.len() < cb.len() {
+        return None;
+    }
+    let lead = cb.last()?.clone();
+    let mut q = vec![n(0); ct.len() - cb.len() + 1];
+    for i in (0..q.len()).rev() {
+        let c = nice(&div(ct[i + cb.len() - 1].clone(), lead.clone()));
+        for (j, bj) in cb.iter().enumerate() {
+            ct[i + j] = nice(&sub(ct[i + j].clone(), mul2(c.clone(), bj.clone())));
+        }
+        q[i] = c;
+    }
+    if !ct.iter().all(|c| zero_everywhere(&expand(c))) {
+        return None;
+    }
+    Some(nice(&div(poly::build(&q, t), mul(rest))))
+}
+
+/// y′ = F(x, y) where u = g(y) (tan y, arctan y, e^{−y}, e^{y}, sin y,
+/// ln y) turns it into a linear or Bernoulli equation in u, as when
+/// g′(y) multiplies dy.
+fn substituted(f: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -> Option<Sol> {
+    if !f.has(x) || free_of_dep(f, dep) {
+        return None;
+    }
+    let u = if dep == "u" { "w" } else { "u" };
+    let yv = var(dep);
+    let uv = var(u);
+    let has_fn = |want: &dyn Fn(&Sym) -> bool| {
+        let mut found = false;
+        super::trigint::walk(f, &mut |t| found |= want(t));
+        found
+    };
+    let reads_y = |a: &Sym| a.has(dep);
+    let trig = has_fn(&|t| {
+        matches!(t, Sym::Fn(Func::Tan | Func::Sec | Func::Cos | Func::Sin | Func::Cot, a) if reads_y(a))
+    });
+    let atan = has_fn(&|t| matches!(t, Sym::Fn(Func::Atan, a) if reads_y(a)));
+    let expy = has_fn(&|t| matches!(t, Sym::Pow(b, e) if **b == var("e") && reads_y(e)));
+    let logy = has_fn(&|t| matches!(t, Sym::Fn(Func::Ln, a) if reads_y(a)));
+    // (g(y), y in terms of u)
+    let mut candidates: Vec<(Sym, Sym)> = Vec::new();
+    if trig {
+        candidates.push((func(Func::Tan, yv.clone()), func(Func::Atan, uv.clone())));
+        candidates.push((func(Func::Sin, yv.clone()), func(Func::Asin, uv.clone())));
+    }
+    if atan {
+        candidates.push((func(Func::Atan, yv.clone()), func(Func::Tan, uv.clone())));
+    }
+    if expy {
+        candidates.push((exp(neg(yv.clone())), neg(func(Func::Ln, uv.clone()))));
+        candidates.push((exp(yv.clone()), func(Func::Ln, uv.clone())));
+    }
+    if logy {
+        candidates.push((func(Func::Ln, yv.clone()), exp(uv.clone())));
+    }
+    for (g, inv) in candidates {
+        let r = super::tidy::final_form(
+            &nice(&mul2(derivative(&g, dep), f.clone())),
+            &mut Steps::quiet(),
+        );
+        // g(y) itself becomes u before the rest of y is written in u, so
+        // arctan(tan u) never appears.
+        let direct = super::tidy::map(&r, &|t| (*t == g).then(|| uv.clone()));
+        let undo = |t: &Sym| -> Option<Sym> {
+            match t {
+                Sym::Fn(Func::Atan, a) => match &**a {
+                    Sym::Fn(Func::Tan, b) if **b == uv => Some(uv.clone()),
+                    _ => None,
+                },
+                Sym::Fn(Func::Tan, a) => match &**a {
+                    Sym::Fn(Func::Atan, b) if **b == uv => Some(uv.clone()),
+                    _ => None,
+                },
+                Sym::Fn(Func::Sin, a) => match &**a {
+                    Sym::Fn(Func::Asin, b) if **b == uv => Some(uv.clone()),
+                    _ => None,
+                },
+                _ => None,
+            }
+        };
+        let put = super::tidy::map(&nice(&direct.subs_var(dep, &inv)), &undo);
+        // tan u (or e^u) as one letter while common factors cancel:
+        // (1 + tan²u) on top and bottom.
+        let hold = "\u{3}T";
+        let frozen = super::tidy::map(&put, &|t| (*t == inv).then(|| var(hold)));
+        let cancelled = cancel_in(&nice(&frozen), hold)
+            .unwrap_or_else(|| super::tidy::final_form(&nice(&frozen), &mut Steps::quiet()));
+        let in_u = nice(&super::tidy::final_form(
+            &nice(&cancelled.subs_var(hold, &inv)),
+            &mut Steps::quiet(),
+        ));
+        if in_u.has(dep) || !in_u.has(u) {
+            continue;
+        }
+        let linear = linear_in(&in_u, u).is_some();
+        let bern = !linear && {
+            let ps = powers_of(&in_u, u);
+            ps.is_some_and(|ps| ps.len() <= 2 && ps.iter().any(|(k, _)| *k != Q::ONE && *k != Q::ZERO))
+        };
+        if !linear && !bern {
+            continue;
+        }
+        let mark = st.mark();
+        st.push(
+            format!(
+                "Substitute ${}={}$, so ${}'={}{}'$",
+                name(u),
+                latex(&g),
+                name(u),
+                paren(&nice(&derivative(&g, dep))),
+                name(dep)
+            ),
+            eq_latex(&var(&dname(u, 1)), &in_u),
+        );
+        let made = ctx.made.len();
+        let solved = if linear {
+            linear_first(&in_u, u, x, ctx, st)
+        } else {
+            bernoulli(&in_u, u, x, ctx, st)
+        };
+        let Some(Sol::Explicit(us)) = solved else {
+            ctx.made.truncate(made);
+            st.undo(mark);
+            continue;
+        };
+        let ys: Vec<Sym> = us.iter().map(|w| nice(&inv.subs_var(u, w))).collect();
+        st.push(
+            format!("Put ${}={}$ back and solve for ${}$", name(u), latex(&g), name(dep)),
+            ys.iter()
+                .map(|y| eq_latex(&yv, y))
+                .collect::<Vec<_>>()
+                .join("\\quad\\text{or}\\quad "),
+        );
+        return Some(Sol::Explicit(ys));
+    }
+    None
 }
 
 /// y′ = F(ax + by + c): with v = ax + by + c, v′ = a + bF(v), which

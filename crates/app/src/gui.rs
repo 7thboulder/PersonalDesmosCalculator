@@ -2339,9 +2339,17 @@ impl Running {
     /// panel when it is done.
     fn in_background(&self, work: impl FnOnce() -> String + Send + 'static) {
         let proxy = self.proxy.clone();
-        std::thread::spawn(move || {
-            let _ = proxy.send_event(UserEvent::Script(work()));
-        });
+        // Solve's working recurses deeply on big rows (nested sums): a
+        // large stack, reserved but only committed as it is used, keeps a
+        // deep one from taking the whole app down.
+        let spawned = std::thread::Builder::new()
+            .stack_size(crate::solve::STACK)
+            .spawn(move || {
+                let _ = proxy.send_event(UserEvent::Script(work()));
+            });
+        if let Err(e) = spawned {
+            eprintln!("couldn't start a background thread: {e}");
+        }
     }
 
     fn update_reply(&self, function: &str, value: serde_json::Value) {

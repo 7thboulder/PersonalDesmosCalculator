@@ -158,10 +158,33 @@ pub const CROSS: &str = "×";
 pub const DOT: &str = "·";
 /// ∇²f, the Laplacian, while Solve reads vectors.
 pub const LAPLACIAN: &str = "∇²";
+/// `\frac{\partial F}{\partial x}(a, b)` and `\nabla F(a, b, c)`: a
+/// partial derivative of the function F taken first, then at the point.
+/// Applied to the derivative (of the bare name F) and then the point.
+pub const PARTIAL_AT: &str = "∂@";
 
 /// `\nabla f`: the partial derivatives of `f` as a point: in x and y (and
 /// z when it reads z), or else in the two or three letters it reads.
 fn gradient(body: Expr) -> Expr {
+    // ∇F(a, b, c) at a point: F's partial derivatives there.
+    if let Expr::Apply(f, args) = &body {
+        let mut reads_var = false;
+        for a in args {
+            a.visit_names(&mut |n, _| reads_var |= matches!(n, "x" | "y" | "z"));
+        }
+        if !reads_var && (2..=3).contains(&args.len()) {
+            let vars = ["x", "y", "z"];
+            let at = |v: &str| {
+                let mut all = vec![Expr::Derivative(v.into(), Box::new(Expr::Var(f.clone())))];
+                all.extend(args.iter().cloned());
+                Box::new(Expr::Apply(PARTIAL_AT.into(), all))
+            };
+            return match args.len() {
+                3 => Expr::Point3(at(vars[0]), at(vars[1]), at(vars[2])),
+                _ => Expr::Point(at(vars[0]), at(vars[1])),
+            };
+        }
+    }
     let mut names: Vec<String> = Vec::new();
     body.visit_names(&mut |n, applied| {
         let constant = matches!(n, "e" | "pi" | "tau" | "infty" | "i");
@@ -1115,7 +1138,11 @@ impl Parser {
                 if !(self.starts_factor() || self.peek() == Some(&Tok::Minus)) {
                     return Err("∇ needs something to take the gradient of".into());
                 }
-                let body = self.term()?;
+                // ∇F(a, b) · ∇G(a, b): a call is the whole body, so a dot
+                // or cross after it stays outside.
+                let call = matches!(self.toks.get(self.pos), Some(Tok::Letter(_)))
+                    && self.toks.get(self.pos + 1) == Some(&Tok::LParen);
+                let body = if call { self.unary()? } else { self.term()? };
                 Ok(gradient(body))
             }
             // Only meaningful in the fraction of a partial derivative; a
@@ -1184,10 +1211,22 @@ impl Parser {
                 // top, after the ∂.
                 if let Some((d, body)) = leading_d(&num) {
                     if let Some(vars) = derivative_vars(&d, &den)? {
-                        return Ok(vars
+                        let partial = vars
                             .into_iter()
                             .rev()
-                            .fold(body, |b, v| Expr::Derivative(v, Box::new(b))));
+                            .fold(body.clone(), |b, v| Expr::Derivative(v, Box::new(b)));
+                        // ∂F/∂x(a, b): at a point, right after the fraction.
+                        if matches!(body, Expr::Var(_)) && self.peek() == Some(&Tok::LParen) {
+                            let args = match self.primary()? {
+                                Expr::Point(a, b) => vec![*a, *b],
+                                Expr::Point3(a, b, c) => vec![*a, *b, *c],
+                                e => vec![e],
+                            };
+                            let mut all = vec![partial];
+                            all.extend(args);
+                            return Ok(Expr::Apply(PARTIAL_AT.into(), all));
+                        }
+                        return Ok(partial);
                     }
                 }
                 if let Some(vars) = derivative_vars(&num, &den)? {

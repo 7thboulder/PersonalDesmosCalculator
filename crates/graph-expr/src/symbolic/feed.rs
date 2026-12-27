@@ -1218,77 +1218,157 @@ pub fn limit_condition(ode: &str, others: &[String]) -> Option<(String, Vec<supe
     if general.error.is_some() {
         return None;
     }
-    let answer = general.answer.clone()?;
-    let body = answer.strip_prefix("y=")?;
+    // y² = B is shown as its two branches in the result.
+    let answer = match general.answer.clone()? {
+        a if a.starts_with("y=") => a,
+        a => general
+            .result
+            .clone()
+            .filter(|r| r.starts_with("y="))
+            .unwrap_or(a),
+    };
     let defs = Defs::from_rows(&rest);
-    let g = match crate::parse(body).ok()? {
-        Statement::Expr(e) => super::convert::to_sym(&e, &defs).ok()?,
-        _ => return None,
-    };
-    let c = ["C", "C_{1}", "c_{1}"]
-        .into_iter()
-        .find(|c| g.has(c))?
-        .to_owned();
-    let mut st = super::Steps::new();
-    st.list.extend(general.steps);
-    let at = |cv: i128, st: &mut super::Steps| -> Option<Sym> {
-        let gc = super::nice(&g.subs_var(&c, &n(cv)));
-        super::limits::finite_limit(&gc, "x", &a, st)
-    };
-    let mut quiet = super::Steps::quiet();
-    let (l0, l1) = (at(0, &mut quiet)?, at(1, &mut quiet)?);
-    // The limit is l0 + (l1 − l0)C, so C = (b − l0)/(l1 − l0).
-    let slope = super::nice(&sub(l1, l0.clone()));
-    if slope.is_zero() {
-        return None;
-    }
-    let (l0_shown, slope_shown) = (l0.clone(), slope.clone());
-    let cv = super::nice(&div(sub(b.clone(), l0), slope));
-    let fitted = super::nice(&g.subs_var(&c, &cv));
+    // Each branch y = G(x, C) of the general solution.
+    let branches: Vec<Sym> = answer
+        .split("\\quad\\text{or}\\quad")
+        .filter_map(|part| {
+            let body = part.trim().strip_prefix("y=")?;
+            match crate::parse(body).ok()? {
+                Statement::Expr(e) => super::convert::to_sym(&e, &defs).ok(),
+                _ => None,
+            }
+        })
+        .collect();
+    let shown = |s: &Sym| super::latex::latex(s);
     let side_text = match side {
         Some(true) => "^{+}",
         Some(false) => "^{-}",
         None => "",
     };
-    let shown = |s: &Sym| super::latex::latex(s);
-    st.push(
-        format!(
-            "Use the condition: as $x\\to {}{side_text}$, $y$ tends to ${}$",
-            shown(&a),
-            shown(&b)
-        ),
-        format!(
-            "\\lim_{{x\\to {}{side_text}}}\\left({}\\right)={}={}",
-            shown(&a),
-            shown(&g),
-            shown(&super::nice(&add2(
-                l0_shown.clone(),
-                mul2(slope_shown.clone(), var(&c))
-            ))),
-            shown(&b)
-        ),
-    );
-    st.push(
-        format!("Take the limit and solve for ${}$", super::latex::name(&c)),
-        format!("{}={}", super::latex::name(&c), shown(&cv)),
-    );
-    st.push("So the solution is", format!("y={}", shown(&fitted)));
-    // The solution must really tend to b.
-    let near = a.value() + if side == Some(false) { -1e-7 } else { 1e-7 };
-    let got = fitted.at("x", near);
-    if !got.is_finite() || (got - b.value()).abs() > 1e-3 * (1.0 + b.value().abs()) {
-        return None;
+    let point_text = match &a {
+        Ok(a) => format!("{}{side_text}", shown(a)),
+        Err(1) => "\\infty".to_owned(),
+        Err(_) => "-\\infty".to_owned(),
+    };
+    // Whether y = f really tends to b there.
+    let tends = |f: &Sym| -> bool {
+        let probes: Vec<f64> = match &a {
+            Ok(a) => {
+                let h = if side == Some(false) { -1.0 } else { 1.0 };
+                vec![a.value() + h * 1e-6, a.value() + h * 1e-8]
+            }
+            Err(sign) => vec![f64::from(*sign) * 30.0, f64::from(*sign) * 60.0],
+        };
+        probes.iter().all(|&p| {
+            let got = f.at("x", p);
+            got.is_finite() && (got - b.value()).abs() < 1e-3 * (1.0 + b.value().abs())
+        })
+    };
+    for g in &branches {
+        let Some(c) = ["C", "C_{1}", "c_{1}", "c_{0}"].into_iter().find(|c| g.has(c)) else {
+            continue;
+        };
+        let c = c.to_owned();
+        let mut st = super::Steps::new();
+        st.list.extend(general.steps.clone());
+        // The limit with C kept as a letter, then solved for C.
+        let mut quiet = super::Steps::quiet();
+        let lim = match &a {
+            Ok(a) => super::limits::finite_limit(g, "x", a, &mut quiet),
+            Err(sign) => super::limits::limit_at_infinity(g, "x", *sign, &mut quiet),
+        };
+        // At ±∞, terms e^{u} with u → −∞ there (and 1/xᵏ) go to 0.
+        let lim = lim.or_else(|| {
+            let Err(sign) = &a else { return None };
+            let sign = *sign;
+            let gone = super::tidy::map(g, &|t| match t {
+                Sym::Pow(base, u) if **base == var("e") => {
+                    let c = super::poly::coeffs(u, "x")?;
+                    let lead = c.last()?;
+                    (c.len() >= 2 && lead.is_constant() && {
+                        let deg = (c.len() - 1) as i32;
+                        let dir = if deg % 2 == 0 { 1.0 } else { f64::from(sign) };
+                        lead.value() * dir < 0.0
+                    })
+                    .then(|| n(0))
+                }
+                Sym::Pow(base, k) if **base == var("x") && k.is_constant() && k.value() < 0.0 => {
+                    Some(n(0))
+                }
+                _ => None,
+            });
+            let l = nice(&gone);
+            (!l.has("x") && l != nice(g)).then_some(l)
+        });
+        let found = lim.filter(|l| l.has(&c)).and_then(|l| {
+            let roots = super::ode::all_roots(super::solve::solve(
+                l.clone(),
+                b.clone(),
+                &c,
+                &mut super::Steps::quiet(),
+                0,
+            ));
+            roots
+                .into_iter()
+                .find(|cv| tends(&super::nice(&g.subs_var(&c, cv))))
+                .map(|cv| (l, cv))
+        });
+        // Else the limit is l0 + (l1 − l0)C at a finite point.
+        let found = found.or_else(|| {
+            let Ok(a) = &a else { return None };
+            let at = |cv: i128| -> Option<Sym> {
+                let gc = super::nice(&g.subs_var(&c, &n(cv)));
+                super::limits::finite_limit(&gc, "x", a, &mut super::Steps::quiet())
+            };
+            let (l0, l1) = (at(0)?, at(1)?);
+            let slope = super::nice(&sub(l1, l0.clone()));
+            if slope.is_zero() {
+                return None;
+            }
+            let cv = super::nice(&div(sub(b.clone(), l0.clone()), slope.clone()));
+            let l = super::nice(&add2(l0, mul2(slope, var(&c))));
+            Some((l, cv))
+        });
+        let Some((l, cv)) = found else { continue };
+        let fitted = super::nice(&g.subs_var(&c, &cv));
+        if !tends(&fitted) {
+            continue;
+        }
+        if branches.len() > 1 {
+            st.push(
+                "Only this branch can tend to the given value",
+                format!("y={}", shown(g)),
+            );
+        }
+        st.push(
+            format!(
+                "Use the condition: as $x\\to {point_text}$, $y$ tends to ${}$",
+                shown(&b)
+            ),
+            format!(
+                "\\lim_{{x\\to {point_text}}}\\left({}\\right)={}={}",
+                shown(g),
+                shown(&l),
+                shown(&b)
+            ),
+        );
+        st.push(
+            format!("Take the limit and solve for ${}$", super::latex::name(&c)),
+            format!("{}={}", super::latex::name(&c), shown(&cv)),
+        );
+        st.push("So the solution is", format!("y={}", shown(&fitted)));
+        return Some((
+            format!("y\\left(x\\right)={}", shown(&fitted)),
+            st.list,
+            row,
+        ));
     }
-    Some((
-        format!("y\\left(x\\right)={}", shown(&fitted)),
-        st.list,
-        row,
-    ))
+    None
 }
 
 /// `\lim_{x\to a^{±}} y(x) = b` (or `\lim … y = b`): a, the side (true for
 /// from above), and b.
-fn read_limit_row(latex: &str) -> Option<(Sym, Option<bool>, Sym)> {
+fn read_limit_row(latex: &str) -> Option<(Result<Sym, i8>, Option<bool>, Sym)> {
     let s: String = latex.chars().filter(|c| !c.is_whitespace()).collect();
     let rest = s.strip_prefix("\\lim_{x\\to")?;
     let end = {
@@ -1327,8 +1407,17 @@ fn read_limit_row(latex: &str) -> Option<(Sym, Option<bool>, Sym)> {
             _ => None,
         }
     };
-    let (a, b) = (read(point)?, read(value)?);
-    (a.is_constant() && b.is_constant() && a.value().is_finite()).then_some((a, side, b))
+    let b = read(value)?;
+    if !b.is_constant() {
+        return None;
+    }
+    match point {
+        "\\infty" | "+\\infty" | "\\infty^{+}" => return Some((Err(1), None, b)),
+        "-\\infty" => return Some((Err(-1), None, b)),
+        _ => {}
+    }
+    let a = read(point)?;
+    (a.is_constant() && a.value().is_finite()).then_some((Ok(a), side, b))
 }
 
 /// The calls `f(…)` in `latex`: (start, end, argument) for each.
