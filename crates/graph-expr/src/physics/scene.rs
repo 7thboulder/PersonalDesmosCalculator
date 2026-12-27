@@ -397,7 +397,9 @@ impl Scene {
             Node::Beam(id, at) => {
                 let b = self.beam(id)?;
                 let len = ((b.b[0] - b.a[0]).powi(2) + (b.b[1] - b.a[1]).powi(2)).sqrt();
-                let s = super::quantity::number(at).unwrap_or(len).clamp(0.0, len.max(1e-9));
+                let s = super::quantity::number(at)
+                    .unwrap_or(len)
+                    .clamp(0.0, len.max(1e-9));
                 let k = if len > 0.0 { s / len } else { 0.0 };
                 Some([
                     b.a[0] + (b.b[0] - b.a[0]) * k,

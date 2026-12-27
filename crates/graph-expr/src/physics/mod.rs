@@ -155,14 +155,16 @@ fn newton(m: &Model, steps: &mut Vec<Step>) -> Vec<Equation> {
                     mul(vec![ax.clone(), e[0].clone()]),
                     mul(vec![ay.clone(), e[1].clone()]),
                 ]),
-                Motion::Circle { c, v, r } => mul(vec![
-                    div(powi(v.clone(), 2), r.clone()),
-                    dot(c, e),
-                ]),
+                Motion::Circle { c, v, r } => {
+                    mul(vec![div(powi(v.clone(), 2), r.clone()), dot(c, e)])
+                }
             }
         };
         if let Some(why) = &b.axes.why {
-            steps.push(Step::new(format!("For {}: {}", b.words, lower_first(why)), String::new()));
+            steps.push(Step::new(
+                format!("For {}: {}", b.words, lower_first(why)),
+                String::new(),
+            ));
         }
         for (e, nm) in [(&b.axes.e1, &b.axes.n1), (&b.axes.e2, &b.axes.n2)] {
             let terms: Vec<Sym> = b
@@ -177,7 +179,10 @@ fn newton(m: &Model, steps: &mut Vec<Step>) -> Vec<Equation> {
             }
             let label = format!("$\\Sigma F_{{{nm}}}$ for {}", b.words);
             steps.push(Step::new(
-                format!("Newton's second law along ${nm}$ for {}: $\\Sigma F_{{{nm}}}=ma_{{{nm}}}$", b.words),
+                format!(
+                    "Newton's second law along ${nm}$ for {}: $\\Sigma F_{{{nm}}}=ma_{{{nm}}}$",
+                    b.words
+                ),
                 format!("{}={}", join(&terms), latex(&rhs)),
             ));
             eqs.push(Equation::new(label, add(terms), rhs));
@@ -185,7 +190,10 @@ fn newton(m: &Model, steps: &mut Vec<Step>) -> Vec<Equation> {
     }
     for bm in &m.beams {
         if !bm.rotating {
-            for (e, nm) in [(model::V::from([n(1), n(0)]), "x"), (model::V::from([n(0), n(1)]), "y")] {
+            for (e, nm) in [
+                (model::V::from([n(1), n(0)]), "x"),
+                (model::V::from([n(0), n(1)]), "y"),
+            ] {
                 let terms: Vec<Sym> = bm
                     .arrows
                     .iter()
@@ -196,10 +204,17 @@ fn newton(m: &Model, steps: &mut Vec<Step>) -> Vec<Equation> {
                     continue;
                 }
                 steps.push(Step::new(
-                    format!("Balance the forces on {} along ${nm}$: $\\Sigma F_{{{nm}}}=0$", bm.words),
+                    format!(
+                        "Balance the forces on {} along ${nm}$: $\\Sigma F_{{{nm}}}=0$",
+                        bm.words
+                    ),
                     format!("{}=0", join(&terms)),
                 ));
-                eqs.push(Equation::new(format!("$\\Sigma F_{{{nm}}}$ for {}", bm.words), add(terms), n(0)));
+                eqs.push(Equation::new(
+                    format!("$\\Sigma F_{{{nm}}}$ for {}", bm.words),
+                    add(terms),
+                    n(0),
+                ));
             }
         }
         let (sp, pw) = &bm.pivot;
@@ -217,7 +232,10 @@ fn newton(m: &Model, steps: &mut Vec<Step>) -> Vec<Equation> {
             // A uniform rod: I about its centre is ML²/12, moved to the pivot.
             let arm = add(vec![div(bm.length.clone(), n(2)), neg(sp.clone())]);
             let i = add(vec![
-                div(mul(vec![bm.mass.clone(), powi(bm.length.clone(), 2)]), n(12)),
+                div(
+                    mul(vec![bm.mass.clone(), powi(bm.length.clone(), 2)]),
+                    n(12),
+                ),
                 mul(vec![bm.mass.clone(), powi(arm, 2)]),
             ]);
             let i = nice(&i);
@@ -236,7 +254,11 @@ fn newton(m: &Model, steps: &mut Vec<Step>) -> Vec<Equation> {
             ),
             format!("{}={}", join(&terms), latex(&rhs)),
         ));
-        eqs.push(Equation::new(format!("$\\Sigma\\tau$ for {}", bm.words), add(terms), rhs));
+        eqs.push(Equation::new(
+            format!("$\\Sigma\\tau$ for {}", bm.words),
+            add(terms),
+            rhs,
+        ));
     }
     eqs
 }
@@ -314,7 +336,11 @@ fn decide(scene: &Scene, notes: &mut Vec<Step>) -> Choices {
                     None => {
                         // Letters only: a kinetic coefficient says it slides.
                         let kinetic = gr.bodies.iter().any(|id| {
-                            scene.body(id).and_then(|b| b.on.as_ref()).and_then(|on| scene.surface(on)).is_some_and(|s| !s.mu_k.is_empty())
+                            scene
+                                .body(id)
+                                .and_then(|b| b.on.as_ref())
+                                .and_then(|on| scene.surface(on))
+                                .is_some_and(|s| !s.mu_k.is_empty())
                         });
                         choices.groups.insert(gi, (kinetic, s));
                         if kinetic {
@@ -330,7 +356,7 @@ fn decide(scene: &Scene, notes: &mut Vec<Step>) -> Choices {
 
 fn fmt(v: f64) -> String {
     let s = crate::format::value_latex((v * 1e4).round() / 1e4);
-    format!("{s}\\,\\text{{N}}")
+    format!("{s}\\ \\text{{N}}")
 }
 
 /// Which way a group would move with no friction: +1 along the directions
@@ -384,7 +410,9 @@ fn holds(scene: &Scene, gi: usize, base: &Choices) -> Option<(bool, f64, f64)> {
     let mut can = 0.0;
     for b in m.bodies.iter().filter(|b| b.group == gi) {
         let body = scene.body(&b.id)?;
-        let Some(s) = body.on.as_ref().and_then(|on| scene.surface(on)) else { continue };
+        let Some(s) = body.on.as_ref().and_then(|on| scene.surface(on)) else {
+            continue;
+        };
         let mu = if s.mu_s.is_empty() { &s.mu_k } else { &s.mu_s };
         if mu.is_empty() {
             continue;
@@ -435,7 +463,11 @@ pub fn solve(scene: &Scene) -> Solution {
             format!(
                 "Forces on {}: {}",
                 b.words,
-                b.arrows.iter().map(|a| format!("{} from {}", a.kind.words().to_lowercase(), a.by)).collect::<Vec<_>>().join(", ")
+                b.arrows
+                    .iter()
+                    .map(|a| format!("{} from {}", a.kind.words().to_lowercase(), a.by))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
             list,
         ));
@@ -450,7 +482,10 @@ pub fn solve(scene: &Scene) -> Solution {
         fbd_steps.push(Step::new(format!("Forces on {}", bm.words), list));
     }
     if scene.analysis != Analysis::Collision {
-        sol.sections.push(Section { title: "Free body diagrams".into(), steps: fbd_steps });
+        sol.sections.push(Section {
+            title: "Free body diagrams".into(),
+            steps: fbd_steps,
+        });
     }
     let mut eq_steps = decide_steps;
     let mut eqs = if scene.analysis == Analysis::Collision {
@@ -482,13 +517,19 @@ pub fn solve(scene: &Scene) -> Solution {
         Ok(s) => s,
         Err(e) => {
             sol.error = Some(e);
-            sol.sections.push(Section { title: "Solving".into(), steps: solve_steps });
+            sol.sections.push(Section {
+                title: "Solving".into(),
+                steps: solve_steps,
+            });
             sol.diagrams = diagrams(&m, None);
             return sol;
         }
     };
     if !solve_steps.is_empty() {
-        sol.sections.push(Section { title: "Solving".into(), steps: solve_steps });
+        sol.sections.push(Section {
+            title: "Solving".into(),
+            steps: solve_steps,
+        });
     }
     // Answers: those asked for first, then the rest.
     let mut put_steps = Vec::new();
@@ -503,7 +544,11 @@ pub fn solve(scene: &Scene) -> Solution {
         if letters.is_empty() {
             let v = with.value();
             if v.is_finite() {
-                approx = Some(if qty.unit == Unit::Angle { v.to_degrees() } else { v });
+                approx = Some(if qty.unit == Unit::Angle {
+                    v.to_degrees()
+                } else {
+                    v
+                });
             }
         }
         let (exact_l, with_l) = if qty.unit == Unit::Angle {
@@ -530,22 +575,40 @@ pub fn solve(scene: &Scene) -> Solution {
         });
     }
     if !put_steps.is_empty() {
-        sol.sections.push(Section { title: "Values".into(), steps: put_steps });
+        sol.sections.push(Section {
+            title: "Values".into(),
+            steps: put_steps,
+        });
     }
     if solved.numeric {
         sol.notes.push("Some answers were found numerically".into());
     }
     for f in &solved.free {
+        // A collision needs no forces: the contact forces are left alone.
+        let force =
+            m.q.list
+                .iter()
+                .any(|q| &q.name == f && q.unit == Unit::Force);
+        if force && scene.analysis == Analysis::Collision {
+            continue;
+        }
         sol.notes.push(format!(
             "${}$ cannot be found from what is given: give another value, or set how the bodies move",
             latex_name(f)
         ));
     }
+    // Energy is about speeds and work: forces only when asked (a rope's
+    // tension changes all the way down a swing).
+    if scene.analysis == Analysis::Energy {
+        answers.retain(|a| a.asked || a.unit != Unit::Force.symbol());
+    }
     answers.sort_by_key(|a| !a.asked);
     // A negative static friction or hinge part means it points the other way.
     for a in &answers {
         if let Some(v) = a.approx {
-            if v < -1e-9 && (a.key.starts_with("f_s") || a.key.starts_with("H_") || a.key.starts_with('f')) {
+            if v < -1e-9
+                && (a.key.starts_with("f_s") || a.key.starts_with("H_") || a.key.starts_with('f'))
+            {
                 sol.notes.push(format!(
                     "${}$ came out negative: it points the other way to the arrow drawn",
                     a.name
@@ -566,10 +629,29 @@ pub fn solve(scene: &Scene) -> Solution {
 }
 
 /// An angle's answer in degrees where it is an exact multiple of π.
+fn has_real(s: &Sym) -> bool {
+    match s {
+        Sym::Real(_) => true,
+        Sym::Add(v) | Sym::Mul(v) => v.iter().any(has_real),
+        Sym::Pow(a, b) => has_real(a) || has_real(b),
+        Sym::Fn(_, a) => has_real(a),
+        _ => false,
+    }
+}
+
 fn angle_latex(s: &Sym) -> String {
-    let deg = nice(&mul(vec![s.clone(), div(n(180), crate::symbolic::sym::pi())]));
+    let deg = nice(&mul(vec![
+        s.clone(),
+        div(n(180), crate::symbolic::sym::pi()),
+    ]));
     if deg.names().is_empty() && deg.as_q().is_some() {
         format!("{}^{{\\circ}}", latex(&deg))
+    } else if s.names().iter().all(|n| n == "pi") && s.value().is_finite() && has_real(s) {
+        // Found numerically: in degrees too.
+        format!(
+            "{}^{{\\circ}}",
+            crate::format::value_latex((s.value().to_degrees() * 1e4).round() / 1e4)
+        )
     } else {
         latex(s)
     }
@@ -595,7 +677,13 @@ pub fn diagrams(m: &Model, solved: Option<&algebra::Solved>) -> Vec<Diagram> {
         }
     };
     let mut out = Vec::new();
-    let mut push = |id: &str, words: &str, at: P, arrows: &[model::Arrow], axes: [P; 2], names: [String; 2], accel: Option<(P, f64)>| {
+    let mut push = |id: &str,
+                    words: &str,
+                    at: P,
+                    arrows: &[model::Arrow],
+                    axes: [P; 2],
+                    names: [String; 2],
+                    accel: Option<(P, f64)>| {
         let forces = arrows
             .iter()
             .map(|a| {
@@ -634,11 +722,27 @@ pub fn diagrams(m: &Model, solved: Option<&algebra::Solved>) -> Vec<Diagram> {
             Motion::Line { d, a } => value_of(a).map(|v| ([m.q.guess(&d[0]), m.q.guess(&d[1])], v)),
             _ => None,
         };
-        push(&b.id, &b.words, at, &b.arrows, [e1, e2], [b.axes.n1.clone(), b.axes.n2.clone()], accel);
+        push(
+            &b.id,
+            &b.words,
+            at,
+            &b.arrows,
+            [e1, e2],
+            [b.axes.n1.clone(), b.axes.n2.clone()],
+            accel,
+        );
     }
     for bm in &m.beams {
         let at = bm.arrows.first().map_or([0.0, 0.0], |a| a.point);
-        push(&bm.id, &bm.words, at, &bm.arrows, [[1.0, 0.0], [0.0, 1.0]], ["x".into(), "y".into()], None);
+        push(
+            &bm.id,
+            &bm.words,
+            at,
+            &bm.arrows,
+            [[1.0, 0.0], [0.0, 1.0]],
+            ["x".into(), "y".into()],
+            None,
+        );
     }
     out
 }
@@ -658,31 +762,46 @@ fn motions(scene: &Scene, m: &Model, solved: &algebra::Solved) -> Vec<BodyMotion
     let mut out = Vec::new();
     for b in &m.bodies {
         let body = scene.body(&b.id);
-        let v0 = body
-            .and_then(|x| quantity::number(&x.v0))
-            .unwrap_or(0.0);
+        let v0 = body.and_then(|x| quantity::number(&x.v0)).unwrap_or(0.0);
         match &b.motion {
             Motion::Line { d, a } => {
                 if let Some(av) = num(a) {
                     out.push(BodyMotion {
                         id: b.id.clone(),
-                        kind: MotionKind::Line { dir: [m.q.guess(&d[0]), m.q.guess(&d[1])], v0, a: av },
+                        kind: MotionKind::Line {
+                            dir: [m.q.guess(&d[0]), m.q.guess(&d[1])],
+                            v0,
+                            a: av,
+                        },
                     });
                 }
             }
             Motion::Free { ax, ay } => {
-                let ang = body.and_then(|x| quantity::number(&x.launch)).unwrap_or(0.0).to_radians();
+                let ang = body
+                    .and_then(|x| quantity::number(&x.launch))
+                    .unwrap_or(0.0)
+                    .to_radians();
                 if let (Some(x), Some(y)) = (num(ax), num(ay)) {
                     out.push(BodyMotion {
                         id: b.id.clone(),
-                        kind: MotionKind::Free { v0: [v0 * ang.cos(), v0 * ang.sin()], a: [x, y] },
+                        kind: MotionKind::Free {
+                            v0: [v0 * ang.cos(), v0 * ang.sin()],
+                            a: [x, y],
+                        },
                     });
                 }
             }
             Motion::Circle { v, r, .. } => {
                 let center = body.and_then(|x| x.center).unwrap_or([0.0, 0.0]);
                 if let (Some(vv), Some(rr)) = (num(v), num(r)) {
-                    out.push(BodyMotion { id: b.id.clone(), kind: MotionKind::Circle { center, r: rr, v: vv } });
+                    out.push(BodyMotion {
+                        id: b.id.clone(),
+                        kind: MotionKind::Circle {
+                            center,
+                            r: rr,
+                            v: vv,
+                        },
+                    });
                 }
             }
             Motion::Fixed => {}

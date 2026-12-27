@@ -9,8 +9,8 @@ use super::quantity::{Quantities, Unit};
 use super::Step;
 use crate::symbolic::latex::{latex, name as latex_name};
 use crate::symbolic::poly::coeffs;
-use crate::symbolic::solve::{solve, Outcome};
 use crate::symbolic::solve::common_factor;
+use crate::symbolic::solve::{solve, Outcome};
 use crate::symbolic::sym::{add, div, expand, mul, neg, num_den, together, Sym};
 use crate::symbolic::{nice, Steps};
 
@@ -74,7 +74,11 @@ fn linear_in(eq: &Sym, u: &str, unknowns: &[String]) -> Option<(Sym, Sym)> {
 
 /// The tidier of two forms of a value.
 pub fn tidy(s: &Sym) -> Sym {
-    let mut best = nice(s);
+    let mut best = nice(&trig_merge(s));
+    let merged = trig_merge(&best);
+    if latex(&merged).len() < latex(&best).len() {
+        best = merged;
+    }
     let mut st = Steps::quiet();
     let f = crate::symbolic::tidy::final_form(&best, &mut st);
     if latex(&f).len() < latex(&best).len() {
@@ -85,6 +89,94 @@ pub fn tidy(s: &Sym) -> Sym {
         best = t;
     }
     best
+}
+
+/// Square roots multiplied together as one, and sin·sec, sin/cos as tan
+/// (cos·csc as cot): √22·√sec θ·√sin θ is √(22 tan θ).
+pub fn trig_merge(s: &Sym) -> Sym {
+    use crate::symbolic::sym::{func, mul, pow, Func};
+    match s {
+        Sym::Add(ts) => crate::symbolic::sym::add(ts.iter().map(trig_merge).collect()),
+        Sym::Pow(b, e) => pow(trig_merge(b), (**e).clone()),
+        Sym::Fn(f, a) => func(*f, trig_merge(a)),
+        Sym::Mul(fs) => {
+            let half = crate::symbolic::sym::frac(1, 2);
+            let mut roots = Vec::new();
+            let mut rest = Vec::new();
+            for f in fs.iter().map(trig_merge) {
+                match &f {
+                    Sym::Pow(b, e) if **e == half => roots.push((**b).clone()),
+                    _ => rest.push(f),
+                }
+            }
+            if roots.len() > 1 {
+                rest.push(pow(trig_merge(&mul(roots)), half));
+            } else if let Some(r) = roots.pop() {
+                rest.push(pow(r, half));
+            }
+            // Pairs of the same angle: (function, power).
+            let as_fn = |f: &Sym| -> Option<(Func, Sym, Sym)> {
+                match f {
+                    Sym::Fn(k, a) => Some((*k, (**a).clone(), crate::symbolic::sym::n(1))),
+                    Sym::Pow(b, e) => match &**b {
+                        Sym::Fn(k, a) => Some((*k, (**a).clone(), (**e).clone())),
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            };
+            let mut out: Vec<Sym> = Vec::new();
+            let mut used = vec![false; rest.len()];
+            for i in 0..rest.len() {
+                if used[i] {
+                    continue;
+                }
+                let Some((fi, ai, ei)) = as_fn(&rest[i]) else {
+                    out.push(rest[i].clone());
+                    continue;
+                };
+                let mut merged = None;
+                for j in i + 1..rest.len() {
+                    if used[j] {
+                        continue;
+                    }
+                    let Some((fj, aj, ej)) = as_fn(&rest[j]) else {
+                        continue;
+                    };
+                    if ai != aj {
+                        continue;
+                    }
+                    let neg_e = crate::symbolic::sym::neg(ej.clone());
+                    let pair = |a: Func, b: Func| (fi == a && fj == b) || (fi == b && fj == a);
+                    // sin·sec, sin·cos⁻¹ → tan; cos·csc, cos·sin⁻¹ → cot.
+                    let k = if pair(Func::Sin, Func::Sec) && ei == ej {
+                        Some(Func::Tan)
+                    } else if pair(Func::Cos, Func::Csc) && ei == ej {
+                        Some(Func::Cot)
+                    } else if pair(Func::Sin, Func::Cos) && ei == neg_e {
+                        let sin_e = if fi == Func::Sin {
+                            ei.clone()
+                        } else {
+                            ej.clone()
+                        };
+                        merged = Some(pow(func(Func::Tan, ai.clone()), sin_e));
+                        used[j] = true;
+                        break;
+                    } else {
+                        None
+                    };
+                    if let Some(k) = k {
+                        merged = Some(pow(func(k, ai.clone()), ei.clone()));
+                        used[j] = true;
+                        break;
+                    }
+                }
+                out.push(merged.unwrap_or_else(|| rest[i].clone()));
+            }
+            mul(out)
+        }
+        other => other.clone(),
+    }
 }
 
 /// Mostly negative terms: worth a minus sign outside.
@@ -126,7 +218,11 @@ pub fn presentable(s: &Sym) -> Sym {
     let (fn_, num) = factored(&num);
     let (fd, den) = factored(&den);
     let body = if den.is_one() { num } else { div(num, den) };
-    let c = if fn_ != fd { mul(vec![crate::symbolic::sym::n(-1), body]) } else { body };
+    let c = if fn_ != fd {
+        mul(vec![crate::symbolic::sym::n(-1), body])
+    } else {
+        body
+    };
     if latex(&c).len() <= latex(&t).len() + 16 {
         c
     } else {
@@ -170,11 +266,7 @@ pub fn solve_system(
             let e = left.remove(i);
             let value = presentable(&div(neg(c0), c1));
             steps.push(Step::new(
-                format!(
-                    "From {}, make ${}$ the subject",
-                    e.label,
-                    latex_name(&u)
-                ),
+                format!("From {}, make ${}$ the subject", e.label, latex_name(&u)),
                 format!("{}={}", latex_name(&u), latex(&value)),
             ));
             substitute(&mut left, &mut found, &u, &value);
@@ -200,7 +292,10 @@ pub fn solve_system(
                 let rhs = q.put_values(&e.rhs);
                 if q.has_letters(&add(vec![lhs.clone(), neg(rhs.clone())]))
                     && unknowns_in(&add(vec![lhs.clone(), neg(rhs.clone())]), &todo).len() == 1
-                    && q.put_values(&add(vec![lhs.clone(), neg(rhs.clone())])).names().len() > 1
+                    && q.put_values(&add(vec![lhs.clone(), neg(rhs.clone())]))
+                        .names()
+                        .len()
+                        > 1
                 {
                     return Err(format!(
                         "${}$ could not be solved for in letters; give the other quantities numbers",
@@ -321,7 +416,10 @@ fn numeric(
         .collect();
     let n = names.len();
     if eqs.len() < n {
-        return Err("There are more unknowns than equations: give more values, or set how the bodies move".into());
+        return Err(
+            "There are more unknowns than equations: give more values, or set how the bodies move"
+                .into(),
+        );
     }
     // Starting guesses: 1 (angles 45°), tried at a few scales.
     let mut best: Option<(Vec<f64>, f64)> = None;
@@ -399,16 +497,18 @@ fn numeric(
     }
     Ok(Solved {
         values,
-        free: todo.iter().filter(|u| !names.contains(u)).cloned().collect(),
+        free: todo
+            .iter()
+            .filter(|u| !names.contains(u))
+            .cloned()
+            .collect(),
         numeric: true,
     })
 }
 
 fn residuals(eqs: &[Sym], names: &[String], x: &[f64]) -> Vec<f64> {
     eqs.iter()
-        .map(|e| {
-            e.eval(&|n| names.iter().position(|u| u == n).map(|i| x[i]))
-        })
+        .map(|e| e.eval(&|n| names.iter().position(|u| u == n).map(|i| x[i])))
         .collect()
 }
 

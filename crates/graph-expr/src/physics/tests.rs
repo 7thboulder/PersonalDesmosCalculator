@@ -42,7 +42,9 @@ fn answer<'a>(s: &'a Solution, name: &str) -> &'a Answer {
 }
 
 fn approx(s: &Solution, name: &str) -> f64 {
-    answer(s, name).approx.unwrap_or_else(|| panic!("{name} has no number: {:#?}", answer(s, name)))
+    answer(s, name)
+        .approx
+        .unwrap_or_else(|| panic!("{name} has no number: {:#?}", answer(s, name)))
 }
 
 #[test]
@@ -95,21 +97,37 @@ fn friction_holds_or_slides() {
 fn atwood_machine() {
     let scene = Scene {
         bodies: vec![
-            Body { name: "A".into(), ..block("a", [-1.0, 2.0], "", None) },
-            Body { name: "B".into(), ..block("b", [1.0, 2.0], "", None) },
+            Body {
+                name: "A".into(),
+                ..block("a", [-1.0, 2.0], "", None)
+            },
+            Body {
+                name: "B".into(),
+                ..block("b", [1.0, 2.0], "", None)
+            },
         ],
-        pulleys: vec![Pulley { id: "p".into(), at: [0.0, 5.0], r: 1.0 }],
+        pulleys: vec![Pulley {
+            id: "p".into(),
+            at: [0.0, 5.0],
+            r: 1.0,
+        }],
         ropes: vec![Rope {
             id: "r".into(),
             name: String::new(),
-            nodes: vec![Node::Body("a".into()), Node::Pulley("p".into()), Node::Body("b".into())],
+            nodes: vec![
+                Node::Body("a".into()),
+                Node::Pulley("p".into()),
+                Node::Body("b".into()),
+            ],
             angles: Vec::new(),
         }],
         ..Scene::default()
     };
     let s = solve(&scene);
     assert!(s.error.is_none(), "{s:#?}");
-    for a in &s.answers { println!("{} = {}", a.name, a.exact); }
+    for a in &s.answers {
+        println!("{} = {}", a.name, a.exact);
+    }
     let t = &answer(&s, "T").exact;
     assert!(t.contains("m_{A}") && t.contains("m_{B}"), "{t}");
     // a = (m_A − m_B) g / (m_A + m_B), up to which way is positive.
@@ -121,15 +139,34 @@ fn atwood_machine() {
 fn table_and_hanging_mass() {
     let scene = Scene {
         bodies: vec![
-            Body { name: "A".into(), ..block("a", [0.0, 0.3], "4", Some("f")) },
-            Body { name: "B".into(), ..block("b", [3.0, -2.0], "2", None) },
+            Body {
+                name: "A".into(),
+                ..block("a", [0.0, 0.3], "4", Some("f"))
+            },
+            Body {
+                name: "B".into(),
+                ..block("b", [3.0, -2.0], "2", None)
+            },
         ],
-        surfaces: vec![Surface { mu_k: Field::new("0.2"), a: [-5.0, 0.0], b: [3.0, 0.0], ..floor("f") }],
-        pulleys: vec![Pulley { id: "p".into(), at: [3.0, 0.3], r: 0.3 }],
+        surfaces: vec![Surface {
+            mu_k: Field::new("0.2"),
+            a: [-5.0, 0.0],
+            b: [3.0, 0.0],
+            ..floor("f")
+        }],
+        pulleys: vec![Pulley {
+            id: "p".into(),
+            at: [3.0, 0.3],
+            r: 0.3,
+        }],
         ropes: vec![Rope {
             id: "r".into(),
             name: String::new(),
-            nodes: vec![Node::Body("a".into()), Node::Pulley("p".into()), Node::Body("b".into())],
+            nodes: vec![
+                Node::Body("a".into()),
+                Node::Pulley("p".into()),
+                Node::Body("b".into()),
+            ],
             angles: Vec::new(),
         }],
         g: Field::new("10"),
@@ -146,12 +183,28 @@ fn sign_held_by_two_ropes() {
     let scene = Scene {
         bodies: vec![block("b", [0.0, 0.0], "10", None)],
         anchors: vec![
-            Anchor { id: "l".into(), at: [-3.0, 3.0f64.sqrt()] },
-            Anchor { id: "r".into(), at: [3.0, 3.0f64.sqrt()] },
+            Anchor {
+                id: "l".into(),
+                at: [-3.0, 3.0f64.sqrt()],
+            },
+            Anchor {
+                id: "r".into(),
+                at: [3.0, 3.0f64.sqrt()],
+            },
         ],
         ropes: vec![
-            Rope { id: "1".into(), name: "1".into(), nodes: vec![Node::Body("b".into()), Node::Anchor("l".into())], angles: Vec::new() },
-            Rope { id: "2".into(), name: "2".into(), nodes: vec![Node::Body("b".into()), Node::Anchor("r".into())], angles: Vec::new() },
+            Rope {
+                id: "1".into(),
+                name: "1".into(),
+                nodes: vec![Node::Body("b".into()), Node::Anchor("l".into())],
+                angles: Vec::new(),
+            },
+            Rope {
+                id: "2".into(),
+                name: "2".into(),
+                nodes: vec![Node::Body("b".into()), Node::Anchor("r".into())],
+                angles: Vec::new(),
+            },
         ],
         g: Field::new("9.8"),
         ..Scene::default()
@@ -187,8 +240,18 @@ fn projectile_from_a_cliff() {
 fn elastic_collision() {
     let scene = Scene {
         bodies: vec![
-            Body { name: "A".into(), u: Field::new("4"), w: Field::new("?"), ..block("a", [0.0, 0.3], "2", Some("f")) },
-            Body { name: "B".into(), u: Field::new("0"), w: Field::new("?"), ..block("b", [3.0, 0.3], "2", Some("f")) },
+            Body {
+                name: "A".into(),
+                u: Field::new("4"),
+                w: Field::new("?"),
+                ..block("a", [0.0, 0.3], "2", Some("f"))
+            },
+            Body {
+                name: "B".into(),
+                u: Field::new("0"),
+                w: Field::new("?"),
+                ..block("b", [3.0, 0.3], "2", Some("f"))
+            },
         ],
         surfaces: vec![floor("f")],
         analysis: Analysis::Collision,
@@ -214,8 +277,17 @@ fn ladder_against_a_wall() {
             ..Beam::default()
         }],
         surfaces: vec![
-            Surface { mu_s: Field::new("0.5"), ..floor("f") },
-            Surface { id: "w".into(), kind: SurfaceKind::Wall, a: [2.5, 0.0], b: [2.5, 10.0], ..Surface::default() },
+            Surface {
+                mu_s: Field::new("0.5"),
+                ..floor("f")
+            },
+            Surface {
+                id: "w".into(),
+                kind: SurfaceKind::Wall,
+                a: [2.5, 0.0],
+                b: [2.5, 10.0],
+                ..Surface::default()
+            },
         ],
         g: Field::new("9.8"),
         ..Scene::default()
@@ -232,9 +304,23 @@ fn coulomb_pair_equilibrium() {
     // A third charge between two equal charges feels no net force.
     let scene = Scene {
         bodies: vec![
-            Body { shape: Shape::Dot, charge: Field::new("2"), state: State::Rest, ..block("a", [0.0, 0.0], "1", None) },
-            Body { shape: Shape::Dot, charge: Field::new("2"), state: State::Rest, ..block("b", [2.0, 0.0], "1", None) },
-            Body { shape: Shape::Dot, charge: Field::new("1"), ..block("c", [1.0, 0.0], "1", None) },
+            Body {
+                shape: Shape::Dot,
+                charge: Field::new("2"),
+                state: State::Rest,
+                ..block("a", [0.0, 0.0], "1", None)
+            },
+            Body {
+                shape: Shape::Dot,
+                charge: Field::new("2"),
+                state: State::Rest,
+                ..block("b", [2.0, 0.0], "1", None)
+            },
+            Body {
+                shape: Shape::Dot,
+                charge: Field::new("1"),
+                ..block("c", [1.0, 0.0], "1", None)
+            },
         ],
         g: Field::new("0"),
         ke: Field::new("1"),
@@ -250,58 +336,36 @@ fn hand_drawn_diagram() {
         bodies: vec![block("b", [2.0, 1.4], "5", Some("r"))],
         surfaces: vec![ramp("r", "30", "", "")],
         forces: vec![
-            Force { id: "1".into(), on: "b".into(), kind: ForceKind::Gravity, angle: Field::new("-90"), drawn: true, ..Force::default() },
-            Force { id: "2".into(), on: "b".into(), kind: ForceKind::Friction, angle: Field::new("30"), drawn: true, ..Force::default() },
+            Force {
+                id: "1".into(),
+                on: "b".into(),
+                kind: ForceKind::Gravity,
+                angle: Field::new("-90"),
+                drawn: true,
+                ..Force::default()
+            },
+            Force {
+                id: "2".into(),
+                on: "b".into(),
+                kind: ForceKind::Friction,
+                angle: Field::new("30"),
+                drawn: true,
+                ..Force::default()
+            },
         ],
         drawn: true,
         ..Scene::default()
     };
     let f = check::check(&scene);
-    assert!(f.iter().any(|x| x.verdict == check::Verdict::Right && x.kind == ForceKind::Gravity), "{f:#?}");
-    assert!(f.iter().any(|x| x.verdict == check::Verdict::Missing && x.kind == ForceKind::Normal));
-    assert!(f.iter().any(|x| x.verdict == check::Verdict::Extra && x.kind == ForceKind::Friction));
-}
-
-#[test]
-fn zz_debug_table() {
-    let scene = Scene {
-        bodies: vec![
-            Body { name: "A".into(), ..block("a", [0.0, 0.3], "4", Some("f")) },
-            Body { name: "B".into(), ..block("b", [3.0, -2.0], "2", None) },
-        ],
-        surfaces: vec![Surface { mu_k: Field::new("0.2"), a: [-5.0, 0.0], b: [3.0, 0.0], ..floor("f") }],
-        pulleys: vec![Pulley { id: "p".into(), at: [3.0, 0.3], r: 0.3 }],
-        ropes: vec![Rope {
-            id: "r".into(),
-            name: String::new(),
-            nodes: vec![Node::Body("a".into()), Node::Pulley("p".into()), Node::Body("b".into())],
-            angles: Vec::new(),
-        }],
-        g: Field::new("10"),
-        ..Scene::default()
-    };
-    let s = solve(&scene);
-    for sec in &s.sections { println!("## {}", sec.title); for st in &sec.steps { println!("  {} | {}", st.note, st.latex); } }
-    for a in &s.answers { println!("{} = {} ; {:?} ; {:?}", a.name, a.exact, a.value, a.approx); }
-    println!("{:?} {:?}", s.error, s.notes);
-}
-
-#[test]
-fn zz_present() {
-    use crate::symbolic::sym::*;
-    use crate::symbolic::latex::latex;
-    let (g, ma, mb, mu) = (var("g"), var("m_A"), var("m_B"), var("mu_k"));
-    let t = div(add(vec![neg(mul(vec![g.clone(), ma.clone(), mb.clone(), mu.clone()])), neg(mul(vec![g.clone(), ma.clone(), mb.clone()]))]), add(vec![neg(ma.clone()), neg(mb.clone())]));
-    println!("t {}", latex(&t));
-    let (nn, dd) = num_den(&together(&t));
-    println!("num {} den {}", latex(&nn), latex(&dd));
-    let cf = crate::symbolic::solve::common_factor(&expand(&neg(nn.clone())));
-    println!("cf {}", latex(&cf));
-    let p = mul(vec![cf.clone(), expand(&div(expand(&neg(nn.clone())), cf.clone()))]);
-    println!("p {}", latex(&p));
-    println!("pres {}", latex(&algebra::presentable(&t)));
-    let a = add(vec![div(mul(vec![n(2), g.clone(), ma.clone()]), add(vec![ma.clone(), mb.clone()])), neg(g.clone())]);
-    println!("a pres {}", latex(&algebra::presentable(&a)));
-    let (nn, dd) = num_den(&together(&a));
-    println!("a num {} den {}", latex(&nn), latex(&dd));
+    assert!(
+        f.iter()
+            .any(|x| x.verdict == check::Verdict::Right && x.kind == ForceKind::Gravity),
+        "{f:#?}"
+    );
+    assert!(f
+        .iter()
+        .any(|x| x.verdict == check::Verdict::Missing && x.kind == ForceKind::Normal));
+    assert!(f
+        .iter()
+        .any(|x| x.verdict == check::Verdict::Extra && x.kind == ForceKind::Friction));
 }

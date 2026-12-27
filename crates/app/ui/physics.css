@@ -1,0 +1,93 @@
+/* Physics mode: its toolbar (styled as geometry's) and the problem row. */
+#phys-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 6px;
+  background: #fafafa;
+  border-bottom: 1px solid #ddd;
+}
+#phys-bar[hidden] { display: none; }
+.phys-setups { max-height: 60vh; overflow-y: auto; min-width: 190px; }
+
+/* The rows that draw the scene are the engine's: hidden from the list. */
+.row.phys-gen { display: none; }
+
+.physics-row .tab { background: #fdf3e7; }
+.physics-row .tab::after { content: 'F'; display: block; font: italic 600 11px "Times New Roman", serif; color: #b35c00; text-align: center; }
+.physics-row .body { display: flex; flex-direction: column; gap: 5px; padding: 6px 30px 8px 8px; min-width: 0; font: 13px "Segoe UI", Arial, sans-serif; }
+.row.physics-row .remove { top: 8px; transform: none; }
+
+.phys-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.phys-title { font-weight: 600; color: #b35c00; }
+.phys-analysis, .phys-state, .phys-collision {
+  font: 12px "Segoe UI", Arial, sans-serif; padding: 1px 2px; border: 1px solid #ccc; border-radius: 3px; background: #fff;
+}
+.phys-solve, .phys-check {
+  padding: 2px 12px; border: 1px solid #2d70b3; border-radius: 4px; background: #2d70b3; color: #fff;
+  font: 600 12px "Segoe UI", Arial, sans-serif; cursor: pointer;
+}
+.phys-solve:hover, .phys-check:hover { background: #1f5b96; }
+.phys-help {
+  width: 20px; height: 20px; border-radius: 50%; border: 1px solid #aaa; background: #fff; color: #555;
+  font: 600 12px "Segoe UI", Arial, sans-serif; cursor: pointer; padding: 0;
+}
+.phys-mini {
+  padding: 0 6px; border: 1px solid #bbb; border-radius: 3px; background: #fff; color: #333;
+  font: 11px "Segoe UI", Arial, sans-serif; cursor: pointer; height: 20px;
+}
+.phys-mini:hover, .phys-help:hover { background: #eef4fd; }
+.phys-actions button:not(.phys-check) {
+  padding: 1px 8px; border: 1px solid #bbb; border-radius: 3px; background: #fff; font: 12px "Segoe UI", Arial, sans-serif; cursor: pointer;
+}
+.phys-actions button:hover { background: #eef4fd; }
+
+.phys-settings, .phys-view, .phys-actions, .phys-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.phys-view { font-size: 12px; color: #444; }
+.phys-view label, .phys-check-label { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; font-size: 12px; }
+.phys-set { display: inline-flex; align-items: center; gap: 3px; }
+.phys-set[hidden], .phys-actions [hidden], .phys-head [hidden] { display: none; }
+.phys-lab { color: #555; white-space: nowrap; }
+.phys-unit { color: #888; font-size: 11px; min-width: 0; }
+.phys-field.mq-editable-field { min-width: 44px; padding: 1px 3px; border: 1px solid #ccc; border-radius: 3px; background: #fff; font-size: 14px; }
+.phys-field.mq-editable-field.mq-focused { border-color: #2d70b3; box-shadow: 0 0 0 1px #2d70b3; }
+.phys-time { width: 110px; }
+
+.phys-objects { display: flex; flex-direction: column; gap: 3px; }
+.phys-empty { color: #777; font-size: 12px; padding: 2px 0; }
+.phys-obj { border: 1px solid #e2e2e2; border-radius: 4px; padding: 3px 5px; background: #fff; }
+.phys-obj.on { border-color: #9dbbe3; background: #f5f9fe; }
+.phys-obj-head { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; cursor: pointer; }
+.phys-icon { width: 16px; text-align: center; color: #b35c00; }
+.phys-name { font-weight: 600; color: #333; flex: 1 1 auto; min-width: 60px; }
+.phys-rename { width: 30px; font: 12px "Segoe UI", Arial, sans-serif; padding: 0 3px; border: 1px solid #ccc; border-radius: 3px; }
+.phys-del { border: none; background: none; color: #999; cursor: pointer; font-size: 12px; padding: 0 2px; }
+.phys-del:hover { color: #c74440; }
+.phys-fields { padding: 3px 0 1px 21px; }
+
+.phys-out { display: flex; flex-direction: column; gap: 4px; }
+.phys-out:empty { display: none; }
+.phys-answers { border: 1px solid #cfe0f3; background: #f5f9fe; border-radius: 4px; padding: 4px 6px; display: flex; flex-direction: column; gap: 2px; }
+.phys-answer { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.phys-answer.asked .phys-math { font-weight: 600; }
+.phys-what { color: #666; font-size: 12px; min-width: 110px; }
+.phys-math { font-size: 15px; }
+.phys-note { color: #8a5300; background: #fff8ec; border-left: 3px solid #fa7e19; padding: 2px 6px; font-size: 12px; }
+.phys-error { color: #b0302c; background: #fdf0ef; border-left: 3px solid #c74440; padding: 3px 6px; }
+.phys-section { border-top: 1px solid #eee; padding-top: 2px; }
+.phys-section summary { cursor: pointer; font-weight: 600; color: #444; font-size: 12px; padding: 2px 0; }
+.phys-step { padding: 2px 0 3px 10px; }
+.phys-step-note { color: #555; font-size: 12px; }
+.phys-step-math { padding: 1px 0 0 8px; overflow-x: auto; }
+
+.phys-check-head { font-weight: 600; }
+.phys-check-body { font-weight: 600; color: #555; font-size: 12px; margin-top: 3px; }
+.phys-finding { font-size: 12px; padding: 1px 0 1px 10px; cursor: default; }
+.phys-finding.right { color: #2e7d32; }
+.phys-finding.missing, .phys-finding.extra, .phys-finding.wrong { color: #b0302c; }
+
+/* The help tab's guide. */
+#shortcuts .tab.physics h2 { margin-top: 14px; }
+#shortcuts .tab.physics p, #shortcuts .tab.physics li { line-height: 1.45; }
+#shortcuts .tab.physics ol, #shortcuts .tab.physics ul { padding-left: 22px; margin: 4px 0; }

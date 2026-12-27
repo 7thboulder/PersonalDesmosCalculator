@@ -1238,8 +1238,57 @@ fn draw_name(
         return;
     }
     let size = (16.0 * scale).round();
-    let (x, y) = (sx as f32 + 7.0 * scale, sy as f32 - 7.0 * scale);
-    text.draw(label, size, 2.0 * scale, x, y, mark.color, out);
+    let (mut x, y) = (sx as f32 + 7.0 * scale, sy as f32 - 7.0 * scale);
+    // F_g or T_{AB}: the part after _ as a smaller, lower subscript.
+    for (part, sub) in subscripted(label) {
+        let (sz, dy) = if sub {
+            ((size * 0.72).round(), size * 0.28)
+        } else {
+            (size, 0.0)
+        };
+        text.draw(&part, sz, 2.0 * scale, x, y + dy, mark.color, out);
+        x += text.measure(&part, sz);
+    }
+}
+
+/// A label split into plain and subscript parts: `F_g = 5` is F, g
+/// (subscript), " = 5"; `T_{AB}` takes the braces' contents.
+fn subscripted(label: &str) -> Vec<(String, bool)> {
+    let mut out: Vec<(String, bool)> = Vec::new();
+    let mut plain = String::new();
+    let mut chars = label.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '_' && chars.peek().is_some() {
+            if !plain.is_empty() {
+                out.push((std::mem::take(&mut plain), false));
+            }
+            let mut sub = String::new();
+            if chars.peek() == Some(&'{') {
+                chars.next();
+                for c in chars.by_ref() {
+                    if c == '}' {
+                        break;
+                    }
+                    sub.push(c);
+                }
+            } else {
+                while let Some(&c) = chars.peek() {
+                    if !c.is_alphanumeric() {
+                        break;
+                    }
+                    sub.push(c);
+                    chars.next();
+                }
+            }
+            out.push((sub, true));
+        } else {
+            plain.push(c);
+        }
+    }
+    if !plain.is_empty() {
+        out.push((plain, false));
+    }
+    out
 }
 
 /// A coordinate label in a white box up and to the right of the point,

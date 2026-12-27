@@ -16,6 +16,7 @@ mod headless;
 mod interact;
 mod interact3;
 mod pdesim;
+mod physics;
 mod practice;
 mod python;
 mod record;
@@ -62,6 +63,9 @@ USAGE:
     graphcalc --dump-panel-html FILE [--mac]
                                        save the expression panel page, for testing
                                        it in a browser (--mac: as the Mac build has it)
+    graphcalc --physics SCENE.json [OUT.gcalc]
+                                       solve a Physics mode scene, print the working
+                                       and write the drawing as a graph file
     graphcalc --practice               answer practice messages (JSON lines on stdin)
     graphcalc --export-desmos FILE     print a graph as Desmos's Calc.setState
                                        takes it (warnings go to stderr)
@@ -319,6 +323,7 @@ fn run(args: &[String]) -> Result<(), String> {
             println!("{state}");
             Ok(())
         }
+        Some("--physics") => physics::cli(&args[1..]),
         Some("--practice") => {
             // Answers practice messages as the panel sends them, one JSON
             // object a line on stdin, with the scripts the app would run.

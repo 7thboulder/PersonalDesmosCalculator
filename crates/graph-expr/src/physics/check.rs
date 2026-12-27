@@ -28,7 +28,10 @@ fn angle_between(a: P, b: P) -> f64 {
     if la < 1e-12 || lb < 1e-12 {
         return 180.0;
     }
-    ((a[0] * b[0] + a[1] * b[1]) / (la * lb)).clamp(-1.0, 1.0).acos().to_degrees()
+    ((a[0] * b[0] + a[1] * b[1]) / (la * lb))
+        .clamp(-1.0, 1.0)
+        .acos()
+        .to_degrees()
 }
 
 /// Words for a direction on the page: "up", "down the slope", "up and to the left".
@@ -65,14 +68,24 @@ pub fn check(scene: &Scene) -> Vec<Finding> {
             .iter()
             .filter(|f| f.on == d.id)
             .map(|f| {
-                let a = super::quantity::number(&f.angle).unwrap_or(0.0).to_radians();
+                let a = super::quantity::number(&f.angle)
+                    .unwrap_or(0.0)
+                    .to_radians();
                 (*f, [a.cos(), a.sin()])
             })
             .collect();
         for want in &d.forces {
+            // A push or pull the problem gives is on the picture already.
+            if want.kind == ForceKind::Applied
+                && scene.forces.iter().any(|f| !f.drawn && f.on == d.id)
+            {
+                continue;
+            }
             // Static friction of unknown size may point either way along
             // the surface.
-            let either = want.kind == ForceKind::Friction && want.value.is_none() && want.name.starts_with("f_s");
+            let either = want.kind == ForceKind::Friction
+                && want.value.is_none()
+                && want.name.starts_with("f_s");
             let best = mine
                 .iter()
                 .enumerate()
@@ -103,7 +116,12 @@ pub fn check(scene: &Scene) -> Vec<Finding> {
                         verdict: Verdict::WrongWay,
                         kind: want.kind,
                         force: Some(f.id.clone()),
-                        text: format!("{} from {} should point {}", want.kind.words(), want.by, way(want.dir)),
+                        text: format!(
+                            "{} from {} should point {}",
+                            want.kind.words(),
+                            want.by,
+                            way(want.dir)
+                        ),
                     });
                 }
                 None => out.push(Finding {
@@ -111,7 +129,12 @@ pub fn check(scene: &Scene) -> Vec<Finding> {
                     verdict: Verdict::Missing,
                     kind: want.kind,
                     force: None,
-                    text: format!("Missing: {} from {}, pointing {}", want.kind.words().to_lowercase(), want.by, way(want.dir)),
+                    text: format!(
+                        "Missing: {} from {}, pointing {}",
+                        want.kind.words().to_lowercase(),
+                        want.by,
+                        way(want.dir)
+                    ),
                 }),
             }
         }

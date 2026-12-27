@@ -7,9 +7,7 @@ use std::collections::HashMap;
 use super::algebra::Equation;
 use super::quantity::{exact, Quantities, Unit};
 use super::scene::*;
-use crate::symbolic::sym::{
-    add, div, func, mul, n, neg, pow, powi, sqrt, var, Func, Sym,
-};
+use crate::symbolic::sym::{add, div, func, mul, n, neg, pow, powi, sqrt, var, Func, Sym};
 
 pub type V = [Sym; 2];
 
@@ -225,7 +223,12 @@ fn surface_frame(s: &Surface, q: &mut Quantities, ramp_tag: &str) -> (V, V, P, P
             } else {
                 s.angle.clone()
             };
-            let th = q.field(&tagged("theta", ramp_tag), &field, Unit::Angle, "Angle of the ramp");
+            let th = q.field(
+                &tagged("theta", ramp_tag),
+                &field,
+                Unit::Angle,
+                "Angle of the ramp",
+            );
             let t = v(mul(vec![n(right), cos(&th)]), sin(&th));
             let nn = v(mul(vec![n(-right), sin(&th)]), cos(&th));
             let g = q.guess(&th);
@@ -291,8 +294,7 @@ fn direction(
 
 /// The letters for the scene's directions and lengths, reused as the
 /// scene is built.
-struct Builder<'a> {
-    scene: &'a Scene,
+struct Builder {
     q: Quantities,
     /// Body id → its tag (A, B …), empty with one body.
     tags: HashMap<String, String>,
@@ -308,7 +310,7 @@ const ANGLE_LETTERS: [&str; 8] = [
     "alpha", "beta", "gamma", "phi", "psi", "delta", "epsilon", "omega",
 ];
 
-impl Builder<'_> {
+impl Builder {
     fn angle_name(&mut self) -> String {
         let i = self.next_angle;
         self.next_angle += 1;
@@ -328,7 +330,6 @@ impl Builder<'_> {
 /// about which groups move.
 pub fn build(scene: &Scene, choices: &Choices) -> Model {
     let mut b = Builder {
-        scene,
         q: Quantities::default(),
         tags: HashMap::new(),
         frames: HashMap::new(),
@@ -336,7 +337,8 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
         next_angle: 0,
         notes: Vec::new(),
     };
-    let g = b.q.field("g", &scene.g, Unit::Accel, "Acceleration due to gravity");
+    let g =
+        b.q.field("g", &scene.g, Unit::Accel, "Acceleration due to gravity");
     let several = scene.bodies.len() + scene.beams.len() > 1;
     for (i, body) in scene.bodies.iter().enumerate() {
         let tag = if several {
@@ -480,7 +482,11 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
                     continue;
                 }
                 ropes_here += 1;
-                let other = if k == 0 { r.nodes.get(1) } else { r.nodes.get(k - 1) };
+                let other = if k == 0 {
+                    r.nodes.get(1)
+                } else {
+                    r.nodes.get(k - 1)
+                };
                 if matches!(other, Some(Node::Anchor(_)) | Some(Node::Beam(..))) {
                     fixed = true;
                 }
@@ -505,8 +511,12 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
     let mut sense: HashMap<String, (V, P)> = HashMap::new();
     let rope_dir_at = rope_leaves;
     for gr in &groups {
-        let Some(first) = gr.bodies.first() else { continue };
-        let Some((l, ln)) = lines.get(first).cloned() else { continue };
+        let Some(first) = gr.bodies.first() else {
+            continue;
+        };
+        let Some((l, ln)) = lines.get(first).cloned() else {
+            continue;
+        };
         // Downhill on a slope, down when hanging, as the problem says when
         // it says.
         let body = scene.body(first).unwrap();
@@ -544,12 +554,16 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
                     if sense.contains_key(idy) || !sense.contains_key(idx) {
                         continue;
                     }
-                    let (Some(ux), Some(uy)) = (rope_dir_at(scene, r, *kx), rope_dir_at(scene, r, *ky)) else {
+                    let (Some(ux), Some(uy)) =
+                        (rope_dir_at(scene, r, *kx), rope_dir_at(scene, r, *ky))
+                    else {
                         continue;
                     };
                     let dx = sense[idx].1;
                     let along = dx[0] * ux[0] + dx[1] * ux[1];
-                    let Some((ly, lyn)) = lines.get(idy).cloned() else { continue };
+                    let Some((ly, lyn)) = lines.get(idy).cloned() else {
+                        continue;
+                    };
                     // y moves so the rope keeps its length.
                     let want = -along.signum();
                     let c = lyn[0] * uy[0] + lyn[1] * uy[1];
@@ -567,9 +581,14 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
                     if sense.contains_key(on) && !sense.contains_key(&body.id) {
                         if let Some((l, ln)) = lines.get(&body.id).cloned() {
                             let (_, on_n) = sense[on].clone();
-                            let s = if ln[0] * on_n[0] + ln[1] * on_n[1] >= 0.0 { 1 } else { -1 };
+                            let s = if ln[0] * on_n[0] + ln[1] * on_n[1] >= 0.0 {
+                                1
+                            } else {
+                                -1
+                            };
                             let d = if s > 0 { l } else { vneg(&l) };
-                            sense.insert(body.id.clone(), (d, [ln[0] * s as f64, ln[1] * s as f64]));
+                            sense
+                                .insert(body.id.clone(), (d, [ln[0] * s as f64, ln[1] * s as f64]));
                         }
                     }
                 }
@@ -586,7 +605,12 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
     for body in &scene.bodies {
         let tag = b.tag(&body.id);
         let gi = group_of(&body.id);
-        let mass = b.q.field(&tagged("m", &tag), &body.mass, Unit::Mass, &format!("Mass of {}", words_of(body, &tag)));
+        let mass = b.q.field(
+            &tagged("m", &tag),
+            &body.mass,
+            Unit::Mass,
+            &format!("Mass of {}", words_of(body, &tag)),
+        );
         let choice = choices.groups.get(&gi).copied().unwrap_or((false, 1.0));
         let flip = choice.1 < 0.0;
         let a_name = if multi_groups {
@@ -603,8 +627,18 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
             } else {
                 axis(0, cd[1].signum() as i128)
             };
-            let r = b.q.field(&tagged("r", &tag), &body.radius, Unit::Length, "Radius of the circle");
-            let sp = b.q.field(&tagged("v", &tag), &body.v, Unit::Speed, &format!("Speed of {}", words_of(body, &tag)));
+            let r = b.q.field(
+                &tagged("r", &tag),
+                &body.radius,
+                Unit::Length,
+                "Radius of the circle",
+            );
+            let sp = b.q.field(
+                &tagged("v", &tag),
+                &body.v,
+                Unit::Speed,
+                &format!("Speed of {}", words_of(body, &tag)),
+            );
             Motion::Circle { c: cv, v: sp, r }
         } else if !choice.0 {
             Motion::Fixed
@@ -615,14 +649,20 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
         } else if tied_to_fixed.get(&body.id) == Some(&true) {
             Motion::Fixed
         } else {
-            let ax = b.q.unknown(&tagged("a_x", &tag), Unit::Accel, "Acceleration, x part");
-            let ay = b.q.unknown(&tagged("a_y", &tag), Unit::Accel, "Acceleration, y part");
+            let ax =
+                b.q.unknown(&tagged("a_x", &tag), Unit::Accel, "Acceleration, x part");
+            let ay =
+                b.q.unknown(&tagged("a_y", &tag), Unit::Accel, "Acceleration, y part");
             Motion::Free { ax, ay }
         };
         let frame = b.frames.get(&body.id).cloned();
         let axes = match (&motion, &frame) {
             (Motion::Circle { c, .. }, _) => {
-                let e2 = if matches!(c[1], Sym::Num(q) if q.is_zero()) { axis(0, 1) } else { axis(1, 0) };
+                let e2 = if matches!(c[1], Sym::Num(q) if q.is_zero()) {
+                    axis(0, 1)
+                } else {
+                    axis(1, 0)
+                };
                 Axes {
                     e1: c.clone(),
                     e2,
@@ -710,7 +750,12 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
             // (typed on the upper body's surface boxes, as μ between them).
             let lower_surface = o.on.as_ref().and_then(|x| scene.surface(x));
             let _ = lower_surface;
-            (Field::empty(), Field::empty(), format!("block {}", b.tag(on)), Some(on.clone()))
+            (
+                Field::empty(),
+                Field::empty(),
+                format!("block {}", b.tag(on)),
+                Some(on.clone()),
+            )
         } else {
             continue;
         };
@@ -719,12 +764,22 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
                 .surfaces
                 .iter()
                 .find(|s| &s.id == on)
-                .map(|s| if s.name.is_empty() { tag.clone() } else { s.name.clone() })
+                .map(|s| {
+                    if s.name.is_empty() {
+                        tag.clone()
+                    } else {
+                        s.name.clone()
+                    }
+                })
                 .unwrap_or_default()
         } else {
             String::new()
         };
-        let normal = b.q.unknown(&tagged("N", &tag), Unit::Force, &format!("Normal force on {}", words_of(body, &tag)));
+        let normal = b.q.unknown(
+            &tagged("N", &tag),
+            Unit::Force,
+            &format!("Normal force on {}", words_of(body, &tag)),
+        );
         let point = body.at;
         let mi = models.iter().position(|m| m.id == body.id).unwrap();
         models[mi].arrows.push(Arrow {
@@ -779,17 +834,31 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
         let (mag, dir, nm) = match mode {
             Friction::None => continue,
             Friction::Static => {
-                let f = b.q.unknown(&tagged("f_s", &tag), Unit::Force, &format!("Static friction on {}", words_of(body, &tag)));
+                let f = b.q.unknown(
+                    &tagged("f_s", &tag),
+                    Unit::Force,
+                    &format!("Static friction on {}", words_of(body, &tag)),
+                );
                 (f, t.clone(), tagged("f_s", &tag))
             }
             Friction::Verge(s) => {
-                let mu = b.q.field(&tagged("mu_s", &surf_tag), &mu_s_f, Unit::None, "Coefficient of static friction");
+                let mu = b.q.field(
+                    &tagged("mu_s", &surf_tag),
+                    &mu_s_f,
+                    Unit::None,
+                    "Coefficient of static friction",
+                );
                 let d = if s > 0.0 { vneg(&t) } else { t.clone() };
                 (mul(vec![mu, normal.clone()]), d, tagged("f_s", &tag))
             }
             Friction::Kinetic(s) => {
                 let field = if mu_k_f.is_empty() { &mu_s_f } else { &mu_k_f };
-                let mu = b.q.field(&tagged("mu_k", &surf_tag), field, Unit::None, "Coefficient of kinetic friction");
+                let mu = b.q.field(
+                    &tagged("mu_k", &surf_tag),
+                    field,
+                    Unit::None,
+                    "Coefficient of kinetic friction",
+                );
                 let d = if s > 0.0 { vneg(&t) } else { t.clone() };
                 (mul(vec![mu, normal.clone()]), d, tagged("f_k", &tag))
             }
@@ -822,7 +891,15 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
     let mut ties: Vec<Equation> = Vec::new();
     for r in &scene.ropes {
         let tn = tension_names[&r.id].clone();
-        let t = b.q.unknown(&tn, Unit::Force, if scene.ropes.len() == 1 { "Tension in the rope" } else { "Tension" });
+        let t = b.q.unknown(
+            &tn,
+            Unit::Force,
+            if scene.ropes.len() == 1 {
+                "Tension in the rope"
+            } else {
+                "Tension"
+            },
+        );
         let last = r.nodes.len().saturating_sub(1);
         for (k, nd) in r.nodes.iter().enumerate() {
             let next = if k == 0 {
@@ -836,7 +913,9 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
             let (Some(here), Some(_)) = (scene.node_at(nd), scene.node_at(next)) else {
                 continue;
             };
-            let Some(leaves) = rope_leaves(scene, r, k) else { continue };
+            let Some(leaves) = rope_leaves(scene, r, k) else {
+                continue;
+            };
             let there = [here[0] + leaves[0], here[1] + leaves[1]];
             let piece = if k == 0 { 0 } else { last.saturating_sub(1) };
             let typed = r.angles.get(piece).filter(|f| !f.is_empty()).cloned();
@@ -848,9 +927,23 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
                         .map(|f| vec![(f.0.clone(), f.2)])
                         .unwrap_or_default();
                     let nm = b.angle_name();
-                    let snap = if matches!(next, Node::Pulley(_)) { 0.96 } else { 0.995 };
-                    let (dir, _) = direction(sub(there, here), &near, &mut b.q, &nm, typed.as_ref(), "Angle of the rope above or below the horizontal", snap);
-                    let Some(mi) = models.iter().position(|m| &m.id == id) else { continue };
+                    let snap = if matches!(next, Node::Pulley(_)) {
+                        0.96
+                    } else {
+                        0.995
+                    };
+                    let (dir, _) = direction(
+                        sub(there, here),
+                        &near,
+                        &mut b.q,
+                        &nm,
+                        typed.as_ref(),
+                        "Angle of the rope above or below the horizontal",
+                        snap,
+                    );
+                    let Some(mi) = models.iter().position(|m| &m.id == id) else {
+                        continue;
+                    };
                     models[mi].arrows.push(Arrow {
                         kind: ForceKind::Tension,
                         name: tn.clone(),
@@ -863,7 +956,15 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
                 }
                 Node::Beam(id, at) => {
                     let nm = b.angle_name();
-                    let (dir, _) = direction(sub(there, here), &[], &mut b.q, &nm, typed.as_ref(), "Angle of the rope above or below the horizontal", 0.995);
+                    let (dir, _) = direction(
+                        sub(there, here),
+                        &[],
+                        &mut b.q,
+                        &nm,
+                        typed.as_ref(),
+                        "Angle of the rope above or below the horizontal",
+                        0.995,
+                    );
                     let s = beam_position(scene, id, at, &mut b.q, "s_T");
                     beam_arrows.entry(id.clone()).or_default().push(Arrow {
                         kind: ForceKind::Tension,
@@ -883,18 +984,44 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
 
     // Springs.
     for (i, s) in scene.springs.iter().enumerate() {
-        let st = if scene.springs.len() == 1 { String::new() } else if s.name.is_empty() { (i + 1).to_string() } else { s.name.clone() };
-        let k = b.q.field(&tagged("k", &st), &s.k, Unit::Stiffness, "Spring constant");
-        let x = b.q.field(&tagged("x", &st), &s.stretch, Unit::Length, "How far the spring is stretched");
+        let st = if scene.springs.len() == 1 {
+            String::new()
+        } else if s.name.is_empty() {
+            (i + 1).to_string()
+        } else {
+            s.name.clone()
+        };
+        let k =
+            b.q.field(&tagged("k", &st), &s.k, Unit::Stiffness, "Spring constant");
+        let x = b.q.field(
+            &tagged("x", &st),
+            &s.stretch,
+            Unit::Length,
+            "How far the spring is stretched",
+        );
         for (here_n, there_n) in [(&s.a, &s.b), (&s.b, &s.a)] {
             let Node::Body(id) = here_n else { continue };
             let (Some(here), Some(there)) = (scene.node_at(here_n), scene.node_at(there_n)) else {
                 continue;
             };
-            let near: Vec<(V, P)> = b.frames.get(id).map(|f| vec![(f.0.clone(), f.2)]).unwrap_or_default();
+            let near: Vec<(V, P)> = b
+                .frames
+                .get(id)
+                .map(|f| vec![(f.0.clone(), f.2)])
+                .unwrap_or_default();
             let nm = b.angle_name();
-            let (dir, _) = direction(sub(there, here), &near, &mut b.q, &nm, None, "Angle of the spring", 0.995);
-            let Some(mi) = models.iter().position(|m| &m.id == id) else { continue };
+            let (dir, _) = direction(
+                sub(there, here),
+                &near,
+                &mut b.q,
+                &nm,
+                None,
+                "Angle of the spring",
+                0.995,
+            );
+            let Some(mi) = models.iter().position(|m| &m.id == id) else {
+                continue;
+            };
             models[mi].arrows.push(Arrow {
                 kind: ForceKind::Spring,
                 name: tagged("F_s", &st),
@@ -911,13 +1038,26 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
     let applied: Vec<&Force> = scene.forces.iter().filter(|f| !f.drawn).collect();
     for (i, f) in applied.iter().enumerate() {
         let nm = if f.name.trim().is_empty() {
-            if applied.len() == 1 { "F".to_owned() } else { format!("F_{}", i + 1) }
+            if applied.len() == 1 {
+                "F".to_owned()
+            } else {
+                format!("F_{}", i + 1)
+            }
         } else {
             f.name.trim().to_owned()
         };
         let mag = b.q.field(&nm, &f.magnitude, Unit::Force, "Applied force");
-        let ang_name = if applied.len() == 1 { "phi".to_owned() } else { format!("phi_{}", i + 1) };
-        let ang = b.q.field(&ang_name, &f.angle, Unit::Angle, "Direction of the applied force, from the +x axis");
+        let ang_name = if applied.len() == 1 {
+            "phi".to_owned()
+        } else {
+            format!("phi_{}", i + 1)
+        };
+        let ang = b.q.field(
+            &ang_name,
+            &f.angle,
+            Unit::Angle,
+            "Direction of the applied force, from the +x axis",
+        );
         let dir = v(cos(&ang), sin(&ang));
         let arrow = Arrow {
             kind: ForceKind::Applied,
@@ -932,22 +1072,38 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
             models[mi].arrows.push(arrow);
         } else if scene.beam(&f.on).is_some() {
             let s = beam_position(scene, &f.on, &f.at, &mut b.q, &tagged("s", &nm));
-            let point = scene.node_at(&Node::Beam(f.on.clone(), f.at.clone())).unwrap_or([0.0, 0.0]);
-            beam_arrows.entry(f.on.clone()).or_default().push(Arrow { at: Some(s), point, ..arrow });
+            let point = scene
+                .node_at(&Node::Beam(f.on.clone(), f.at.clone()))
+                .unwrap_or([0.0, 0.0]);
+            beam_arrows.entry(f.on.clone()).or_default().push(Arrow {
+                at: Some(s),
+                point,
+                ..arrow
+            });
         }
     }
 
     // Electric forces: between charges, and from uniform fields.
-    let charged: Vec<&Body> = scene.bodies.iter().filter(|x| !x.charge.is_empty()).collect();
+    let charged: Vec<&Body> = scene
+        .bodies
+        .iter()
+        .filter(|x| !x.charge.is_empty())
+        .collect();
     if !charged.is_empty() {
         let mut qs: HashMap<String, Sym> = HashMap::new();
         for c in &charged {
             let tag = b.tag(&c.id);
-            let qq = b.q.field(&tagged("q", &tag), &c.charge, Unit::Charge, &format!("Charge of {}", words_of(c, &tag)));
+            let qq = b.q.field(
+                &tagged("q", &tag),
+                &c.charge,
+                Unit::Charge,
+                &format!("Charge of {}", words_of(c, &tag)),
+            );
             qs.insert(c.id.clone(), qq);
         }
         if charged.len() > 1 {
-            let ke = b.q.field("k_e", &scene.ke, Unit::Coulomb, "Coulomb's constant");
+            let ke =
+                b.q.field("k_e", &scene.ke, Unit::Coulomb, "Coulomb's constant");
             for c in &charged {
                 for o in &charged {
                     if c.id == o.id {
@@ -958,7 +1114,10 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
                     let r2 = add(vec![powi(dx.clone(), 2), powi(dy.clone(), 2)]);
                     let r = sqrt(r2.clone());
                     let dir = v(div(dx, r.clone()), div(dy, r));
-                    let mag = div(mul(vec![ke.clone(), qs[&c.id].clone(), qs[&o.id].clone()]), r2);
+                    let mag = div(
+                        mul(vec![ke.clone(), qs[&c.id].clone(), qs[&o.id].clone()]),
+                        r2,
+                    );
                     let mi = models.iter().position(|m| m.id == c.id).unwrap();
                     let (tc, to) = (b.tag(&c.id), b.tag(&o.id));
                     models[mi].arrows.push(Arrow {
@@ -974,9 +1133,23 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
             }
         }
         for (i, fe) in scene.fields.iter().enumerate() {
-            let ft = if scene.fields.len() == 1 { String::new() } else { (i + 1).to_string() };
-            let e = b.q.field(&tagged("E", &ft), &fe.magnitude, Unit::FieldStrength, "Electric field strength");
-            let ang = b.q.field(&tagged("phi_E", &ft), &fe.angle, Unit::Angle, "Direction of the electric field");
+            let ft = if scene.fields.len() == 1 {
+                String::new()
+            } else {
+                (i + 1).to_string()
+            };
+            let e = b.q.field(
+                &tagged("E", &ft),
+                &fe.magnitude,
+                Unit::FieldStrength,
+                "Electric field strength",
+            );
+            let ang = b.q.field(
+                &tagged("phi_E", &ft),
+                &fe.angle,
+                Unit::Angle,
+                "Direction of the electric field",
+            );
             for c in &charged {
                 let mi = models.iter().position(|m| m.id == c.id).unwrap();
                 let tag = b.tag(&c.id);
@@ -996,19 +1169,56 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
     // Beams.
     let mut beams = Vec::new();
     for (i, bm) in scene.beams.iter().enumerate() {
-        let tag = if scene.beams.len() > 1 { if bm.name.is_empty() { (i + 1).to_string() } else { bm.name.clone() } } else { String::new() };
+        let tag = if scene.beams.len() > 1 {
+            if bm.name.is_empty() {
+                (i + 1).to_string()
+            } else {
+                bm.name.clone()
+            }
+        } else {
+            String::new()
+        };
         let drawn = sub(bm.b, bm.a);
-        let lfield = if bm.length.is_empty() { Field(format!("{}", (len(drawn) * 10.0).round() / 10.0)) } else { bm.length.clone() };
-        let big_l = b.q.field(&tagged("L", &tag), &lfield, Unit::Length, "Length of the beam");
-        let mass = b.q.field(&tagged("M", &tag), &bm.mass, Unit::Mass, "Mass of the beam");
+        let lfield = if bm.length.is_empty() {
+            Field(format!("{}", (len(drawn) * 10.0).round() / 10.0))
+        } else {
+            bm.length.clone()
+        };
+        let big_l = b.q.field(
+            &tagged("L", &tag),
+            &lfield,
+            Unit::Length,
+            "Length of the beam",
+        );
+        let mass =
+            b.q.field(&tagged("M", &tag), &bm.mass, Unit::Mass, "Mass of the beam");
         let ud = unit(drawn);
-        let th_name = if ramps.is_empty() { tagged("theta", &tag) } else { tagged("theta_b", &tag) };
-        let (u, _) = direction(ud, &[], &mut b.q, &th_name, Some(&bm.angle).filter(|f| !f.is_empty()), "Angle of the beam above the horizontal", 0.995);
+        let th_name = if ramps.is_empty() {
+            tagged("theta", &tag)
+        } else {
+            tagged("theta_b", &tag)
+        };
+        let (u, _) = direction(
+            ud,
+            &[],
+            &mut b.q,
+            &th_name,
+            Some(&bm.angle).filter(|f| !f.is_empty()),
+            "Angle of the beam above the horizontal",
+            0.995,
+        );
         let mut arrows: Vec<Arrow> = Vec::new();
         let mid = [(bm.a[0] + bm.b[0]) / 2.0, (bm.a[1] + bm.b[1]) / 2.0];
         arrows.push(Arrow {
             kind: ForceKind::Gravity,
-            name: tagged("F_g", &if tag.is_empty() && !scene.bodies.is_empty() { "beam".to_owned() } else { tag.clone() }),
+            name: tagged(
+                "F_g",
+                &if tag.is_empty() && !scene.bodies.is_empty() {
+                    "beam".to_owned()
+                } else {
+                    tag.clone()
+                },
+            ),
             mag: mul(vec![mass.clone(), g.clone()]),
             dir: axis(0, -1),
             by: "Earth".into(),
@@ -1017,23 +1227,66 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
         });
         // Supports.
         let mut pivot: Option<(Sym, String)> = None;
-        for (si, sp) in scene.supports.iter().filter(|s| s.beam == bm.id).enumerate() {
-            let st = if scene.supports.len() > 1 { (si + 1).to_string() } else { String::new() };
-            let s = beam_position(scene, &bm.id, &sp.at, &mut b.q, &tagged("s", &format!("P{st}")));
-            let point = scene.node_at(&Node::Beam(bm.id.clone(), sp.at.clone())).unwrap_or(bm.a);
+        for (si, sp) in scene
+            .supports
+            .iter()
+            .filter(|s| s.beam == bm.id)
+            .enumerate()
+        {
+            let st = if scene.supports.len() > 1 {
+                (si + 1).to_string()
+            } else {
+                String::new()
+            };
+            let s = beam_position(
+                scene,
+                &bm.id,
+                &sp.at,
+                &mut b.q,
+                &tagged("s", &format!("P{st}")),
+            );
+            let point = scene
+                .node_at(&Node::Beam(bm.id.clone(), sp.at.clone()))
+                .unwrap_or(bm.a);
             match sp.kind {
                 SupportKind::Hinge => {
-                    let hx = b.q.unknown(&tagged("H_x", &st), Unit::Force, "Hinge force, x part");
-                    let hy = b.q.unknown(&tagged("H_y", &st), Unit::Force, "Hinge force, y part");
-                    arrows.push(Arrow { kind: ForceKind::Reaction, name: tagged("H_x", &st), mag: hx, dir: axis(1, 0), by: "the hinge".into(), at: Some(s.clone()), point });
-                    arrows.push(Arrow { kind: ForceKind::Reaction, name: tagged("H_y", &st), mag: hy, dir: axis(0, 1), by: "the hinge".into(), at: Some(s.clone()), point });
+                    let hx =
+                        b.q.unknown(&tagged("H_x", &st), Unit::Force, "Hinge force, x part");
+                    let hy =
+                        b.q.unknown(&tagged("H_y", &st), Unit::Force, "Hinge force, y part");
+                    arrows.push(Arrow {
+                        kind: ForceKind::Reaction,
+                        name: tagged("H_x", &st),
+                        mag: hx,
+                        dir: axis(1, 0),
+                        by: "the hinge".into(),
+                        at: Some(s.clone()),
+                        point,
+                    });
+                    arrows.push(Arrow {
+                        kind: ForceKind::Reaction,
+                        name: tagged("H_y", &st),
+                        mag: hy,
+                        dir: axis(0, 1),
+                        by: "the hinge".into(),
+                        at: Some(s.clone()),
+                        point,
+                    });
                     if pivot.is_none() {
                         pivot = Some((s, "the hinge".into()));
                     }
                 }
                 SupportKind::Pivot => {
                     let nn = b.q.unknown(&tagged("R", &st), Unit::Force, "Support force");
-                    arrows.push(Arrow { kind: ForceKind::Reaction, name: tagged("R", &st), mag: nn, dir: axis(0, 1), by: "the support".into(), at: Some(s.clone()), point });
+                    arrows.push(Arrow {
+                        kind: ForceKind::Reaction,
+                        name: tagged("R", &st),
+                        mag: nn,
+                        dir: axis(0, 1),
+                        by: "the support".into(),
+                        at: Some(s.clone()),
+                        point,
+                    });
                     if pivot.is_none() {
                         pivot = Some((s, "the support".into()));
                     }
@@ -1042,8 +1295,26 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
         }
         // Ends touching surfaces: a ladder on the floor and against a wall.
         let mut contact_count = 0;
+        // A hinged or pivoted end is held by its support, not by what it touches.
+        let drawn_len = ((bm.b[0] - bm.a[0]).powi(2) + (bm.b[1] - bm.a[1]).powi(2)).sqrt();
+        let len_num = super::quantity::number(&bm.length).unwrap_or(drawn_len);
+        let held = |end_at: f64| {
+            scene
+                .supports
+                .iter()
+                .filter(|sp| sp.beam == bm.id)
+                .any(|sp| {
+                    super::quantity::number(&sp.at)
+                        .is_some_and(|x| (x - end_at).abs() <= 0.05 * len_num.max(1e-9))
+                })
+        };
         for (end, at_s, p) in [("first", n(0), bm.a), ("second", big_l.clone(), bm.b)] {
-            let Some(s) = touching(scene, p) else { continue };
+            if held(if end == "first" { 0.0 } else { len_num }) {
+                continue;
+            }
+            let Some(s) = touching(scene, p) else {
+                continue;
+            };
             contact_count += 1;
             let ct = (contact_count).to_string();
             let (t, mut nn, _, _) = surface_frames[&s.id].clone();
@@ -1057,24 +1328,72 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
                 _ => "the floor",
             };
             let normal_name = tagged("N", &ct);
-            let normal = b.q.unknown(&normal_name, Unit::Force, &format!("Normal force from {sw}"));
-            arrows.push(Arrow { kind: ForceKind::Normal, name: normal_name, mag: normal.clone(), dir: nn.clone(), by: sw.into(), at: Some(at_s.clone()), point: p });
+            let normal = b.q.unknown(
+                &normal_name,
+                Unit::Force,
+                &format!("Normal force from {sw}"),
+            );
+            arrows.push(Arrow {
+                kind: ForceKind::Normal,
+                name: normal_name,
+                mag: normal.clone(),
+                dir: nn.clone(),
+                by: sw.into(),
+                at: Some(at_s.clone()),
+                point: p,
+            });
             if !s.mu_s.is_empty() || !s.mu_k.is_empty() {
                 let fname = tagged("f", &ct);
                 if bm.verge {
-                    let mu = b.q.field(&tagged("mu_s", if contact_count > 1 { &ct } else { "" }), if s.mu_s.is_empty() { &s.mu_k } else { &s.mu_s }, Unit::None, "Coefficient of static friction");
+                    let mu = b.q.field(
+                        &tagged("mu_s", if contact_count > 1 { &ct } else { "" }),
+                        if s.mu_s.is_empty() { &s.mu_k } else { &s.mu_s },
+                        Unit::None,
+                        "Coefficient of static friction",
+                    );
                     // Against slipping: a ladder's foot slides away from the wall.
                     let other = if end == "first" { bm.b } else { bm.a };
-                    let away = if s.kind == SurfaceKind::Wall { -1.0 } else if other[0] > p[0] { -1.0 } else { 1.0 };
-                    let d = if s.kind == SurfaceKind::Wall { axis(0, 1) } else if away < 0.0 { axis(1, 0) } else { axis(-1, 0) };
+                    let away = if s.kind == SurfaceKind::Wall {
+                        -1.0
+                    } else if other[0] > p[0] {
+                        -1.0
+                    } else {
+                        1.0
+                    };
+                    let d = if s.kind == SurfaceKind::Wall {
+                        axis(0, 1)
+                    } else if away < 0.0 {
+                        axis(1, 0)
+                    } else {
+                        axis(-1, 0)
+                    };
                     let _ = &t;
-                    arrows.push(Arrow { kind: ForceKind::Friction, name: fname, mag: mul(vec![mu, normal]), dir: d, by: sw.into(), at: Some(at_s.clone()), point: p });
+                    arrows.push(Arrow {
+                        kind: ForceKind::Friction,
+                        name: fname,
+                        mag: mul(vec![mu, normal]),
+                        dir: d,
+                        by: sw.into(),
+                        at: Some(at_s.clone()),
+                        point: p,
+                    });
                 } else {
-                    let f = b.q.unknown(&fname, Unit::Force, &format!("Friction from {sw}"));
-                    arrows.push(Arrow { kind: ForceKind::Friction, name: fname, mag: f, dir: t.clone(), by: sw.into(), at: Some(at_s.clone()), point: p });
+                    let f =
+                        b.q.unknown(&fname, Unit::Force, &format!("Friction from {sw}"));
+                    arrows.push(Arrow {
+                        kind: ForceKind::Friction,
+                        name: fname,
+                        mag: f,
+                        dir: t.clone(),
+                        by: sw.into(),
+                        at: Some(at_s.clone()),
+                        point: p,
+                    });
                 }
             }
-            if pivot.is_none() || contact_count == 1 && !scene.supports.iter().any(|x| x.beam == bm.id) {
+            if pivot.is_none()
+                || contact_count == 1 && !scene.supports.iter().any(|x| x.beam == bm.id)
+            {
                 pivot = Some((at_s.clone(), format!("where it touches {sw}")));
             }
         }
@@ -1085,17 +1404,36 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
             }
             let tagb = b.tag(&body.id);
             let s = beam_position(scene, &bm.id, &body.at_beam, &mut b.q, &tagged("s", &tagb));
-            let m = b.q.field(&tagged("m", &tagb), &body.mass, Unit::Mass, "Mass");
+            let m =
+                b.q.field(&tagged("m", &tagb), &body.mass, Unit::Mass, "Mass");
             let point = body.at;
-            arrows.push(Arrow { kind: ForceKind::Normal, name: tagged("F_g", &tagb), mag: mul(vec![m, g.clone()]), dir: axis(0, -1), by: format!("{} resting on it", words_of(body, &tagb)), at: Some(s), point });
+            arrows.push(Arrow {
+                kind: ForceKind::Normal,
+                name: tagged("F_g", &tagb),
+                mag: mul(vec![m, g.clone()]),
+                dir: axis(0, -1),
+                by: format!("{} resting on it", words_of(body, &tagb)),
+                at: Some(s),
+                point,
+            });
         }
         arrows.extend(beam_arrows.remove(&bm.id).unwrap_or_default());
         let pivot = pivot.unwrap_or((n(0), "its first end".into()));
-        let alpha = bm.rotating.then(|| b.q.unknown(&tagged("alpha_b", &tag), Unit::AngularAccel, "Angular acceleration of the beam"));
+        let alpha = bm.rotating.then(|| {
+            b.q.unknown(
+                &tagged("alpha_b", &tag),
+                Unit::AngularAccel,
+                "Angular acceleration of the beam",
+            )
+        });
         beams.push(BeamModel {
             id: bm.id.clone(),
             tag: tag.clone(),
-            words: if tag.is_empty() { "the beam".into() } else { format!("beam {tag}") },
+            words: if tag.is_empty() {
+                "the beam".into()
+            } else {
+                format!("beam {tag}")
+            },
             mass,
             length: big_l,
             u,
@@ -1110,8 +1448,17 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
         if body.on.as_ref().is_some_and(|on| scene.beam(on).is_some()) {
             if let Some(m) = models.iter_mut().find(|m| m.id == body.id) {
                 m.motion = Motion::Fixed;
-                let nn = b.q.unknown(&tagged("N", &m.tag), Unit::Force, "Normal force");
-                m.arrows.push(Arrow { kind: ForceKind::Normal, name: tagged("N", &m.tag), mag: nn, dir: axis(0, 1), by: "the beam".into(), at: None, point: body.at });
+                let nn =
+                    b.q.unknown(&tagged("N", &m.tag), Unit::Force, "Normal force");
+                m.arrows.push(Arrow {
+                    kind: ForceKind::Normal,
+                    name: tagged("N", &m.tag),
+                    mag: nn,
+                    dir: axis(0, 1),
+                    by: "the beam".into(),
+                    at: None,
+                    point: body.at,
+                });
             }
         }
     }
@@ -1134,7 +1481,11 @@ pub fn build(scene: &Scene, choices: &Choices) -> Model {
 /// the rope's far end), else straight.
 pub fn rope_leaves(scene: &Scene, r: &Rope, k: usize) -> Option<P> {
     let here = scene.node_at(r.nodes.get(k)?)?;
-    let (nk, beyond) = if k == 0 { (1, 2) } else { (k - 1, k.wrapping_sub(2)) };
+    let (nk, beyond) = if k == 0 {
+        (1, 2)
+    } else {
+        (k - 1, k.wrapping_sub(2))
+    };
     let next = r.nodes.get(nk)?;
     let there = scene.node_at(next)?;
     if let Node::Pulley(id) = next {
@@ -1160,7 +1511,11 @@ pub fn tangent_point(from: P, c: P, r: f64, far: Option<P>) -> Option<P> {
     let t1 = [c[0] + r * (base + off).cos(), c[1] + r * (base + off).sin()];
     let t2 = [c[0] + r * (base - off).cos(), c[1] + r * (base - off).sin()];
     let Some(f) = far else { return Some(t1) };
-    Some(if len(sub(t1, f)) >= len(sub(t2, f)) { t1 } else { t2 })
+    Some(if len(sub(t1, f)) >= len(sub(t2, f)) {
+        t1
+    } else {
+        t2
+    })
 }
 
 /// A surface one of a beam's ends rests on.
@@ -1179,16 +1534,34 @@ fn touching<'a>(scene: &'a Scene, p: P) -> Option<&'a Surface> {
 
 /// A distance along a beam: typed, or from the drawing (0, L, L/2 and
 /// simple fractions of L kept as such).
-fn beam_position(scene: &Scene, beam: &str, at: &Field, q: &mut Quantities, _name: &str) -> Sym {
-    let Some(bm) = scene.beam(beam) else { return n(0) };
-    let tag = if scene.beams.len() > 1 { if bm.name.is_empty() { (scene.beams.iter().position(|x| x.id == beam).unwrap_or(0) + 1).to_string() } else { bm.name.clone() } } else { String::new() };
+fn beam_position(scene: &Scene, beam: &str, at: &Field, q: &mut Quantities, name: &str) -> Sym {
+    let Some(bm) = scene.beam(beam) else {
+        return n(0);
+    };
+    let tag = if scene.beams.len() > 1 {
+        if bm.name.is_empty() {
+            (scene.beams.iter().position(|x| x.id == beam).unwrap_or(0) + 1).to_string()
+        } else {
+            bm.name.clone()
+        }
+    } else {
+        String::new()
+    };
     let big_l = var(&tagged("L", &tag));
+    // ? asks where along the beam it is (where to sit to balance).
+    if at.is_unknown() {
+        return q.field(
+            name,
+            at,
+            Unit::Length,
+            "Distance along the beam from its first end",
+        );
+    }
     if !at.is_empty() {
         if let Some(s) = super::quantity::parse_field(&at.0) {
             return s;
         }
     }
-    let _ = q;
     // Typed positions are distances; a blank box means the end.
     big_l
 }
@@ -1197,7 +1570,13 @@ pub fn words_of(body: &Body, tag: &str) -> String {
     let what = match body.shape {
         Shape::Block => "block",
         Shape::Ball => "ball",
-        Shape::Dot => if body.charge.is_empty() { "mass" } else { "charge" },
+        Shape::Dot => {
+            if body.charge.is_empty() {
+                "mass"
+            } else {
+                "charge"
+            }
+        }
     };
     if tag.is_empty() {
         format!("the {what}")
