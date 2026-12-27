@@ -57,6 +57,7 @@
     <button data-file="record">Export GIF or video&hellip;</button>
     <button data-file="daily">Daily problems&hellip;</button>
     <button data-file="practice">Practice&hellip;</button>
+    <button data-file="changelog">Changelog</button>
     <button data-file="help">Functions and shortcuts<span class="key">Ctrl+/</span></button>
     <button data-file="palette">Search all commands&hellip;<span class="key">Ctrl+Shift+P</span></button>
   </div>
@@ -620,6 +621,8 @@
   <label><input type="checkbox" data-up-set="autoInstall"> Install updates automatically</label>
   <div class="sub up-note">You're still asked before the app restarts.</div>
   <div class="up-sep"></div>
+  <button class="up-item" data-up="changelog">Changelog<span class="up-sub up-cl-name"></span></button>
+  <div class="up-sep"></div>
   <button class="up-item" data-up="pr">Install the newest PR build<span class="up-sub up-pr-name"></span></button>
   <button class="up-item" data-up="prs">Other PR builds&hellip;</button>
   <button class="up-item" data-up="back">Go back to the previous version<span class="up-sub up-back-name"></span></button>
@@ -632,6 +635,18 @@
     <div class="up-list"></div>
     <p class="up-error"></p>
     <div class="up-buttons"></div>
+  </div>
+</div>
+<div id="changelog" class="overlay">
+  <div class="box">
+    <div class="cl-head">
+      <h2>Changelog</h2>
+      <span class="cl-this"></span>
+      <button class="cl-close" title="Close (Esc)">&times;</button>
+    </div>
+    <input class="cl-search" type="search" placeholder="Search changes, such as fractal or Solve" spellcheck="false" autocomplete="off">
+    <div class="cl-count"></div>
+    <div class="cl-list"></div>
   </div>
 </div>
 <div id="reference">
@@ -656,6 +671,8 @@
 <script>{{DAILY_SCRIPT}}</script>
 <script>{{PRACTICE_SCRIPT}}</script>
 <script>{{UPDATE_SCRIPT}}</script>
+<script>window.CHANGELOG_MD = {{CHANGELOG_JSON}};</script>
+<script>{{CHANGELOG_SCRIPT}}</script>
 <script>{{GEOMETRY_SCRIPT}}</script>
 <script>{{PYTHON_SCRIPT}}</script>
 <script>{{RECORD_SCRIPT}}</script>

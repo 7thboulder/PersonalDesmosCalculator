@@ -4720,6 +4720,7 @@
     else if (b.dataset.file === 'daily') { if (window.daily) window.daily.open(); }
     else if (b.dataset.file === 'palette') { if (window.palette) window.palette.open(''); }
     else if (b.dataset.file === 'practice') { if (window.practice) window.practice.open(); }
+    else if (b.dataset.file === 'changelog') { if (window.changelog) window.changelog.open(); }
     else if (b.dataset.file === 'record') { if (window.recorder) window.recorder.open(); }
     else send({ type: b.dataset.file });
   });
