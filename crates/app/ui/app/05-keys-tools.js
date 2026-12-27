@@ -825,13 +825,25 @@
     } else if (b.dataset.add === 'calculus' || b.dataset.add === 'fractal' || b.dataset.add === 'chaos') {
       var tools = b.dataset.add === 'fractal' ? fractalTools :
         b.dataset.add === 'chaos' ? chaosTools : calcTools;
-      tools.style.top = box.top + 'px';
-      tools.style.left = (box.right + 4) + 'px';
       tools.classList.add('open');
+      placeSubmenu(tools, box);
     } else {
       addRow('', at).field.focus();
     }
   });
+  // A submenu opens beside its item, moved up as far as it needs to keep its
+  // bottom in the window; a window too short for it scrolls the menu.
+  function placeSubmenu(menu, box) {
+    var margin = 6, h = window.innerHeight, w = window.innerWidth;
+    menu.style.maxHeight = (h - 2 * margin) + 'px';
+    var height = menu.offsetHeight, width = menu.offsetWidth;
+    var top = Math.max(margin, Math.min(box.top, h - height - margin));
+    var left = box.right + 4;
+    if (left + width > w - margin) left = Math.max(margin, box.left - width - 4);
+    menu.style.top = top + 'px';
+    menu.style.left = left + 'px';
+    menu.scrollTop = 0;
+  }
   document.addEventListener('mousedown', function () {
     addMenu.classList.remove('open');
     calcTools.classList.remove('open');
