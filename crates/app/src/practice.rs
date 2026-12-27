@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use graph_expr::practice::{self, Kind, Level, Line, Problem};
+use graph_expr::practice::{self, Kind, Level, Line, PartKind, Problem};
 use serde_json::{json, Value};
 
 /// A record holds at most this many attempts; the oldest go first.
@@ -49,6 +49,17 @@ pub fn tidy(v: &Value) -> Value {
         if let Some(s) = v[key].as_str() {
             out[key] = Value::String(s.to_owned());
         }
+    }
+    // Spaced review ({template: {box, due}}), saved custom sets and the
+    // timed mode's settings are the panel's own; they're kept as they are.
+    if v["review"].is_object() {
+        out["review"] = v["review"].clone();
+    }
+    if v["sets"].is_array() {
+        out["sets"] = v["sets"].clone();
+    }
+    if v["settings"].is_object() {
+        out["settings"] = v["settings"].clone();
     }
     let mut attempts: Vec<Value> = v["attempts"]
         .as_array()
@@ -92,7 +103,57 @@ pub fn problem_json(p: &Problem) -> Value {
         "hints": p.hints,
         "steps": steps,
         "scene": p.scene.as_ref().map(crate::physics::scene_json),
+        "parts": parts_json(p),
+        "graph": p.graph.as_ref().map(|g| json!({
+            "rows": g.rows,
+            "threeD": g.three_d,
+            "range": g.range,
+        })),
+        "motion": p.motion.as_ref().map(|m| json!({
+            "picture": m.picture,
+            "params": m.params,
+            "names": m.names,
+            "t": m.t,
+            "series": m.series,
+        })),
     })
+}
+
+/// The answer boxes: one per part, each with what it asks for. A problem
+/// with one plain number has one unlabeled part.
+fn parts_json(p: &Problem) -> Value {
+    Value::Array(
+        p.parts
+            .iter()
+            .map(|part| {
+                let mut v = json!({
+                    "label": part.label,
+                    "ask": part.ask,
+                    "prefix": part.prefix,
+                    "answer": part.answer,
+                    "working": part.working.is_some(),
+                });
+                match &part.kind {
+                    PartKind::Number(x) => {
+                        v["kind"] = json!("number");
+                        v["value"] = json!(x);
+                    }
+                    PartKind::Function(e) => {
+                        v["kind"] = json!("function");
+                        v["vars"] = json!(e.vars);
+                        v["plusC"] = json!(e.plus_c);
+                    }
+                    PartKind::Equations(e) => {
+                        v["kind"] = json!("equations");
+                        v["count"] = json!(e.eqs.len());
+                        v["unknowns"] = json!(e.unknowns);
+                        v["eqs"] = json!(e.eqs);
+                    }
+                }
+                v
+            })
+            .collect(),
+    )
 }
 
 /// Every template, for the record's topic list: id, kind, level, topic.
@@ -168,19 +229,108 @@ pub fn remake(ask: &Value) -> Value {
     }
 }
 
-/// Marks `{ latex, template, seed }`. The right value comes from the
-/// template, not from the panel.
+/// Marks `{ latex, template, seed, part? }`: `latex` is one answer, or
+/// a list of them for a part that asks for several equations. The right
+/// answer comes from the template, not from the panel.
 pub fn mark(ask: &Value) -> Value {
-    let given = ask["latex"].as_str().unwrap_or_default();
-    let want = match (ask["template"].as_str(), ask["seed"].as_u64()) {
-        (Some(id), Some(seed)) => practice::remake(id, seed).map(|p| p.value),
+    let given: Vec<String> = match &ask["latex"] {
+        Value::Array(list) => list
+            .iter()
+            .filter_map(|l| l.as_str())
+            .map(str::to_owned)
+            .collect(),
+        v => vec![v.as_str().unwrap_or_default().to_owned()],
+    };
+    let problem = match (ask["template"].as_str(), ask["seed"].as_u64()) {
+        (Some(id), Some(seed)) => practice::remake(id, seed),
         _ => None,
     };
-    let Some(want) = want else {
+    let Some(problem) = problem else {
         return json!({ "problem": "That problem can't be marked in this build." });
     };
-    let m = practice::mark(given, want);
-    json!({ "right": m.right, "value": m.value, "problem": m.problem })
+    let at = ask["part"].as_u64().unwrap_or(0) as usize;
+    let Some(part) = problem.parts.get(at) else {
+        // Before parts, every problem had one number.
+        let m = practice::mark(
+            given.first().map(String::as_str).unwrap_or_default(),
+            problem.value,
+        );
+        return json!({ "right": m.right, "value": m.value, "problem": m.problem });
+    };
+    let m = practice::mark_part(part, &given);
+    json!({ "right": m.right, "value": m.value, "problem": m.problem, "note": m.note, "part": at })
+}
+
+/// Checks the lines of working `{ template, seed, part, lines: [latex] }`,
+/// each on its own: right, wrong, or nothing to say.
+pub fn steps(ask: &Value) -> Value {
+    let lines: Vec<String> = ask["lines"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|l| l.as_str())
+        .map(str::to_owned)
+        .collect();
+    let problem = match (ask["template"].as_str(), ask["seed"].as_u64()) {
+        (Some(id), Some(seed)) => practice::remake(id, seed),
+        _ => None,
+    };
+    let Some(problem) = problem else {
+        return json!({ "error": "That problem can't be checked in this build." });
+    };
+    let at = ask["part"].as_u64().unwrap_or(0) as usize;
+    let Some(part) = problem.parts.get(at) else {
+        return json!({ "error": "That problem has no such part." });
+    };
+    let marks: Vec<Value> = practice::check_steps(part, &lines)
+        .into_iter()
+        .map(|m| json!({ "ok": m.ok, "note": m.note }))
+        .collect();
+    json!({ "part": at, "lines": marks })
+}
+
+/// A set of the person's own choosing: `{ kinds: [], levels: [], topics:
+/// [], count, seed, weights? }`. Empty lists take everything. Templates
+/// don't repeat until every one that fits has come up.
+pub fn custom_set(ask: &Value) -> Value {
+    let names = |key: &str| -> Vec<String> {
+        ask[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect()
+    };
+    let (kinds, levels, topics) = (names("kinds"), names("levels"), names("topics"));
+    let fits = |t: &practice::Template| {
+        (kinds.is_empty() || kinds.iter().any(|k| k == t.kind.name()))
+            && (levels.is_empty() || levels.iter().any(|l| l == t.level.name()))
+            && (topics.is_empty() || topics.iter().any(|p| p == t.topic || p == t.id))
+    };
+    let count = ask["count"].as_u64().unwrap_or(10).clamp(1, 50) as usize;
+    let weights = ask["weights"].clone();
+    let weight = |t: &practice::Template| weights[t.id].as_f64().unwrap_or(1.0);
+    let mut seed = seed_of(ask);
+    let mut used: Vec<&'static str> = Vec::new();
+    let mut out = Vec::new();
+    let pool = practice::templates().filter(|t| fits(t)).count();
+    for _ in 0..count {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        if used.len() >= pool {
+            used.clear();
+        }
+        let Some(p) = practice::generate_in(&fits, seed >> 11, &weight, &used) else {
+            break;
+        };
+        used.push(p.template);
+        out.push(problem_json(&p));
+    }
+    if out.is_empty() {
+        return json!({ "error": "No practice problems fit those choices." });
+    }
+    Value::Array(out)
 }
 
 /// The panel's practice messages, answered as a script to run (None for
@@ -197,6 +347,15 @@ pub fn reply(msg: &Value, record: &mut Value) -> Option<String> {
         "practiceSet" => call("set", json!({ "token": token, "problems": new_set(msg) })),
         "practiceRemake" => call("problem", json!({ "token": token, "problem": remake(msg) })),
         "practiceMark" => call("marked", json!({ "token": token, "result": mark(msg) })),
+        "practiceSteps" => call("steps", json!({ "token": token, "result": steps(msg) })),
+        "practiceCustom" => {
+            let set = custom_set(msg);
+            if set["error"].is_string() {
+                call("status", json!({ "error": set["error"] }))
+            } else {
+                call("set", json!({ "token": token, "problems": set }))
+            }
+        }
         "practiceSave" => {
             *record = tidy(&msg["record"]);
             if let Err(e) = write(record) {
@@ -261,6 +420,86 @@ mod tests {
             );
             assert_eq!(p["template"], "int-gauss");
         }
+    }
+
+    #[test]
+    fn parts_mark_one_at_a_time() {
+        for t in practice::templates()
+            .filter(|t| t.kind == Kind::Dynamics)
+            .take(4)
+        {
+            let p =
+                new_problem(&json!({ "kind": "dynamics", "seed": 5, "weights": { t.id: 1.0 } }));
+            let parts = p["parts"].as_array().unwrap();
+            assert!(parts.len() >= 2, "{}", p["template"]);
+            assert_eq!(parts[0]["kind"], "equations");
+            assert!(p["motion"]["t"].as_array().unwrap().len() > 100);
+            for (i, part) in parts.iter().enumerate() {
+                let given = if part["kind"] == "equations" {
+                    part["eqs"].clone()
+                } else {
+                    part["answer"].clone()
+                };
+                let m = mark(
+                    &json!({ "latex": given, "template": p["template"], "seed": p["seed"], "part": i }),
+                );
+                assert_eq!(m["right"], true, "{} part {i}: {m}", p["template"]);
+            }
+            let wrong = mark(
+                &json!({ "latex": ["x=1"], "template": p["template"], "seed": p["seed"], "part": 0 }),
+            );
+            assert_eq!(wrong["right"], false);
+        }
+    }
+
+    #[test]
+    fn json_numbers_stay_numbers() {
+        // A problem that ends in setting up equations has no single value.
+        let p = new_problem(&json!({ "kind": "pde", "seed": 2 }));
+        assert!(p["value"].is_null() || p["value"].is_f64());
+        assert!(p["graph"]["rows"].as_array().is_some_and(|r| !r.is_empty()));
+    }
+
+    #[test]
+    fn custom_sets_take_only_what_fits() {
+        let set = custom_set(
+            &json!({ "kinds": ["multiple", "transform"], "levels": ["EXPERT"], "count": 6, "seed": 1 }),
+        );
+        let set = set.as_array().unwrap();
+        assert_eq!(set.len(), 6);
+        assert!(set.iter().all(
+            |p| p["level"] == "EXPERT" && (p["kind"] == "multiple" || p["kind"] == "transform")
+        ));
+        let ids: std::collections::HashSet<_> = set
+            .iter()
+            .map(|p| p["template"].as_str().unwrap())
+            .collect();
+        assert!(ids.len() >= 4, "templates repeat too soon: {ids:?}");
+        let none = custom_set(&json!({ "topics": ["no such topic"] }));
+        assert!(none["error"].is_string());
+    }
+
+    #[test]
+    fn working_is_checked_line_by_line() {
+        let p =
+            new_problem(&json!({ "kind": "dynamics", "seed": 1, "weights": { "dyn-sho": 1.0 } }));
+        let eq = p["parts"][0]["eqs"][0].as_str().unwrap().to_owned();
+        let r = steps(
+            &json!({ "template": p["template"], "seed": p["seed"], "part": 0, "lines": [eq.clone(), format!("{eq}+12345")] }),
+        );
+        let lines = r["lines"].as_array().unwrap();
+        assert_eq!(lines[0]["ok"], true, "{r}");
+        assert_eq!(lines[1]["ok"], false, "{r}");
+    }
+
+    #[test]
+    fn tidy_keeps_the_panels_own_parts() {
+        let r = tidy(
+            &json!({ "review": { "int-poly": { "box": 2, "due": 5 } }, "sets": [{ "name": "a" }], "settings": { "minutes": 20 } }),
+        );
+        assert_eq!(r["review"]["int-poly"]["box"], 2);
+        assert_eq!(r["sets"][0]["name"], "a");
+        assert_eq!(r["settings"]["minutes"], 20);
     }
 
     #[test]

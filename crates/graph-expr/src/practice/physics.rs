@@ -67,7 +67,7 @@ fn num(v: f64) -> String {
     crate::format::value_latex((v * 1e6).round() / 1e6)
 }
 
-fn f(v: f64) -> Field {
+pub(super) fn f(v: f64) -> Field {
     Field::new(&num(v))
 }
 
@@ -76,7 +76,7 @@ fn rad(deg: f64) -> f64 {
 }
 
 /// A number as the problem's text writes it.
-fn txt(v: f64) -> String {
+pub(super) fn txt(v: f64) -> String {
     let r = (v * 1e6).round() / 1e6;
     if r.fract() == 0.0 {
         format!("{}", r as i64)
@@ -85,7 +85,7 @@ fn txt(v: f64) -> String {
     }
 }
 
-fn body(id: &str, name: &str, at: P, mass: f64, on: Option<&str>) -> Body {
+pub(super) fn body(id: &str, name: &str, at: P, mass: f64, on: Option<&str>) -> Body {
     Body {
         id: id.into(),
         name: name.into(),
@@ -97,7 +97,7 @@ fn body(id: &str, name: &str, at: P, mass: f64, on: Option<&str>) -> Body {
     }
 }
 
-fn floor(id: &str, a: P, b: P) -> Surface {
+pub(super) fn floor(id: &str, a: P, b: P) -> Surface {
     Surface {
         id: id.into(),
         kind: SurfaceKind::Floor,
@@ -131,7 +131,7 @@ fn on_ramp(r: &Surface, t: f64, h: f64) -> P {
     ]
 }
 
-fn rope(id: &str, name: &str, nodes: Vec<Node>) -> Rope {
+pub(super) fn rope(id: &str, name: &str, nodes: Vec<Node>) -> Rope {
     Rope {
         id: id.into(),
         name: name.into(),

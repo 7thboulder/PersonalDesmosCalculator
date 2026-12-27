@@ -274,8 +274,10 @@
       <div id="practice">
         <div id="practice-head">
           <h1>Practice</h1>
-          <p class="daily-sub">New problems like the daily ones, with fresh numbers every time. Answers can be
-            exact or decimal and are marked to 4 decimal places. Everything you try goes in your record.</p>
+          <p class="daily-sub">New problems like the daily ones, with fresh numbers every time, and more: physics systems
+            to set up and solve, PDEs, multiple integrals and transforms, up to Expert. Numbers can be exact or decimal
+            (marked to 4 decimal places), expressions are checked by their values, and equations in any equivalent form.
+            Everything you try goes in your record.</p>
           <div class="daily-actions">
             <select id="practice-kind" title="Which kind of problem">
               <option value="">Any kind</option>
@@ -283,6 +285,10 @@
               <option value="derivative">Derivatives</option>
               <option value="differential">Differential equations</option>
               <option value="physics">Physics</option>
+              <option value="dynamics">Physics systems (set up the ODEs)</option>
+              <option value="pde">PDEs</option>
+              <option value="multiple">Double and triple integrals</option>
+              <option value="transform">Laplace and Fourier transforms</option>
             </select>
             <select id="practice-level" title="How hard">
               <option value="">Any level</option>
@@ -290,15 +296,24 @@
               <option value="EASY">Easy</option>
               <option value="MEDIUM">Medium</option>
               <option value="HARD">Hard</option>
+              <option value="EXPERT">Expert</option>
             </select>
             <button id="practice-new" class="primary" title="A new problem (Ctrl+Enter)">New problem</button>
             <button id="practice-set" title="Ten problems, one of each kind and level the daily problems have">Set of 10</button>
+            <button id="practice-custom-btn" title="Make a set of your own: any kinds, levels and topics">Custom set</button>
+            <button id="practice-review" title="Problem types due for review, on a spaced schedule">Review</button>
             <label title="Serve more of the kinds of problem you miss"><input type="checkbox" id="practice-focus"> Focus on what I miss</label>
             <span class="grow"></span>
-            <button id="practice-record-btn" title="Your record: how you do on each topic, and the problems you missed">Record</button>
+            <button id="practice-record-btn" title="Your record: streaks, how you do on each topic, and the problems you missed">Record</button>
+          </div>
+          <div class="daily-actions practice-timing">
+            <label title="Sets run against the clock; what isn't answered when time is up counts as missed"><input type="checkbox" id="practice-timed"> Timed sets</label>
+            <input type="number" id="practice-minutes" min="1" max="600" value="15" title="Minutes for a timed set"> min
+            <span id="practice-timer"></span>
           </div>
           <div id="practice-status"></div>
         </div>
+        <div id="practice-custom"></div>
         <div id="practice-body"></div>
         <div id="practice-record"></div>
       </div>

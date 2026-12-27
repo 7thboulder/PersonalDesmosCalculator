@@ -34,12 +34,27 @@ fn every_template_checks_out() {
     for t in templates() {
         for seed in 0..seeds {
             let p = t.make(seed);
+            let numeric = matches!(p.parts.last().map(|x| &x.kind), Some(PartKind::Number(_)));
             assert!(
-                p.value.is_finite(),
+                !numeric || p.value.is_finite(),
                 "{} seed {seed}: value {}",
                 t.id,
                 p.value
             );
+            // Each part's own answer is marked right.
+            for (i, part) in p.parts.iter().enumerate() {
+                let given: Vec<String> = match &part.kind {
+                    PartKind::Equations(e) => e.eqs.clone(),
+                    _ => vec![part.answer.clone()],
+                };
+                let m = mark_part(part, &given);
+                if !m.right {
+                    bad.push(format!(
+                        "{} seed {seed}: part {i}'s own answer {:?} marked {m:?}",
+                        t.id, given
+                    ));
+                }
+            }
             assert!(
                 !p.hints.is_empty() && !p.steps.is_empty(),
                 "{} has no hints or steps",
@@ -67,7 +82,12 @@ fn every_template_checks_out() {
 #[test]
 fn same_seed_same_problem() {
     for t in templates() {
-        assert_eq!(t.make(7), t.make(7), "{}", t.id);
+        assert_eq!(
+            format!("{:?}", t.make(7)),
+            format!("{:?}", t.make(7)),
+            "{}",
+            t.id
+        );
     }
 }
 
@@ -123,6 +143,107 @@ fn show() {
         }
         for c in &p.checks {
             println!("check {:?} -> {:?}", c.rows, value_of(&c.rows));
+        }
+    }
+}
+
+/// A PDE problem's graph opens as a live simulation: the engine reads its
+/// rows as one.
+#[test]
+fn pde_graphs_simulate() {
+    for t in templates().filter(|t| t.kind == Kind::Pde) {
+        for seed in 0..6 {
+            let p = t.make(seed);
+            let Some(g) = &p.graph else {
+                panic!("{} has nothing to open", t.id);
+            };
+            if g.three_d {
+                continue;
+            }
+            let rows: Vec<RowInput> = g
+                .rows
+                .iter()
+                .enumerate()
+                .map(|(i, l)| RowInput {
+                    id: i as u64,
+                    latex: l.clone(),
+                    ..Default::default()
+                })
+                .collect();
+            let out = analyze(&rows);
+            assert!(
+                out[0].pde.is_some(),
+                "{} seed {seed}: {:?} isn't simulated: {:?}",
+                t.id,
+                g.rows,
+                out[0].error
+            );
+            for (r, a) in g.rows.iter().zip(&out) {
+                assert!(
+                    a.error
+                        .as_deref()
+                        .map_or(true, |e| !e.contains("doesn't use")
+                            && !e.contains("needs ")),
+                    "{} seed {seed}: {r}: {:?}",
+                    t.id,
+                    a.error
+                );
+            }
+        }
+    }
+}
+
+/// Every Dynamics problem has motion to play, and every part has a label.
+#[test]
+fn dynamics_have_motion() {
+    for t in templates().filter(|t| t.kind == Kind::Dynamics) {
+        let p = t.make(3);
+        let m = p
+            .motion
+            .as_ref()
+            .unwrap_or_else(|| panic!("{} has no motion", t.id));
+        assert!(
+            m.t.len() > 100
+                && m.series
+                    .iter()
+                    .all(|s| s.len() == m.t.len() && s.iter().all(|v| v.is_finite())),
+            "{}",
+            t.id
+        );
+        assert!(
+            matches!(p.parts[0].kind, PartKind::Equations(_)),
+            "{} doesn't start with setting up",
+            t.id
+        );
+    }
+}
+
+/// Every answer, step and statement for a few seeds, to read through:
+/// `cargo test -p graph-expr --lib practice::tests::dump -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn dump() {
+    for t in templates() {
+        for seed in 0..12 {
+            let p = t.make(seed);
+            let mut all = vec![p.answer.clone()];
+            for l in &p.lines {
+                all.push(match l {
+                    Line::Text(s) | Line::Math(s) => s.clone(),
+                });
+            }
+            for part in &p.parts {
+                all.push(part.answer.clone());
+                all.push(part.ask.clone());
+            }
+            for s in &p.steps {
+                all.push(s.latex.clone());
+                all.push(s.note.clone());
+            }
+            all.extend(p.hints.iter().cloned());
+            for a in all {
+                println!("{}\t{seed}\t{a}", t.id);
+            }
         }
     }
 }

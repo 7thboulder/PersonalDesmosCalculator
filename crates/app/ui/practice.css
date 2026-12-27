@@ -62,3 +62,79 @@ body.practice-view #practice { display: block; }
 }
 .practice-miss-what { color: #444; }
 .practice-miss-given { color: #777; font-size: 13px; }
+
+/* The new kinds' badges, and Expert. */
+.daily-badge.physics { background: #fff1e3; color: #a35400; }
+.daily-badge.dynamics { background: #fdeceb; color: #a8322c; }
+.daily-badge.pde { background: #e8f1fb; color: #1f5f9e; }
+.daily-badge.multiple { background: #eef4e4; color: #4f7a1c; }
+.daily-badge.transform { background: #f1ecfa; color: #5b3fa0; }
+.daily-badge.expert { box-shadow: inset 0 0 0 1px currentColor; font-weight: 700; }
+
+#practice-review.due { background: #fff4dc; border-color: #e0b45a; font-weight: 600; }
+.practice-timing { margin-top: 6px; font-size: 13px; color: #555; }
+#practice-minutes { width: 52px; padding: 3px 4px; border: 1px solid #c4c4c4; border-radius: 4px; }
+#practice-timer.on { font-weight: 700; color: #2f72b3; margin-left: 10px; font-variant-numeric: tabular-nums; }
+#practice-timer.low { color: #b3261e; }
+
+/* Parts: each with its own boxes and marking. */
+.practice-part { margin: 6px 0 8px; }
+.practice-part.numbered { padding: 6px 10px; border-left: 3px solid #dcdfe4; background: #fafbfc; border-radius: 0 6px 6px 0; }
+.practice-part.numbered.solved { border-left-color: #3a9a55; }
+.practice-part-head { margin-bottom: 4px; font-size: 14px; }
+.practice-part-n { font-weight: 600; color: #333; margin-right: 8px; }
+.practice-part-ask { color: #333; }
+.practice-boxes { display: flex; flex-direction: column; gap: 6px; }
+.practice-box-line { display: flex; align-items: center; gap: 8px; }
+.practice-prefix { font-size: 15px; color: #333; }
+.practice-field.done { background: #f3f8f4; }
+.practice-check { display: flex; gap: 6px; align-items: center; }
+.practice-check .small { padding: 3px 8px; font-size: 12px; }
+.practice-tip { font-size: 12px; color: #888; margin-top: -4px; }
+.practice-note { color: #555; }
+.practice-problem.practice-locked { opacity: 0.85; }
+
+/* Checking working line by line. */
+.practice-working { margin-top: 10px; padding: 10px 12px; background: #f7f9fc; border: 1px solid #dfe6ef; border-radius: 6px; }
+.practice-working-head { display: flex; gap: 10px; align-items: center; font-size: 13px; color: #555; margin-bottom: 8px; flex-wrap: wrap; }
+.practice-working-lines { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.practice-working-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.practice-working-line .practice-field { min-width: 320px; }
+.practice-step-mark { width: 16px; font-weight: 700; color: #999; text-align: center; }
+.practice-step-mark.right { color: #2c7a3f; }
+.practice-step-mark.wrong { color: #b25d00; }
+.practice-step-note { font-size: 12px; color: #666; }
+
+/* After answering: the system moving, or its graph. */
+.practice-after { display: flex; align-items: center; gap: 10px; margin: 10px 0 4px; }
+.practice-after-note { font-size: 12px; color: #777; }
+.practice-motion { margin: 10px 0 4px; }
+.practice-motion-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.practice-motion-head input[type=range] { flex: 0 0 220px; }
+.practice-motion-read { font-size: 12px; color: #555; font-variant-numeric: tabular-nums; white-space: pre; }
+.practice-canvas { display: block; border: 1px solid #dcdfe4; border-radius: 6px; background: #fff; }
+
+/* Custom sets. */
+#practice-custom { max-width: 860px; margin: 0 auto; padding: 0 24px 40px; }
+#practice-custom h2 { margin: 16px 0 4px; font-size: 18px; font-weight: 600; }
+#practice-custom h3 { margin: 18px 0 8px; font-size: 15px; font-weight: 600; }
+.practice-group { display: flex; gap: 12px; align-items: flex-start; margin: 10px 0; }
+.practice-group-name { flex: 0 0 60px; font-weight: 600; color: #444; padding-top: 2px; }
+.practice-checks { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
+.practice-topics { display: flex; flex-direction: column; gap: 8px; flex: 1; }
+.practice-topic-kind { display: flex; gap: 10px; align-items: flex-start; }
+.practice-topic-kind .daily-badge { flex: 0 0 auto; }
+.practice-count { width: 56px; padding: 3px 4px; border: 1px solid #c4c4c4; border-radius: 4px; }
+.practice-name { width: 160px; padding: 4px 6px; border: 1px solid #c4c4c4; border-radius: 4px; }
+.practice-pool { font-size: 12px; color: #777; }
+
+/* Streaks and stats. */
+.practice-stats { display: flex; flex-wrap: wrap; gap: 10px; margin: 6px 0 14px; }
+.practice-stat { background: #fff; border: 1px solid #dcdfe4; border-radius: 6px; padding: 8px 12px; min-width: 110px; }
+.practice-stat .big { display: block; font-size: 20px; font-weight: 700; color: #2f72b3; }
+.practice-stat .small { display: block; font-size: 12px; color: #666; }
+.practice-kinds { display: flex; flex-direction: column; gap: 4px; margin-bottom: 14px; }
+.practice-kind-row { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #555; }
+.practice-kind-row .daily-badge { width: 150px; }
+.practice-kind-bar { display: inline-block; width: 200px; height: 8px; background: #eceef1; border-radius: 4px; overflow: hidden; }
+.practice-kind-bar .fill { display: block; height: 100%; background: #3a9a55; }
