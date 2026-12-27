@@ -699,6 +699,23 @@ button.icon:disabled { color: #bbb; cursor: default; }
 }
 .row .slice .slice-at { width: 3.5em; }
 .row .slice .slice-range { flex: 1; min-width: 60px; }
+/* A PDE's live simulation: play, start again, speed and the time. */
+.row .sim-bar { display: none; align-items: center; gap: 6px; padding: 0 0 8px 12px; color: #666; font-size: 13px; flex-wrap: wrap; }
+.row.has-sim .sim-bar { display: flex; }
+.row .sim-bar button {
+  font: inherit; font-size: 13px; color: #333; background: #f2f2f2; border: 1px solid #ddd;
+  border-radius: 4px; padding: 1px 7px; cursor: pointer; min-width: 26px;
+}
+.row .sim-bar button:hover { background: #e8e8e8; }
+.row .sim-bar .sim-speed { min-width: 3.2em; text-align: center; }
+.row .sim-bar .sim-time { color: #333; font-variant-numeric: tabular-nums; margin-left: 4px; }
+.row .sim-bar { padding-right: 36px; }
+.row .sim-bar .sim-break { flex-basis: 100%; height: 0; }
+.row .sim-bar .sim-range { flex: 1; min-width: 80px; margin: 0; }
+.row .sim-bar .sim-end { font: inherit; font-size: 13px; width: 3.5em; border: none; border-bottom: 1px solid #ccc; background: transparent; color: #333; }
+.row .sim-bar .sim-end:focus { outline: none; border-bottom-color: #2f72dc; }
+.row .sim-bar .sim-note { flex-basis: 100%; font-size: 12px; color: #888; }
+.row .sim-bar .sim-note.bad { color: #c4372f; }
 /* Which quantity each axis shows: horizontal y, vertical y'. */
 .row .phase {
   display: none;

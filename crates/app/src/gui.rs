@@ -262,6 +262,8 @@ struct Running {
     /// one sample per pixel, while it changes from frame to frame.
     drawn_view: Option<graph_core::Viewport>,
     drawn_view3: Option<View3>,
+    /// The simulations' status last sent to the panel, and when.
+    sim_shown: (String, Option<Instant>),
     /// When to draw fractals smoothed again, once the view has stopped.
     smooth_due: Option<Instant>,
     /// The engine's generation last drawn in 3D, and when the 3D graph
@@ -380,6 +382,9 @@ impl ApplicationHandler<UserEvent> for App {
                     }
                     "s" => state.file_command("save"),
                     "o" => state.file_command("open"),
+                    // The command palette, in the panel.
+                    "p" if shift => state.open_palette(),
+                    "k" if !shift => state.open_palette(),
                     _ => {}
                 }
             }
@@ -527,7 +532,11 @@ impl Running {
         let ipc_proxy = proxy.clone();
         let webview = WebViewBuilder::new()
             .with_bounds(panel_bounds(&window, false, false, docs.panel_width))
-            .with_html(crate::ui::panel_html())
+            // Served from a custom protocol rather than with_html: WebView2's
+            // NavigateToString stops near 1.5 MB of page (an error box at
+            // startup), and the inlined panel has grown past that.
+            .with_custom_protocol(PANEL_SCHEME.into(), |_, _| panel_response())
+            .with_url(PANEL_URL)
             .with_devtools(cfg!(debug_assertions))
             .with_ipc_handler(move |request| {
                 let _ = ipc_proxy.send_event(UserEvent::Ipc(request.body().clone()));
@@ -597,6 +606,7 @@ impl Running {
             bounds_due: None,
             drawn_view: None,
             drawn_view3: None,
+            sim_shown: (String::new(), None),
             smooth_due: None,
             drawn_generation: 0,
             last_change3: None,
@@ -1268,11 +1278,12 @@ impl Running {
             );
             self.present(frame, start, scene_time, vertices);
             self.show_bounds(false);
+            self.show_sims();
             if self.engine.has_draft_meshes() {
                 let due = Instant::now() + SMOOTH_AFTER;
                 self.smooth_due = Some(self.smooth_due.map_or(due, |d| d.max(due)));
             }
-            if moving {
+            if moving || self.engine.animating() {
                 self.window.request_redraw();
             }
             return;
@@ -1338,9 +1349,28 @@ impl Running {
             &mut self.shader,
         );
         self.present(frame, start, scene_time, scene.vertices.len());
-        // Particles drift along vector fields' flow lines.
+        self.show_sims();
+        // Particles drift along vector fields' flow lines, and simulations
+        // play.
         if self.engine.animating() {
             self.window.request_redraw();
+        }
+    }
+
+    /// Tells the panel where each simulation has got to, ten times a
+    /// second at most, and whenever that changes once it stops.
+    fn show_sims(&mut self) {
+        if self.engine.sims.is_empty() && self.sim_shown.0.is_empty() {
+            return;
+        }
+        let status = self.engine.sim_status().to_string();
+        let due = self
+            .sim_shown
+            .1
+            .is_none_or(|at| at.elapsed() >= Duration::from_millis(100));
+        if status != self.sim_shown.0 && (due || !self.engine.animating()) {
+            self.run_script(&format!("window.pdeStatus && window.pdeStatus({status})"));
+            self.sim_shown = (status, Some(Instant::now()));
         }
     }
 
@@ -1686,6 +1716,11 @@ impl Running {
                     );
                     format!("window.engine.scriptDone({reply})")
                 });
+            }
+            Some("pdeSeek") => {
+                let t = value["t"].as_f64().unwrap_or(f64::NAN);
+                self.engine.seek_sim(value["id"].as_u64().unwrap_or(0), t);
+                self.window.request_redraw();
             }
             Some("stopScript") => crate::python::cancel(value["run"].as_u64().unwrap_or(0)),
             Some("scriptShown") => crate::python::progress_shown(),
@@ -2854,11 +2889,36 @@ impl Running {
         }
     }
 
+    /// Gives the panel the keyboard and opens its command palette, for
+    /// Ctrl+Shift+P or Ctrl+K pressed while the graph has the keyboard.
+    fn open_palette(&self) {
+        if let Some(webview) = &self.webview {
+            let _ = webview.focus();
+        }
+        self.run_script("window.palette && window.palette.open('')");
+    }
+
     fn run_script(&self, js: &str) {
         if let Some(webview) = &self.webview {
             let _ = webview.evaluate_script(js);
         }
     }
+}
+
+/// The scheme and address the panel page is served from (on Windows,
+/// WebView2 shows it as http://graphcalc.localhost/).
+const PANEL_SCHEME: &str = "graphcalc";
+const PANEL_URL: &str = "graphcalc://localhost/";
+
+/// The panel page, answered for every request to [`PANEL_SCHEME`]: it is one
+/// page with everything inlined, so there is nothing else to serve.
+fn panel_response() -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
+    static PAGE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    let page = PAGE.get_or_init(|| crate::ui::panel_html().into_bytes());
+    wry::http::Response::builder()
+        .header(wry::http::header::CONTENT_TYPE, "text/html; charset=utf-8")
+        .body(std::borrow::Cow::Borrowed(page.as_slice()))
+        .expect("a fixed header is valid")
 }
 
 /// The panel's place in the window: the left strip beside the graph (wider,

@@ -442,6 +442,7 @@
           id: r.id, latex: r.field.latex(), domain: r.domain, slider: r.slider,
           transform: transformOf(r),
           seeds: r.seeds, derivs: r.derivs,
+          sim: r.sim || undefined,
           axes: r.axes || undefined,
           start: r.start[0] || r.start[1] ? r.start : undefined,
           section: r.section || undefined,
@@ -482,6 +483,8 @@
       var c = Object.assign({}, r);
       delete c.id;
       if (c.ticker) c.ticker = { step: c.ticker.step, playing: false };
+      // Play and pause aren't steps to undo.
+      if (c.sim) c.sim = Object.assign({}, c.sim, { playing: false });
       return c;
     }));
   }
@@ -1545,6 +1548,8 @@
       derivsEl.title = ode.derivsError || '';
     }
 
+    showSim(row, r.pde);
+
     showCheck(row, r.check);
 
     // div F of a field in space shows on a plane the row moves.
@@ -1696,6 +1701,144 @@
     });
   }
 
+  // ---- Live PDE simulations ----------------------------------------------
+
+  // How many times real time a simulation can run, slowest first.
+  var SIM_SPEEDS = [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50, 100];
+
+  // A PDE row's play bar. It waits for Play; the slider goes to any time
+  // between the start and its end, and the engine says how far it has got.
+  function showSim(row, pde) {
+    row.el.classList.toggle('has-sim', !!pde);
+    if (!pde) return;
+    if (!row.sim) row.sim = { playing: false, speed: 1 };
+    row.simT0 = +pde.t0 || 0;
+    if (!(row.sim.end > row.simT0)) row.sim.end = row.simT0 + 10;
+    var bar = row.el.querySelector('.sim-bar');
+    var range = bar.querySelector('.sim-range');
+    var endEl = bar.querySelector('.sim-end');
+    if (!bar.bound) {
+      bar.bound = true;
+      bar.querySelector('.sim-play').addEventListener('click', function () { toggleSim(row); });
+      bar.querySelector('.sim-restart').addEventListener('click', function () { restartSim(row); });
+      bar.querySelector('.sim-slower').addEventListener('click', function () { simSpeed(row, -1); });
+      bar.querySelector('.sim-faster').addEventListener('click', function () { simSpeed(row, 1); });
+      range.addEventListener('input', function () {
+        if (row.sim.playing) { row.sim.playing = false; paintSim(row); sendRows(); }
+        seekSim(row, +range.value);
+      });
+      range.addEventListener('mousedown', function () { row.simDragging = true; });
+      document.addEventListener('mouseup', function () { row.simDragging = false; });
+      endEl.addEventListener('change', function () {
+        var v = parseFloat(endEl.value);
+        if (isFinite(v) && v > row.simT0) {
+          row.sim.end = v;
+          range.max = String(v);
+          if (row.simValue > v) seekSim(row, v);
+          sendRows();
+        } else {
+          endEl.value = formatNumber(row.sim.end, 4);
+        }
+      });
+      endEl.addEventListener('keydown', function (e) { if (e.key === 'Enter') endEl.blur(); });
+      row.simValue = row.simT0;
+      showSimTime(row, row.simT0);
+    }
+    range.min = String(row.simT0);
+    range.max = String(row.sim.end);
+    if (document.activeElement !== endEl) endEl.value = formatNumber(row.sim.end, 4);
+    paintSim(row);
+    var note = bar.querySelector('.sim-note');
+    if (!row.simError) {
+      note.classList.remove('bad');
+      note.textContent = pde.noStart
+        ? 'Starts from ' + quantityText(pde.unknown) + ' = 0: add a row like ' + quantityText(pde.unknown) +
+          (pde.dims === 2 ? '(x,y,0)' : '(x,0)') + ' = \u2026 for its starting shape'
+        : '';
+    }
+  }
+
+  function paintSim(row) {
+    var bar = row.el.querySelector('.sim-bar');
+    var play = bar.querySelector('.sim-play');
+    play.textContent = row.sim.playing ? '\u275A\u275A' : '\u25B6 Play';
+    play.title = row.sim.playing ? 'Pause the simulation' : 'Play the simulation';
+    bar.querySelector('.sim-speed').textContent = formatNumber(row.sim.speed, 2) + '\u00D7';
+  }
+
+  function showSimTime(row, t, slowed) {
+    var bar = row.el.querySelector('.sim-bar');
+    bar.querySelector('.sim-time').textContent = 't = ' + formatNumber(t, 3) + (slowed ? ' (slowed to keep up)' : '');
+    if (!row.simDragging) bar.querySelector('.sim-range').value = String(t);
+  }
+
+  // Asks the engine for time t, at most once a frame while dragging.
+  function seekSim(row, t) {
+    row.simValue = t;
+    showSimTime(row, t);
+    if (row.seekPending) return;
+    row.seekPending = true;
+    requestAnimationFrame(function () {
+      row.seekPending = false;
+      send({ type: 'pdeSeek', id: row.id, t: row.simValue });
+    });
+  }
+
+  function toggleSim(row) {
+    row.sim.playing = !row.sim.playing;
+    // Play at the end starts again from the beginning.
+    if (row.sim.playing && row.simValue != null && row.simValue >= row.sim.end - 1e-9) {
+      row.simError = null;
+      seekSim(row, row.simT0);
+    }
+    paintSim(row);
+    sendRows();
+  }
+
+  function restartSim(row) {
+    row.simError = null;
+    if (row.sim.playing) { row.sim.playing = false; paintSim(row); sendRows(); }
+    seekSim(row, row.simT0);
+  }
+
+  function simSpeed(row, by) {
+    var at = 0;
+    SIM_SPEEDS.forEach(function (v, i) {
+      if (Math.abs(v - row.sim.speed) < Math.abs(SIM_SPEEDS[at] - row.sim.speed)) at = i;
+    });
+    row.sim.speed = SIM_SPEEDS[Math.max(0, Math.min(SIM_SPEEDS.length - 1, at + by))];
+    paintSim(row);
+    sendRows();
+  }
+
+  // From the engine, ten times a second while simulations play.
+  window.pdeStatus = function (list) {
+    list.forEach(function (st) {
+      var row = rows.filter(function (r) { return r.id === st.id; })[0];
+      if (!row || !row.sim) return;
+      var bar = row.el.querySelector('.sim-bar');
+      // While a drag's time is on its way, the slider keeps the drag's.
+      if (!row.seekPending && !row.simDragging) {
+        row.simValue = st.value;
+        showSimTime(row, st.value, st.slowed);
+      }
+      row.simError = st.error || null;
+      var note = bar.querySelector('.sim-note');
+      if (st.error) {
+        note.textContent = st.error + '. Drag the time back or press \u27F2 to start again.';
+        note.classList.add('bad');
+      } else if (note.classList.contains('bad')) {
+        note.classList.remove('bad');
+        note.textContent = '';
+      }
+      if ((st.ended || st.error) && row.sim.playing) {
+        row.sim.playing = false;
+        paintSim(row);
+        sendRows();
+      }
+    });
+  };
+
   // A Poincaré section instead of the solution curves: dots where each
   // solution is every period T of the independent variable (for a forced
   // equation), or where it crosses a surface such as z = 27 upward.
@@ -1800,6 +1943,13 @@
       '<span class="bound dmax"></span></div>' +
       '<div class="seeds" title="">through <span class="bound seeds-field"></span>' +
       '<span class="derivs"></span></div>' +
+      '<div class="sim-bar"><button class="sim-play" title="Pause or play the simulation"></button>' +
+      '<button class="sim-restart" title="Start the simulation again">\u27F2</button>' +
+      '<button class="sim-slower" title="Slower">\u2212</button><span class="sim-speed"></span>' +
+      '<button class="sim-faster" title="Faster">+</button><span class="sim-time"></span>' +
+      '<span class="sim-break"></span><input class="sim-range" type="range" step="any" title="Drag to any time">' +
+      '<span class="sim-end-box">to <input class="sim-end" size="4" title="Where the time slider ends"></span>' +
+      '<span class="sim-note"></span></div>' +
       '<div class="phase" title="Choose what each axis shows, as angle against angular velocity for a pendulum">' +
       'horizontal <select class="ax-h"></select> vertical <select class="ax-v"></select></div>' +
       '<div class="section" title="A Poincar\u00e9 section: a dot where each solution is every period of a forced equation, or each time it crosses a surface such as z = 27">' +
@@ -4568,6 +4718,7 @@
     else if (b.dataset.file === 'csv') openCsv();
     else if (b.dataset.file === 'help') openHelp();
     else if (b.dataset.file === 'daily') { if (window.daily) window.daily.open(); }
+    else if (b.dataset.file === 'palette') { if (window.palette) window.palette.open(''); }
     else if (b.dataset.file === 'practice') { if (window.practice) window.practice.open(); }
     else send({ type: b.dataset.file });
   });
@@ -4666,6 +4817,8 @@
       loadTransform(row, s);
       if (typeof s.seeds === 'string') row.seeds = s.seeds;
       if (Array.isArray(s.derivs)) row.derivs = s.derivs.map(String);
+      // A simulation saved while playing opens paused: it waits for Play.
+      if (s.sim && typeof s.sim === 'object') row.sim = { playing: false, speed: +s.sim.speed || 1, end: +s.sim.end || undefined };
       if (Array.isArray(s.axes) && s.axes.length === 2) row.axes = s.axes.map(Number);
       if (s.section && typeof s.section === 'object') {
         row.section = {
@@ -5206,7 +5359,9 @@
     removeRow: removeRow, setActive: setActive, leaveDown: leaveDown,
     applyStyle: applyStyle, paintRow: paintRow, markGenerated: markGenerated,
     isLoading: function () { return loading; },
-    mode: function () { return currentMode; }
+    mode: function () { return currentMode; },
+    // For the command palette (palette.js).
+    functionReference: FUNCTION_REFERENCE, openHelp: openHelp
   };
   document.getElementById('block-done').addEventListener('click', function () {
     if (window.doc) window.doc.show(true);

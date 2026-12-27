@@ -7,6 +7,7 @@
 <style>{{STYLE}}</style>
 <style>{{DOC_STYLE}}</style>
 <style>{{DAILY_STYLE}}</style>
+<style>{{PALETTE_STYLE}}</style>
 <style>{{PRACTICE_STYLE}}</style>
 </head>
 <body>
@@ -55,6 +56,7 @@
     <button data-file="daily">Daily problems&hellip;</button>
     <button data-file="practice">Practice&hellip;</button>
     <button data-file="help">Functions and shortcuts<span class="key">Ctrl+/</span></button>
+    <button data-file="palette">Search all commands&hellip;<span class="key">Ctrl+Shift+P</span></button>
   </div>
 </div>
 <div id="settings-menu">
@@ -339,6 +341,7 @@
         <tr><td>Ctrl+P</td><td>Export a PDF</td></tr>
         <tr><td>Ctrl+Alt+G / Ctrl+Alt+D</td><td>Graphing calculator / document</td></tr>
         <tr><td>Ctrl+Alt+R</td><td>Reference: trig identities, derivatives, integrals and special functions</td></tr>
+        <tr><td>Ctrl+Shift+P or Ctrl+K</td><td>Command palette: search every command, setting and symbol</td></tr>
       </table>
     </div>
   </div>
@@ -491,6 +494,7 @@
       <tr><td>Enter, Up, Down</td><td>New expression, move between rows</td></tr>
       <tr><td>Backspace in an empty row</td><td>Delete it</td></tr>
       <tr><td>Esc</td><td>Leave the expression list</td></tr>
+      <tr><td>Ctrl+Shift+P or Ctrl+K</td><td>Command palette: search every command, setting and symbol</td></tr>
       <tr><td>Ctrl+/</td><td>This list</td></tr>
     </table>
     <h2>3D graphs</h2>
@@ -596,6 +600,7 @@
 </div>
 <script>{{JQUERY}}</script>
 <script>{{MATHQUILL_JS}}</script>
+<script>{{PALETTE_SCRIPT}}</script>
 <script>{{FRACTAL_SCRIPT}}</script>
 <script>{{SCRIPT}}</script>
 <script>{{SHORTCUTS_SCRIPT}}</script>

@@ -16,6 +16,8 @@ const UPDATE_SCRIPT: &str = include_str!("../ui/update.js");
 const GEOMETRY_SCRIPT: &str = include_str!("../ui/geometry.js");
 const FRACTAL_SCRIPT: &str = include_str!("../ui/fractal.js");
 const PYTHON_SCRIPT: &str = include_str!("../ui/script.js");
+const PALETTE_SCRIPT: &str = include_str!("../ui/palette.js");
+const PALETTE_STYLE: &str = include_str!("../ui/palette.css");
 const MAC_SCRIPT: &str = include_str!("../ui/mac.js");
 const JQUERY: &str = include_str!("../ui/vendor/jquery.min.js");
 const MATHQUILL_JS: &str = include_str!("../ui/vendor/mathquill/mathquill.js");
@@ -46,6 +48,8 @@ pub fn panel_html_for(mac: bool) -> String {
         .replace("{{MATHQUILL_JS}}", MATHQUILL_JS)
         .replace("{{DOC_STYLE}}", DOC_STYLE)
         .replace("{{DAILY_STYLE}}", DAILY_STYLE)
+        .replace("{{PALETTE_STYLE}}", PALETTE_STYLE)
+        .replace("{{PALETTE_SCRIPT}}", PALETTE_SCRIPT)
         .replace("{{DAILY_SCRIPT}}", DAILY_SCRIPT)
         .replace("{{PRACTICE_STYLE}}", PRACTICE_STYLE)
         .replace("{{PRACTICE_SCRIPT}}", PRACTICE_SCRIPT)
@@ -110,6 +114,7 @@ mod tests {
             ("fractal.js", FRACTAL_SCRIPT),
             ("script.js", PYTHON_SCRIPT),
             ("mac.js", MAC_SCRIPT),
+            ("palette.js", PALETTE_SCRIPT),
         ] {
             let mut seen = std::collections::HashSet::new();
             for line in src.lines() {
@@ -143,11 +148,14 @@ mod tests {
             "{{PRACTICE_STYLE}}",
             "{{PRACTICE_SCRIPT}}",
             "{{UPDATE_SCRIPT}}",
+            "{{PALETTE_STYLE}}",
+            "{{PALETTE_SCRIPT}}",
         ] {
             assert!(!html.contains(name), "unfilled placeholder {name}");
         }
         assert!(!html.contains("__SYMBOLA_WOFF2__"));
-        // WebView2 refuses inline pages over 2 MB.
+        // Served through a custom protocol (gui.rs), so WebView2's limit on
+        // inline pages no longer applies; this only keeps the page in check.
         assert!(html.len() < 2_000_000, "panel is {} bytes", html.len());
     }
 }

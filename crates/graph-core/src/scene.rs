@@ -133,6 +133,19 @@ pub struct Polygon<'a> {
     pub style: LineStyle,
 }
 
+/// Values over a grid of the plane, colored blue where negative and red
+/// where positive, as a live simulation of u(x, y, t) draws them.
+pub struct ColorMap<'a> {
+    /// The grid's coordinates across and up.
+    pub xs: &'a [f64],
+    pub ys: &'a [f64],
+    /// One value per point, row by row (x fastest).
+    pub values: &'a [f64],
+    /// The size of value drawn in full color.
+    pub scale: f64,
+    pub opacity: f32,
+}
+
 /// A differential equation: its slope or direction field over the view,
 /// and the solutions from each start (a value for each of its quantities:
 /// x, y and any initial derivatives, or a system's t, x and y).
@@ -208,6 +221,8 @@ pub struct Plot<'a> {
     pub polygons: &'a [Polygon<'a>],
     pub points: &'a [Points<'a>],
     pub fields: &'a [SlopeField<'a>],
+    /// Colored grids, drawn on the paper under the axes.
+    pub maps: &'a [ColorMap<'a>],
     pub marks: &'a [Mark],
     /// Grid, axes and angle settings.
     pub grid: GridSettings,
@@ -224,6 +239,70 @@ pub struct Scene {
     pub vertices: Vec<Vertex>,
     pub grid_after: usize,
     pub shade_after: usize,
+}
+
+/// Blue below zero, clear at zero, red above, as heat maps are shaded.
+fn map_color(v: f64, scale: f64, opacity: f32) -> [f32; 4] {
+    if !v.is_finite() {
+        return [1.0, 1.0, 1.0, 0.0];
+    }
+    let t = (v / scale.max(1e-300)).clamp(-1.0, 1.0) as f32;
+    let alpha = opacity * t.abs().powf(0.7);
+    if t > 0.0 {
+        [0.85, 0.22, 0.2, alpha]
+    } else {
+        [0.17, 0.4, 0.85, alpha]
+    }
+}
+
+/// A color map's cells, each two triangles shaded between its corners'
+/// colors. Cells out of view are left out.
+fn color_map(vp: &Viewport, map: &ColorMap, out: &mut Vec<Vertex>) {
+    let (nx, ny) = (map.xs.len(), map.ys.len());
+    if nx < 2 || ny < 2 || map.values.len() < nx * ny {
+        return;
+    }
+    let (w, h) = (vp.width_px, vp.height_px);
+    let sx: Vec<f32> = map
+        .xs
+        .iter()
+        .map(|x| vp.to_screen(*x, 0.0)[0] as f32)
+        .collect();
+    let sy: Vec<f32> = map
+        .ys
+        .iter()
+        .map(|y| vp.to_screen(0.0, *y)[1] as f32)
+        .collect();
+    let colors: Vec<[f32; 4]> = map
+        .values
+        .iter()
+        .map(|v| map_color(*v, map.scale, map.opacity))
+        .collect();
+    for j in 0..ny - 1 {
+        let (y0, y1) = (sy[j], sy[j + 1]);
+        if y0.min(y1) > h as f32 || y0.max(y1) < 0.0 {
+            continue;
+        }
+        for i in 0..nx - 1 {
+            let (x0, x1) = (sx[i], sx[i + 1]);
+            if x0.min(x1) > w as f32 || x0.max(x1) < 0.0 {
+                continue;
+            }
+            let c = |i: usize, j: usize| colors[j * nx + i];
+            let (a, b, cc, d) = (c(i, j), c(i + 1, j), c(i + 1, j + 1), c(i, j + 1));
+            if a[3] + b[3] + cc[3] + d[3] < 0.004 {
+                continue;
+            }
+            out.extend_from_slice(&[
+                Vertex::solid([x0, y0], a),
+                Vertex::solid([x1, y0], b),
+                Vertex::solid([x1, y1], cc),
+                Vertex::solid([x0, y0], a),
+                Vertex::solid([x1, y1], cc),
+                Vertex::solid([x0, y1], d),
+            ]);
+        }
+    }
 }
 
 /// Builds the triangles for one frame: paper, grid, axes, axis numbers,
@@ -556,6 +635,7 @@ pub fn build_scene_cached(
         polygons,
         points,
         fields,
+        maps,
         marks,
         grid: ref settings,
         steps,
@@ -658,6 +738,9 @@ pub fn build_scene_cached(
         }
     }
 
+    for map in maps {
+        color_map(vp, map, &mut out);
+    }
     let grid_after = out.len();
     let axis_w = (1.5 * scale).round().max(1.0);
     let [ox, oy] = vp.to_screen(steps.y_axis_x, 0.0);
