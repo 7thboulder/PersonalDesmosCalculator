@@ -68,7 +68,13 @@ fn kind_at(f: &Sym, f2: &Sym, v: &str, x: f64) -> Kind {
     if d2.is_finite() && d2.abs() > 1e-9 * scale {
         return if d2 < 0.0 { Kind::Max } else { Kind::Min };
     }
-    let here = f.at(v, x);
+    let mut here = f.at(v, x);
+    if !here.is_finite() {
+        // Rounding can step just outside the domain at the point itself
+        // (arcsin(1 + ε)): use where f joins up from both sides.
+        let e = 1e-9 * (1.0 + x.abs());
+        here = 0.5 * (f.at(v, x - e) + f.at(v, x + e));
+    }
     let h = 1e-4 * (1.0 + x.abs());
     let (l, r) = (f.at(v, x - h), f.at(v, x + h));
     if l < here && r < here {
@@ -311,8 +317,13 @@ pub(crate) fn extrema(f: &Sym, v: &str, fname: &str, want: Want, st: &mut Steps)
         let x0 = with_k(&c, k, 0).value();
         let h = 1e-6 * (1.0 + x0.abs());
         let defined = |x: f64| f.at(v, x).is_finite();
+        // Right at the point, rounding can put arcsin's input at 1 + ε (NaN
+        // with some maths libraries), so a point where f joins up from both
+        // sides counts as defined too.
+        let joins =
+            || (f.at(v, x0 - h) - f.at(v, x0 + h)).abs() < 1e-3 * (1.0 + f.at(v, x0 - h).abs());
         if x0.is_finite()
-            && defined(x0)
+            && (defined(x0) || joins())
             && defined(x0 - h)
             && defined(x0 + h)
             && !roots
@@ -574,4 +585,26 @@ pub(crate) fn on_interval(f: &Sym, v: &str, a: &Sym, b: &Sym, want: Want, st: &m
     );
     st.push("So", result.clone());
     Ok((result, Some(latex(&val))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn corner_where_rounding_leaves_the_domain() {
+        // sin x / x − 2|x| is 0/0 at x = 0 in floating point but joins up
+        // at 1 from both sides, so x = 0 is still a maximum (as arcsin of
+        // 1 + ε is at a corner on some maths libraries).
+        let x = var("x");
+        let f = sub(
+            div(func(Func::Sin, x.clone()), x.clone()),
+            mul2(n(2), func(Func::Abs, x.clone())),
+        );
+        assert!(f.at("x", 0.0).is_nan());
+        assert!(matches!(
+            kind_at(&f, &num_f64(f64::NAN), "x", 0.0),
+            Kind::Max
+        ));
+    }
 }
