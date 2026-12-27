@@ -3,7 +3,6 @@
 
 use graph_core::text::{ATLAS_CHANNELS, ATLAS_SIZE};
 use graph_core::{Scene, TextAtlas, Vertex};
-use wgpu::util::DeviceExt;
 
 mod fractal;
 mod fractal3;
@@ -660,68 +659,159 @@ fn offscreen(
     height: u32,
     draw: impl FnOnce(&mut GraphRenderer, &wgpu::TextureView, Area),
 ) -> Vec<u8> {
-    let format = wgpu::TextureFormat::Rgba8Unorm;
-    let mut renderer = GraphRenderer::new(gpu, format);
-    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("offscreen target"),
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
-    let view = texture.create_view(&Default::default());
-    let area = Area {
-        x: 0,
-        y: 0,
-        width,
-        height,
-    };
-    draw(&mut renderer, &view, area);
+    let mut target = Offscreen::new(gpu, width, height);
+    let area = target.area();
+    draw(&mut target.renderer, &target.view, area);
+    target.read(gpu)
+}
 
-    let padded_row = (width * 4).div_ceil(256) * 256;
-    let readback = gpu
-        .device
-        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("offscreen readback"),
-            contents: &vec![0u8; (padded_row * height) as usize],
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        });
-    let mut encoder = gpu.device.create_command_encoder(&Default::default());
-    encoder.copy_texture_to_buffer(
-        texture.as_image_copy(),
-        wgpu::TexelCopyBufferInfo {
-            buffer: &readback,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(padded_row),
-                rows_per_image: Some(height),
+/// An offscreen picture to draw into again and again, as an animation's
+/// frames are: the renderers, the texture and the buffer it is read back
+/// through are made once.
+pub struct Offscreen {
+    pub width: u32,
+    pub height: u32,
+    renderer: GraphRenderer,
+    shader: Option<ShadingRenderer>,
+    three: Option<Renderer3>,
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    readback: wgpu::Buffer,
+    padded_row: u32,
+}
+
+impl Offscreen {
+    pub fn new(gpu: &Gpu, width: u32, height: u32) -> Offscreen {
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let renderer = GraphRenderer::new(gpu, format);
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("offscreen target"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
             },
-        },
-        wgpu::Extent3d {
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let padded_row = (width * 4).div_ceil(256) * 256;
+        let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("offscreen readback"),
+            size: (padded_row * height) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        Offscreen {
             width,
             height,
-            depth_or_array_layers: 1,
-        },
-    );
-    gpu.queue.submit(Some(encoder.finish()));
-    let slice = readback.slice(..);
-    slice.map_async(wgpu::MapMode::Read, |r| r.expect("map readback buffer"));
-    gpu.device
-        .poll(wgpu::PollType::wait_indefinitely())
-        .expect("wait for GPU");
-    let data = slice.get_mapped_range().expect("read mapped buffer");
-    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
-    for row in data.chunks(padded_row as usize) {
-        pixels.extend_from_slice(&row[..(width * 4) as usize]);
+            renderer,
+            shader: None,
+            three: None,
+            texture,
+            view,
+            readback,
+            padded_row,
+        }
     }
-    pixels
+
+    fn area(&self) -> Area {
+        Area {
+            x: 0,
+            y: 0,
+            width: self.width,
+            height: self.height,
+        }
+    }
+
+    /// Draws a 2D scene and returns its pixels, RGBA, top row first.
+    pub fn draw_2d(
+        &mut self,
+        gpu: &Gpu,
+        scene: &Scene,
+        text: &TextAtlas,
+        shadings: &[Shading],
+        fractals: &[Fractal],
+    ) -> Vec<u8> {
+        let area = self.area();
+        let shader = self.shader.get_or_insert_with(|| ShadingRenderer::new(gpu));
+        self.renderer.draw_scene(
+            gpu,
+            &self.view,
+            (self.width, self.height),
+            area,
+            scene,
+            text,
+            shadings,
+            fractals,
+            shader,
+        );
+        self.read(gpu)
+    }
+
+    /// As `draw_2d`, for a 3D frame with `overlay` drawn over it.
+    pub fn draw_3d(
+        &mut self,
+        gpu: &Gpu,
+        frame: &Frame3,
+        overlay: &[Vertex],
+        text: &TextAtlas,
+    ) -> Vec<u8> {
+        let area = self.area();
+        let renderer = &mut self.renderer;
+        let three = self.three.get_or_insert_with(|| renderer.renderer_3d(gpu));
+        renderer.draw_3d(
+            gpu,
+            &self.view,
+            (self.width, self.height),
+            area,
+            frame,
+            overlay,
+            text,
+            three,
+        );
+        self.read(gpu)
+    }
+
+    fn read(&self, gpu: &Gpu) -> Vec<u8> {
+        let (width, height, padded_row) = (self.width, self.height, self.padded_row);
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            self.texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &self.readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_row),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        gpu.queue.submit(Some(encoder.finish()));
+        let slice = self.readback.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |r| r.expect("map readback buffer"));
+        gpu.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("wait for GPU");
+        let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+        {
+            let data = slice.get_mapped_range().expect("read mapped buffer");
+            for row in data.chunks(padded_row as usize) {
+                pixels.extend_from_slice(&row[..(width * 4) as usize]);
+            }
+        }
+        self.readback.unmap();
+        pixels
+    }
 }
 
 #[cfg(test)]

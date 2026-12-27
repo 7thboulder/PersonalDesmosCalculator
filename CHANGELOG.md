@@ -5,12 +5,29 @@ The app shows this list under Updates → Changelog. CI adds an entry for any
 pull request missing here (tools/changelog.py), and entries can be edited
 by hand.
 
+## #112 · 2026-12-27 · Fetch daily problems automatically as soon as they come out
+- The app saves each day's dailyintegral.com problems as soon as they come out: midnight in Sydney, which is 6:00 AM in Denver now (8:00 AM in the northern summer). It checks the clock once a minute, so it also catches up after the computer wakes from sleep.
+- When the app opens and today's 10 problems aren't all saved, it fetches them straight away.
+- If a day doesn't all come (site slow to post, or offline), it tries again after 2, 5, 10 and 30 minutes, then every hour or two, for about 8 tries, then waits for the next day.
+- The checkbox "Fetch when the app opens" becomes **Fetch new problems automatically**, and it is on (also for existing archives). The Daily view shows "Next problems tomorrow at 6:00 AM." in local time, and the Daily view button gets a red dot when new problems arrive while you…
+- Only runs while the app is open (no background service).
+
+## #111 · 2026-12-27 · Fail a hung window smoke test in minutes
+- Windows: waits 60 s past the 14 s screenshot (the app closes itself at 20 s). If it's still open, it takes a second screenshot (`window-hung.png`, uploaded with the test images), prints whether the window still answers, its title, CPU used in the last 5 s (busy loop vs deadlock)…
+- `timeout-minutes: 3` on the Windows and Mac smoke steps as a backstop.
+
 ## #108 · 2026-12-27 · Live PDE simulation: heat, waves and any u_t = … row play out on the graph
 - The right side can read u, u_x … u_xxxx, u_y … u_yyyy, u_xy, ∇²u, x, y, t and sliders.
 - Condition rows (the same ones Solve uses): `u(x,0)=f` start (0 without one), `u_t(x,0)=g` starting speed, `u(a,t)=…` held end (can move with t), `u_x(a,t)=…` slope, `u(-π,t)=u(π,t)` joined ends. An axis with no ends runs -10..10 with free ends.
 - u(x,t) draws as a moving curve; u(x,y,t) as a blue–red color map in 2D and a moving surface in 3D.
 - Simulations wait for **Play**. Under the row: Play/pause, ⟲ back to the start, speed 0.05×–100×, the time, and a **time slider** from the start to a typed end (10 by default) that goes to any moment. Going back restores the nearest saved state (200 per line, 40 per plane) and…
 - Moving a slider in the equation works out the same moment again under the new value. A second row for the same start, speed or end is marked as unused. Graphs open with simulations paused.
+
+## #105 · 2026-12-27 · Export GIFs and videos: slider sweeps, 3D spins, fractal zooms, live recording
+- **Slider**: sweeps any slider from one value to another, optionally there and back (loops smoothly).
+- **Spin** (3D): turns the box round N times from where it is, looping without a seam.
+- **Zoom**: zooms into the middle of the view at a steady rate, from a width you type to the view as it is (or out). With Extreme zoom on it goes as deep as the view is, so fractal deep zooms work (tested to 1e-22 wide).
+- **Record**: records the graph as you use it (drags, playing sliders, turning the box, scrolling). A red pill with a timer and **Stop** sits above the status bar; the corner buttons are hidden while recording.
 
 ## #104 · 2026-12-27 · Add a command palette (Ctrl+Shift+P)
 - **Commands:** everything in the + menu, each calculus tool and fractal, 2D/3D/Geometry, the geometry tools (in geometry mode), My graphs, open/save/import/export/CSV, undo/redo, Solve, keypad, help tabs, reference, updates, daily problems, and the document's own commands (live…
