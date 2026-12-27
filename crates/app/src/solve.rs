@@ -63,6 +63,40 @@ fn unnest_rows(
     let mut steps = Vec::new();
     let mut own = latex.to_owned();
     let mut renamed: Vec<String> = Vec::new();
+    // Integro-differential rows (a memory term ∫₀ˣe^{x−s}y(s)ds): an
+    // ordinary equation one order higher, and the extra starting value.
+    let mut extra_rows = Vec::new();
+    let mut next_id = all.iter().filter_map(|r| r["id"].as_u64()).max().unwrap_or(0) + 1000;
+    for r in all.iter_mut() {
+        let Some(l) = r["latex"].as_str().map(str::to_owned) else { continue };
+        if r["id"].as_u64() == Some(id) {
+            continue;
+        }
+        let others: Vec<String> = texts.iter().filter(|t| **t != l).cloned().collect();
+        if let Some(Ok((row, extra, mut st))) = symbolic::feed::memory(&l, &others) {
+            r["latex"] = Value::String(row);
+            steps.append(&mut st);
+            if let Some(x) = extra {
+                extra_rows.push(json!({"id": next_id, "latex": x}));
+                next_id += 1;
+            }
+        }
+    }
+    // The target row last, as the replies expect.
+    let target = all.iter().position(|r| r["id"].as_u64() == Some(id));
+    match target {
+        Some(t) => {
+            let at = t;
+            for (k, x) in extra_rows.into_iter().enumerate() {
+                all.insert(at + k, x);
+            }
+        }
+        None => all.extend(extra_rows),
+    }
+    let texts: Vec<String> = all
+        .iter()
+        .filter_map(|r| r["latex"].as_str().map(str::to_owned))
+        .collect();
     for r in all.iter_mut() {
         let Some(l) = r["latex"].as_str().map(str::to_owned) else { continue };
         let others: Vec<String> = texts.iter().filter(|t| **t != l).cloned().collect();
@@ -2829,6 +2863,22 @@ mod tests {
             &[],
         );
         expect(&r, "1027182", &["L'Hôpital's rule twice"]);
+    }
+
+    #[test]
+    fn integro_differential_rows() {
+        // Daily 12-26: a memory term ∫₀ˣe^{x−s}y(s)ds (was a wrong number).
+        let r = solve_rows(
+            &[
+                "f\\left(x\\right)=\\left(\\frac{3}{2}x-\\frac{3}{8}\\right)e^{5x}+\\frac{32}{3}e^{4x}+\\left(2x+\\frac{713}{24}\\right)e^{x}",
+                "y''-10y'+25y+\\int_{0}^{x}e^{x-s}y\\left(s\\right)ds=f\\left(x\\right)",
+                "y\\left(0\\right)=10",
+                "y'\\left(0\\right)=40",
+                "y\\left(1\\right)",
+            ],
+            &[],
+        );
+        expect(&r, "8e^{4}+6e^{5}+2e", &["Differentiating under the integral sign"]);
     }
 
     #[test]

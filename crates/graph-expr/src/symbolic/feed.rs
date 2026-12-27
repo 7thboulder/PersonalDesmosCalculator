@@ -1880,3 +1880,177 @@ pub fn unnest(latex: &str, others: &[String]) -> Option<Result<(String, Vec<Step
     });
     Some(Ok((row, steps)))
 }
+
+/// The `{…}` group (or single character) at the start of `s`, and the rest.
+fn group(s: &str) -> Option<(&str, &str)> {
+    if let Some(rest) = s.strip_prefix('{') {
+        let mut depth = 1;
+        for (i, ch) in rest.char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some((&rest[..i], &rest[i + 1..]));
+                    }
+                }
+                _ => {}
+            }
+        }
+        return None;
+    }
+    let ch = s.chars().next()?;
+    Some((&s[..ch.len_utf8()], &s[ch.len_utf8()..]))
+}
+
+/// An integro-differential equation, with a memory term
+/// ∫ₐˣ c·e^{k(x−s)} y(s) ds on its row: calling that integral I, I′ = c·y + k·I,
+/// so differentiating the row once and putting I back from the row itself
+/// gives an ordinary equation one order higher. At x = a the integral is 0,
+/// so the row itself gives the extra starting value. The new row, the extra
+/// starting value as a row `y^{(n)}(a) = v` (when the other rows give the
+/// lower ones there), and the working.
+pub fn memory(source: &str, others: &[String]) -> Option<Result<(String, Option<String>, Vec<Step>), String>> {
+    let at = source.find("\\int_")?;
+    let (lo, rest) = group(&source[at + 5..])?;
+    let rest = rest.strip_prefix('^')?;
+    let (hi, rest) = group(rest)?;
+    if hi.trim() != "x" {
+        return None;
+    }
+    let mut dummy = None;
+    for l in ["s", "t", "u"] {
+        if rest.contains(&format!("y\\left({l}\\right)")) {
+            dummy = Some(l);
+            break;
+        }
+    }
+    let l = dummy?;
+    let call = format!("y\\left({l}\\right)");
+    let call_at = rest.find(&call)?;
+    let after = &rest[call_at + call.len()..];
+    let d_at = after.find(&format!("d{l}"))?;
+    if after[..d_at].chars().any(|c| c.is_alphanumeric()) {
+        return None;
+    }
+    let end = at + 5 + (source[at + 5..].len() - rest.len()) + call_at + call.len() + d_at + 1 + l.len();
+    let mut kernel = rest[..call_at].trim().to_owned();
+    for tail in ["\\cdot", "\\left(", "\\,", "\\ "] {
+        if let Some(k) = kernel.strip_suffix(tail) {
+            kernel = k.trim().to_owned();
+        }
+    }
+    if kernel.is_empty() {
+        kernel = "1".into();
+    }
+    let defs = Defs::from_rows(others);
+    let parse_sym = |s: &str| -> Option<Sym> {
+        match crate::parse(s).ok()? {
+            Statement::Expr(e) => convert::to_sym(&e, &defs).ok(),
+            _ => None,
+        }
+    };
+    let k_sym = parse_sym(&kernel)?;
+    let a = parse_sym(lo)?;
+    if !a.is_constant() {
+        return None;
+    }
+    // c·e^{k(x−s)}: its x-derivative is k times itself, its s-derivative −k.
+    let dx = nice(&div(super::diff::derivative(&k_sym, "x"), k_sym.clone()));
+    let ds = nice(&div(super::diff::derivative(&k_sym, l), k_sym.clone()));
+    if dx.has("x") || dx.has(l) || !nice(&add2(dx.clone(), ds)).is_zero() {
+        return None;
+    }
+    let rate = dx;
+    let c = nice(&k_sym.subs_var(l, &var("x")));
+    if c.has("x") {
+        return None;
+    }
+    let mark = "Q";
+    if source.contains(mark) {
+        return None;
+    }
+    let swapped = format!("{}{mark}{}", &source[..at], &source[end..]);
+    let Ok(Form::Ode { order, eq }) = read(&swapped, &defs) else {
+        return None;
+    };
+    let coef = nice(&super::diff::derivative(&eq, mark));
+    if coef.is_zero() || coef.has(mark) || (0..=order).any(|j| coef.has(&ode::dname("y", j))) {
+        return None;
+    }
+    let rest_eq = nice(&eq.subs_var(mark, &n(0)));
+    // d/dx of the row, y⁽ʲ⁾ → y⁽ʲ⁺¹⁾ and I′ = c·y + k·I, then I = −rest/coef.
+    let mut total = super::diff::derivative(&eq, "x");
+    for j in 0..=order {
+        let y = ode::dname("y", j);
+        total = add2(total, mul2(super::diff::derivative(&eq, &y), var(&ode::dname("y", j + 1))));
+    }
+    let i_val = neg(div(rest_eq.clone(), coef.clone()));
+    let i_prime = add2(mul2(c.clone(), var("y")), mul2(rate.clone(), i_val.clone()));
+    total = add2(total, mul2(coef.clone(), i_prime));
+    let new_eq = nice(&expand(&total.subs_var(mark, &i_val)));
+    if !(0..=order + 1).any(|j| new_eq.has(&ode::dname("y", j))) || !new_eq.has(&ode::dname("y", order + 1)) {
+        return None;
+    }
+    let row = format!("{}=0", latex_of_ode(&new_eq));
+    let integral = &source[at..end];
+    let mut st = Steps::new();
+    let shown = nice(&add2(mul2(c.clone(), var("y")), mul2(rate.clone(), var("I"))));
+    st.push(
+        format!(
+            "Call the integral $I={integral}$. Differentiating under the integral sign (Leibniz rule): the top bound gives the integrand at $s=x$, and the inside gives ${}$ times $I$",
+            latex(&rate)
+        ),
+        format!("I'={}", latex(&shown)),
+    );
+    st.push(
+        "The row gives $I$ in terms of $y$; differentiate the row and put $I$ and $I'$ in, which leaves an ordinary differential equation one order higher",
+        row.clone(),
+    );
+    // y⁽ⁿ⁾(a) from the row at x = a, where I = 0.
+    let mut known: Vec<Option<Sym>> = vec![None; order];
+    for o in others {
+        let Ok(Statement::Relation(lhs, crate::ast::Relation::Eq, rhs)) = crate::parse(o) else {
+            continue;
+        };
+        let (k, arg) = match &lhs {
+            Expr::Apply(f, args) if f == "y" && args.len() == 1 => (0usize, &args[0]),
+            Expr::Prime(f, k, args) if f == "y" && args.len() == 1 => (*k as usize, &args[0]),
+            _ => continue,
+        };
+        let (Ok(p), Ok(v)) = (convert::to_sym(arg, &defs), convert::to_sym(&rhs, &defs)) else {
+            continue;
+        };
+        if k < order && nice(&sub(p, a.clone())).is_zero() && !v.has("x") {
+            known[k] = Some(v);
+        }
+    }
+    let extra = if known.iter().all(Option::is_some) {
+        let mut at_a = rest_eq.subs_var("x", &a);
+        for (k, v) in known.iter().enumerate() {
+            at_a = at_a.subs_var(&ode::dname("y", k), v.as_ref().unwrap());
+        }
+        let top = ode::dname("y", order);
+        let slope = nice(&super::diff::derivative(&at_a, &top));
+        let value = nice(&neg(div(at_a.subs_var(&top, &n(0)), slope.clone())));
+        if slope.is_zero() || value.has(&top) || !value.value().is_finite() {
+            None
+        } else {
+            let value = super::tidy::final_form(&value, &mut Steps::quiet());
+            let lhs = format!("y{}\\left({}\\right)", "'".repeat(order), latex(&a));
+            st.push(
+                format!("At ${}={}$ the integral is $0$, so the row itself gives the next starting value", "x", latex(&a)),
+                format!("{lhs}={}", latex(&value)),
+            );
+            Some(format!("{lhs}={}", latex(&value)))
+        }
+    } else {
+        None
+    };
+    Some(Ok((row, extra, st.into_steps())))
+}
+
+/// An equation in y, y′, y″, … as LaTeX the parser reads back as an ODE.
+fn latex_of_ode(eq: &Sym) -> String {
+    latex(eq)
+}
