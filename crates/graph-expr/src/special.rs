@@ -1237,6 +1237,300 @@ pub fn jacobi(u: f64, k: f64) -> (f64, f64, f64, f64) {
     (sn, cn, dn, phi)
 }
 
+// ---------------------------------------------------------------------------
+// Delta, steps and boxes
+
+/// The Dirac delta's value as a function: 0 away from 0 and infinite at 0.
+/// Its weight shows only in integrals and on the graph, which treat it as
+/// an impulse.
+pub fn dirac(x: f64) -> f64 {
+    if x.is_nan() {
+        f64::NAN
+    } else if x == 0.0 {
+        f64::INFINITY
+    } else {
+        0.0
+    }
+}
+
+/// The Heaviside step: 0 for x < 0, 1 for x > 0 and ½ at 0.
+pub fn heaviside(x: f64) -> f64 {
+    if x.is_nan() {
+        f64::NAN
+    } else if x > 0.0 {
+        1.0
+    } else if x < 0.0 {
+        0.0
+    } else {
+        0.5
+    }
+}
+
+/// The Kronecker delta: 1 when m = n and 0 otherwise.
+pub fn kronecker(m: f64, n: f64) -> f64 {
+    if m.is_nan() || n.is_nan() {
+        f64::NAN
+    } else if m == n {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+/// sinc x = sin(x)/x, 1 at 0.
+pub fn sinc(x: f64) -> f64 {
+    if x.abs() < 1e-8 {
+        1.0 - x * x / 6.0
+    } else {
+        crate::builtins::sin(x) / x
+    }
+}
+
+/// The box: 1 for |x| < ½, ½ at x = ±½, 0 outside.
+pub fn rect(x: f64) -> f64 {
+    heaviside(x + 0.5) - heaviside(x - 0.5)
+}
+
+/// The triangle max(1 − |x|, 0).
+pub fn tri(x: f64) -> f64 {
+    if x.is_nan() {
+        f64::NAN
+    } else {
+        (1.0 - x.abs()).max(0.0)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fresnel integrals
+
+/// (S(x), C(x)): ∫₀ˣ sin(πt²/2) dt and ∫₀ˣ cos(πt²/2) dt.
+pub fn fresnel(x: f64) -> (f64, f64) {
+    if x.is_nan() {
+        return (f64::NAN, f64::NAN);
+    }
+    if x.is_infinite() {
+        return (0.5f64.copysign(x), 0.5f64.copysign(x));
+    }
+    let ax = x.abs();
+    let (s, c) = if ax < 1e-150 {
+        (0.0, ax)
+    } else if ax <= 1.5 {
+        // The power series, adding the sine and cosine terms in turn.
+        let fact = FRAC_PI_2 * ax * ax;
+        let (mut sum, mut sums, mut sumc) = (0.0, 0.0, ax);
+        let (mut sign, mut odd, mut term, mut n) = (1.0, true, ax, 3.0);
+        for k in 1..200 {
+            term *= fact / k as f64;
+            sum += sign * term / n;
+            let test = sum.abs() * 1e-17;
+            if odd {
+                sign = -sign;
+                sums = sum;
+                sum = sumc;
+            } else {
+                sumc = sum;
+                sum = sums;
+            }
+            if term < test {
+                break;
+            }
+            odd = !odd;
+            n += 2.0;
+        }
+        (sums, sumc)
+    } else {
+        // A continued fraction for the complementary error function.
+        let pix2 = PI * ax * ax;
+        let cmul = |a: (f64, f64), b: (f64, f64)| (a.0 * b.0 - a.1 * b.1, a.0 * b.1 + a.1 * b.0);
+        let cinv = |a: (f64, f64)| {
+            let m = a.0 * a.0 + a.1 * a.1;
+            (a.0 / m, -a.1 / m)
+        };
+        let mut b = (1.0, -pix2);
+        let mut cc = (1e300, 0.0);
+        let mut d = cinv(b);
+        let mut h = d;
+        let mut n = -1.0;
+        for _ in 2..400 {
+            n += 2.0;
+            let a = -n * (n + 1.0);
+            b.0 += 4.0;
+            d = cinv((a * d.0 + b.0, a * d.1 + b.1));
+            let ic = cinv(cc);
+            cc = (b.0 + a * ic.0, b.1 + a * ic.1);
+            let del = cmul(cc, d);
+            h = cmul(h, del);
+            if (del.0 - 1.0).abs() + del.1.abs() < 1e-16 {
+                break;
+            }
+        }
+        h = cmul(h, (ax, -ax));
+        let e = cmul(((0.5 * pix2).cos(), (0.5 * pix2).sin()), h);
+        let cs = cmul((0.5, 0.5), (1.0 - e.0, -e.1));
+        (cs.1, cs.0)
+    };
+    if x < 0.0 {
+        (-s, -c)
+    } else {
+        (s, c)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Incomplete gamma functions
+
+/// (γ(s, x), Γ(s, x)) for s > 0 and x ≥ 0.
+fn incomplete_gamma(s: f64, x: f64) -> (f64, f64) {
+    if x == 0.0 {
+        return (0.0, gamma(s));
+    }
+    let scale = (-x + s * x.ln()).exp();
+    if x < s + 1.0 {
+        let (mut ap, mut del) = (s, 1.0 / s);
+        let mut sum = del;
+        for _ in 0..10_000 {
+            ap += 1.0;
+            del *= x / ap;
+            sum += del;
+            if del.abs() < sum.abs() * 1e-17 {
+                break;
+            }
+        }
+        let lower = sum * scale;
+        (lower, gamma(s) - lower)
+    } else {
+        let tiny = 1e-300;
+        let mut b = x + 1.0 - s;
+        let mut c = 1.0 / tiny;
+        let mut d = 1.0 / b;
+        let mut h = d;
+        for i in 1..10_000 {
+            let an = -(i as f64) * (i as f64 - s);
+            b += 2.0;
+            d = an * d + b;
+            if d.abs() < tiny {
+                d = tiny;
+            }
+            c = b + an / c;
+            if c.abs() < tiny {
+                c = tiny;
+            }
+            d = 1.0 / d;
+            let del = d * c;
+            h *= del;
+            if (del - 1.0).abs() < 1e-16 {
+                break;
+            }
+        }
+        let upper = scale * h;
+        (gamma(s) - upper, upper)
+    }
+}
+
+/// The upper incomplete gamma function Γ(s, x) = ∫ₓ^∞ t^{s−1} e^{−t} dt,
+/// for x > 0 (x ≥ 0 when s > 0) and any real s.
+pub fn gamma_upper(s: f64, x: f64) -> f64 {
+    if s.is_nan() || x.is_nan() || x < 0.0 {
+        return f64::NAN;
+    }
+    if x.is_infinite() {
+        return 0.0;
+    }
+    if s > 0.0 {
+        return incomplete_gamma(s, x).1;
+    }
+    if x == 0.0 {
+        return f64::INFINITY;
+    }
+    // Down from s + k > 0: Γ(s, x) = (Γ(s + 1, x) − xˢe^{−x}) / s, with
+    // Γ(0, x) = E₁(x).
+    let k = (-s).floor() as i64 + 1;
+    if k > 1000 {
+        return f64::NAN;
+    }
+    let top = s + k as f64;
+    let mut value = if top == 1.0 && is_int(s) {
+        // s a whole number ≤ 0: start from Γ(0, x) = E₁(x).
+        e1(x)
+    } else {
+        incomplete_gamma(top, x).1
+    };
+    let mut a = if is_int(s) { 0.0 } else { top };
+    let steps = if is_int(s) { -s as i64 } else { k };
+    for _ in 0..steps {
+        a -= 1.0;
+        value = (value - x.powf(a) * (-x).exp()) / a;
+    }
+    value
+}
+
+/// The lower incomplete gamma function γ(s, x) = ∫₀ˣ t^{s−1} e^{−t} dt,
+/// for s > 0 and x ≥ 0.
+pub fn gamma_lower(s: f64, x: f64) -> f64 {
+    if s.is_nan() || x.is_nan() || x < 0.0 || s <= 0.0 {
+        return f64::NAN;
+    }
+    if x.is_infinite() {
+        return gamma(s);
+    }
+    incomplete_gamma(s, x).0
+}
+
+// ---------------------------------------------------------------------------
+// Orthogonal polynomials
+
+/// The degree n as a whole number, when it is one that can be reached by
+/// stepping up a recurrence.
+fn degree(n: f64) -> Option<u32> {
+    (n >= 0.0 && n.fract() == 0.0 && n <= 100_000.0).then_some(n as u32)
+}
+
+/// Steps p_{k+1} = step(k, p_k, p_{k−1}) up from p₀ and p₁.
+fn recur(n: u32, p0: f64, p1: f64, step: impl Fn(f64, f64, f64) -> f64) -> f64 {
+    if n == 0 {
+        return p0;
+    }
+    let (mut a, mut b) = (p0, p1);
+    for k in 1..n {
+        (a, b) = (b, step(k as f64, b, a));
+    }
+    b
+}
+
+/// The Legendre polynomial Pₙ(x).
+pub fn legendre(n: f64, x: f64) -> f64 {
+    let Some(n) = degree(n) else { return f64::NAN };
+    recur(n, 1.0, x, |k, p, q| {
+        ((2.0 * k + 1.0) * x * p - k * q) / (k + 1.0)
+    })
+}
+
+/// The Chebyshev polynomial of the first kind Tₙ(x).
+pub fn chebyshev_t(n: f64, x: f64) -> f64 {
+    let Some(n) = degree(n) else { return f64::NAN };
+    recur(n, 1.0, x, |_, p, q| 2.0 * x * p - q)
+}
+
+/// The Chebyshev polynomial of the second kind Uₙ(x).
+pub fn chebyshev_u(n: f64, x: f64) -> f64 {
+    let Some(n) = degree(n) else { return f64::NAN };
+    recur(n, 1.0, 2.0 * x, |_, p, q| 2.0 * x * p - q)
+}
+
+/// The (physicists') Hermite polynomial Hₙ(x).
+pub fn hermite(n: f64, x: f64) -> f64 {
+    let Some(n) = degree(n) else { return f64::NAN };
+    recur(n, 1.0, 2.0 * x, |k, p, q| 2.0 * x * p - 2.0 * k * q)
+}
+
+/// The Laguerre polynomial Lₙ(x).
+pub fn laguerre(n: f64, x: f64) -> f64 {
+    let Some(n) = degree(n) else { return f64::NAN };
+    recur(n, 1.0, 1.0 - x, |k, p, q| {
+        ((2.0 * k + 1.0 - x) * p - k * q) / (k + 1.0)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1253,6 +1547,79 @@ mod tests {
             let (g, w) = ($got, $want);
             assert!(close(g, w, $tol), "{} = {g}, want {w}", stringify!($got));
         }};
+    }
+
+    #[test]
+    fn delta_step_and_boxes() {
+        assert_eq!(dirac(0.3), 0.0);
+        assert_eq!(dirac(0.0), f64::INFINITY);
+        assert_eq!(heaviside(-1.0), 0.0);
+        assert_eq!(heaviside(0.0), 0.5);
+        assert_eq!(heaviside(2.0), 1.0);
+        assert_eq!(kronecker(2.0, 2.0), 1.0);
+        assert_eq!(kronecker(2.0, 3.0), 0.0);
+        assert_eq!(rect(0.2), 1.0);
+        assert_eq!(rect(0.5), 0.5);
+        assert_eq!(rect(0.7), 0.0);
+        assert_eq!(tri(0.25), 0.75);
+        assert!((sinc(PI / 2.0) - 2.0 / PI).abs() < 1e-15);
+        assert_eq!(sinc(0.0), 1.0);
+    }
+
+    #[test]
+    fn fresnel_integrals() {
+        // Values from DLMF / mpmath.
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-12;
+        let (s, c) = fresnel(1.0);
+        assert!(close(s, 0.438_259_147_390_354_8), "{s}");
+        assert!(close(c, 0.779_893_400_376_822_8), "{c}");
+        let (s, c) = fresnel(2.5);
+        assert!(close(s, 0.619_181_755_819_593), "{s}");
+        assert!(close(c, 0.457_413_009_641_777), "{c}");
+        let (s, c) = fresnel(-1.5);
+        assert!(close(s, -0.697_504_960_082_093_5), "{s}");
+        assert!(close(c, -0.445_261_176_039_821_1), "{c}");
+        let (s, _) = fresnel(1e4);
+        assert!((s - 0.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn incomplete_gamma_functions() {
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-12 * (1.0 + b.abs());
+        // Γ(1, x) = e^{−x}, γ(1, x) = 1 − e^{−x}.
+        assert!(close(gamma_upper(1.0, 2.0), (-2.0f64).exp()));
+        assert!(close(gamma_lower(1.0, 0.5), 1.0 - (-0.5f64).exp()));
+        // Γ(½, x) = √π erfc(√x).
+        assert!(close(gamma_upper(0.5, 3.0), PI.sqrt() * erfc(3f64.sqrt())));
+        assert!(close(gamma_lower(0.5, 0.2), PI.sqrt() * erf(0.2f64.sqrt())));
+        // Γ(0, x) = E₁(x), Γ(−1, x) = e^{−x}/x − E₁(x).
+        assert!(close(gamma_upper(0.0, 1.0), 0.219_383_934_395_520_3));
+        assert!(close(
+            gamma_upper(-1.0, 1.0),
+            (-1.0f64).exp() - 0.219_383_934_395_520_3
+        ));
+        // Γ(−½, 1) = 2e^{−1} − 2√π erfc(1).
+        let want = 2.0 * (-1.0f64).exp() - 2.0 * PI.sqrt() * erfc(1.0);
+        assert!(
+            close(gamma_upper(-0.5, 1.0), want),
+            "{}",
+            gamma_upper(-0.5, 1.0)
+        );
+        assert!(close(gamma_upper(3.0, 0.0), 2.0));
+        assert!(close(gamma_lower(4.0, 10.0) + gamma_upper(4.0, 10.0), 6.0));
+    }
+
+    #[test]
+    fn orthogonal_polynomials() {
+        let x: f64 = 0.3;
+        assert!((legendre(3.0, x) - 0.5 * (5.0 * x.powi(3) - 3.0 * x)).abs() < 1e-15);
+        assert!((chebyshev_t(4.0, x) - (8.0 * x.powi(4) - 8.0 * x * x + 1.0)).abs() < 1e-15);
+        assert!((chebyshev_t(7.0, x) - (7.0 * x.acos()).cos()).abs() < 1e-13);
+        assert!((chebyshev_u(2.0, x) - (4.0 * x * x - 1.0)).abs() < 1e-15);
+        assert!((hermite(3.0, x) - (8.0 * x.powi(3) - 12.0 * x)).abs() < 1e-14);
+        assert!((laguerre(2.0, x) - 0.5 * (x * x - 4.0 * x + 2.0)).abs() < 1e-15);
+        assert_eq!(legendre(0.0, x), 1.0);
+        assert!(legendre(1.5, x).is_nan());
     }
 
     #[test]

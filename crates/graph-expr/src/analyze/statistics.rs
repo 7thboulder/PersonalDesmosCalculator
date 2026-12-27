@@ -845,6 +845,7 @@ impl Env {
                 Ok(program) => row.curves.push(Curve {
                     axis: Axis::X,
                     program,
+                    spikes: Vec::new(),
                 }),
                 Err(e) => row.error = Some(e),
             }

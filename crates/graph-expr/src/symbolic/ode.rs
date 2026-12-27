@@ -455,7 +455,13 @@ pub fn solve_ode(
         avoid,
     };
     SINGULAR.with(|s| s.borrow_mut().clear());
+    // Impulses and switches on the right of a first-order equation go
+    // through the constant-coefficient method, which starts each at its
+    // point.
+    let impulses = order == 1
+        && linear_coeffs(eq, dep, 1).is_some_and(|(_, g)| super::impulse::has_impulse(&g, x));
     let sol = match order {
+        1 if impulses => higher_order(eq, order, dep, x, &mut ctx, st),
         1 => first_order(eq, dep, x, &mut ctx, st),
         _ => higher_order(eq, order, dep, x, &mut ctx, st),
     };
@@ -2391,6 +2397,22 @@ fn finish_linear(
     if g.is_zero() {
         return Some(Sol::Explicit(vec![yh]));
     }
+    // Impulses δ(x − c) and switches H(x − c) on the right.
+    if !euler && super::impulse::has_impulse(g, x) {
+        let yp = attempt_sym(st, |st| impulse_particular(a, g, roots, ys, dep, x, st))?;
+        let y = add2(yh.clone(), yp.clone());
+        st.push(
+            "The general solution is the homogeneous part plus the particular one",
+            format!(
+                "{}={}_{{h}}+{}_{{p}}={}",
+                name(dep),
+                name(dep),
+                name(dep),
+                latex(&y)
+            ),
+        );
+        return Some(Sol::Explicit(vec![y]));
+    }
     let yp = (!euler)
         .then(|| attempt_sym(st, |st| undetermined(a, g, roots, dep, x, st)))
         .flatten()
@@ -2414,6 +2436,162 @@ fn finish_linear(
         ),
     );
     Some(Sol::Explicit(vec![y]))
+}
+
+/// The combination of the homogeneous solutions `ys` whose value and
+/// first n − 1 derivatives at x = c are `want`.
+fn match_at(ys: &[Sym], x: &str, c: &Sym, want: &[Sym]) -> Option<Sym> {
+    let n = ys.len();
+    let mut rows = Vec::new();
+    for (j, w) in want.iter().enumerate().take(n) {
+        let mut row: Vec<Sym> = ys
+            .iter()
+            .map(|y| {
+                let mut d = y.clone();
+                for _ in 0..j {
+                    d = derivative(&d, x);
+                }
+                nice(&d.subs_var(x, c))
+            })
+            .collect();
+        row.push(w.clone());
+        rows.push(row);
+    }
+    let k = solve_linear_sym(rows, n)?;
+    Some(add(ys
+        .iter()
+        .zip(k)
+        .map(|(y, k)| mul2(k, y.clone()))
+        .collect()))
+}
+
+/// A particular solution for a right side with impulses and switches,
+/// each term a constant times δ(x − c), or f(x)·H(x − c), or neither. An
+/// impulse at c starts the solution with a kink of the right size there:
+/// H(x − c)·K(x − c), K the homogeneous solution with K(0) = … = 0 and
+/// K⁽ⁿ⁻¹⁾(0) = 1/aₙ. A switch at c starts the particular solution of f
+/// there from rest.
+fn impulse_particular(
+    a: &[Sym],
+    g: &Sym,
+    roots: &[Root],
+    ys: &[Sym],
+    dep: &str,
+    x: &str,
+    st: &mut Steps,
+) -> Option<Sym> {
+    let order = a.len() - 1;
+    let lead = a[order].clone();
+    let line = |arg: &Sym| -> Option<(Sym, Sym)> {
+        let c = poly::coeffs(arg, x)?;
+        (c.len() == 2 && !c[1].has(x) && !c[1].is_zero())
+            .then(|| (nice(&neg(div(c[0].clone(), c[1].clone()))), c[1].clone()))
+    };
+    let mut parts: Vec<Sym> = Vec::new();
+    let mut plain: Vec<Sym> = Vec::new();
+    for term in expand(g).terms() {
+        let factors = term.factors();
+        let found = factors
+            .iter()
+            .position(|f| matches!(f, Sym::Fn(Func::Dirac(_) | Func::Heaviside, u) if u.has(x)));
+        let Some(i) = found else {
+            plain.push(term);
+            continue;
+        };
+        let rest = mul(factors
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != i)
+            .map(|(_, f)| f.clone())
+            .collect());
+        if super::impulse::has_impulse(&rest, x) {
+            return None;
+        }
+        let Sym::Fn(f, u) = &factors[i] else {
+            unreachable!()
+        };
+        let (c, slope) = line(u)?;
+        let shifted = sub(var(x), c.clone());
+        match f {
+            Func::Dirac(0) => {
+                // c·δ(k(x − c)) = c/|k| · δ(x − c), with the weight at c.
+                let weight = nice(&div(rest.subs_var(x, &c), func(Func::Abs, slope.clone())));
+                let mut want = vec![n(0); order];
+                want[order - 1] = div(n(1), lead.clone());
+                let k = match_at(ys, x, &n(0), &want)?;
+                let k = nice(&k.subs_var(x, &shifted));
+                let piece = nice(&mul(vec![
+                    weight,
+                    func(Func::Heaviside, shifted.clone()),
+                    k,
+                ]));
+                st.push(
+                    format!(
+                        "An impulse at ${}={}$ starts the solution with a jump in ${}^{{({})}}$ of size $\\frac{{1}}{{a_{order}}}$ there: the homogeneous solution with zero start, switched on by $H$",
+                        name(x),
+                        latex(&c),
+                        name(dep),
+                        order - 1
+                    ),
+                    format!("{}_{{p}}\\supset {}", name(dep), latex(&piece)),
+                );
+                parts.push(piece);
+            }
+            Func::Heaviside => {
+                // On after c (or before, when the line falls): the
+                // particular solution of `rest` started from rest at c.
+                let p = attempt_sym(&mut Steps::quiet(), |st| {
+                    undetermined(a, &rest, roots, dep, x, st)
+                })
+                .or_else(|| {
+                    (ys.len() == 2)
+                        .then(|| {
+                            let std = nice(&div(rest.clone(), lead.clone()));
+                            variation(&ys[0], &ys[1], &std, dep, x, &mut Steps::quiet())
+                        })
+                        .flatten()
+                })?;
+                let mut want = Vec::new();
+                let mut d = p.clone();
+                for _ in 0..order {
+                    want.push(nice(&d.subs_var(x, &c)));
+                    d = derivative(&d, x);
+                }
+                let start = match_at(ys, x, &c, &want)?;
+                let h = nice(&sub(p, start));
+                let piece = nice(&mul2(func(Func::Heaviside, (**u).clone()), h));
+                st.push(
+                    format!(
+                        "A switch at ${}={}$: solve with ${}$ on the right, starting from rest there (value and derivatives 0), and switch it on with $H$",
+                        name(x),
+                        latex(&c),
+                        latex(&rest)
+                    ),
+                    format!("{}_{{p}}\\supset {}", name(dep), latex(&piece)),
+                );
+                parts.push(piece);
+            }
+            _ => return None,
+        }
+    }
+    let plain = nice(&add(plain));
+    if !plain.is_zero() {
+        let p = attempt_sym(st, |st| undetermined(a, &plain, roots, dep, x, st)).or_else(|| {
+            (ys.len() == 2)
+                .then(|| {
+                    let std = nice(&div(plain.clone(), lead.clone()));
+                    variation(&ys[0], &ys[1], &std, dep, x, st)
+                })
+                .flatten()
+        })?;
+        parts.push(p);
+    }
+    let yp = nice(&add(parts));
+    st.push(
+        "Adding the pieces",
+        format!("{}_{{p}}={}", name(dep), latex(&yp)),
+    );
+    Some(yp)
 }
 
 fn attempt_sym(st: &mut Steps, f: impl FnOnce(&mut Steps) -> Option<Sym>) -> Option<Sym> {

@@ -563,6 +563,7 @@ impl Env {
         row.curves.push(Curve {
             axis: Axis::X,
             program: t,
+            spikes: Vec::new(),
         });
         row.verdict = Some(polynomial_latex(&c, a));
         Ok(())
@@ -760,6 +761,7 @@ impl Env {
         row.curves.push(Curve {
             axis: Axis::X,
             program: Program::compile(&line)?,
+            spikes: Vec::new(),
         });
         row.points.push([a, fa]);
         if h != 0.0 {

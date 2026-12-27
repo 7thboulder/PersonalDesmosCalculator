@@ -178,9 +178,12 @@
       'normaldist tdist binomialdist poissondist uniformdist chisqdist fdist expdist geodist ' +
       'gammadist betadist pdf cdf ' +
       // Special functions, beyond Desmos. Γ, ψ, ζ, B, W, K, E, F, Π, the
-      // Bessel J_n, Y_n, I_n, K_n and Struve H_n, L_n are letters, so they
-      // need no name here; sn, cn, dn are the Jacobi elliptic functions.
+      // Bessel J_n, Y_n, I_n, K_n, Struve H_n, L_n, Legendre P_n and
+      // Chebyshev T_n, U_n, the delta δ, step H, Fresnel S, C and the
+      // incomplete Γ(s,x), γ(s,x) are letters, so they need no name here;
+      // sn, cn, dn are the Jacobi elliptic functions.
       'erf erfc erfi Si Ci Ei li Li Ai Bi sn cn dn div curl proj comp grad ' +
+      'sinc rect tri hermite laguerre ' +
       // Calculus tools; epsilondelta types as ε then δ, which the engine joins.
       'taylor riemann secant newton revolve ' +
       // Curves through a list of points.
