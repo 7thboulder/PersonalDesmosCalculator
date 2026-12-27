@@ -265,7 +265,10 @@ fn work(front: &Sym, mut levels: Vec<Level>, f: &Sym, st: &mut Steps) -> Done {
             super::trigint::walk(s, &mut |t| {
                 found |= matches!(
                     t,
-                    Sym::Fn(Func::Erf | Func::Erfc | Func::Erfi | Func::Si | Func::Ci | Func::Ei, _)
+                    Sym::Fn(
+                        Func::Erf | Func::Erfc | Func::Erfi | Func::Si | Func::Ci | Func::Ei,
+                        _
+                    )
                 )
             });
             found

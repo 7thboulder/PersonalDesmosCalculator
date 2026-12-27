@@ -66,9 +66,16 @@ fn unnest_rows(
     // Integro-differential rows (a memory term ∫₀ˣe^{x−s}y(s)ds): an
     // ordinary equation one order higher, and the extra starting value.
     let mut extra_rows = Vec::new();
-    let mut next_id = all.iter().filter_map(|r| r["id"].as_u64()).max().unwrap_or(0) + 1000;
+    let mut next_id = all
+        .iter()
+        .filter_map(|r| r["id"].as_u64())
+        .max()
+        .unwrap_or(0)
+        + 1000;
     for r in all.iter_mut() {
-        let Some(l) = r["latex"].as_str().map(str::to_owned) else { continue };
+        let Some(l) = r["latex"].as_str().map(str::to_owned) else {
+            continue;
+        };
         if r["id"].as_u64() == Some(id) {
             continue;
         }
@@ -98,7 +105,9 @@ fn unnest_rows(
         .filter_map(|r| r["latex"].as_str().map(str::to_owned))
         .collect();
     for r in all.iter_mut() {
-        let Some(l) = r["latex"].as_str().map(str::to_owned) else { continue };
+        let Some(l) = r["latex"].as_str().map(str::to_owned) else {
+            continue;
+        };
         let others: Vec<String> = texts.iter().filter(|t| **t != l).cloned().collect();
         match symbolic::feed::unnest(&l, &others) {
             Some(Ok((row, mut st))) if row.starts_with(symbolic::feed::IMPLICIT) => {
@@ -185,7 +194,12 @@ fn names_read(latex: &str) -> Vec<String> {
 /// through other such rows) and whose right side is a constant worked out
 /// from the other rows (not a plain number, which Solve already puts in)
 /// replaced by `name = value`, and the steps that say so.
-fn constant_rows(rows: &Value, id: u64, latex: &str, degrees: bool) -> (Value, Vec<symbolic::Step>) {
+fn constant_rows(
+    rows: &Value,
+    id: u64,
+    latex: &str,
+    degrees: bool,
+) -> (Value, Vec<symbolic::Step>) {
     use graph_expr::ast::{Expr, Relation, Statement};
     let Some(all) = rows.as_array() else {
         return (rows.clone(), Vec::new());
@@ -196,7 +210,9 @@ fn constant_rows(rows: &Value, id: u64, latex: &str, degrees: bool) -> (Value, V
         if r["id"].as_u64() == Some(id) || r["matrix"].is_array() {
             continue;
         }
-        let Some(l) = r["latex"].as_str() else { continue };
+        let Some(l) = r["latex"].as_str() else {
+            continue;
+        };
         let Ok(Statement::Relation(Expr::Var(name), Relation::Eq, value)) = graph_expr::parse(l)
         else {
             continue;
@@ -207,7 +223,9 @@ fn constant_rows(rows: &Value, id: u64, latex: &str, degrees: bool) -> (Value, V
         {
             continue;
         }
-        let Some((_, rhs)) = l.split_once('=') else { continue };
+        let Some((_, rhs)) = l.split_once('=') else {
+            continue;
+        };
         candidates.push((k, name, rhs.trim().to_owned()));
     }
     if candidates.is_empty() {
@@ -232,7 +250,11 @@ fn constant_rows(rows: &Value, id: u64, latex: &str, degrees: bool) -> (Value, V
     candidates.retain(|(_, name, _)| wanted.contains(name));
     // A name defined on two rows is ambiguous: leave it to Solve.
     let names: Vec<&String> = candidates.iter().map(|(_, n, _)| n).collect();
-    if names.iter().enumerate().any(|(i, n)| names[..i].contains(n)) {
+    if names
+        .iter()
+        .enumerate()
+        .any(|(i, n)| names[..i].contains(n))
+    {
         return (rows.clone(), Vec::new());
     }
     let mut current = all.clone();
@@ -245,7 +267,9 @@ fn constant_rows(rows: &Value, id: u64, latex: &str, degrees: bool) -> (Value, V
         }
         let pending: Vec<String> = left.iter().map(|(_, n, _)| n.clone()).collect();
         let (ready, wait): (Vec<_>, Vec<_>) = left.into_iter().partition(|(_, name, rhs)| {
-            names_read(rhs).iter().all(|n| n == name || !pending.contains(n))
+            names_read(rhs)
+                .iter()
+                .all(|n| n == name || !pending.contains(n))
         });
         if ready.is_empty() {
             break;
@@ -253,8 +277,12 @@ fn constant_rows(rows: &Value, id: u64, latex: &str, degrees: bool) -> (Value, V
         left = wait;
         for (k, name, _) in ready {
             let own = current[k].clone();
-            let Some(row_id) = own["id"].as_u64() else { continue };
-            let Some(l) = own["latex"].as_str().map(str::to_owned) else { continue };
+            let Some(row_id) = own["id"].as_u64() else {
+                continue;
+            };
+            let Some(l) = own["latex"].as_str().map(str::to_owned) else {
+                continue;
+            };
             // Its value from the rows other than the one being solved.
             let without: Vec<Value> = current
                 .iter()
@@ -277,14 +305,22 @@ fn constant_rows(rows: &Value, id: u64, latex: &str, degrees: bool) -> (Value, V
                 continue;
             }
             // Only a constant: no letters left.
-            let Ok(Statement::Expr(e)) = graph_expr::parse(&answer) else { continue };
-            if !names_read(&answer).iter().all(|n| matches!(n.as_str(), "e" | "pi" | "i")) {
+            let Ok(Statement::Expr(e)) = graph_expr::parse(&answer) else {
+                continue;
+            };
+            if !names_read(&answer)
+                .iter()
+                .all(|n| matches!(n.as_str(), "e" | "pi" | "i"))
+            {
                 continue;
             }
             let _ = e;
             steps.push(symbolic::Step {
                 note: format!("Work out ${}$ on its row first", l),
-                latex: format!("{}={answer}", l.split_once('=').map_or("", |(a, _)| a).trim()),
+                latex: format!(
+                    "{}={answer}",
+                    l.split_once('=').map_or("", |(a, _)| a).trim()
+                ),
             });
             let mut row = own.clone();
             row["latex"] = Value::String(format!(
@@ -2878,7 +2914,11 @@ mod tests {
             ],
             &[],
         );
-        expect(&r, "8e^{4}+6e^{5}+2e", &["Differentiating under the integral sign"]);
+        expect(
+            &r,
+            "8e^{4}+6e^{5}+2e",
+            &["Differentiating under the integral sign"],
+        );
     }
 
     #[test]

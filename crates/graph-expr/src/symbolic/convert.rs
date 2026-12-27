@@ -703,7 +703,10 @@ fn convert(e: &Expr, defs: &Defs, depth: usize) -> Result<Sym, String> {
                 inner = b;
             }
             let Expr::Var(f) = inner else {
-                return Err("Solve can only take partial derivatives of a defined function at a point".into());
+                return Err(
+                    "Solve can only take partial derivatives of a defined function at a point"
+                        .into(),
+                );
             };
             let Some((params, body)) = defs.function(f) else {
                 return Err(format!("{f} isn't defined as a function"));

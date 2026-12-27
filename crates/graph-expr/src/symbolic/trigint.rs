@@ -723,10 +723,7 @@ pub fn tan_sub(e: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Sym> {
             .then_some(k as i128)
     };
     let in_t = match degree {
-        Some(k) => mul2(
-            with_c.subs(&pc, &n(1)),
-            pow(den.clone(), n(-k / 2 - 1)),
-        ),
+        Some(k) => mul2(with_c.subs(&pc, &n(1)), pow(den.clone(), n(-k / 2 - 1))),
         None => mul2(with_c.subs(&pc, &cos), div(n(1), den)),
     };
     let in_t = together(&expand(&in_t));

@@ -332,7 +332,9 @@ fn table(e: &Sym, v: &str) -> Option<(Sym, String)> {
     // (a > 0), the Gaussian integral.
     if let Sym::Pow(b, k) = e {
         if **b == var("e") {
-            if let Some(c) = poly::coeffs(k, v).filter(|c| c.len() == 3 && c.iter().all(Sym::is_constant)) {
+            if let Some(c) =
+                poly::coeffs(k, v).filter(|c| c.len() == 3 && c.iter().all(Sym::is_constant))
+            {
                 let (a, bb, cc) = (c[2].clone(), c[1].clone(), c[0].clone());
                 let av = a.value();
                 if av != 0.0 && av.is_finite() {
@@ -1203,7 +1205,6 @@ mod tests {
     }
 }
 
-
 /// xᵏe^{ax²} for k ≥ 1, by parts with u = xᵏ⁻¹ and dv = x e^{ax²} dx:
 /// ∫xᵏe^{ax²} = xᵏ⁻¹e^{ax²}/(2a) − (k−1)/(2a) ∫xᵏ⁻²e^{ax²}, down to
 /// x e^{ax²} (a power of e) or e^{ax²} (erf).
@@ -1219,7 +1220,12 @@ fn gaussian_moment(e: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Sym
             }
             Sym::Pow(b, p) if **b == var("e") => {
                 let c = poly::coeffs(p, v)?;
-                if c.len() != 3 || !c[1].is_zero() || !c[0].is_zero() || !c[2].is_constant() || a.is_some() {
+                if c.len() != 3
+                    || !c[1].is_zero()
+                    || !c[0].is_zero()
+                    || !c[2].is_constant()
+                    || a.is_some()
+                {
                     return None;
                 }
                 a = Some(c[2].clone());
@@ -1235,7 +1241,11 @@ fn gaussian_moment(e: &Sym, v: &str, st: &mut Steps, depth: usize) -> Option<Sym
     let g = exp(mul2(a.clone(), powi(x.clone(), 2)));
     let two_a = mul2(n(2), a.clone());
     let first = div(mul2(powi(x.clone(), k - 1), g.clone()), two_a.clone());
-    let lower = if k == 2 { g.clone() } else { mul2(powi(x.clone(), k - 2), g.clone()) };
+    let lower = if k == 2 {
+        g.clone()
+    } else {
+        mul2(powi(x.clone(), k - 2), g.clone())
+    };
     let coef = div(n(k - 1), two_a);
     st.push(
         format!(
@@ -1285,7 +1295,10 @@ fn quadratic_power(e: &Sym, v: &str, st: &mut Steps) -> Option<Sym> {
         );
     }
     let rk = sqrt(kk.clone());
-    let mut acc = nice(&div(func(Func::Atan, div(x.clone(), rk.clone())), rk.clone()));
+    let mut acc = nice(&div(
+        func(Func::Atan, div(x.clone(), rk.clone())),
+        rk.clone(),
+    ));
     // Build Iₙ from I₁ upward; show the steps from the top down.
     let mut lines = Vec::new();
     for m in 2..=big_n {
@@ -1294,7 +1307,13 @@ fn quadratic_power(e: &Sym, v: &str, st: &mut Steps) -> Option<Sym> {
         let coef = nice(&div(n(2 * m - 3), d));
         lines.push((
             m,
-            format!("{}={}+{}{}", i_of(m), latex(&first), paren(&coef), i_of(m - 1)),
+            format!(
+                "{}={}+{}{}",
+                i_of(m),
+                latex(&first),
+                paren(&coef),
+                i_of(m - 1)
+            ),
         ));
         acc = nice(&add2(first, mul2(coef, acc)));
     }
@@ -1311,14 +1330,21 @@ fn quadratic_power(e: &Sym, v: &str, st: &mut Steps) -> Option<Sym> {
     }
     st.push(
         "The integral of 1/(x² + k) is arctan(x/√k)/√k",
-        format!("{}={}", i_of(1), latex(&div(func(Func::Atan, div(x.clone(), rk.clone())), rk))),
+        format!(
+            "{}={}",
+            i_of(1),
+            latex(&div(func(Func::Atan, div(x.clone(), rk.clone())), rk))
+        ),
     );
     let out = nice(&mul2(scale, acc));
     if !trigint::same_derivative(&out, e, v) {
         st.undo(mark);
         return None;
     }
-    st.push("Put the pieces together", format!("{}={}", ii(e, v), latex(&out)));
+    st.push(
+        "Put the pieces together",
+        format!("{}={}", ii(e, v), latex(&out)),
+    );
     Some(out)
 }
 

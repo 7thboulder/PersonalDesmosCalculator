@@ -734,7 +734,6 @@ fn repeated_lhopital(top: &Sym, bottom: &Sym, v: &str, a: &Sym, st: &mut Steps) 
     None
 }
 
-
 /// At ±∞, a sum over one denominator holding erf(ax) (as the antiderivative
 /// of x²e^{−x²} does): taken term by term, erf(ax) → ±1, and each other
 /// term must die away (a power of x times e^{−x²}). The limit, or None.
@@ -780,7 +779,9 @@ fn erf_terms_at_infinity(f: &Sym, v: &str, sign: i8) -> Option<Sym> {
             // (powers of ln x count as constants: any power beats them).
             let marked = swapped.subs(&func(Func::Ln, var(v)), &log);
             let (p, q) = num_den(&marked);
-            if let (Some(pc), Some(qc)) = (poly::coeffs(&expand(&p), v), poly::coeffs(&expand(&q), v)) {
+            if let (Some(pc), Some(qc)) =
+                (poly::coeffs(&expand(&p), v), poly::coeffs(&expand(&q), v))
+            {
                 if pc.iter().chain(qc.iter()).all(|c| !c.has(v)) && !qc.is_empty() {
                     if pc.len() < qc.len() {
                         continue;
@@ -806,5 +807,6 @@ fn erf_terms_at_infinity(f: &Sym, v: &str, sign: i8) -> Option<Sym> {
     let far_at = if has_atan || has_ln { 1e7 } else { 6.0 };
     let far = f.eval(&|nm: &str| (nm == v).then_some(f64::from(sign) * far_at));
     let tol = if has_atan || has_ln { 1e-5 } else { 1e-6 };
-    (far.is_finite() && (far - value.value()).abs() < tol * (1.0 + value.value().abs())).then_some(value)
+    (far.is_finite() && (far - value.value()).abs() < tol * (1.0 + value.value().abs()))
+        .then_some(value)
 }

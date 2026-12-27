@@ -5977,10 +5977,9 @@ impl Env {
                         _ => v.clone(),
                     }
                 };
-                let rebuilt = vars
-                    .iter()
-                    .rev()
-                    .fold(inner_e.clone(), |b, v| Expr::Derivative(map(v), Box::new(b)));
+                let rebuilt = vars.iter().rev().fold(inner_e.clone(), |b, v| {
+                    Expr::Derivative(map(v), Box::new(b))
+                });
                 let mut inner = bindings.clone();
                 for (p, a) in params.iter().zip(&all[1..]) {
                     let v = go!(a);

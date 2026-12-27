@@ -1265,7 +1265,10 @@ pub fn limit_condition(ode: &str, others: &[String]) -> Option<(String, Vec<supe
         })
     };
     for g in &branches {
-        let Some(c) = ["C", "C_{1}", "c_{1}", "c_{0}"].into_iter().find(|c| g.has(c)) else {
+        let Some(c) = ["C", "C_{1}", "c_{1}", "c_{0}"]
+            .into_iter()
+            .find(|c| g.has(c))
+        else {
             continue;
         };
         let c = c.to_owned();
@@ -1722,7 +1725,12 @@ fn find_nest(latex: &str) -> Option<(String, String, String, String)> {
                 if !after.starts_with(&d.repeat(m)) || !balanced(&format!("{c}{d}")) {
                     continue;
                 }
-                found.push((rest.to_owned(), c.to_owned(), d.to_owned(), after[q * m..].to_owned()));
+                found.push((
+                    rest.to_owned(),
+                    c.to_owned(),
+                    d.to_owned(),
+                    after[q * m..].to_owned(),
+                ));
                 break;
             }
         }
@@ -1777,9 +1785,8 @@ pub fn unnest(latex: &str, others: &[String]) -> Option<Result<(String, Vec<Step
     if tail.trim().is_empty() {
         if let Some(lhs) = head.trim_end().strip_suffix('=') {
             let lhs = lhs.trim();
-            let is_definition = crate::parse(&format!("{lhs}=0")).is_ok_and(|s| {
-                matches!(s, Statement::Relation(Expr::Apply(..), _, _))
-            });
+            let is_definition = crate::parse(&format!("{lhs}=0"))
+                .is_ok_and(|s| matches!(s, Statement::Relation(Expr::Apply(..), _, _)));
             if !lhs.is_empty() && !is_definition {
                 let row = format!("{lhs}={c}\\left({lhs}\\right){d}");
                 let step = Step {
@@ -1869,7 +1876,9 @@ pub fn unnest(latex: &str, others: &[String]) -> Option<Result<(String, Vec<Step
     steps.extend(r.steps.into_iter());
     if roots.len() > 1 {
         steps.push(Step {
-            note: format!("Repeating the nest from any start settles on this solution, so the nest is"),
+            note: format!(
+                "Repeating the nest from any start settles on this solution, so the nest is"
+            ),
             latex: format!("{w}={root}"),
         });
     }
@@ -1910,7 +1919,10 @@ fn group(s: &str) -> Option<(&str, &str)> {
 /// so the row itself gives the extra starting value. The new row, the extra
 /// starting value as a row `y^{(n)}(a) = v` (when the other rows give the
 /// lower ones there), and the working.
-pub fn memory(source: &str, others: &[String]) -> Option<Result<(String, Option<String>, Vec<Step>), String>> {
+pub fn memory(
+    source: &str,
+    others: &[String],
+) -> Option<Result<(String, Option<String>, Vec<Step>), String>> {
     let at = source.find("\\int_")?;
     let (lo, rest) = group(&source[at + 5..])?;
     let rest = rest.strip_prefix('^')?;
@@ -1933,7 +1945,8 @@ pub fn memory(source: &str, others: &[String]) -> Option<Result<(String, Option<
     if after[..d_at].chars().any(|c| c.is_alphanumeric()) {
         return None;
     }
-    let end = at + 5 + (source[at + 5..].len() - rest.len()) + call_at + call.len() + d_at + 1 + l.len();
+    let end =
+        at + 5 + (source[at + 5..].len() - rest.len()) + call_at + call.len() + d_at + 1 + l.len();
     let mut kernel = rest[..call_at].trim().to_owned();
     for tail in ["\\cdot", "\\left(", "\\,", "\\ "] {
         if let Some(k) = kernel.strip_suffix(tail) {
@@ -1983,19 +1996,30 @@ pub fn memory(source: &str, others: &[String]) -> Option<Result<(String, Option<
     let mut total = super::diff::derivative(&eq, "x");
     for j in 0..=order {
         let y = ode::dname("y", j);
-        total = add2(total, mul2(super::diff::derivative(&eq, &y), var(&ode::dname("y", j + 1))));
+        total = add2(
+            total,
+            mul2(
+                super::diff::derivative(&eq, &y),
+                var(&ode::dname("y", j + 1)),
+            ),
+        );
     }
     let i_val = neg(div(rest_eq.clone(), coef.clone()));
     let i_prime = add2(mul2(c.clone(), var("y")), mul2(rate.clone(), i_val.clone()));
     total = add2(total, mul2(coef.clone(), i_prime));
     let new_eq = nice(&expand(&total.subs_var(mark, &i_val)));
-    if !(0..=order + 1).any(|j| new_eq.has(&ode::dname("y", j))) || !new_eq.has(&ode::dname("y", order + 1)) {
+    if !(0..=order + 1).any(|j| new_eq.has(&ode::dname("y", j)))
+        || !new_eq.has(&ode::dname("y", order + 1))
+    {
         return None;
     }
     let row = format!("{}=0", latex_of_ode(&new_eq));
     let integral = &source[at..end];
     let mut st = Steps::new();
-    let shown = nice(&add2(mul2(c.clone(), var("y")), mul2(rate.clone(), var("I"))));
+    let shown = nice(&add2(
+        mul2(c.clone(), var("y")),
+        mul2(rate.clone(), var("I")),
+    ));
     st.push(
         format!(
             "Call the integral $I={integral}$. Differentiating under the integral sign (Leibniz rule): the top bound gives the integrand at $s=x$, and the inside gives ${}$ times $I$",

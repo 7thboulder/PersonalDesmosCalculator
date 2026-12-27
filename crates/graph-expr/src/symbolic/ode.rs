@@ -703,7 +703,9 @@ pub(crate) fn apply_conditions(
                 ))
             };
             let sure = if n == 1 {
-                fs.iter().find(|f| roots_of(f).iter().any(|c| meets(f, c))).cloned()
+                fs.iter()
+                    .find(|f| roots_of(f).iter().any(|c| meets(f, c)))
+                    .cloned()
             } else {
                 None
             };
@@ -1869,13 +1871,7 @@ fn homogeneous(f: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -> Op
 
 /// y′ = F((a₁x + b₁y + c₁)/(a₂x + b₂y + c₂)) with the lines crossing at
 /// (h, k): x = X + h, y = Y + k makes it homogeneous in X and Y.
-fn shifted_homogeneous(
-    f: &Sym,
-    dep: &str,
-    x: &str,
-    ctx: &mut Ctx,
-    st: &mut Steps,
-) -> Option<Sol> {
+fn shifted_homogeneous(f: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -> Option<Sol> {
     let (top, bottom) = num_den(f);
     let line = |s: &Sym| -> Option<(Sym, Sym, Sym)> {
         let cx = poly::coeffs(s, x)?;
@@ -1893,13 +1889,22 @@ fn shifted_homogeneous(
     if c1.is_zero() && c2.is_zero() {
         return None;
     }
-    let det = nice(&sub(mul2(a1.clone(), b2.clone()), mul2(a2.clone(), b1.clone())));
+    let det = nice(&sub(
+        mul2(a1.clone(), b2.clone()),
+        mul2(a2.clone(), b1.clone()),
+    ));
     if det.is_zero() {
         return None;
     }
     // a₁h + b₁k + c₁ = 0 and a₂h + b₂k + c₂ = 0.
-    let h = nice(&div(sub(mul2(b1.clone(), c2.clone()), mul2(b2.clone(), c1.clone())), det.clone()));
-    let k = nice(&div(sub(mul2(a2.clone(), c1.clone()), mul2(a1.clone(), c2.clone())), det));
+    let h = nice(&div(
+        sub(mul2(b1.clone(), c2.clone()), mul2(b2.clone(), c1.clone())),
+        det.clone(),
+    ));
+    let k = nice(&div(
+        sub(mul2(a2.clone(), c1.clone()), mul2(a1.clone(), c2.clone())),
+        det,
+    ));
     let shifted = nice(
         &f.subs_var(x, &add2(var(x), h.clone()))
             .subs_var(dep, &add2(var(dep), k.clone())),
@@ -2000,9 +2005,9 @@ fn substituted(f: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -> Op
         found
     };
     let reads_y = |a: &Sym| a.has(dep);
-    let trig = has_fn(&|t| {
-        matches!(t, Sym::Fn(Func::Tan | Func::Sec | Func::Cos | Func::Sin | Func::Cot, a) if reads_y(a))
-    });
+    let trig = has_fn(
+        &|t| matches!(t, Sym::Fn(Func::Tan | Func::Sec | Func::Cos | Func::Sin | Func::Cot, a) if reads_y(a)),
+    );
     let atan = has_fn(&|t| matches!(t, Sym::Fn(Func::Atan, a) if reads_y(a)));
     let expy = has_fn(&|t| matches!(t, Sym::Pow(b, e) if **b == var("e") && reads_y(e)));
     let logy = has_fn(&|t| matches!(t, Sym::Fn(Func::Ln, a) if reads_y(a)));
@@ -2064,7 +2069,9 @@ fn substituted(f: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -> Op
         let linear = linear_in(&in_u, u).is_some();
         let bern = !linear && {
             let ps = powers_of(&in_u, u);
-            ps.is_some_and(|ps| ps.len() <= 2 && ps.iter().any(|(k, _)| *k != Q::ONE && *k != Q::ZERO))
+            ps.is_some_and(|ps| {
+                ps.len() <= 2 && ps.iter().any(|(k, _)| *k != Q::ONE && *k != Q::ZERO)
+            })
         };
         if !linear && !bern {
             continue;
@@ -2094,7 +2101,12 @@ fn substituted(f: &Sym, dep: &str, x: &str, ctx: &mut Ctx, st: &mut Steps) -> Op
         };
         let ys: Vec<Sym> = us.iter().map(|w| nice(&inv.subs_var(u, w))).collect();
         st.push(
-            format!("Put ${}={}$ back and solve for ${}$", name(u), latex(&g), name(dep)),
+            format!(
+                "Put ${}={}$ back and solve for ${}$",
+                name(u),
+                latex(&g),
+                name(dep)
+            ),
             ys.iter()
                 .map(|y| eq_latex(&yv, y))
                 .collect::<Vec<_>>()
