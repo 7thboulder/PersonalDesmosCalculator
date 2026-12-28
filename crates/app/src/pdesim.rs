@@ -6,6 +6,13 @@
 //! along the negative real axis) when diffusion makes the grid stiff, so
 //! the heat equation on a fine grid still runs in real time. Big grids are
 //! worked out on every core.
+//!
+//! Polar simulations run on a grid of rings: r across, θ round. The rings
+//! sit half a step off the center, and the ghost points past the center
+//! are the points straight across it. Derivatives in θ are taken from
+//! each ring's Fourier series, keeping only the waves a ring of its size
+//! can hold (about 2r/Δr of them), so the tiny rings by the center don't
+//! force tiny time steps.
 
 use graph_expr::pdesim::{Side, SPACE_KEYS, VALUES};
 use graph_expr::PdeSim;
@@ -14,6 +21,13 @@ use std::time::Instant;
 /// Grid points along a line, and along each side in the plane.
 pub const POINTS_1D: usize = 321;
 pub const POINTS_2D: usize = 121;
+/// Rings of a polar simulation in r and θ, from the center out: about
+/// as fine along a radius as the plane's grid is.
+pub const POLAR_RINGS: usize = 81;
+/// Points round each ring of a polar simulation: a power of two for the
+/// Fourier transform, and even, so every point has one straight across
+/// the center.
+pub const POLAR_ANGLES: usize = 128;
 /// Ghost points past each edge, for the fourth derivative.
 const PAD: usize = 2;
 /// The longest step, so smooth solutions stay accurate.
@@ -62,6 +76,10 @@ pub struct Sim {
     pub key: u64,
     /// Where the time slider ends; playing stops there.
     pub end: f64,
+    /// For a polar simulation in r and θ: how many waves round each ring
+    /// its θ derivatives keep, and the transform round a ring.
+    modes: Vec<usize>,
+    fft: Option<Fft>,
     /// Saved states to go back to when the time slider moves back: time,
     /// u and u_t, oldest first, about one per `every` of time.
     checkpoints: Vec<(f64, Vec<f64>, Vec<f64>)>,
@@ -97,7 +115,7 @@ fn mix(a: u64, b: u64) -> u64 {
 /// What a simulation restarts over: everything but the equation's
 /// numbers and the values held at its edges, which sliders move live.
 pub fn reset_key(s: &PdeSim) -> u64 {
-    let mut k = mix(s.dims as u64, s.order as u64);
+    let mut k = mix(s.dims as u64 + 8 * s.polar as u64, s.order as u64);
     k = mix(k, s.start.fingerprint());
     k = mix(k, s.velocity.as_ref().map_or(1, |v| v.fingerprint()));
     k = mix(k, s.t0.to_bits());
@@ -122,13 +140,19 @@ fn axis(lo: f64, hi: f64, n: usize, periodic: bool) -> (Vec<f64>, f64) {
 
 impl Sim {
     pub fn new(spec: PdeSim) -> Sim {
-        let (nx, ny) = if spec.dims == 2 {
-            (POINTS_2D, POINTS_2D)
-        } else {
-            (POINTS_1D, 1)
+        let (nx, ny) = match (spec.dims, spec.polar) {
+            (2, true) => (POLAR_RINGS, POLAR_ANGLES),
+            (2, false) => (POINTS_2D, POINTS_2D),
+            _ => (POINTS_1D, 1),
         };
         let [xd, yd] = spec.domain;
-        let (xs, dx) = axis(xd[0], xd[1], nx, matches!(spec.sides[0], Side::Periodic));
+        let (xs, dx) = if matches!(spec.sides[0], Side::Center) {
+            // Rings half a step off the center, the last on the edge.
+            let d = (xd[1] - xd[0]) / (nx as f64 - 0.5);
+            ((0..nx).map(|i| xd[0] + (i as f64 + 0.5) * d).collect(), d)
+        } else {
+            axis(xd[0], xd[1], nx, matches!(spec.sides[0], Side::Periodic))
+        };
         let (ys, dy) = if spec.dims == 2 {
             axis(yd[0], yd[1], ny, matches!(spec.sides[2], Side::Periodic))
         } else {
@@ -152,6 +176,16 @@ impl Sim {
         }
         let key = reset_key(&spec);
         let t = spec.t0;
+        let (modes, fft) = if spec.polar && spec.dims == 2 {
+            let most = ny / 2 - 1;
+            let modes = xs
+                .iter()
+                .map(|r| ((MODES_PER_STEP * r / dx).floor() as usize).clamp(1, most))
+                .collect();
+            (modes, Some(Fft::new(ny)))
+        } else {
+            (Vec::new(), None)
+        };
         let mut sim = Sim {
             spec,
             nx,
@@ -172,6 +206,8 @@ impl Sim {
             slowed: false,
             key,
             end: t + DEFAULT_SPAN,
+            modes,
+            fft,
             checkpoints: Vec::new(),
             every: 0.0,
             target: None,
@@ -266,9 +302,21 @@ impl Sim {
         self.shown()[j * self.nx + i]
     }
 
-    /// u at (x, y) between grid points, or NaN outside the region.
+    /// u at (x, y) between grid points, or NaN outside the region. For a
+    /// polar simulation x is r and y is θ, which may be any angle.
     pub fn sample(&self, x: f64, y: f64) -> f64 {
-        let fx = (x - self.xs[0]) / self.dx;
+        let center = matches!(self.spec.sides[0], Side::Center);
+        let y = if self.spec.polar {
+            let [lo, hi] = self.spec.domain[1];
+            lo + (y - lo).rem_euclid(hi - lo)
+        } else {
+            y
+        };
+        let mut fx = (x - self.xs[0]) / self.dx;
+        if center && x >= 0.0 && fx < 0.0 {
+            // Inside the first ring: its value.
+            fx = 0.0;
+        }
         let last_x = if matches!(self.spec.sides[0], Side::Periodic) {
             self.nx as f64
         } else {
@@ -313,6 +361,46 @@ impl Sim {
         };
         let row = |j: usize| self.at(i, j) * (1.0 - a) + self.at(i1, j) * a;
         row(j) * (1.0 - b) + row(j1) * b
+    }
+
+    /// Whether it is drawn over the plane (a color map, or a surface in
+    /// 3D): in the plane, and every polar simulation, which is a disk.
+    pub fn on_plane(&self) -> bool {
+        self.spec.dims == 2 || self.spec.polar
+    }
+
+    /// The radii and angles of a polar simulation's picture, from the
+    /// center (or inner edge) out and all the way round, with u at each,
+    /// one ring of angle after another (radii fastest).
+    pub fn polar_grid(&self) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+        let center = matches!(self.spec.sides[0], Side::Center);
+        let [lo, hi] = self.spec.domain[1];
+        let mut rs = Vec::with_capacity(self.nx + 1);
+        if center {
+            rs.push(self.spec.domain[0][0]);
+        }
+        rs.extend(&self.xs);
+        let angles = if self.spec.dims == 2 { self.ny } else { 96 };
+        let thetas: Vec<f64> = (0..=angles)
+            .map(|j| lo + (hi - lo) * j as f64 / angles as f64)
+            .collect();
+        let mut values = Vec::with_capacity(rs.len() * thetas.len());
+        // The center's value: the first ring's average.
+        let middle = if center {
+            (0..self.ny).map(|j| self.at(0, j)).sum::<f64>() / self.ny as f64
+        } else {
+            0.0
+        };
+        for j in 0..thetas.len() {
+            let jj = if self.spec.dims == 2 { j % self.ny } else { 0 };
+            if center {
+                values.push(middle);
+            }
+            for i in 0..self.nx {
+                values.push(self.at(i, jj));
+            }
+        }
+        (rs, thetas, values)
     }
 
     /// The curve u against x, for a simulation on a line.
@@ -445,6 +533,7 @@ impl Sim {
     /// answer moves with each derivative at points across the grid.
     fn plan_step(&self) -> Plan {
         let padded = self.padded(&self.u, self.t);
+        let ang = self.angular(&self.u);
         let (nx, ny) = (self.nx, self.ny);
         let (dx, dy) = (self.dx, self.dy);
         let mut real = 0.0f64;
@@ -453,7 +542,7 @@ impl Sim {
         for k in 0..samples {
             let idx = (k * 7919) % (nx * ny);
             let (i, j) = (idx % nx, idx / nx);
-            let mut vals = self.values_at(&padded, i, j, self.t);
+            let mut vals = self.values_at(&padded, ang.as_ref(), i, j, self.t);
             if self.spec.order == 2 {
                 vals[UT] = self.v[idx];
             }
@@ -484,19 +573,41 @@ impl Sim {
                 }
             };
             let cu = c(&mut sens, "");
+            let polar = !self.modes.is_empty();
+            // A ring's fastest wave round, for θ derivatives.
+            let k = if polar {
+                let [lo, hi] = self.spec.domain[1];
+                self.modes[i] as f64 * std::f64::consts::TAU / (hi - lo)
+            } else {
+                0.0
+            };
+            let cxx = 4.0 * c(&mut sens, "xx") / (dx * dx);
+            let cx = c(&mut sens, "x") / dx;
+            // In polar form u_r/r beside u_rr is part of spreading out,
+            // not something carried along: it counts with diffusion.
+            let (spread, carried) = if self.spec.polar && cx <= cxx {
+                (cx, 0.0)
+            } else {
+                (0.0, cx)
+            };
             let diffusive = cu
-                + 4.0 * c(&mut sens, "xx") / (dx * dx)
+                + cxx
+                + spread
                 + 16.0 * c(&mut sens, "xxxx") / dx.powi(4)
-                + if self.spec.dims == 2 {
+                + if polar {
+                    k * k * c(&mut sens, "yy") + k.powi(4) * c(&mut sens, "yyyy")
+                } else if self.spec.dims == 2 {
                     4.0 * c(&mut sens, "yy") / (dy * dy)
                         + 16.0 * c(&mut sens, "yyyy") / dy.powi(4)
                         + 2.0 * c(&mut sens, "xy") / (dx * dy)
                 } else {
                     0.0
                 };
-            let transport = c(&mut sens, "x") / dx
+            let transport = carried
                 + 3.0 * c(&mut sens, "xxx") / dx.powi(3)
-                + if self.spec.dims == 2 {
+                + if polar {
+                    k * c(&mut sens, "y") + k.powi(3) * c(&mut sens, "yyy")
+                } else if self.spec.dims == 2 {
                     c(&mut sens, "y") / dy + 3.0 * c(&mut sens, "yyy") / dy.powi(3)
                 } else {
                     0.0
@@ -522,7 +633,14 @@ impl Sim {
 
     /// The values the equation reads at grid point (i, j): y, t, u and
     /// its space derivatives, from the padded grid.
-    fn values_at(&self, p: &[f64], i: usize, j: usize, t: f64) -> [f64; VALUES] {
+    fn values_at(
+        &self,
+        p: &[f64],
+        ang: Option<&Angular>,
+        i: usize,
+        j: usize,
+        t: f64,
+    ) -> [f64; VALUES] {
         let w = self.nx + 2 * PAD;
         let two = self.spec.dims == 2;
         let (ci, cj) = (i + PAD, if two { j + PAD } else { 0 });
@@ -548,7 +666,15 @@ impl Sim {
             v[U + slot_of(6)] =
                 (g(2, 0) - 4.0 * g(1, 0) + 6.0 * c - 4.0 * g(-1, 0) + g(-2, 0)) / dx.powi(4);
         }
-        if two {
+        if let Some(ang) = ang {
+            // θ derivatives, from the ring's waves.
+            let idx = j * self.nx + i;
+            for (q, at) in [2, 3, 7, 8].into_iter().enumerate() {
+                if n[at] {
+                    v[U + slot_of(at)] = ang.d[q][idx];
+                }
+            }
+        } else if two {
             if n[2] {
                 v[U + slot_of(2)] = (g(0, 1) - g(0, -1)) / (2.0 * dy);
             }
@@ -599,6 +725,13 @@ impl Sim {
                 p[at + PAD - 1 - k] = lo[k];
                 p[at + PAD + nx + k] = hi[k];
             }
+            if two && matches!(self.spec.sides[0], Side::Center) {
+                // Across the center: the same radius at the opposite angle.
+                let opposite = (j + ny / 2) % ny;
+                for k in 0..PAD {
+                    p[at + PAD - 1 - k] = field[opposite * nx + k.min(nx - 1)];
+                }
+            }
         }
         if two {
             let (y0, y1) = (self.ys[0], self.spec.domain[1][1]);
@@ -630,6 +763,8 @@ impl Sim {
     /// The rates of change of u (and u_t) at time `t`.
     fn rates(&self, u: &[f64], v: &[f64], t: f64, du: &mut [f64], dv: &mut [f64]) {
         let p = self.padded(u, t);
+        let ang = self.angular(u);
+        let ang = ang.as_ref();
         let nx = self.nx;
         let second = self.spec.order == 2;
         let held = self.held();
@@ -643,7 +778,7 @@ impl Sim {
                         dv[i] = 0.0;
                         continue;
                     }
-                    let mut vals = self.values_at(&p, i, j, t);
+                    let mut vals = self.values_at(&p, ang, i, j, t);
                     if second {
                         vals[UT] = v[idx];
                     }
@@ -677,6 +812,88 @@ impl Sim {
                 scope.spawn(move || work(k * rows_each, du, dv));
             }
         });
+    }
+
+    /// A polar simulation's θ derivatives at every grid point, from each
+    /// ring's Fourier series cut to the waves that ring can hold. None
+    /// when nothing reads them.
+    fn angular(&self, field: &[f64]) -> Option<Angular> {
+        let fft = self.fft.as_ref()?;
+        let n = &self.spec.needs;
+        let want = [n[2], n[3], n[7], n[8]];
+        if !want.iter().any(|w| *w) {
+            return None;
+        }
+        let (nx, ny) = (self.nx, self.ny);
+        let [lo, hi] = self.spec.domain[1];
+        let k1 = std::f64::consts::TAU / (hi - lo);
+        // One ring's derivatives, each round the ring in order.
+        let ring = |i: usize| -> [Vec<f64>; 4] {
+            let m = self.modes[i] as isize;
+            let mut re: Vec<f64> = (0..ny).map(|j| field[j * nx + i]).collect();
+            let mut im = vec![0.0; ny];
+            fft.run(&mut re, &mut im, false);
+            std::array::from_fn(|q| {
+                if !want[q] {
+                    return Vec::new();
+                }
+                let p = q as i32 + 1;
+                let (mut dr, mut di) = (vec![0.0; ny], vec![0.0; ny]);
+                for w in 0..ny {
+                    let f = if w < ny / 2 {
+                        w as isize
+                    } else {
+                        w as isize - ny as isize
+                    };
+                    if f == 0 || f.abs() > m {
+                        continue;
+                    }
+                    // Times (i k)^p.
+                    let k = (f as f64 * k1).powi(p);
+                    let (a, b) = (re[w] * k, im[w] * k);
+                    let (a, b) = match p % 4 {
+                        1 => (-b, a),
+                        2 => (-a, -b),
+                        3 => (b, -a),
+                        _ => (a, b),
+                    };
+                    dr[w] = a;
+                    di[w] = b;
+                }
+                fft.run(&mut dr, &mut di, true);
+                dr
+            })
+        };
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let each = nx.div_ceil(threads.clamp(1, 16));
+        let rings: Vec<[Vec<f64>; 4]> = std::thread::scope(|scope| {
+            let parts: Vec<_> = (0..nx)
+                .step_by(each)
+                .map(|i0| {
+                    let ring = &ring;
+                    scope.spawn(move || (i0..(i0 + each).min(nx)).map(ring).collect::<Vec<_>>())
+                })
+                .collect();
+            parts
+                .into_iter()
+                .flat_map(|p| p.join().expect("a ring's waves"))
+                .collect()
+        });
+        let mut d: [Vec<f64>; 4] = std::array::from_fn(|q| {
+            if want[q] {
+                vec![0.0; nx * ny]
+            } else {
+                Vec::new()
+            }
+        });
+        for (i, ring) in rings.iter().enumerate() {
+            for q in 0..4 {
+                for (j, v) in ring[q].iter().enumerate() {
+                    d[q][j * nx + i] = *v;
+                }
+            }
+        }
+        Some(Angular { d })
     }
 
     /// Whether grid point (i, j) is on an edge held at a value.
@@ -844,6 +1061,75 @@ impl Sim {
     }
 }
 
+/// Waves round a ring its θ derivatives keep, per grid step of radius:
+/// the fastest then turns about as fast as the grid's fastest wave along
+/// r, so rings by the center don't force smaller steps.
+const MODES_PER_STEP: f64 = 1.5;
+
+/// A Fourier transform of a power-of-two length, done in place.
+struct Fft {
+    n: usize,
+    /// e^{-2πik/n} for k below n/2.
+    turns: Vec<(f64, f64)>,
+}
+
+impl Fft {
+    fn new(n: usize) -> Fft {
+        assert!(n.is_power_of_two());
+        let turns = (0..n / 2)
+            .map(|k| {
+                let a = -std::f64::consts::TAU * k as f64 / n as f64;
+                (a.cos(), a.sin())
+            })
+            .collect();
+        Fft { n, turns }
+    }
+
+    /// Transforms (re, im); `inverse` goes back, divided by n.
+    fn run(&self, re: &mut [f64], im: &mut [f64], inverse: bool) {
+        let n = self.n;
+        let bits = n.trailing_zeros();
+        for i in 0..n {
+            let j = i.reverse_bits() >> (usize::BITS - bits);
+            if j > i {
+                re.swap(i, j);
+                im.swap(i, j);
+            }
+        }
+        let sign = if inverse { -1.0 } else { 1.0 };
+        let mut len = 2;
+        while len <= n {
+            let step = n / len;
+            for start in (0..n).step_by(len) {
+                for k in 0..len / 2 {
+                    let (c, s) = self.turns[k * step];
+                    let s = s * sign;
+                    let (a, b) = (start + k, start + k + len / 2);
+                    let tr = re[b] * c - im[b] * s;
+                    let ti = re[b] * s + im[b] * c;
+                    re[b] = re[a] - tr;
+                    im[b] = im[a] - ti;
+                    re[a] += tr;
+                    im[a] += ti;
+                }
+            }
+            len *= 2;
+        }
+        if inverse {
+            let scale = 1.0 / n as f64;
+            for v in re.iter_mut().chain(im.iter_mut()) {
+                *v *= scale;
+            }
+        }
+    }
+}
+
+/// A polar simulation's θ derivatives at each grid point: u_θ, u_θθ,
+/// u_θθθ and u_θθθθ (each empty when the equation doesn't read it).
+struct Angular {
+    d: [Vec<f64>; 4],
+}
+
 /// Where the derivative at `SPACE_KEYS[at]` is in the values, after u.
 fn slot_of(at: usize) -> usize {
     match SPACE_KEYS[at].1 {
@@ -899,13 +1185,17 @@ fn ghosts(
             Side::Fixed(_) => 2.0 * g0 - inner(k),
             Side::Slope(_) => inner(k) - 2.0 * k as f64 * d * g0,
             Side::Free => inner(k),
+            // Past the center: a radial line carries on to the other
+            // side, which for u(r) is the same values again. (In r and θ
+            // the caller takes them from the opposite angle.)
+            Side::Center => line[(k - 1).min(n - 1)],
         };
         let back = |i: usize| line[n - 1 - i.min(n - 1)];
         hi[k - 1] = match high {
             Side::Periodic => line[(k - 1) % n],
             Side::Fixed(_) => 2.0 * g1 - back(k),
             Side::Slope(_) => back(k) + 2.0 * k as f64 * d * g1,
-            Side::Free => back(k),
+            Side::Free | Side::Center => back(k),
         };
     }
     (lo, hi)
@@ -1047,6 +1337,106 @@ mod tests {
         assert!((s.t - 0.5).abs() < 1e-9);
     }
 
+    /// The first zeros of J0 and J1.
+    const J0_ZERO: f64 = 2.404_825_557_695_773;
+    const J1_ZERO: f64 = 3.831_705_970_207_512;
+
+    #[test]
+    fn radial_heat_decays_like_its_bessel_mode() {
+        // u = e^{-z²t} J0(z r) on the unit disk, held at 0 on the edge.
+        let mut s = sim_of(&[
+            "u_{t}=u_{rr}+\\frac{1}{r}u_{r}",
+            "u\\left(r,0\\right)=J_{0}\\left(2.404825557695773r\\right)",
+            "u\\left(1,t\\right)=0",
+        ]);
+        assert!(s.spec.polar && s.on_plane());
+        s.run_for(0.2);
+        let decay = (-J0_ZERO * J0_ZERO * 0.2).exp();
+        let center = s.sample(0.0, 0.0);
+        assert!((center - decay).abs() < 2e-3, "{center} vs {decay}");
+        // Any angle reads the same.
+        assert!((s.sample(0.0, 2.0) - center).abs() < 1e-12);
+    }
+
+    #[test]
+    fn polar_heat_keeps_its_angular_shape() {
+        // u = e^{-z²t} J1(z r) cos θ: a mode that is 0 at the center.
+        let mut s = sim_of(&[
+            "u_{t}=\\nabla^{2}u",
+            "u\\left(r,\\theta,0\\right)=J_{1}\\left(3.831705970207512r\\right)\\cos\\theta",
+            "u\\left(1,\\theta,t\\right)=0",
+        ]);
+        let j1 = |x: f64| {
+            // J1 by its series, plenty for x < 4.
+            (0..30).fold(0.0, |sum, k| {
+                let k = k as f64;
+                let term = (-1f64).powf(k) * (x / 2.0).powf(2.0 * k + 1.0)
+                    / ((1..=k as u64).product::<u64>() as f64
+                        * (1..=k as u64 + 1).product::<u64>() as f64);
+                sum + term
+            })
+        };
+        s.run_for(0.05);
+        let decay = (-J1_ZERO * J1_ZERO * 0.05).exp();
+        for (r, a) in [(0.3f64, 0.0f64), (0.5, 2.0), (0.8, 4.0)] {
+            let exact = decay * j1(J1_ZERO * r) * a.cos();
+            let got = s.sample(r, a);
+            assert!((got - exact).abs() < 3e-3, "r {r} θ {a}: {got} vs {exact}");
+        }
+    }
+
+    #[test]
+    fn drum_rings_at_its_frequency() {
+        // u_tt = ∇²u on the unit drum: u = cos(z t) J0(z r).
+        let mut s = sim_of(&[
+            "u_{tt}=\\nabla^{2}u",
+            "u\\left(r,\\theta,0\\right)=J_{0}\\left(2.404825557695773r\\right)",
+            "u_{t}\\left(r,\\theta,0\\right)=0",
+            "u\\left(1,\\theta,t\\right)=0",
+        ]);
+        s.run_for(1.0);
+        let exact = J0_ZERO.cos();
+        let got = s.sample(0.0, 0.0);
+        assert!((got - exact).abs() < 5e-3, "{got} vs {exact}");
+    }
+
+    #[test]
+    fn a_bump_rides_round_the_center() {
+        // u_t + u_θ = 0 turns everything by t: after π a bump at (0.5, 0)
+        // is at (-0.5, 0).
+        let mut s = sim_of(&[
+            "u_{t}+u_{\\theta}=0",
+            "u\\left(r,\\theta,0\\right)=e^{-20\\left(\\left(x-0.5\\right)^{2}+y^{2}\\right)}",
+            "u\\left(1,\\theta,t\\right)=0",
+        ]);
+        s.run_for(std::f64::consts::PI);
+        let there = s.sample(0.5, std::f64::consts::PI);
+        let gone = s.sample(0.5, 0.0);
+        assert!((there - 1.0).abs() < 0.03, "{there}");
+        assert!(gone.abs() < 0.03, "{gone}");
+    }
+
+    #[test]
+    fn heat_through_the_center_matches_the_plane() {
+        // A bump off the center spreads as it would on an x, y grid: the
+        // heat kernel's peak after t is 1/(1+4t/w) for e^{-|p|²/w}.
+        let mut s = sim_of(&[
+            "u_{t}=\\nabla^{2}u",
+            "u\\left(r,\\theta,0\\right)=e^{-\\frac{\\left(x-0.3\\right)^{2}+y^{2}}{0.1}}",
+            "u\\left(3,\\theta,t\\right)=0",
+        ]);
+        s.run_for(0.05);
+        let peak = 1.0 / (1.0 + 4.0 * 0.05 / 0.1);
+        let exact_center = peak * (-0.09f64 / (0.1 + 4.0 * 0.05)).exp();
+        let got = s.sample(0.3, 0.0);
+        assert!((got - peak).abs() < 0.01, "{got} vs {peak}");
+        let middle = s.sample(0.0, 0.0);
+        assert!(
+            (middle - exact_center).abs() < 0.02,
+            "{middle} vs {exact_center}"
+        );
+    }
+
     #[test]
     fn blowing_up_stops_with_a_message() {
         let mut s = sim_of(&["u_{t}=u^{2}", "u\\left(x,0\\right)=1"]);
@@ -1111,6 +1501,41 @@ mod speed {
                 &[
                     "u_{tt}=\\nabla^{2}u",
                     "u\\left(x,y,0\\right)=e^{-x^{2}-y^{2}}",
+                ],
+            ),
+            (
+                "plane heat on the unit square",
+                &[
+                    "u_{t}=\\nabla^{2}u",
+                    "u\\left(x,y,0\\right)=\\left(1-x^{2}\\right)\\left(1-y^{2}\\right)",
+                    "u\\left(-1,y,t\\right)=0",
+                    "u\\left(1,y,t\\right)=0",
+                    "u\\left(x,-1,t\\right)=0",
+                    "u\\left(x,1,t\\right)=0",
+                ],
+            ),
+            (
+                "radial heat",
+                &[
+                    "u_{t}=\\nabla^{2}u",
+                    "u\\left(r,0\\right)=1-r^{2}",
+                    "u\\left(1,t\\right)=0",
+                ],
+            ),
+            (
+                "polar heat",
+                &[
+                    "u_{t}=\\nabla^{2}u",
+                    "u\\left(r,\\theta,0\\right)=\\left(1-r^{2}\\right)\\cos\\theta",
+                    "u\\left(1,\\theta,t\\right)=0",
+                ],
+            ),
+            (
+                "polar drum",
+                &[
+                    "u_{tt}=\\nabla^{2}u",
+                    "u\\left(r,\\theta,0\\right)=\\left(1-r^{2}\\right)r\\cos\\theta",
+                    "u\\left(1,\\theta,t\\right)=0",
                 ],
             ),
             (

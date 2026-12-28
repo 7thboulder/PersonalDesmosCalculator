@@ -267,6 +267,7 @@ pub(super) fn row_json(r: &RowAnalysis, defined: &HashMap<&str, u64>, degrees: b
         // A PDE simulated live: the panel shows its play bar.
         "pde": r.pde.as_ref().map(|p| json!({
             "dims": p.dims,
+            "polar": p.polar,
             "order": p.order,
             "unknown": p.unknown,
             "noStart": p.no_start,

@@ -14,6 +14,15 @@
 //!
 //! The ends on each axis give the region simulated. An axis with no ends
 //! runs from -10 to 10 with free (zero-slope) ends.
+//!
+//! Equations written in polar coordinates, reading u_r, u_{rr}, u_θ,
+//! u_{θθ} (or ∂u/∂r, ∂²u/∂θ²), or with conditions such as u(r,θ,0) = …,
+//! run on a disk: u(r,t) when nothing reads θ, u(r,θ,t) otherwise. They
+//! are read with r in x's place and θ in y's (x and y themselves stand
+//! for r cos θ and r sin θ), so the rest is as in the plane. θ always runs
+//! all the way round; r runs from the center to the edge given, as
+//! u(1,t) = 0, or between two edges for a ring. ∇²u is the polar
+//! Laplacian u_rr + u_r/r + u_θθ/r².
 
 use super::*;
 
@@ -72,6 +81,9 @@ pub enum Side {
     Slope(Program),
     /// Joined to the opposite edge.
     Periodic,
+    /// The center r = 0 of a polar simulation: no edge at all, the grid
+    /// carries on through to the other side.
+    Center,
 }
 
 impl Side {
@@ -83,6 +95,7 @@ impl Side {
             Side::Fixed(_) => 1,
             Side::Slope(_) => 2,
             Side::Periodic => 3,
+            Side::Center => 4,
         }
     }
 }
@@ -96,6 +109,9 @@ pub struct PdeSim {
     pub plain: String,
     /// 1 for u(x, t), 2 for u(x, y, t).
     pub dims: usize,
+    /// Set for polar coordinates: x is r and y is θ, so 1 is u(r, t) on a
+    /// disk and 2 is u(r, θ, t).
+    pub polar: bool,
     /// The order in time: 1 (u_t = …) or 2 (u_tt = …).
     pub order: usize,
     /// The equation as one side minus the other. It is linear in
@@ -224,6 +240,156 @@ fn key_of(e: &Expr, unknown: Option<&str>) -> Option<(String, String)> {
     }
 }
 
+/// The grid axis a polar letter runs along: r along x, θ along y.
+fn polar_axis(letter: &str) -> Option<&'static str> {
+    match letter {
+        "r" => Some("x"),
+        "theta" => Some("y"),
+        "t" => Some("t"),
+        _ => None,
+    }
+}
+
+/// The letters of a product of single letters, as θθ in u_{θθ}.
+fn product_letters(e: &Expr, out: &mut Vec<String>) -> bool {
+    match e {
+        Expr::Var(v) => {
+            out.push(v.clone());
+            true
+        }
+        Expr::Mul(a, b) => product_letters(a, out) && product_letters(b, out),
+        _ => false,
+    }
+}
+
+/// The letters a derivative of `unknown` is taken in, as written: u_{rr},
+/// u_{θθ} (which reads as u_ of θθ), ∂²u/∂r∂θ or u_r(1,t).
+fn written_letters(e: &Expr, unknown: &str) -> Option<Vec<String>> {
+    let sub = |f: &str| {
+        f.strip_prefix(unknown)?
+            .strip_prefix('_')
+            .map(str::to_owned)
+    };
+    match e {
+        Expr::Var(v) => {
+            let s = sub(v)?;
+            (!s.is_empty()).then(|| s.chars().map(|c| c.to_string()).collect())
+        }
+        Expr::Apply(f, args) => {
+            let s = sub(f)?;
+            if s.is_empty() {
+                let mut out = Vec::new();
+                (args.len() == 1 && product_letters(&args[0], &mut out)).then_some(out)
+            } else {
+                Some(s.chars().map(|c| c.to_string()).collect())
+            }
+        }
+        Expr::Derivative(..) => {
+            let mut letters = Vec::new();
+            let mut at = e;
+            while let Expr::Derivative(v, body) = at {
+                letters.push(v.clone());
+                at = body;
+            }
+            match at {
+                Expr::Var(v) | Expr::Apply(v, _) if v == unknown => Some(letters),
+                _ => {
+                    letters.extend(written_letters(at, unknown)?);
+                    Some(letters)
+                }
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Whether the PDE `l = r` for `unknown` is in polar coordinates: it
+/// reads derivatives in r or θ, or reads none in x or y and its
+/// conditions are given at r or θ.
+fn polar_form(l: &Expr, r: &Expr, unknown: &str, others: &[&RowInput]) -> Result<bool, String> {
+    let (mut polar, mut plane) = (false, false);
+    let mut look = |e: &Expr| {
+        for letter in written_letters(e, unknown).unwrap_or_default() {
+            match letter.as_str() {
+                "r" | "theta" => polar = true,
+                "x" | "y" => plane = true,
+                _ => {}
+            }
+        }
+    };
+    l.walk(&mut look);
+    r.walk(&mut look);
+    if polar && plane {
+        return Err(
+            "A simulation reads derivatives in x and y, or in r and θ, not both at once".into(),
+        );
+    }
+    if polar || plane {
+        return Ok(polar);
+    }
+    let prefix = format!("{unknown}_");
+    Ok(others.iter().any(|o| {
+        matches!(
+            parse_row(&o.latex),
+            Some(Statement::Relation(Expr::Apply(f, args), Relation::Eq, _))
+                if (f == unknown || f.starts_with(&prefix))
+                    && args.iter().any(|a| matches!(a, Expr::Var(v) if v == "r" || v == "theta"))
+        )
+    }))
+}
+
+/// A polar row with r and θ moved to x's and y's places: u_{rr} is
+/// u_{xx}, ∂/∂θ is ∂/∂y, and x and y themselves are r cos θ and r sin θ.
+fn to_grid(e: Expr, unknown: &str) -> Expr {
+    let prefix = format!("{unknown}_");
+    let renamed = |letters: &[String]| -> Option<String> {
+        letters
+            .iter()
+            .map(|l| polar_axis(l))
+            .collect::<Option<Vec<_>>>()
+            .map(|v| v.concat())
+    };
+    let var = |n: &str| Expr::Var(n.into());
+    let mut swap = |e: Expr| -> Result<Expr, Expr> {
+        match &e {
+            Expr::Var(v) if v == "r" => Ok(var("x")),
+            Expr::Var(v) if v == "theta" => Ok(var("y")),
+            Expr::Var(v) if v == "x" || v == "y" => {
+                let f = if v == "x" { Builtin::Cos } else { Builtin::Sin };
+                Ok(Expr::Mul(
+                    Box::new(var("x")),
+                    Box::new(Expr::Call(f, vec![var("y")])),
+                ))
+            }
+            Expr::Var(_) => match written_letters(&e, unknown).and_then(|l| renamed(&l)) {
+                Some(k) => Ok(Expr::Var(format!("{prefix}{k}"))),
+                None => Err(e),
+            },
+            Expr::Apply(f, args) if f.starts_with(&prefix) => {
+                match written_letters(&e, unknown).and_then(|l| renamed(&l)) {
+                    // u_{θθ}: a subscript read as u_ of θθ.
+                    Some(k) if f == &prefix => Ok(Expr::Var(format!("{prefix}{k}"))),
+                    // u_r(1,t): the slope at an edge.
+                    Some(k) => Ok(Expr::Apply(
+                        format!("{prefix}{k}"),
+                        args.iter().map(|a| to_grid(a.clone(), unknown)).collect(),
+                    )),
+                    None => Err(e),
+                }
+            }
+            Expr::Derivative(v, body) => match polar_axis(v) {
+                Some(n) => Ok(Expr::Derivative(
+                    n.into(),
+                    Box::new(to_grid((**body).clone(), unknown)),
+                )),
+                None => Err(e),
+            },
+            _ => Err(e),
+        }
+    };
+    units::rewrite(e, &mut swap)
+}
+
 /// Parses a row, reading ∇² as the Laplacian when the row has one.
 fn parse_row(latex: &str) -> Option<Statement> {
     let statement =
@@ -332,6 +498,19 @@ pub(super) fn rows(env: &mut Env, rows: &[RowInput]) -> HashMap<u64, RowAnalysis
         let Some(unknown) = time_unknown(&l, &r, &defined, env) else {
             continue;
         };
+        let others: Vec<&RowInput> = rows.iter().filter(|o| o.id != row.id).collect();
+        let polar = match polar_form(&l, &r, &unknown, &others) {
+            Ok(p) => p,
+            Err(m) => {
+                out.insert(row.id, RowAnalysis::error(row.id, m));
+                continue;
+            }
+        };
+        let (l, r) = if polar {
+            (to_grid(l, &unknown), to_grid(r, &unknown))
+        } else {
+            (l, r)
+        };
         // A row defining u_t itself, as `u_t = 3`, is a variable when
         // nothing else makes it a PDE: it must read some u.
         let mut reads_u = false;
@@ -344,8 +523,7 @@ pub(super) fn rows(env: &mut Env, rows: &[RowInput]) -> HashMap<u64, RowAnalysis
         if !reads_u && !laplacian {
             continue;
         }
-        let others: Vec<&RowInput> = rows.iter().filter(|o| o.id != row.id).collect();
-        match read(env, &l, &r, &unknown, &others, &all_defined) {
+        match read(env, &l, &r, &unknown, polar, &others, &all_defined) {
             Ok((sim, notes, missing)) => {
                 let mut a = RowAnalysis::new(row.id, RowKind::Curve);
                 a.missing = missing;
@@ -422,9 +600,19 @@ fn read(
     l: &Expr,
     r: &Expr,
     unknown: &str,
+    polar: bool,
     others: &[&RowInput],
     defined: &HashSet<String>,
 ) -> Result<(PdeSim, Vec<(u64, String)>, Vec<String>), Failure> {
+    // How the letters are written: r and θ in polar form.
+    let (lx, ly) = if polar { ("r", "θ") } else { ("x", "y") };
+    let shown_key = |k: &str| -> String {
+        if polar {
+            k.replace('x', "r").replace('y', "θ")
+        } else {
+            k.to_owned()
+        }
+    };
     let shown = crate::symbolic::latex::name(unknown);
     let mut missing = Vec::new();
     // Every derivative of u it reads, by its letters.
@@ -453,20 +641,38 @@ fn read(
     for k in &keys {
         if k.contains('t') && k.len() > k.matches('t').count() {
             return Err(fail(format!(
-                "Simulations can't step mixed derivatives in time and space, like {unknown}_{k}"
+                "Simulations can't step mixed derivatives in time and space, like {unknown}_{{{}}}",
+                shown_key(k)
             )));
         }
         let space = k.replace('t', "");
         if !space.is_empty() && !SPACE_KEYS.iter().any(|(s, _)| *s == space) {
+            return Err(fail(if polar {
+                format!(
+                    "Polar simulations can read u_r to u_rrrr and u_θ to u_θθθθ, not {unknown}_{{{}}}",
+                    shown_key(k)
+                )
+            } else {
+                format!(
+                    "Simulations can read u_x to u_xxxx, u_y to u_yyyy and u_xy, not {unknown}_{k}"
+                )
+            }));
+        }
+        if polar && space == "xy" {
             return Err(fail(format!(
-                "Simulations can read u_x to u_xxxx, u_y to u_yyyy and u_xy, not {unknown}_{k}"
+                "Polar simulations can't read the mixed derivative {unknown}_{{rθ}} yet"
             )));
         }
     }
     let laplacian = format!("{l:?}{r:?}").contains(crate::parser::LAPLACIAN);
     // u(x,y,t) in the plane when anything reads y.
     let mut dims = 1;
-    if laplacian || keys.iter().any(|k| k.contains('y')) || l.mentions("y") || r.mentions("y") {
+    // (In polar form ∇² reads θ only when something else does.)
+    if (laplacian && !polar)
+        || keys.iter().any(|k| k.contains('y'))
+        || l.mentions("y")
+        || r.mentions("y")
+    {
         dims = 2;
     }
     let condition_dims = others.iter().find_map(|o| match parse_row(&o.latex)? {
@@ -485,6 +691,22 @@ fn read(
             if f == crate::parser::LAPLACIAN && args.len() == 1 {
                 if key_of(&args[0], Some(unknown)).is_some_and(|(_, k)| k.is_empty()) {
                     let xx = Expr::Var(mark("xx"));
+                    if polar {
+                        // u_rr + u_r/r + u_θθ/r².
+                        let r = || Box::new(Expr::Var("x".into()));
+                        let mut sum = Expr::Add(
+                            Box::new(xx),
+                            Box::new(Expr::Div(Box::new(Expr::Var(mark("x"))), r())),
+                        );
+                        if dims == 2 {
+                            let r2 = Expr::Pow(r(), Box::new(Expr::Num(2.0)));
+                            sum = Expr::Add(
+                                Box::new(sum),
+                                Box::new(Expr::Div(Box::new(Expr::Var(mark("yy"))), Box::new(r2))),
+                            );
+                        }
+                        return Ok(sum);
+                    }
                     return Ok(if dims == 2 {
                         Expr::Add(Box::new(xx), Box::new(Expr::Var(mark("yy"))))
                     } else {
@@ -525,20 +747,31 @@ fn read(
     if laplacian {
         needs[1] = true;
         needs[3] = dims == 2;
+        needs[0] |= polar;
     }
     if dims == 1 && needs[2..5].iter().chain(&needs[7..9]).any(|n| *n) {
-        return Err(fail("Derivatives in y need u(x,y,t) in the plane".into()));
+        return Err(fail(if polar {
+            "Derivatives in θ need u(r,θ,t)".into()
+        } else {
+            "Derivatives in y need u(x,y,t) in the plane".into()
+        }));
     }
 
     // The other rows' conditions.
     let mut says = Vec::new();
     let mut notes = Vec::new();
     for o in others {
-        let Some(Statement::Relation(Expr::Apply(f, args), Relation::Eq, rhs)) =
+        let Some(Statement::Relation(lhs @ Expr::Apply(..), Relation::Eq, rhs)) =
             prepared(env, &o.latex, defined)
         else {
             continue;
         };
+        let (lhs, rhs) = if polar {
+            (to_grid(lhs, unknown), to_grid(rhs, unknown))
+        } else {
+            (lhs, rhs)
+        };
+        let Expr::Apply(f, args) = lhs else { continue };
         let key = if f == unknown {
             String::new()
         } else {
@@ -553,7 +786,11 @@ fn read(
                 format!(
                     "A condition for the simulation needs {} values, as {}",
                     dims + 1,
-                    if dims == 1 { "u(x,0)" } else { "u(x,y,0)" }
+                    if dims == 1 {
+                        format!("u({lx},0)")
+                    } else {
+                        format!("u({lx},{ly},0)")
+                    }
                 ),
             ));
             continue;
@@ -579,7 +816,8 @@ fn read(
             notes.push((
                 o.id,
                 format!(
-                    "The simulation reads conditions like {unknown}(x,0)=… for the start and {unknown}(0,t)=… for an end"
+                    "The simulation reads conditions like {unknown}({lx},0)=… for the start and {unknown}({},t)=… for an end",
+                    if polar { "1" } else { "0" }
                 ),
             ));
             continue;
@@ -637,7 +875,7 @@ fn read(
                 notes.push((
                     o.id,
                     format!(
-                        "The simulation can use {unknown}_t(x,0) for the start's velocity and the slope {unknown}_x(a,t) at an end"
+                        "The simulation can use {unknown}_t({lx},0) for the start's velocity and the slope {unknown}_{lx}(a,t) at an end"
                     ),
                 ));
                 continue;
@@ -683,7 +921,10 @@ fn read(
             }
         }
     }
-    for axis in 0..dims {
+    if polar {
+        polar_region(&mut ends, joined, dims, &mut domain, &mut sides).map_err(fail)?;
+    }
+    for axis in 0..if polar { 0 } else { dims } {
         if let Some((a, b)) = joined[axis] {
             if b - a <= 0.0 {
                 return Err(fail(
@@ -725,6 +966,7 @@ fn read(
         unknown: shown.clone(),
         plain: unknown.to_owned(),
         dims,
+        polar,
         order,
         equation,
         start: start.unwrap_or_else(zero),
@@ -739,6 +981,65 @@ fn read(
         return Err((m, missing));
     }
     Ok((sim, notes, missing))
+}
+
+/// A polar simulation's region: r from the center (or an inner edge) to
+/// the edge given, and θ all the way round.
+fn polar_region(
+    ends: &mut [Vec<(f64, Side, u64)>; 2],
+    joined: [Option<(f64, f64)>; 2],
+    dims: usize,
+    domain: &mut [[f64; 2]; 2],
+    sides: &mut [Side; 4],
+) -> Result<(), String> {
+    if joined[0].is_some() {
+        return Err("The two edges of a polar simulation can't be joined".into());
+    }
+    let list = &mut ends[0];
+    list.sort_by(|p, q| p.0.total_cmp(&q.0));
+    if list.iter().any(|e| e.0 <= 0.0) {
+        return Err(
+            "r = 0 is the center of the disk, which needs no condition: give the outer edge, as u(1,t)=0"
+                .into(),
+        );
+    }
+    match list.len() {
+        0 => {
+            domain[0] = [0.0, 10.0];
+            sides[0] = Side::Center;
+        }
+        1 => {
+            let (at, side, _) = list.remove(0);
+            domain[0] = [0.0, at];
+            sides[0] = Side::Center;
+            sides[1] = side;
+        }
+        2 => {
+            // A ring between two circles.
+            let (hi, high, _) = list.remove(1);
+            let (lo, low, _) = list.remove(0);
+            domain[0] = [lo, hi];
+            sides[0] = low;
+            sides[1] = high;
+        }
+        _ => {
+            return Err(
+                "A polar simulation has at most two edges, an inner and an outer circle".into(),
+            )
+        }
+    }
+    if dims == 2 && !ends[1].is_empty() {
+        return Err(
+            "Polar simulations run all the way round in θ, so they take no edges in θ".into(),
+        );
+    }
+    domain[1] = match joined[1] {
+        Some((a, b)) if b > a => [a, b],
+        _ => [0.0, std::f64::consts::TAU],
+    };
+    sides[2] = Side::Periodic;
+    sides[3] = Side::Periodic;
+    Ok(())
 }
 
 impl PdeSim {

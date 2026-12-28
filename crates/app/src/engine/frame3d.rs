@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Cells along each of r and θ for a polar simulation's surface in 3D.
+const POLAR_SIM_SAMPLES: usize = 120;
+
 impl Engine {
     /// Calls `draw` with a 3D frame of `view` and the 2D overlay (the
     /// box's numbers) to draw over it. Surface meshes are kept while the
@@ -113,7 +116,20 @@ impl Engine {
         for g in &self.sims {
             let Ok(sim) = g.sim.lock() else { continue };
             sims_key = mix(mix(sims_key, sim.generation), sim.key);
-            if sim.spec.dims == 2 {
+            if sim.spec.polar {
+                // A disk (or ring) lifted to z = u(r, θ).
+                let [r0, r1] = sim.spec.domain[0];
+                let [a0, a1] = sim.spec.domain[1];
+                let f = |r: f64, a: f64| [r * a.cos(), r * a.sin(), sim.sample(r, a)];
+                sim_meshes.push(three::parametric_mesh(
+                    view,
+                    &f,
+                    (r0, r1),
+                    (a0, a1),
+                    shown_color(g.color),
+                    POLAR_SIM_SAMPLES,
+                ));
+            } else if sim.spec.dims == 2 {
                 let f = |x: f64, y: f64| sim.sample(x, y);
                 sim_meshes.push(three::surface_mesh(
                     view,
