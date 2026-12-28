@@ -178,6 +178,9 @@ pub struct ColorMap<'a> {
     /// The size of value drawn in full color.
     pub scale: f64,
     pub opacity: f32,
+    /// Set when xs are radii and ys angles: each cell is a piece of a
+    /// ring round the origin.
+    pub polar: bool,
 }
 
 /// A differential equation: its slope or direction field over the view,
@@ -326,6 +329,10 @@ fn color_map(vp: &Viewport, map: &ColorMap, out: &mut Vec<Vertex>) {
         return;
     }
     let (w, h) = (vp.width_px, vp.height_px);
+    if map.polar {
+        polar_color_map(vp, map, out);
+        return;
+    }
     let sx: Vec<f32> = map
         .xs
         .iter()
@@ -363,6 +370,51 @@ fn color_map(vp: &Viewport, map: &ColorMap, out: &mut Vec<Vertex>) {
                 Vertex::solid([x0, y0], a),
                 Vertex::solid([x1, y1], cc),
                 Vertex::solid([x0, y1], d),
+            ]);
+        }
+    }
+}
+
+/// A color map in polar coordinates: cells between rings and rays.
+fn polar_color_map(vp: &Viewport, map: &ColorMap, out: &mut Vec<Vertex>) {
+    let (nx, ny) = (map.xs.len(), map.ys.len());
+    let (w, h) = (vp.width_px as f32, vp.height_px as f32);
+    let rays: Vec<(f64, f64)> = map.ys.iter().map(|a| (a.cos(), a.sin())).collect();
+    let mut at = Vec::with_capacity(nx * ny);
+    for (c, s) in &rays {
+        for r in map.xs {
+            let p = vp.to_screen(r * c, r * s);
+            at.push([p[0] as f32, p[1] as f32]);
+        }
+    }
+    let colors: Vec<[f32; 4]> = map
+        .values
+        .iter()
+        .map(|v| map_color(*v, map.scale, map.opacity))
+        .collect();
+    for j in 0..ny - 1 {
+        for i in 0..nx - 1 {
+            let k = |i: usize, j: usize| j * nx + i;
+            let corners = [k(i, j), k(i + 1, j), k(i + 1, j + 1), k(i, j + 1)];
+            let ps = corners.map(|c| at[c]);
+            if ps.iter().all(|p| p[0] < 0.0)
+                || ps.iter().all(|p| p[0] > w)
+                || ps.iter().all(|p| p[1] < 0.0)
+                || ps.iter().all(|p| p[1] > h)
+            {
+                continue;
+            }
+            let cs = corners.map(|c| colors[c]);
+            if cs.iter().map(|c| c[3]).sum::<f32>() < 0.004 {
+                continue;
+            }
+            out.extend_from_slice(&[
+                Vertex::solid(ps[0], cs[0]),
+                Vertex::solid(ps[1], cs[1]),
+                Vertex::solid(ps[2], cs[2]),
+                Vertex::solid(ps[0], cs[0]),
+                Vertex::solid(ps[2], cs[2]),
+                Vertex::solid(ps[3], cs[3]),
             ]);
         }
     }

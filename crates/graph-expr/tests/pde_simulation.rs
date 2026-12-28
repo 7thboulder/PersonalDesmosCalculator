@@ -171,3 +171,87 @@ fn degree_mode_and_special_functions_reach_the_simulation() {
         s.start.eval(5.0)
     );
 }
+
+#[test]
+fn radial_heat_on_a_disk() {
+    let (s, out) = sim(&[
+        "u_{t}=u_{rr}+\\frac{1}{r}u_{r}",
+        "u\\left(r,0\\right)=1-r^{2}",
+        "u\\left(1,t\\right)=0",
+    ]);
+    assert!(s.polar);
+    assert_eq!((s.dims, s.order), (1, 1));
+    assert_eq!(s.domain[0], [0.0, 1.0]);
+    assert!(matches!(s.sides[0], Side::Center));
+    assert!(matches!(s.sides[1], Side::Fixed(_)));
+    assert!((s.start.eval(0.5) - 0.75).abs() < 1e-12);
+    // u_t = u_rr + u_r/r at r = 2 with u_rr = 1, u_r = 4: 3.
+    let mut v = PdeSim::values(0.0, 0.0);
+    v[2 + 3] = 1.0;
+    v[2 + 2] = 4.0;
+    assert!((s.top(2.0, &mut v) - 3.0).abs() < 1e-12);
+    assert!(out[2].error.as_deref().unwrap().contains("edge"));
+}
+
+#[test]
+fn polar_laplacian_drum_in_r_and_theta() {
+    let (s, _) = sim(&[
+        "u_{tt}=\\nabla^{2}u",
+        "u\\left(r,\\theta,0\\right)=\\left(1-r^{2}\\right)\\cos\\theta",
+        "u\\left(1,\\theta,t\\right)=0",
+    ]);
+    assert!(s.polar);
+    assert_eq!((s.dims, s.order), (2, 2));
+    assert_eq!(s.domain[0], [0.0, 1.0]);
+    assert!((s.domain[1][1] - std::f64::consts::TAU).abs() < 1e-12);
+    assert!(matches!(s.sides[2], Side::Periodic));
+    // ∇²u = u_rr + u_r/r + u_θθ/r² at r = 2: 1 + 4/2 + 8/4 = 5.
+    let mut v = PdeSim::values(0.3, 0.0);
+    v[2 + 3] = 1.0;
+    v[2 + 2] = 4.0;
+    v[2 + 5] = 8.0;
+    assert!((s.top(2.0, &mut v) - 5.0).abs() < 1e-12);
+    assert!((s.start.eval2(0.5, 0.0) - 0.75).abs() < 1e-12);
+}
+
+#[test]
+fn leibniz_polar_and_theta_subscripts() {
+    let (s, _) = sim(&[
+        "\\frac{\\partial u}{\\partial t}=\\frac{\\partial^{2}u}{\\partial r^{2}}+\\frac{1}{r^{2}}u_{\\theta\\theta}",
+        "u\\left(2,\\theta,t\\right)=0",
+    ]);
+    assert!(s.polar && s.dims == 2);
+    assert_eq!(s.domain[0], [0.0, 2.0]);
+    assert!(s.needs[1] && s.needs[3]);
+}
+
+#[test]
+fn polar_rotation_reads_x_and_y_as_r_cos_and_r_sin() {
+    let (s, _) = sim(&["u_{t}+u_{\\theta}=0", "u\\left(r,\\theta,0\\right)=x+y"]);
+    assert!(s.polar && s.dims == 2);
+    // At r = 2, θ = π/2: x + y = 2.
+    let at = s.start.eval2(2.0, std::f64::consts::FRAC_PI_2);
+    assert!((at - 2.0).abs() < 1e-12, "{at}");
+    assert_eq!(s.domain[0], [0.0, 10.0]);
+}
+
+#[test]
+fn polar_ring_between_two_circles() {
+    let (s, _) = sim(&[
+        "u_{t}=\\nabla^{2}u",
+        "u\\left(r,0\\right)=0",
+        "u\\left(1,t\\right)=1",
+        "u\\left(2,t\\right)=0",
+    ]);
+    assert!(s.polar, "{s:?}");
+    assert_eq!(s.dims, 1);
+    assert_eq!(s.domain[0], [1.0, 2.0]);
+    assert!(matches!(s.sides[0], Side::Fixed(_)));
+}
+
+#[test]
+fn polar_center_takes_no_condition() {
+    let out = rows(&["u_{t}=u_{rr}", "u\\left(0,t\\right)=0"]);
+    assert!(out[0].pde.is_none());
+    assert!(out[0].error.as_deref().unwrap().contains("center"));
+}

@@ -4,12 +4,16 @@ use super::*;
 
 /// A simulation in the plane as a color map's grid: its coordinates, its
 /// values (joined ends repeat their first row or column), its color scale
-/// and opacity.
+/// and opacity. A polar one's coordinates are radii and angles.
 pub(super) fn sim_grid(
     sim: &crate::pdesim::Sim,
     opacity: f32,
 ) -> (Vec<f64>, Vec<f64>, Vec<f64>, f64, f32) {
     use graph_expr::pdesim::Side;
+    if sim.spec.polar {
+        let (rs, thetas, values) = sim.polar_grid();
+        return (rs, thetas, values, sim.scale, opacity);
+    }
     let wrap_x = matches!(sim.spec.sides[0], Side::Periodic);
     let wrap_y = matches!(sim.spec.sides[2], Side::Periodic);
     let mut xs = sim.xs.clone();

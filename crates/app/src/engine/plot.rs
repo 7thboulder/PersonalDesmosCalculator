@@ -123,24 +123,28 @@ impl Engine {
         self.advance_sims();
         // Simulations on a line draw u against x; in the plane, colors.
         let mut sim_lines: Vec<(Vec<[f64; 2]>, &GraphSim)> = Vec::new();
-        let mut sim_grids: Vec<(Vec<f64>, Vec<f64>, Vec<f64>, f64, f32)> = Vec::new();
+        let mut sim_grids: Vec<(Vec<f64>, Vec<f64>, Vec<f64>, f64, f32, bool)> = Vec::new();
         for g in &self.sims {
             let Ok(sim) = g.sim.lock() else { continue };
-            if sim.spec.dims == 1 {
+            if !sim.on_plane() {
                 sim_lines.push((sim.line(), g));
             } else {
-                sim_grids.push(sim_grid(&sim, g.opacity));
+                let (xs, ys, values, scale, opacity) = sim_grid(&sim, g.opacity);
+                sim_grids.push((xs, ys, values, scale, opacity, sim.spec.polar));
             }
         }
         let maps: Vec<graph_core::ColorMap> = sim_grids
             .iter()
-            .map(|(xs, ys, values, scale, opacity)| graph_core::ColorMap {
-                xs,
-                ys,
-                values,
-                scale: *scale,
-                opacity: *opacity * SIM_OPACITY,
-            })
+            .map(
+                |(xs, ys, values, scale, opacity, polar)| graph_core::ColorMap {
+                    xs,
+                    ys,
+                    values,
+                    scale: *scale,
+                    opacity: *opacity * SIM_OPACITY,
+                    polar: *polar,
+                },
+            )
             .collect();
         let fns: Vec<_> = self
             .curves
