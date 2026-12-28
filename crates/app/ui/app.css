@@ -784,6 +784,9 @@ button.icon:disabled { color: #bbb; cursor: default; }
   border-radius: 6px;
   background: #fff;
   box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18);
+  max-height: calc(100vh - 46px);
+  overflow-y: auto;
+  box-sizing: border-box;
 }
 #add-menu.open { display: block; }
 #add-menu { left: 42px; }
@@ -1153,6 +1156,7 @@ button.icon:disabled { color: #bbb; cursor: default; }
 #calc-tools, #fractal-tools, #chaos-tools {
   display: none; position: fixed; z-index: 21; top: 40px; left: 200px; padding: 4px 0;
   border: 1px solid #ccc; border-radius: 6px; background: #fff; box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18);
+  overflow-y: auto; box-sizing: border-box;
 }
 #calc-tools.open, #fractal-tools.open, #chaos-tools.open { display: block; }
 #calc-tools button, #fractal-tools button, #chaos-tools button {
