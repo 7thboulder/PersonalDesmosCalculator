@@ -13,9 +13,19 @@
 //! each ring's Fourier series, keeping only the waves a ring of its size
 //! can hold (about 2r/Δr of them), so the tiny rings by the center don't
 //! force tiny time steps.
+//!
+//! Any derivative up to fourth order in space is read, mixed ones such as
+//! u_xy or u_xxyy included: y derivatives first, then x differences of
+//! those. When the equation reads space derivatives of u_t itself (u_xxt,
+//! u_xyt …, or of u_tt in a second-order equation), each stage solves for
+//! u_t over the whole grid at once: the equation is linear in u_t, so it
+//! is a linear system, solved by BiCGSTAB with a line-by-line
+//! preconditioner. How big a step can be comes from what each derivative
+//! does to the waves the grid can hold.
 
-use graph_expr::pdesim::{Side, SPACE_KEYS, VALUES};
+use graph_expr::pdesim::{Field, Side, VALUES};
 use graph_expr::PdeSim;
+use std::sync::Mutex;
 use std::time::Instant;
 
 /// Grid points along a line, and along each side in the plane.
@@ -41,9 +51,12 @@ const PER_THREAD: usize = 2048;
 /// The most stages of a Chebyshev step.
 const MAX_STAGES: usize = 250;
 
-/// Where each extra value lives in the values the equation reads.
-const U: usize = 2;
-const UT: usize = 3;
+/// The most iterations solving for the top time derivative may take.
+const MAX_SOLVE: usize = 500;
+
+/// The derivatives of one field the equation reads: where each goes in
+/// the values, and how many times it is taken in x and in y.
+type Wanted = Vec<(usize, u8, u8)>;
 
 pub struct Sim {
     pub spec: PdeSim,
@@ -80,6 +93,15 @@ pub struct Sim {
     /// its θ derivatives keep, and the transform round a ring.
     modes: Vec<usize>,
     fft: Option<Fft>,
+    /// The derivatives read of u, of u_t (second order) and of the top
+    /// time derivative.
+    want_u: Wanted,
+    want_v: Wanted,
+    want_w: Wanted,
+    /// The top time derivative solved for last, to start the next solve
+    /// from, and why the last solve failed, if it did.
+    last_top: Mutex<Vec<f64>>,
+    solve_error: Mutex<Option<String>>,
     /// Saved states to go back to when the time slider moves back: time,
     /// u and u_t, oldest first, about one per `every` of time.
     checkpoints: Vec<(f64, Vec<f64>, Vec<f64>)>,
@@ -186,7 +208,21 @@ impl Sim {
         } else {
             (Vec::new(), None)
         };
+        let wanted = |field: Field| -> Wanted {
+            spec.reads
+                .iter()
+                .enumerate()
+                .filter(|(_, d)| d.field == field)
+                .map(|(k, d)| (2 + k, d.x, d.y))
+                .collect()
+        };
+        let (want_u, want_v, want_w) = (wanted(Field::U), wanted(Field::Ut), wanted(Field::Top));
         let mut sim = Sim {
+            want_u,
+            want_v,
+            want_w,
+            last_top: Mutex::new(Vec::new()),
+            solve_error: Mutex::new(None),
             spec,
             nx,
             ny,
@@ -509,6 +545,10 @@ impl Sim {
             }
         }
         self.hold_edges();
+        if let Some(m) = self.solve_error.lock().map_or(None, |mut e| e.take()) {
+            self.error = Some(m);
+            return;
+        }
         let big = self
             .u
             .iter()
@@ -529,97 +569,122 @@ impl Sim {
         }
     }
 
-    /// How fast the fastest modes grow or turn, from how the equation's
-    /// answer moves with each derivative at points across the grid.
+    /// How fast the fastest modes grow or turn: from how the equation
+    /// moves with each derivative at points across the grid, and how each
+    /// derivative scales each wave the grid can hold.
     fn plan_step(&self) -> Plan {
-        let padded = self.padded(&self.u, self.t);
-        let ang = self.angular(&self.u);
+        let t = self.t;
+        let ud = self.grids(&self.u, t, 0, &self.want_u);
+        let vd = self.grids(&self.v, t, 1, &self.want_v);
         let (nx, ny) = (self.nx, self.ny);
+        let tops: Vec<usize> = self.want_w.iter().map(|w| w.0).collect();
         let (dx, dy) = (self.dx, self.dy);
+        let polar = !self.modes.is_empty();
+        let two = self.spec.dims == 2;
         let mut real = 0.0f64;
         let mut imag = 0.0f64;
         let samples = 48.min(nx * ny);
+        // Waves across the grid: from the longest to the shortest.
+        const STEPS: usize = 8;
         for k in 0..samples {
             let idx = (k * 7919) % (nx * ny);
             let (i, j) = (idx % nx, idx / nx);
-            let mut vals = self.values_at(&padded, ang.as_ref(), i, j, self.t);
-            if self.spec.order == 2 {
-                vals[UT] = self.v[idx];
+            let mut vals = self.fill(&ud, &vd, i, j, t);
+            for &k in &tops {
+                vals[k] = 0.0;
             }
-            let mut sens = |slot: usize| -> f64 {
+            let x = self.xs[i];
+            let f0 = self.spec.equation.eval_n(x, &vals);
+            // How the equation moves with one value.
+            let mut moves = |slot: usize, exact: bool| -> f64 {
                 let base = vals[slot];
-                let d = 1e-4 * (1.0 + base.abs());
-                vals[slot] = base + d;
-                let up = self.spec.top(self.xs[i], &mut vals);
-                vals[slot] = base - d;
-                let down = self.spec.top(self.xs[i], &mut vals);
-                vals[slot] = base;
-                let c = (up - down) / (2.0 * d);
+                let c = if exact {
+                    vals[slot] = base + 1.0;
+                    let c = self.spec.equation.eval_n(x, &vals) - f0;
+                    vals[slot] = base;
+                    c
+                } else {
+                    let d = 1e-4 * (1.0 + base.abs());
+                    vals[slot] = base + d;
+                    let up = self.spec.equation.eval_n(x, &vals);
+                    vals[slot] = base - d;
+                    let down = self.spec.equation.eval_n(x, &vals);
+                    vals[slot] = base;
+                    (up - down) / (2.0 * d)
+                };
                 if c.is_finite() {
-                    c.abs()
+                    c
                 } else {
                     0.0
                 }
             };
-            let c = |sens: &mut dyn FnMut(usize) -> f64, key: &str| -> f64 {
-                let at = SPACE_KEYS
-                    .iter()
-                    .position(|(k, _)| *k == key)
-                    .expect("a key");
-                if key.is_empty() || self.spec.needs[at] {
-                    sens(U + slot_of(at))
-                } else {
-                    0.0
-                }
-            };
-            let cu = c(&mut sens, "");
-            let polar = !self.modes.is_empty();
-            // A ring's fastest wave round, for θ derivatives.
-            let k = if polar {
+            let gu: Vec<f64> = self.want_u.iter().map(|w| moves(w.0, false)).collect();
+            let gv: Vec<f64> = self.want_v.iter().map(|w| moves(w.0, false)).collect();
+            let gw: Vec<f64> = self.want_w.iter().map(|w| moves(w.0, true)).collect();
+            let ring = if polar {
                 let [lo, hi] = self.spec.domain[1];
-                self.modes[i] as f64 * std::f64::consts::TAU / (hi - lo)
+                (self.modes[i], std::f64::consts::TAU / (hi - lo))
             } else {
-                0.0
+                (0, 0.0)
             };
-            let cxx = 4.0 * c(&mut sens, "xx") / (dx * dx);
-            let cx = c(&mut sens, "x") / dx;
-            // In polar form u_r/r beside u_rr is part of spreading out,
-            // not something carried along: it counts with diffusion.
-            let (spread, carried) = if self.spec.polar && cx <= cxx {
-                (cx, 0.0)
-            } else {
-                (0.0, cx)
+            let along_y = |b: u8, m: usize| -> C {
+                if polar {
+                    let n = (ring.0 * m) as f64 / STEPS as f64;
+                    C::i_pow(b, (n.round() * ring.1).max(0.0))
+                } else {
+                    stencil(b, std::f64::consts::PI * m as f64 / STEPS as f64, dy)
+                }
             };
-            let diffusive = cu
-                + cxx
-                + spread
-                + 16.0 * c(&mut sens, "xxxx") / dx.powi(4)
-                + if polar {
-                    k * k * c(&mut sens, "yy") + k.powi(4) * c(&mut sens, "yyyy")
-                } else if self.spec.dims == 2 {
-                    4.0 * c(&mut sens, "yy") / (dy * dy)
-                        + 16.0 * c(&mut sens, "yyyy") / dy.powi(4)
-                        + 2.0 * c(&mut sens, "xy") / (dx * dy)
+            let sum = |g: &[f64], want: &Wanted, mx: usize, my: usize, odd_x: Option<bool>| {
+                let mut z = C(0.0, 0.0);
+                for (c, &(_, a, b)) in g.iter().zip(want) {
+                    if odd_x.is_some_and(|odd| (a % 2 == 1) != odd) {
+                        continue;
+                    }
+                    let sx = stencil(a, std::f64::consts::PI * mx as f64 / STEPS as f64, dx);
+                    let sy = if two { along_y(b, my) } else { C(1.0, 0.0) };
+                    z = z.add(sx.mul(sy).scale(*c));
+                }
+                z
+            };
+            // The largest sizes along each axis over all the waves.
+            let (mut even_re, mut even_im, mut odd_most) = (0.0f64, 0.0f64, 0.0f64);
+            let (mut all_re, mut all_im) = (0.0f64, 0.0f64);
+            for mx in 0..=STEPS {
+                for my in 0..=if two { STEPS } else { 0 } {
+                    let w = sum(&gw, &self.want_w, mx, my, None);
+                    if w.abs() < 1e-12 {
+                        continue;
+                    }
+                    if self.spec.order == 2 {
+                        let omega2 = sum(&gu, &self.want_u, mx, my, None).div(w).abs();
+                        imag = imag.max(omega2.sqrt());
+                        if !gv.is_empty() {
+                            real = real.max(sum(&gv, &self.want_v, mx, my, None).div(w).abs());
+                        }
+                        continue;
+                    }
+                    // Rates: -(u's part) / (the top's part).
+                    let even = sum(&gu, &self.want_u, mx, my, Some(false)).div(w);
+                    let odd = sum(&gu, &self.want_u, mx, my, Some(true)).div(w);
+                    let all = even.add(odd);
+                    even_re = even_re.max(even.0.abs());
+                    even_im = even_im.max(even.1.abs());
+                    odd_most = odd_most.max(odd.abs());
+                    all_re = all_re.max(all.0.abs());
+                    all_im = all_im.max(all.1.abs());
+                }
+            }
+            if self.spec.order == 1 {
+                if self.spec.polar && odd_most <= even_re {
+                    // In polar form u_r/r beside u_rr is part of spreading
+                    // out, not something carried along.
+                    real = real.max(even_re + odd_most);
+                    imag = imag.max(even_im);
                 } else {
-                    0.0
-                };
-            let transport = carried
-                + 3.0 * c(&mut sens, "xxx") / dx.powi(3)
-                + if polar {
-                    k * c(&mut sens, "y") + k.powi(3) * c(&mut sens, "yyy")
-                } else if self.spec.dims == 2 {
-                    c(&mut sens, "y") / dy + 3.0 * c(&mut sens, "yyy") / dy.powi(3)
-                } else {
-                    0.0
-                };
-            if self.spec.order == 2 {
-                // u_tt = -ω² u turns at ω; damping u_t adds its own rate.
-                let omega = (diffusive + transport).sqrt();
-                imag = imag.max(omega);
-                real = real.max(sens(UT));
-            } else {
-                real = real.max(diffusive);
-                imag = imag.max(transport);
+                    real = real.max(all_re);
+                    imag = imag.max(all_im);
+                }
             }
         }
         if !(real.is_finite() && imag.is_finite()) {
@@ -631,74 +696,62 @@ impl Sim {
         Plan { real, imag }
     }
 
-    /// The values the equation reads at grid point (i, j): y, t, u and
-    /// its space derivatives, from the padded grid.
-    fn values_at(
-        &self,
-        p: &[f64],
-        ang: Option<&Angular>,
-        i: usize,
-        j: usize,
-        t: f64,
-    ) -> [f64; VALUES] {
-        let w = self.nx + 2 * PAD;
+    /// The values the equation reads at grid point (i, j): y, t, then
+    /// u's and u_t's derivatives; the top ones left at 0.
+    fn fill(&self, ud: &Grids, vd: &Grids, i: usize, j: usize, t: f64) -> [f64; VALUES] {
+        let mut vals = PdeSim::values(self.ys[j], t);
+        for &(slot, a, b) in &self.want_u {
+            vals[slot] = ud.at(a, b, i, j);
+        }
+        for &(slot, a, b) in &self.want_v {
+            vals[slot] = vd.at(a, b, i, j);
+        }
+        vals
+    }
+
+    /// What the derivatives `wanted` of `field` are worked out from: the
+    /// field with its ghost points, with the edges as they are at time `t`
+    /// (or their `dt`-th rate of change in time, for u_t's or a top time
+    /// derivative's field), and its y derivatives.
+    fn grids(&self, field: &[f64], t: f64, dt: usize, wanted: &Wanted) -> Grids {
+        let (nx, ny) = (self.nx, self.ny);
+        let w = nx + 2 * PAD;
         let two = self.spec.dims == 2;
-        let (ci, cj) = (i + PAD, if two { j + PAD } else { 0 });
-        let g =
-            |di: isize, dj: isize| p[(cj as isize + dj) as usize * w + (ci as isize + di) as usize];
-        let (dx, dy) = (self.dx, self.dy);
-        let n = &self.spec.needs;
-        let mut v = PdeSim::values(self.ys[j], t);
-        let c = g(0, 0);
-        v[U] = c;
-        // SPACE_KEYS order: x, xx, y, yy, xy, xxx, xxxx, yyy, yyyy.
-        if n[0] {
-            v[U + slot_of(0)] = (g(1, 0) - g(-1, 0)) / (2.0 * dx);
-        }
-        if n[1] {
-            v[U + slot_of(1)] = (g(1, 0) - 2.0 * c + g(-1, 0)) / (dx * dx);
-        }
-        if n[5] {
-            v[U + slot_of(5)] =
-                (g(2, 0) - 2.0 * g(1, 0) + 2.0 * g(-1, 0) - g(-2, 0)) / (2.0 * dx.powi(3));
-        }
-        if n[6] {
-            v[U + slot_of(6)] =
-                (g(2, 0) - 4.0 * g(1, 0) + 6.0 * c - 4.0 * g(-1, 0) + g(-2, 0)) / dx.powi(4);
-        }
-        if let Some(ang) = ang {
-            // θ derivatives, from the ring's waves.
-            let idx = j * self.nx + i;
-            for (q, at) in [2, 3, 7, 8].into_iter().enumerate() {
-                if n[at] {
-                    v[U + slot_of(at)] = ang.d[q][idx];
+        let p = if wanted.is_empty() {
+            Vec::new()
+        } else {
+            self.padded(field, t, dt)
+        };
+        let mut along_y: Vec<Vec<f64>> = vec![Vec::new(); graph_expr::pdesim::MAX_SPACE_ORDER + 1];
+        for &(_, _, b) in wanted {
+            let b = b as usize;
+            if !along_y[b].is_empty() || b == 0 {
+                continue;
+            }
+            along_y[b] = if self.fft.is_some() {
+                self.spectral_y(&p, b)
+            } else {
+                let mut out = vec![0.0; p.len()];
+                for r in PAD..PAD + ny {
+                    for c in 0..w {
+                        out[r * w + c] = difference(&p, r * w + c, w, b, self.dy);
+                    }
                 }
-            }
-        } else if two {
-            if n[2] {
-                v[U + slot_of(2)] = (g(0, 1) - g(0, -1)) / (2.0 * dy);
-            }
-            if n[3] {
-                v[U + slot_of(3)] = (g(0, 1) - 2.0 * c + g(0, -1)) / (dy * dy);
-            }
-            if n[4] {
-                v[U + slot_of(4)] = (g(1, 1) - g(1, -1) - g(-1, 1) + g(-1, -1)) / (4.0 * dx * dy);
-            }
-            if n[7] {
-                v[U + slot_of(7)] =
-                    (g(0, 2) - 2.0 * g(0, 1) + 2.0 * g(0, -1) - g(0, -2)) / (2.0 * dy.powi(3));
-            }
-            if n[8] {
-                v[U + slot_of(8)] =
-                    (g(0, 2) - 4.0 * g(0, 1) + 6.0 * c - 4.0 * g(0, -1) + g(0, -2)) / dy.powi(4);
-            }
+                out
+            };
         }
-        v
+        Grids {
+            p,
+            along_y,
+            w,
+            row0: if two { PAD } else { 0 },
+            dx: self.dx,
+        }
     }
 
     /// `field` with ghost points round it, PAD deep, for the edges at
-    /// time `t`.
-    fn padded(&self, field: &[f64], t: f64) -> Vec<f64> {
+    /// time `t`: their values, or their `dt`-th rate of change in time.
+    fn padded(&self, field: &[f64], t: f64, dt: usize) -> Vec<f64> {
         let (nx, ny) = (self.nx, self.ny);
         let two = self.spec.dims == 2;
         let w = nx + 2 * PAD;
@@ -719,7 +772,8 @@ impl Sim {
                 &self.spec.sides[0],
                 &self.spec.sides[1],
                 self.dx,
-                |s| edge_value(s, if s == 0 { x0 } else { x1 }, y, t),
+                dt,
+                |s| (if s == 0 { x0 } else { x1 }, y, t),
             );
             for k in 0..PAD {
                 p[at + PAD - 1 - k] = lo[k];
@@ -749,7 +803,8 @@ impl Sim {
                     &self.spec.sides[2],
                     &self.spec.sides[3],
                     self.dy,
-                    |s| edge_value(s, x, if s == 0 { y0 } else { y1 }, t),
+                    dt,
+                    |s| (x, if s == 0 { y0 } else { y1 }, t),
                 );
                 for k in 0..PAD {
                     p[(PAD - 1 - k) * w + i] = lo[k];
@@ -760,140 +815,350 @@ impl Sim {
         p
     }
 
-    /// The rates of change of u (and u_t) at time `t`.
-    fn rates(&self, u: &[f64], v: &[f64], t: f64, du: &mut [f64], dv: &mut [f64]) {
-        let p = self.padded(u, t);
-        let ang = self.angular(u);
-        let ang = ang.as_ref();
-        let nx = self.nx;
-        let second = self.spec.order == 2;
-        let held = self.held();
-        let work = |j0: usize, du: &mut [f64], dv: &mut [f64]| {
-            for (r, (du, dv)) in du.chunks_mut(nx).zip(dv.chunks_mut(nx)).enumerate() {
-                let j = j0 + r;
-                for i in 0..nx {
-                    let idx = j * nx + i;
-                    if held(i, j) {
-                        du[i] = 0.0;
-                        dv[i] = 0.0;
-                        continue;
-                    }
-                    let mut vals = self.values_at(&p, ang, i, j, t);
-                    if second {
-                        vals[UT] = v[idx];
-                    }
-                    let w = self.spec.top(self.xs[i], &mut vals);
-                    let w = if w.is_finite() { w } else { f64::NAN };
-                    if second {
-                        du[i] = v[idx];
-                        dv[i] = w;
-                    } else {
-                        du[i] = w;
-                        dv[i] = 0.0;
-                    }
-                }
-            }
-        };
-        let total = nx * self.ny;
-        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-        let parts = (total / PER_THREAD).clamp(1, threads);
-        if parts <= 1 {
-            work(0, du, dv);
-            return;
-        }
-        let rows_each = self.ny.div_ceil(parts);
-        std::thread::scope(|scope| {
-            for (k, (du, dv)) in du
-                .chunks_mut(rows_each * nx)
-                .zip(dv.chunks_mut(rows_each * nx))
-                .enumerate()
-            {
-                let work = &work;
-                scope.spawn(move || work(k * rows_each, du, dv));
-            }
-        });
-    }
-
-    /// A polar simulation's θ derivatives at every grid point, from each
-    /// ring's Fourier series cut to the waves that ring can hold. None
-    /// when nothing reads them.
-    fn angular(&self, field: &[f64]) -> Option<Angular> {
-        let fft = self.fft.as_ref()?;
-        let n = &self.spec.needs;
-        let want = [n[2], n[3], n[7], n[8]];
-        if !want.iter().any(|w| *w) {
-            return None;
-        }
+    /// The `b`-th θ derivative of a polar simulation's padded grid, from
+    /// each column's Fourier series cut to the waves its ring can hold.
+    fn spectral_y(&self, p: &[f64], b: usize) -> Vec<f64> {
+        let fft = self.fft.as_ref().expect("polar");
         let (nx, ny) = (self.nx, self.ny);
+        let w = nx + 2 * PAD;
         let [lo, hi] = self.spec.domain[1];
         let k1 = std::f64::consts::TAU / (hi - lo);
-        // One ring's derivatives, each round the ring in order.
-        let ring = |i: usize| -> [Vec<f64>; 4] {
-            let m = self.modes[i] as isize;
-            let mut re: Vec<f64> = (0..ny).map(|j| field[j * nx + i]).collect();
+        let center = matches!(self.spec.sides[0], Side::Center);
+        let modes = |c: usize| -> usize {
+            if c < PAD {
+                // A ghost past the center mirrors ring PAD-1-c; past an
+                // inner edge, the first ring.
+                self.modes[if center { (PAD - 1 - c).min(nx - 1) } else { 0 }]
+            } else if c >= PAD + nx {
+                self.modes[nx - 1]
+            } else {
+                self.modes[c - PAD]
+            }
+        };
+        let column = |c: usize| -> Vec<f64> {
+            let m = modes(c) as isize;
+            let mut re: Vec<f64> = (0..ny).map(|j| p[(PAD + j) * w + c]).collect();
             let mut im = vec![0.0; ny];
             fft.run(&mut re, &mut im, false);
-            std::array::from_fn(|q| {
-                if !want[q] {
-                    return Vec::new();
+            for f in 0..ny {
+                let n = if f < ny / 2 {
+                    f as isize
+                } else {
+                    f as isize - ny as isize
+                };
+                if n == 0 || n.abs() > m {
+                    re[f] = 0.0;
+                    im[f] = 0.0;
+                    continue;
                 }
-                let p = q as i32 + 1;
-                let (mut dr, mut di) = (vec![0.0; ny], vec![0.0; ny]);
-                for w in 0..ny {
-                    let f = if w < ny / 2 {
-                        w as isize
-                    } else {
-                        w as isize - ny as isize
-                    };
-                    if f == 0 || f.abs() > m {
-                        continue;
-                    }
-                    // Times (i k)^p.
-                    let k = (f as f64 * k1).powi(p);
-                    let (a, b) = (re[w] * k, im[w] * k);
-                    let (a, b) = match p % 4 {
-                        1 => (-b, a),
-                        2 => (-a, -b),
-                        3 => (b, -a),
-                        _ => (a, b),
-                    };
-                    dr[w] = a;
-                    di[w] = b;
-                }
-                fft.run(&mut dr, &mut di, true);
-                dr
-            })
+                let z = C(re[f], im[f]).mul(C::i_pow(b as u8, n as f64 * k1));
+                re[f] = z.0;
+                im[f] = z.1;
+            }
+            fft.run(&mut re, &mut im, true);
+            re
         };
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-        let each = nx.div_ceil(threads.clamp(1, 16));
-        let rings: Vec<[Vec<f64>; 4]> = std::thread::scope(|scope| {
-            let parts: Vec<_> = (0..nx)
+        let each = w.div_ceil(threads.clamp(1, 16));
+        let cols: Vec<Vec<f64>> = std::thread::scope(|scope| {
+            let parts: Vec<_> = (0..w)
                 .step_by(each)
-                .map(|i0| {
-                    let ring = &ring;
-                    scope.spawn(move || (i0..(i0 + each).min(nx)).map(ring).collect::<Vec<_>>())
+                .map(|c0| {
+                    let column = &column;
+                    scope.spawn(move || (c0..(c0 + each).min(w)).map(column).collect::<Vec<_>>())
                 })
                 .collect();
             parts
                 .into_iter()
-                .flat_map(|p| p.join().expect("a ring's waves"))
+                .flat_map(|p| p.join().expect("a column's waves"))
                 .collect()
         });
-        let mut d: [Vec<f64>; 4] = std::array::from_fn(|q| {
-            if want[q] {
-                vec![0.0; nx * ny]
-            } else {
-                Vec::new()
-            }
-        });
-        for (i, ring) in rings.iter().enumerate() {
-            for q in 0..4 {
-                for (j, v) in ring[q].iter().enumerate() {
-                    d[q][j * nx + i] = *v;
-                }
+        let mut out = vec![0.0; p.len()];
+        for (c, col) in cols.iter().enumerate() {
+            for (j, v) in col.iter().enumerate() {
+                out[(PAD + j) * w + c] = *v;
             }
         }
-        Some(Angular { d })
+        out
+    }
+
+    /// `f` at every grid point, worked out on every core for big grids.
+    fn each_point<T: Send + Clone + Default>(
+        &self,
+        f: impl Fn(usize, usize, usize) -> T + Sync,
+    ) -> Vec<T> {
+        let (nx, ny) = (self.nx, self.ny);
+        let total = nx * ny;
+        let mut out = vec![T::default(); total];
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let parts = (total / PER_THREAD).clamp(1, threads);
+        let rows_each = ny.div_ceil(parts);
+        std::thread::scope(|scope| {
+            for (k, chunk) in out.chunks_mut(rows_each * nx).enumerate() {
+                let f = &f;
+                let mut run = move || {
+                    for (n, slot) in chunk.iter_mut().enumerate() {
+                        let idx = k * rows_each * nx + n;
+                        *slot = f(idx, idx % nx, idx / nx);
+                    }
+                };
+                if parts <= 1 {
+                    run();
+                } else {
+                    scope.spawn(run);
+                }
+            }
+        });
+        out
+    }
+
+    /// The rates of change of u (and u_t) at time `t`.
+    fn rates(&self, u: &[f64], v: &[f64], t: f64, du: &mut [f64], dv: &mut [f64]) {
+        let second = self.spec.order == 2;
+        let ud = self.grids(u, t, 0, &self.want_u);
+        let vd = if second {
+            self.grids(v, t, 1, &self.want_v)
+        } else {
+            Grids::default()
+        };
+        let held = self.held();
+        let nx = self.nx;
+        let w: Vec<f64> = if self.spec.implicit() {
+            self.solve_top(&ud, &vd, t)
+        } else {
+            self.each_point(|_, i, j| {
+                if held(i, j) {
+                    return 0.0;
+                }
+                let mut vals = self.fill(&ud, &vd, i, j, t);
+                let w = self.spec.top(self.xs[i], &mut vals);
+                if w.is_finite() {
+                    w
+                } else {
+                    f64::NAN
+                }
+            })
+        };
+        for idx in 0..u.len() {
+            let held = held(idx % nx, idx / nx);
+            if second {
+                du[idx] = if held { 0.0 } else { v[idx] };
+                dv[idx] = w[idx];
+            } else {
+                du[idx] = w[idx];
+                dv[idx] = 0.0;
+            }
+        }
+    }
+
+    /// The top time derivative over the whole grid, for an equation that
+    /// reads its space derivatives too: the equation is c₀ + Σ cₖ Dₖw = 0
+    /// at each point, a linear system for w, solved by BiCGSTAB.
+    fn solve_top(&self, ud: &Grids, vd: &Grids, t: f64) -> Vec<f64> {
+        let (nx, ny) = (self.nx, self.ny);
+        let n = nx * ny;
+        let held = self.held();
+        let tops: Vec<usize> = self.want_w.iter().map(|w| w.0).collect();
+        let kk = tops.len();
+        let parts: Vec<(f64, [f64; graph_expr::compile::MAX_EXTRA])> =
+            self.each_point(|_, i, j| {
+                let mut c = [0.0; graph_expr::compile::MAX_EXTRA];
+                if held(i, j) {
+                    return (0.0, c);
+                }
+                let mut vals = self.fill(ud, vd, i, j, t);
+                let c0 = self.spec.affine(self.xs[i], &mut vals, &tops, &mut c[..kk]);
+                (c0, c)
+            });
+        let dt = self.spec.order;
+        // The equation's left side for a field w, with the edges' own
+        // part taken out (it goes to the right side).
+        let apply_raw = |w: &[f64]| -> Vec<f64> {
+            let d = self.grids(w, t, dt, &self.want_w);
+            self.each_point(|idx, i, j| {
+                if held(i, j) {
+                    return w[idx];
+                }
+                let c = &parts[idx].1;
+                self.want_w
+                    .iter()
+                    .enumerate()
+                    .map(|(k, &(_, a, b))| c[k] * d.at(a, b, i, j))
+                    .sum()
+            })
+        };
+        let edges = apply_raw(&vec![0.0; n]);
+        let apply = |w: &[f64]| -> Vec<f64> {
+            let mut out = apply_raw(w);
+            for (o, e) in out.iter_mut().zip(&edges) {
+                *o -= e;
+            }
+            out
+        };
+        let b: Vec<f64> = (0..n)
+            .map(|idx| {
+                if held(idx % nx, idx / nx) {
+                    0.0
+                } else {
+                    -parts[idx].0 - edges[idx]
+                }
+            })
+            .collect();
+        let precondition = self.line_preconditioner(&parts, kk);
+        let start = {
+            let last = self.last_top.lock().unwrap_or_else(|e| e.into_inner());
+            if last.len() == n {
+                last.clone()
+            } else {
+                vec![0.0; n]
+            }
+        };
+        match bicgstab(&apply, &b, &precondition, start) {
+            Ok(w) => {
+                *self.last_top.lock().unwrap_or_else(|e| e.into_inner()) = w.clone();
+                w
+            }
+            Err(()) => {
+                let d = if self.spec.order == 2 { "_tt" } else { "_t" };
+                *self.solve_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!(
+                    "The simulation couldn't work out {}{d} from this equation near t = {}",
+                    self.spec.plain,
+                    short(t)
+                ));
+                vec![0.0; n]
+            }
+        }
+    }
+
+    /// An approximate inverse of the top derivative's equation, for the
+    /// solver: on a line, or in polar form, solves along each x line
+    /// exactly (the y parts kept only at the point itself); in the plane,
+    /// (A + X) A⁻¹ (A + Y) inverted line by line, where A is the part of
+    /// the equation reading the top derivative itself, X the parts reading
+    /// it differentiated only in x and Y only in y.
+    fn line_preconditioner(
+        &self,
+        parts: &[(f64, [f64; graph_expr::compile::MAX_EXTRA])],
+        kk: usize,
+    ) -> impl Fn(&[f64]) -> Vec<f64> + '_ {
+        let (nx, ny) = (self.nx, self.ny);
+        let n = nx * ny;
+        let held = self.held();
+        let want = &self.want_w;
+        // The point's own weight under a y derivative b times.
+        let [lo, hi] = self.spec.domain[1];
+        let k1 = std::f64::consts::TAU / (hi - lo);
+        let own_y = |b: u8, i: usize| -> f64 {
+            if b == 0 {
+                return 1.0;
+            }
+            if self.fft.is_none() {
+                return weights(b, self.dy)[2];
+            }
+            if b % 2 == 1 {
+                return 0.0;
+            }
+            let sign = if b % 4 == 2 { -1.0 } else { 1.0 };
+            2.0 / ny as f64
+                * (1..=self.modes[i])
+                    .map(|m| sign * (m as f64 * k1).powi(b as i32))
+                    .sum::<f64>()
+        };
+        let a0: Vec<f64> = (0..n)
+            .map(|idx| {
+                (0..kk)
+                    .filter(|&k| want[k].1 == 0 && want[k].2 == 0)
+                    .map(|k| parts[idx].1[k])
+                    .sum()
+            })
+            .collect();
+        let adi = self.spec.dims == 2
+            && self.fft.is_none()
+            && a0.iter().all(|a| a.abs() > 1e-12 && a.is_finite());
+        // Bands of each x line: offsets -2..=2.
+        let mut xb = vec![[0.0f64; 5]; n];
+        let mut yb = vec![[0.0f64; 5]; if adi { n } else { 0 }];
+        for idx in 0..n {
+            let (i, j) = (idx % nx, idx / nx);
+            if held(i, j) {
+                xb[idx][2] = 1.0;
+                if adi {
+                    yb[idx][2] = 1.0;
+                }
+                continue;
+            }
+            let c = &parts[idx].1;
+            for (k, &(_, a, b)) in want.iter().enumerate() {
+                if b == 0 {
+                    let wx = weights(a, self.dx);
+                    for m in 0..5 {
+                        xb[idx][m] += c[k] * wx[m];
+                    }
+                } else if a == 0 && adi {
+                    let wy = weights(b, self.dy);
+                    for m in 0..5 {
+                        yb[idx][m] += c[k] * wy[m];
+                    }
+                } else {
+                    // Kept only at the point itself.
+                    xb[idx][2] += c[k] * weights(a, self.dx)[2] * own_y(b, i);
+                }
+            }
+            if adi {
+                yb[idx][2] += a0[idx];
+            }
+        }
+        let rows: Vec<Banded> = (0..ny)
+            .map(|j| Banded::new(&xb[j * nx..(j + 1) * nx]))
+            .collect();
+        let cols: Vec<Banded> = if adi {
+            (0..nx)
+                .map(|i| Banded::new(&(0..ny).map(|j| yb[j * nx + i]).collect::<Vec<_>>()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        // Lines split over the cores for big grids.
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let parts = (n / PER_THREAD).clamp(1, threads);
+        let lines = move |data: &mut [f64], solvers: &[Banded], len: usize| {
+            let each = solvers.len().div_ceil(parts);
+            if parts <= 1 {
+                for (k, s) in solvers.iter().enumerate() {
+                    s.solve(&mut data[k * len..(k + 1) * len]);
+                }
+                return;
+            }
+            std::thread::scope(|scope| {
+                for (chunk, group) in data.chunks_mut(each * len).zip(solvers.chunks(each)) {
+                    scope.spawn(move || {
+                        for (k, s) in group.iter().enumerate() {
+                            s.solve(&mut chunk[k * len..(k + 1) * len]);
+                        }
+                    });
+                }
+            });
+        };
+        move |r: &[f64]| -> Vec<f64> {
+            let mut out = r.to_vec();
+            lines(&mut out, &rows, nx);
+            if adi {
+                // Columns as rows, so each is in one piece.
+                let mut t = vec![0.0; n];
+                for j in 0..ny {
+                    for i in 0..nx {
+                        t[i * ny + j] = out[j * nx + i] * a0[j * nx + i];
+                    }
+                }
+                lines(&mut t, &cols, ny);
+                for j in 0..ny {
+                    for i in 0..nx {
+                        out[j * nx + i] = t[i * ny + j];
+                    }
+                }
+            }
+            out
+        }
     }
 
     /// Whether grid point (i, j) is on an edge held at a value.
@@ -1124,23 +1389,266 @@ impl Fft {
     }
 }
 
-/// A polar simulation's θ derivatives at each grid point: u_θ, u_θθ,
-/// u_θθθ and u_θθθθ (each empty when the equation doesn't read it).
-struct Angular {
-    d: [Vec<f64>; 4],
+/// A field with its ghost points, and its y derivatives by how many
+/// times (empty when not needed), for working out its derivatives.
+#[derive(Default)]
+struct Grids {
+    p: Vec<f64>,
+    along_y: Vec<Vec<f64>>,
+    /// The padded grid's width, and the row grid row 0 is in.
+    w: usize,
+    row0: usize,
+    dx: f64,
 }
 
-/// Where the derivative at `SPACE_KEYS[at]` is in the values, after u.
-fn slot_of(at: usize) -> usize {
-    match SPACE_KEYS[at].1 {
-        graph_expr::compile::Arg::Extra(k) => k as usize,
-        _ => 0,
+impl Grids {
+    /// The derivative `a` times in x and `b` in y at grid point (i, j).
+    fn at(&self, a: u8, b: u8, i: usize, j: usize) -> f64 {
+        let g = if b == 0 {
+            &self.p
+        } else {
+            &self.along_y[b as usize]
+        };
+        difference(
+            g,
+            (self.row0 + j) * self.w + PAD + i,
+            1,
+            a as usize,
+            self.dx,
+        )
     }
 }
 
-/// Where edge `_side` (0 low, 1 high) is read: at (x, y) and time t.
-fn edge_value(_side: usize, x: f64, y: f64, t: f64) -> (f64, f64, f64) {
-    (x, y, t)
+/// A complex number, for the waves a step must keep up with.
+#[derive(Clone, Copy, Debug)]
+struct C(f64, f64);
+
+impl C {
+    fn add(self, o: C) -> C {
+        C(self.0 + o.0, self.1 + o.1)
+    }
+    fn mul(self, o: C) -> C {
+        C(self.0 * o.0 - self.1 * o.1, self.0 * o.1 + self.1 * o.0)
+    }
+    fn scale(self, k: f64) -> C {
+        C(self.0 * k, self.1 * k)
+    }
+    fn div(self, o: C) -> C {
+        let d = o.0 * o.0 + o.1 * o.1;
+        C(
+            (self.0 * o.0 + self.1 * o.1) / d,
+            (self.1 * o.0 - self.0 * o.1) / d,
+        )
+    }
+    fn abs(self) -> f64 {
+        self.0.hypot(self.1)
+    }
+    /// (i k)^b.
+    fn i_pow(b: u8, k: f64) -> C {
+        let m = k.powi(b as i32);
+        match b % 4 {
+            0 => C(m, 0.0),
+            1 => C(0.0, m),
+            2 => C(-m, 0.0),
+            _ => C(0.0, -m),
+        }
+    }
+}
+
+/// What the `a`-th central difference does to a wave turning `theta` per
+/// grid step `h`.
+fn stencil(a: u8, theta: f64, h: f64) -> C {
+    let (s1, c1, s2, c2) = (
+        theta.sin(),
+        theta.cos(),
+        (2.0 * theta).sin(),
+        (2.0 * theta).cos(),
+    );
+    match a {
+        0 => C(1.0, 0.0),
+        1 => C(0.0, s1 / h),
+        2 => C(-(2.0 - 2.0 * c1) / (h * h), 0.0),
+        3 => C(0.0, (s2 - 2.0 * s1) / h.powi(3)),
+        _ => C((2.0 * c2 - 8.0 * c1 + 6.0) / h.powi(4), 0.0),
+    }
+}
+
+/// The `a`-th central difference of `g` at `c`, neighbours `stride` apart.
+fn difference(g: &[f64], c: usize, stride: usize, a: usize, h: f64) -> f64 {
+    let at = |k: isize| g[(c as isize + k * stride as isize) as usize];
+    match a {
+        0 => at(0),
+        1 => (at(1) - at(-1)) / (2.0 * h),
+        2 => (at(1) - 2.0 * at(0) + at(-1)) / (h * h),
+        3 => (at(2) - 2.0 * at(1) + 2.0 * at(-1) - at(-2)) / (2.0 * h.powi(3)),
+        _ => (at(2) - 4.0 * at(1) + 6.0 * at(0) - 4.0 * at(-1) + at(-2)) / h.powi(4),
+    }
+}
+
+/// The weights of the `a`-th central difference on the points two back
+/// to two on, `h` apart, as [`difference`] takes it.
+fn weights(a: u8, h: f64) -> [f64; 5] {
+    match a {
+        0 => [0.0, 0.0, 1.0, 0.0, 0.0],
+        1 => [0.0, -0.5 / h, 0.0, 0.5 / h, 0.0],
+        2 => {
+            let k = 1.0 / (h * h);
+            [0.0, k, -2.0 * k, k, 0.0]
+        }
+        3 => {
+            let k = 1.0 / h.powi(3);
+            [-0.5 * k, k, 0.0, -k, 0.5 * k]
+        }
+        _ => {
+            let k = 1.0 / h.powi(4);
+            [k, -4.0 * k, 6.0 * k, -4.0 * k, k]
+        }
+    }
+}
+
+/// A five-band system (offsets -2..=2 on each row, the parts past either
+/// end left out), eliminated once so each solve is quick. A row that
+/// can't be pivoted on is left as it is.
+struct Banded {
+    /// Each row's diagonal and the two entries right of it, after
+    /// elimination, and the multipliers that cleared the two left of it.
+    upper: Vec<[f64; 3]>,
+    lower: Vec<[f64; 2]>,
+}
+
+impl Banded {
+    fn new(bands: &[[f64; 5]]) -> Banded {
+        let n = bands.len();
+        let mut m: Vec<[f64; 5]> = bands.to_vec();
+        let mut lower = vec![[0.0; 2]; n];
+        for i in 0..n {
+            let p = m[i][2];
+            if !(p.abs() > 1e-300 && p.is_finite()) {
+                continue;
+            }
+            for d in 1..=2 {
+                let r = i + d;
+                if r >= n {
+                    break;
+                }
+                // Row r's entry in column i sits at offset -d.
+                let f = m[r][2 - d] / p;
+                lower[r][d - 1] = f;
+                if f == 0.0 {
+                    continue;
+                }
+                for c in 0..=2 {
+                    // Column i + c: row i's offset c, row r's c - d.
+                    m[r][2 + c - d] -= f * m[i][2 + c];
+                }
+            }
+        }
+        Banded {
+            upper: m.iter().map(|r| [r[2], r[3], r[4]]).collect(),
+            lower,
+        }
+    }
+
+    /// Solves for `x` in place.
+    fn solve(&self, x: &mut [f64]) {
+        let n = x.len();
+        let ok = |p: f64| p.abs() > 1e-300 && p.is_finite();
+        for r in 0..n {
+            if r >= 1 && ok(self.upper[r - 1][0]) {
+                x[r] -= self.lower[r][0] * x[r - 1];
+            }
+            if r >= 2 && ok(self.upper[r - 2][0]) {
+                x[r] -= self.lower[r][1] * x[r - 2];
+            }
+        }
+        for i in (0..n).rev() {
+            let [p, a, b] = self.upper[i];
+            if !ok(p) {
+                continue;
+            }
+            let mut v = x[i];
+            if i + 1 < n {
+                v -= a * x[i + 1];
+            }
+            if i + 2 < n {
+                v -= b * x[i + 2];
+            }
+            x[i] = v / p;
+        }
+    }
+}
+
+/// Solves `apply(x) = b` by BiCGSTAB, preconditioned by `scaled` (an
+/// easy approximate inverse), from `x`. Fails when it doesn't settle.
+fn bicgstab(
+    apply: &dyn Fn(&[f64]) -> Vec<f64>,
+    b: &[f64],
+    scaled: &dyn Fn(&[f64]) -> Vec<f64>,
+    mut x: Vec<f64>,
+) -> Result<Vec<f64>, ()> {
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+    let norm_b = dot(b, b).sqrt();
+    if norm_b == 0.0 {
+        return Ok(vec![0.0; b.len()]);
+    }
+    let tol = 1e-7 * norm_b;
+    let ax = apply(&x);
+    let mut r: Vec<f64> = b.iter().zip(&ax).map(|(b, a)| b - a).collect();
+    if dot(&r, &r).sqrt() < tol {
+        return Ok(x);
+    }
+    let shadow = r.clone();
+    let (mut rho, mut alpha, mut omega) = (1.0, 1.0, 1.0);
+    let mut v = vec![0.0; b.len()];
+    let mut p = vec![0.0; b.len()];
+    for _ in 0..MAX_SOLVE {
+        let rho_next = dot(&shadow, &r);
+        if rho_next == 0.0 || !rho_next.is_finite() {
+            break;
+        }
+        let beta = (rho_next / rho) * (alpha / omega);
+        rho = rho_next;
+        for k in 0..p.len() {
+            p[k] = r[k] + beta * (p[k] - omega * v[k]);
+        }
+        let y = scaled(&p);
+        v = apply(&y);
+        alpha = rho / dot(&shadow, &v);
+        let s: Vec<f64> = r.iter().zip(&v).map(|(r, v)| r - alpha * v).collect();
+        if dot(&s, &s).sqrt() < tol {
+            for k in 0..x.len() {
+                x[k] += alpha * y[k];
+            }
+            return Ok(x);
+        }
+        let z = scaled(&s);
+        let tz = apply(&z);
+        omega = dot(&tz, &s) / dot(&tz, &tz);
+        for k in 0..x.len() {
+            x[k] += alpha * y[k] + omega * z[k];
+            r[k] = s[k] - omega * tz[k];
+        }
+        let res = dot(&r, &r).sqrt();
+        if !res.is_finite() {
+            return Err(());
+        }
+        if res < tol {
+            return Ok(x);
+        }
+    }
+    // Close enough for a picture, if not to the last digit.
+    let ax = apply(&x);
+    let res = b
+        .iter()
+        .zip(&ax)
+        .map(|(b, a)| (b - a).powi(2))
+        .sum::<f64>()
+        .sqrt();
+    if res < 1e-5 * norm_b {
+        Ok(x)
+    } else {
+        Err(())
+    }
 }
 
 /// A time as a short number: 1.25, not 1.2500000000000002.
@@ -1160,6 +1668,7 @@ fn ghosts(
     low: &Side,
     high: &Side,
     d: f64,
+    dt: usize,
     at: impl Fn(usize) -> (f64, f64, f64),
 ) -> ([f64; PAD], [f64; PAD]) {
     let n = line.len();
@@ -1168,7 +1677,14 @@ fn ghosts(
     let value = |side: &Side, which: usize| -> f64 {
         let (x, y, t) = at(which);
         let v = match side {
-            Side::Fixed(p) | Side::Slope(p) => p.eval3(x, y, t),
+            Side::Fixed(p) | Side::Slope(p) => match dt {
+                0 => p.eval3(x, y, t),
+                1 => (p.eval3(x, y, t + 1e-4) - p.eval3(x, y, t - 1e-4)) / 2e-4,
+                _ => {
+                    (p.eval3(x, y, t + 1e-3) - 2.0 * p.eval3(x, y, t) + p.eval3(x, y, t - 1e-3))
+                        / 1e-6
+                }
+            },
             _ => 0.0,
         };
         if v.is_finite() {
@@ -1439,6 +1955,107 @@ mod tests {
     }
 
     #[test]
+    fn mixed_space_derivatives_decay_a_wave() {
+        // sin(x + y): u_xy = -u and u_xxyy = u, so u_t = u_xy - u_xxyy
+        // decays it as e^{-2t}.
+        let mut s = sim_of(&[
+            "u_{t}=u_{xy}-u_{xxyy}",
+            "u\\left(x,y,0\\right)=\\sin\\left(x+y\\right)",
+            "u\\left(-\\pi,y,t\\right)=u\\left(\\pi,y,t\\right)",
+            "u\\left(x,-\\pi,t\\right)=u\\left(x,\\pi,t\\right)",
+        ]);
+        s.run_for(0.3);
+        let exact = (-0.6f64).exp() * (0.4f64 + 0.3).sin();
+        let got = s.sample(0.4, 0.3);
+        assert!((got - exact).abs() < 3e-3, "{got} vs {exact}");
+    }
+
+    #[test]
+    fn sobolev_equation_solves_for_u_t_each_step() {
+        // u_t - u_xxt = u_xx: sin x decays at 1/(1+1) = 1/2.
+        let mut s = sim_of(&[
+            "u_{t}-u_{xxt}=u_{xx}",
+            "u\\left(x,0\\right)=\\sin\\left(x\\right)",
+            "u\\left(0,t\\right)=0",
+            "u\\left(\\pi,t\\right)=0",
+        ]);
+        s.run_for(1.0);
+        let exact = (-0.5f64).exp();
+        let got = s.sample(std::f64::consts::FRAC_PI_2, 0.0);
+        assert!((got - exact).abs() < 2e-3, "{got} vs {exact}");
+        assert!(s.error.is_none());
+    }
+
+    #[test]
+    fn bbm_wave_travels_without_trouble() {
+        // BBM: u_t + u_x + u u_x - u_{xxt} = 0 keeps its total.
+        let mut s = sim_of(&[
+            "u_{t}+u_{x}+uu_{x}-u_{xxt}=0",
+            "u\\left(x,0\\right)=e^{-x^{2}}",
+            "u\\left(-10,t\\right)=u\\left(10,t\\right)",
+        ]);
+        let total = |s: &Sim| s.u.iter().sum::<f64>() * s.dx;
+        let before = total(&s);
+        s.run_for(2.0);
+        assert!(s.error.is_none(), "{:?}", s.error);
+        assert!(
+            (total(&s) - before).abs() < 1e-6,
+            "{} vs {before}",
+            total(&s)
+        );
+        // The bump has moved right.
+        assert!(s.sample(1.5, 0.0) > s.sample(-1.5, 0.0));
+    }
+
+    #[test]
+    fn plane_sobolev_equation() {
+        // u_t - ∇²u_t = ∇²u: sin x sin y decays at 2/(1+2).
+        let mut s = sim_of(&[
+            "u_{t}-u_{xxt}-u_{yyt}=\\nabla^{2}u",
+            "u\\left(x,y,0\\right)=\\sin\\left(x\\right)\\sin\\left(y\\right)",
+            "u\\left(-\\pi,y,t\\right)=u\\left(\\pi,y,t\\right)",
+            "u\\left(x,-\\pi,t\\right)=u\\left(x,\\pi,t\\right)",
+        ]);
+        s.run_for(0.2);
+        let exact = (-0.4f64 / 3.0).exp() * 1f64.sin() * 0.5f64.sin();
+        let got = s.sample(1.0, 0.5);
+        assert!((got - exact).abs() < 2e-3, "{got} vs {exact}");
+    }
+
+    #[test]
+    fn damped_string_with_u_xxt() {
+        // u_tt = u_xx + 0.2u_xxt on [0, π]: sin x rings at ω = √0.99,
+        // dying as e^{-0.1t}.
+        let mut s = sim_of(&[
+            "u_{tt}=u_{xx}+0.2u_{xxt}",
+            "u\\left(x,0\\right)=\\sin\\left(x\\right)",
+            "u_{t}\\left(x,0\\right)=0",
+            "u\\left(0,t\\right)=0",
+            "u\\left(\\pi,t\\right)=0",
+        ]);
+        s.run_for(2.0);
+        let w = 0.99f64.sqrt();
+        let exact = (-0.2f64).exp() * ((2.0 * w).cos() + 0.1 / w * (2.0 * w).sin());
+        let got = s.sample(std::f64::consts::FRAC_PI_2, 0.0);
+        assert!((got - exact).abs() < 3e-3, "{got} vs {exact}");
+    }
+
+    #[test]
+    fn polar_mixed_derivative_u_r_theta() {
+        // u = r² sin θ (= r y): u_rθ = 2r cos θ, so a short step moves u
+        // by about t·2r cos θ.
+        let mut s = sim_of(&[
+            "u_{t}=u_{r\\theta}",
+            "u\\left(r,\\theta,0\\right)=r^{2}\\sin\\theta",
+            "u_{r}\\left(1,\\theta,t\\right)=2\\sin\\theta",
+        ]);
+        let before = s.sample(0.5, 0.0);
+        s.run_for(0.01);
+        let moved = s.sample(0.5, 0.0) - before;
+        assert!((moved - 0.01).abs() < 1e-3, "{moved}");
+    }
+
+    #[test]
     fn blowing_up_stops_with_a_message() {
         let mut s = sim_of(&["u_{t}=u^{2}", "u\\left(x,0\\right)=1"]);
         s.run_for(2.0);
@@ -1538,6 +2155,25 @@ mod speed {
                     "u\\left(r,\\theta,0\\right)=\\left(1-r^{2}\\right)r\\cos\\theta",
                     "u\\left(1,\\theta,t\\right)=0",
                 ],
+            ),
+            (
+                "bbm",
+                &[
+                    "u_{t}+u_{x}+uu_{x}-u_{xxt}=0",
+                    "u\\left(x,0\\right)=e^{-x^{2}}",
+                    "u\\left(-10,t\\right)=u\\left(10,t\\right)",
+                ],
+            ),
+            (
+                "plane sobolev",
+                &[
+                    "u_{t}-u_{xxt}-u_{yyt}=\\nabla^{2}u",
+                    "u\\left(x,y,0\\right)=e^{-x^{2}-y^{2}}",
+                ],
+            ),
+            (
+                "plane u_xxyy",
+                &["u_{t}=-u_{xxyy}", "u\\left(x,y,0\\right)=e^{-x^{2}-y^{2}}"],
             ),
             (
                 "reaction diffusion",

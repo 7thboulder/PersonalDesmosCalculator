@@ -42,7 +42,7 @@ fn heat_equation_with_ends_and_start() {
     assert!((s.start.eval(1.0) - 1f64.sin()).abs() < 1e-12);
     // u_t = 2 u_xx: with u_xx = 3, u_t = 6.
     let mut v = PdeSim::values(0.0, 0.0);
-    v[2 + 3] = 3.0;
+    v[s.u_slot(2, 0).unwrap()] = 3.0;
     assert!((s.top(0.5, &mut v) - 6.0).abs() < 1e-12);
     assert!(out[1].kind == RowKind::NotYet && out[1].error.is_some());
     assert!(out[2].error.as_deref().unwrap().contains("edge"));
@@ -68,8 +68,8 @@ fn burgers_is_nonlinear_but_simulated() {
         "u\\left(x,0\\right)=\\sin\\left(x\\right)",
     ]);
     let mut v = PdeSim::values(0.0, 0.0);
-    v[2] = 2.0; // u
-    v[2 + 2] = 3.0; // u_x
+    v[s.u_slot(0, 0).unwrap()] = 2.0; // u
+    v[s.u_slot(1, 0).unwrap()] = 3.0; // u_x
     assert!((s.top(0.0, &mut v) + 6.0).abs() < 1e-12);
 }
 
@@ -84,8 +84,8 @@ fn plane_heat_with_laplacian_and_periodic_ends() {
     assert_eq!(s.domain[0], [-5.0, 5.0]);
     assert!(matches!(s.sides[0], Side::Periodic));
     let mut v = PdeSim::values(0.0, 0.0);
-    v[2 + 3] = 1.0;
-    v[2 + 5] = 2.0;
+    v[s.u_slot(2, 0).unwrap()] = 1.0;
+    v[s.u_slot(0, 2).unwrap()] = 2.0;
     assert!((s.top(0.0, &mut v) - 3.0).abs() < 1e-12);
     assert_eq!(VALUES, 14);
 }
@@ -187,8 +187,8 @@ fn radial_heat_on_a_disk() {
     assert!((s.start.eval(0.5) - 0.75).abs() < 1e-12);
     // u_t = u_rr + u_r/r at r = 2 with u_rr = 1, u_r = 4: 3.
     let mut v = PdeSim::values(0.0, 0.0);
-    v[2 + 3] = 1.0;
-    v[2 + 2] = 4.0;
+    v[s.u_slot(2, 0).unwrap()] = 1.0;
+    v[s.u_slot(1, 0).unwrap()] = 4.0;
     assert!((s.top(2.0, &mut v) - 3.0).abs() < 1e-12);
     assert!(out[2].error.as_deref().unwrap().contains("edge"));
 }
@@ -207,9 +207,9 @@ fn polar_laplacian_drum_in_r_and_theta() {
     assert!(matches!(s.sides[2], Side::Periodic));
     // ∇²u = u_rr + u_r/r + u_θθ/r² at r = 2: 1 + 4/2 + 8/4 = 5.
     let mut v = PdeSim::values(0.3, 0.0);
-    v[2 + 3] = 1.0;
-    v[2 + 2] = 4.0;
-    v[2 + 5] = 8.0;
+    v[s.u_slot(2, 0).unwrap()] = 1.0;
+    v[s.u_slot(1, 0).unwrap()] = 4.0;
+    v[s.u_slot(0, 2).unwrap()] = 8.0;
     assert!((s.top(2.0, &mut v) - 5.0).abs() < 1e-12);
     assert!((s.start.eval2(0.5, 0.0) - 0.75).abs() < 1e-12);
 }
@@ -222,7 +222,7 @@ fn leibniz_polar_and_theta_subscripts() {
     ]);
     assert!(s.polar && s.dims == 2);
     assert_eq!(s.domain[0], [0.0, 2.0]);
-    assert!(s.needs[1] && s.needs[3]);
+    assert!(s.u_slot(2, 0).is_some() && s.u_slot(0, 2).is_some());
 }
 
 #[test]
@@ -254,4 +254,79 @@ fn polar_center_takes_no_condition() {
     let out = rows(&["u_{t}=u_{rr}", "u\\left(0,t\\right)=0"]);
     assert!(out[0].pde.is_none());
     assert!(out[0].error.as_deref().unwrap().contains("center"));
+}
+
+#[test]
+fn mixed_space_derivatives_are_read() {
+    let (s, _) = sim(&[
+        "u_{t}=-u_{xxyy}+u_{xy}",
+        "u\\left(x,y,0\\right)=e^{-x^{2}-y^{2}}",
+    ]);
+    assert_eq!(s.dims, 2);
+    assert!(!s.implicit());
+    let mut v = PdeSim::values(0.0, 0.0);
+    v[s.u_slot(2, 2).unwrap()] = 3.0;
+    v[s.u_slot(1, 1).unwrap()] = 5.0;
+    assert!((s.top(0.0, &mut v) - 2.0).abs() < 1e-12);
+}
+
+#[test]
+fn time_mixed_derivatives_make_it_implicit() {
+    // BBM: u_t + u_x + u u_x - u_{xxt} = 0.
+    let (s, _) = sim(&[
+        "u_{t}+u_{x}+uu_{x}-u_{xxt}=0",
+        "u\\left(x,0\\right)=e^{-x^{2}}",
+    ]);
+    assert!(s.implicit());
+    let tops = s.top_slots();
+    assert_eq!(tops.len(), 2);
+    let mut v = PdeSim::values(0.0, 0.0);
+    v[s.u_slot(0, 0).unwrap()] = 2.0;
+    v[s.u_slot(1, 0).unwrap()] = 1.0;
+    let ks: Vec<usize> = tops.iter().map(|t| t.0).collect();
+    let mut c = [0.0; 2];
+    let c0 = s.affine(0.0, &mut v, &ks, &mut c);
+    // c0 = u_x + u u_x = 3; u_t's coefficient 1, u_xxt's -1.
+    assert!((c0 - 3.0).abs() < 1e-12);
+    assert!(
+        (c[0] - 1.0).abs() < 1e-12 && (c[1] + 1.0).abs() < 1e-12,
+        "{c:?}"
+    );
+}
+
+#[test]
+fn mixed_time_and_space_in_a_wave_equation() {
+    // Kelvin–Voigt damping u_{xxt} beside u_tt, and u_{xyt} in the plane.
+    let (s, _) = sim(&[
+        "u_{tt}=u_{xx}+0.1u_{xxt}+u_{xyt}",
+        "u\\left(x,y,0\\right)=e^{-x^{2}-y^{2}}",
+    ]);
+    assert_eq!((s.dims, s.order), (2, 2));
+    assert!(!s.implicit());
+    use graph_expr::pdesim::{Deriv, Field};
+    let ut = |x, y| {
+        s.slot(Deriv {
+            field: Field::Ut,
+            x,
+            y,
+        })
+    };
+    assert!(ut(2, 0).is_some() && ut(1, 1).is_some());
+}
+
+#[test]
+fn polar_mixed_derivative_is_read() {
+    let (s, _) = sim(&["u_{t}=u_{rr}+u_{r\\theta}", "u\\left(1,\\theta,t\\right)=0"]);
+    assert!(s.polar && s.dims == 2);
+    assert!(s.u_slot(1, 1).is_some());
+}
+
+#[test]
+fn too_many_space_derivatives_say_so() {
+    let out = rows(&["u_{t}=u_{xxxyy}", "u\\left(x,y,0\\right)=0"]);
+    assert!(
+        out[0].error.as_deref().unwrap().contains("4 times"),
+        "{:?}",
+        out[0].error
+    );
 }

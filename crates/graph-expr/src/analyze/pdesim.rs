@@ -12,6 +12,12 @@
 //! - `u(0,t) = a(t)` holds an end at a value; `u_x(0,t) = b(t)` sets its
 //!   slope; `u(-π,t) = u(π,t)` joins the two ends (periodic).
 //!
+//! Space derivatives up to fourth order are read, mixed ones (u_xy,
+//! u_xxyy, u_rθ) included, and so are derivatives mixing time and space
+//! (u_xt, u_xyt, u_xxt): of u_t in a second-order equation they are
+//! simply read, and of the derivative the equation is solved for they make
+//! each step solve for it over the whole grid.
+//!
 //! The ends on each axis give the region simulated. An axis with no ends
 //! runs from -10 to 10 with free (zero-slope) ends.
 //!
@@ -27,44 +33,38 @@
 use super::*;
 
 /// What a simulation's equation reads: x, y and t as the graph variables,
-/// then u and its derivatives as extra values. [`TOP`] holds the time
-/// derivative the equation is solved for (u_t, or u_tt for second order).
+/// then u and its derivatives as extra values, one per [`Deriv`] in
+/// [`PdeSim::reads`] (the first always the top time derivative).
 pub mod slot {
     use crate::compile::Arg;
     pub const X: Arg = Arg::X;
     pub const Y: Arg = Arg::Y;
     pub const T: Arg = Arg::Z;
-    pub const U: Arg = Arg::Extra(0);
-    pub const UT: Arg = Arg::Extra(1);
-    pub const UX: Arg = Arg::Extra(2);
-    pub const UXX: Arg = Arg::Extra(3);
-    pub const UY: Arg = Arg::Extra(4);
-    pub const UYY: Arg = Arg::Extra(5);
-    pub const UXY: Arg = Arg::Extra(6);
-    pub const UXXX: Arg = Arg::Extra(7);
-    pub const UXXXX: Arg = Arg::Extra(8);
-    pub const UYYY: Arg = Arg::Extra(9);
-    pub const UYYYY: Arg = Arg::Extra(10);
-    pub const TOP: Arg = Arg::Extra(11);
 }
 
-/// The space derivatives a simulation can read, by the letters
-/// differentiated by (sorted), with the extra value each is in. The
-/// values passed to [`Program::eval_n`] are y, t, then these in order of
-/// their slots: u, u_t, u_x, u_xx, u_y, u_yy, u_xy, u_xxx, u_xxxx, u_yyy,
-/// u_yyyy, then the top time derivative.
-pub const SPACE_KEYS: [(&str, Arg); 10] = [
-    ("x", slot::UX),
-    ("xx", slot::UXX),
-    ("y", slot::UY),
-    ("yy", slot::UYY),
-    ("xy", slot::UXY),
-    ("xxx", slot::UXXX),
-    ("xxxx", slot::UXXXX),
-    ("yyy", slot::UYYY),
-    ("yyyy", slot::UYYYY),
-    ("", slot::U),
-];
+/// Which field a derivative is taken of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Field {
+    /// u itself.
+    U,
+    /// u_t, in a second-order equation (where it is stepped beside u).
+    Ut,
+    /// The top time derivative the equation is solved for: u_t, or u_tt
+    /// in a second-order equation.
+    Top,
+}
+
+/// A derivative the equation reads: of `field`, `x` times in x (r) and
+/// `y` times in y (θ). Field::U with 0 and 0 is u itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Deriv {
+    pub field: Field,
+    pub x: u8,
+    pub y: u8,
+}
+
+/// The most times a simulation differentiates in space, x and y together.
+pub const MAX_SPACE_ORDER: usize = 4;
 
 /// How many values [`Program::eval_n`] takes for a simulation's equation.
 pub const VALUES: usize = 14;
@@ -127,8 +127,9 @@ pub struct PdeSim {
     pub domain: [[f64; 2]; 2],
     /// The edges: low x, high x, low y, high y.
     pub sides: [Side; 4],
-    /// Which space derivatives the equation reads, by [`SPACE_KEYS`].
-    pub needs: [bool; 10],
+    /// What the equation reads after y and t, in order: the top time
+    /// derivative first, then the rest.
+    pub reads: Vec<Deriv>,
     /// Set when no row gives the starting shape, so it starts from 0.
     pub no_start: bool,
 }
@@ -639,28 +640,11 @@ fn read(
         ));
     }
     for k in &keys {
-        if k.contains('t') && k.len() > k.matches('t').count() {
+        let space = k.matches(['x', 'y']).count();
+        if space > MAX_SPACE_ORDER {
             return Err(fail(format!(
-                "Simulations can't step mixed derivatives in time and space, like {unknown}_{{{}}}",
+                "Simulations differentiate up to {MAX_SPACE_ORDER} times in space, not {unknown}_{{{}}}",
                 shown_key(k)
-            )));
-        }
-        let space = k.replace('t', "");
-        if !space.is_empty() && !SPACE_KEYS.iter().any(|(s, _)| *s == space) {
-            return Err(fail(if polar {
-                format!(
-                    "Polar simulations can read u_r to u_rrrr and u_θ to u_θθθθ, not {unknown}_{{{}}}",
-                    shown_key(k)
-                )
-            } else {
-                format!(
-                    "Simulations can read u_x to u_xxxx, u_y to u_yyyy and u_xy, not {unknown}_{k}"
-                )
-            }));
-        }
-        if polar && space == "xy" {
-            return Err(fail(format!(
-                "Polar simulations can't read the mixed derivative {unknown}_{{rθ}} yet"
             )));
         }
     }
@@ -722,40 +706,80 @@ fn read(
     };
     let l = crate::units::rewrite(l.clone(), &mut swap);
     let r = crate::units::rewrite(r.clone(), &mut swap);
-    let top = if order == 2 { "tt" } else { "t" };
-    let mut names: Vec<(String, Arg)> = vec![
-        ("x".into(), slot::X),
-        ("y".into(), slot::Y),
-        ("t".into(), slot::T),
-        (mark(top), slot::TOP),
-    ];
-    if order == 2 {
-        names.push((mark("t"), slot::UT));
-    }
-    for (k, a) in SPACE_KEYS {
-        names.push((mark(k), a));
-    }
-    let both = Expr::Sub(Box::new(l), Box::new(r));
-    let equation = match program(env, &both, &names, &mut missing) {
-        Ok(p) => p,
-        Err(m) => return Err((m, missing)),
+    // Every derivative read, the top time derivative first.
+    let deriv_of = |k: &str| {
+        let c = k.matches('t').count();
+        let field = if c == order {
+            Field::Top
+        } else if c == 1 {
+            Field::Ut
+        } else {
+            Field::U
+        };
+        Deriv {
+            field,
+            x: k.matches('x').count() as u8,
+            y: k.matches('y').count() as u8,
+        }
     };
-    let mut needs = [false; 10];
-    for (i, (k, _)) in SPACE_KEYS.iter().enumerate() {
-        needs[i] = keys.iter().any(|key| key == k);
-    }
+    let key_of_deriv = |d: &Deriv| -> String {
+        let c = match d.field {
+            Field::Top => order,
+            Field::Ut => 1,
+            Field::U => 0,
+        };
+        format!(
+            "{}{}{}",
+            "x".repeat(d.x as usize),
+            "y".repeat(d.y as usize),
+            "t".repeat(c)
+        )
+    };
+    let top = Deriv {
+        field: Field::Top,
+        x: 0,
+        y: 0,
+    };
+    let mut reads = vec![top];
+    let mut more: Vec<Deriv> = keys.iter().map(|k| deriv_of(k)).collect();
     if laplacian {
-        needs[1] = true;
-        needs[3] = dims == 2;
-        needs[0] |= polar;
+        more.push(deriv_of("xx"));
+        if dims == 2 {
+            more.push(deriv_of("yy"));
+        }
+        if polar {
+            more.push(deriv_of("x"));
+        }
     }
-    if dims == 1 && needs[2..5].iter().chain(&needs[7..9]).any(|n| *n) {
+    more.sort();
+    more.dedup();
+    reads.extend(more.into_iter().filter(|d| *d != top));
+    if dims == 1 && reads.iter().any(|d| d.y > 0) {
         return Err(fail(if polar {
             "Derivatives in θ need u(r,θ,t)".into()
         } else {
             "Derivatives in y need u(x,y,t) in the plane".into()
         }));
     }
+    if reads.len() > crate::compile::MAX_EXTRA {
+        return Err(fail(format!(
+            "A simulation can read at most {} different derivatives of {unknown}",
+            crate::compile::MAX_EXTRA
+        )));
+    }
+    let mut names: Vec<(String, Arg)> = vec![
+        ("x".into(), slot::X),
+        ("y".into(), slot::Y),
+        ("t".into(), slot::T),
+    ];
+    for (k, d) in reads.iter().enumerate() {
+        names.push((mark(&key_of_deriv(d)), Arg::Extra(k as u8)));
+    }
+    let both = Expr::Sub(Box::new(l), Box::new(r));
+    let equation = match program(env, &both, &names, &mut missing) {
+        Ok(p) => p,
+        Err(m) => return Err((m, missing)),
+    };
 
     // The other rows' conditions.
     let mut says = Vec::new();
@@ -974,7 +998,7 @@ fn read(
         t0,
         domain,
         sides,
-        needs,
+        reads,
         no_start,
     };
     if let Err(m) = sim.check_linear() {
@@ -1051,10 +1075,45 @@ impl PdeSim {
         v
     }
 
+    /// Where `d` sits in the values the equation reads, if it reads it.
+    pub fn slot(&self, d: Deriv) -> Option<usize> {
+        self.reads.iter().position(|r| *r == d).map(|k| 2 + k)
+    }
+
+    /// Where u's derivative `x` times in x and `y` in y sits, if read.
+    pub fn u_slot(&self, x: u8, y: u8) -> Option<usize> {
+        self.slot(Deriv {
+            field: Field::U,
+            x,
+            y,
+        })
+    }
+
+    /// Where the top time derivative's own values sit: the top time
+    /// derivative itself, then each of its space derivatives read.
+    pub fn top_slots(&self) -> Vec<(usize, Deriv)> {
+        self.reads
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.field == Field::Top)
+            .map(|(k, d)| (2 + k, *d))
+            .collect()
+    }
+
+    /// Whether the equation reads space derivatives of the top time
+    /// derivative, as u_t - u_{xxt} = …, so each step solves for it over
+    /// the whole grid at once rather than point by point.
+    pub fn implicit(&self) -> bool {
+        self.reads
+            .iter()
+            .any(|d| d.field == Field::Top && d.x + d.y > 0)
+    }
+
     /// The top time derivative where the equation holds, given the other
-    /// values (its own place in `values` is overwritten).
+    /// values (its own place in `values` is overwritten). For an equation
+    /// that isn't [`implicit`](Self::implicit).
     pub fn top(&self, x: f64, values: &mut [f64; VALUES]) -> f64 {
-        const AT: usize = VALUES - 1;
+        const AT: usize = 2;
         values[AT] = 0.0;
         let f0 = self.equation.eval_n(x, values);
         values[AT] = 1.0;
@@ -1062,10 +1121,34 @@ impl PdeSim {
         -f0 / (f1 - f0)
     }
 
+    /// The equation as c₀ + Σ cₖ·(top derivative k): c₀ with each of the
+    /// top derivatives at 0, then each cₖ, given the other values (the top
+    /// places in `values` are overwritten). `out` holds one cₖ per entry
+    /// of [`top_slots`](Self::top_slots).
+    pub fn affine(
+        &self,
+        x: f64,
+        values: &mut [f64; VALUES],
+        tops: &[usize],
+        out: &mut [f64],
+    ) -> f64 {
+        for &k in tops {
+            values[k] = 0.0;
+        }
+        let f0 = self.equation.eval_n(x, values);
+        for (n, &k) in tops.iter().enumerate() {
+            values[k] = 1.0;
+            out[n] = self.equation.eval_n(x, values) - f0;
+            values[k] = 0.0;
+        }
+        f0
+    }
+
     /// Fails when the equation can't be solved for its time derivative:
     /// it must appear on its own, not squared or inside a function.
     fn check_linear(&self) -> Result<(), String> {
-        const AT: usize = VALUES - 1;
+        let tops: Vec<usize> = self.top_slots().iter().map(|(k, _)| *k).collect();
+        let end = 2 + self.reads.len();
         let mut seen = false;
         for trial in 0..6 {
             let s = |k: usize| ((trial * 7 + k * 13) % 17) as f64 / 17.0 * 1.6 - 0.8;
@@ -1074,13 +1157,17 @@ impl PdeSim {
                     + (self.domain[1][1] - self.domain[1][0]) * (0.2 + 0.1 * trial as f64),
                 self.t0,
             );
-            for (k, item) in v.iter_mut().enumerate().take(AT).skip(2) {
+            for (k, item) in v.iter_mut().enumerate().take(end).skip(2) {
                 *item = s(k);
             }
             let x = self.domain[0][0]
                 + (self.domain[0][1] - self.domain[0][0]) * (0.3 + 0.07 * trial as f64);
+            // Along a line through the top derivatives' values it must be
+            // a straight line.
             let at = |w: f64, v: &mut [f64; VALUES]| {
-                v[AT] = w;
+                for (n, &k) in tops.iter().enumerate() {
+                    v[k] = w * (1.0 + 0.37 * n as f64);
+                }
                 self.equation.eval_n(x, v)
             };
             let (f0, f1, f2) = (at(0.0, &mut v), at(1.0, &mut v), at(2.0, &mut v));
