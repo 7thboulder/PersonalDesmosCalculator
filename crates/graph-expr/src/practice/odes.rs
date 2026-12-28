@@ -147,10 +147,18 @@ fn separable_root(r: &mut Rng) -> Done {
         .text(format!("with $y(0)={y0}$. Find $y({a})$."))
         .hint("Separate the variables: $y\\ dy=" .to_string() + &format!("{kx}\\ dx$."))
         .hint("Integrate both sides, then use $y(0)$ to find the constant. Take the positive root, since $y(0)>0$.")
+        .idea("The right side is a function of $x$ times a function of $y$, so the equation is separable: move every $y$ to the side with $dy$ and every $x$ to the side with $dx$, then integrate each side in its own variable. The initial condition fixes the one constant of integration, and also says which square root to take.")
         .step("Separate and integrate.", format!("\\int y\\ dy=\\int {kx}\\ dx\\Rightarrow\\frac{{y^{{2}}}}{{2}}={}+C", Q::new(k as i128, 2).times("x^{2}")))
+        .why(format!("Multiply both sides by $y\\,dx$: $y\\,dy={kx}\\,dx$. One constant is enough, because constants from both sides combine into one."))
         .step(format!("$y(0)={y0}$ gives the constant."), format!("y^{{2}}={}x^{{2}}+{}", if k == 1 { String::new() } else { k.to_string() }, y0 * y0))
+        .why(format!("At $x=0$: $\\frac{{{y0}^{{2}}}}{{2}}=0+C$, so $C=\\frac{{{}}}{{2}}$; multiplying by $2$ clears the halves.", y0 * y0))
         .step("Take the positive root.", format!("y={sol}"))
-        .step(format!("Put in $x={a}$."), format!("y\\left({a}\\right)={}", ans.latex()));
+        .why(format!("Both $\\pm\\sqrt{{\\ }}$ solve $y^{{2}}=\\dots$, but only the $+$ branch passes through $y(0)={y0}>0$."))
+        .step(format!("Put in $x={a}$."), format!("y\\left({a}\\right)={}", ans.latex()))
+        .verify(
+            "Put the solution back in: $y'=\\frac{kx}{\\sqrt{\\dots}}=\\frac{kx}{y}$, so the equation holds.",
+            format!("y'={}\\cdot\\frac{{x}}{{{sol}}}=\\frac{{{kx}}}{{y}}", if k == 1 { String::new() } else { k.to_string() }).replace("{}\\cdot", ""),
+        );
     let defs = vec![format!("Y\\left(x\\right)={sol}")];
     residuals(
         &mut p,
@@ -186,6 +194,7 @@ fn separable_y2(r: &mut Rng) -> Done {
             .text(format!("and find $y({a})$."))
             .hint("Separate: $\\frac{dy}{y^{2}}=".to_string() + &format!("{kx}\\ dx$."))
             .hint("$\\int y^{-2}dy=-\\frac{1}{y}$.")
+            .idea("$y'=kxy^{2}$ is separable: divide by $y^{2}$ and integrate. Solutions of $y'\\propto y^{2}$ can blow up in finite time, because the faster $y$ grows the faster it is pushed; that shows up as the denominator reaching $0$.")
             .step(
                 "Separate and integrate.",
                 format!(
@@ -193,13 +202,19 @@ fn separable_y2(r: &mut Rng) -> Done {
                     Q::new(k as i128, 2).times("x^{2}")
                 ),
             )
+            .why("$\\int y^{-2}dy=\\frac{y^{-1}}{-1}=-\\frac{1}{y}$, by the power rule for integrals.")
             .step(
                 format!("$y(0)={y0}$ gives $C={}$.", Q::new(-1, y0 as i128).latex()),
                 format!("y={sol}"),
             )
+            .why("Solve $-\\frac{1}{y}=\\dots$ for $y$: flip both sides and change the sign.")
             .step(
                 format!("Put in $x={a}$."),
                 format!("y\\left({a}\\right)={}", ans.latex()),
+            )
+            .verify(
+                "Put the solution back in: differentiating $\\frac{1}{D(x)}$ gives $-\\frac{D'}{D^{2}}=kx\\cdot y^{2}$.",
+                format!("y\\left(0\\right)={y0},\\ y\\left({a}\\right)={}", ans.latex()),
             );
         let defs = vec![format!("Y\\left(x\\right)={sol}")];
         // Sample points inside [0, a] where the solution exists.
@@ -248,6 +263,7 @@ fn linear_const(r: &mut Rng) -> Done {
             eq.latex(),
             q(-pp).times("x")
         ))
+        .idea("A first-order linear equation $y'+py=q$ becomes one derivative after multiplying by the integrating factor $e^{px}$, because $(e^{px}y)'=e^{px}(y'+py)$. With constant $p$ and $q$ the answer is the equilibrium $\\frac{q}{p}$ plus a term that decays (or grows) like $e^{-px}$.")
         .step(
             format!(
                 "Multiply by $e^{{{}}}$; the left side is a product's derivative.",
@@ -259,10 +275,12 @@ fn linear_const(r: &mut Rng) -> Done {
                 q(pp).times("x")
             ),
         )
+        .why("Product rule backwards: $(e^{px}y)'=pe^{px}y+e^{px}y'$, which is exactly the left side times $e^{px}$.")
         .step(
             "Integrate and divide.",
             format!("y={}+Ce^{{{}}}", eq.latex(), q(-pp).times("x")),
         )
+        .why(format!("$\\int {qq}e^{{px}}dx=\\frac{{{qq}}}{{p}}e^{{px}}+C$; dividing by $e^{{px}}$ leaves the constant $\\frac{{{qq}}}{{{pp}}}$ plus $Ce^{{-px}}$."))
         .step(
             format!("$y(0)={y0}$ gives $C={}$.", c.latex()),
             format!("y={sol}"),
@@ -270,6 +288,10 @@ fn linear_const(r: &mut Rng) -> Done {
         .step(
             format!("Put in $x={a}$."),
             format!("y\\left({a}\\right)={}", ans.latex()),
+        )
+        .verify(
+            format!("Equilibrium check: $y={}$ makes $y'=0$, and then ${}\\cdot{}={qq}$.", eq.latex(), pp, eq.paren()),
+            format!("y\\left(0\\right)={}+{}={y0}", eq.latex(), c.paren()),
         );
     let defs = vec![format!("Y\\left(x\\right)={sol}")];
     residuals(
@@ -320,14 +342,17 @@ fn cooling(r: &mut Rng) -> Done {
         "$T(t)={room}+{gap0}e^{{-kt}}$, and $e^{{-{t1}k}}={}$.",
         ratio.latex()
     ))
+    .idea("Newton's law says the gap to room temperature, $T-T_{room}$, shrinks at a rate proportional to itself, so the gap decays exponentially. Exponential decay multiplies by the same factor in every equal time step. You don't even need $k$: one measurement gives the factor per interval, and later times reuse it.")
     .step(
         "Solve the equation: the gap to room temperature decays exponentially.",
         format!("T\\left(t\\right)={room}+{gap0}e^{{-kt}}"),
     )
+    .why(format!("With $G=T-{room}$, $G'=-kG$, so $G=G_0e^{{-kt}}$ and $G_0={}-{room}={gap0}$.", room + gap0))
     .step(
         format!("At $t={t1}$: ${gap0}e^{{-{t1}k}}={gap1}$."),
         format!("e^{{-{t1}k}}={}", ratio.latex()),
     )
+    .why(format!("The gap went from ${gap0}$ to ${gap1}$, so it was multiplied by $\\frac{{{gap1}}}{{{gap0}}}$."))
     .step(
         format!(
             "${}$ minutes is {mult} times as long, so the factor is used {mult} times.",
@@ -339,6 +364,10 @@ fn cooling(r: &mut Rng) -> Done {
             ratio.latex(),
             ans.latex()
         ),
+    )
+    .verify(
+        format!("Sense check: the temperature keeps falling towards {room}°C but never below it."),
+        format!("{room}<{}<{}", ans.latex(), room + gap1),
     );
     let k = format!(
         "\\frac{{\\ln\\left({}\\right)}}{{{t1}}}",
@@ -382,14 +411,17 @@ fn half_life(r: &mut Rng) -> Done {
     ))
     .hint("$A(t)=A_0e^{-kt}$, and the half-life $h$ has $e^{-kh}=\\frac{1}{2}$.")
     .hint("So $A(t)=A_0\\left(\\frac{1}{2}\\right)^{t/h}$.")
+    .idea("Decay at a rate proportional to the amount is exponential decay. The half-life is the time for the amount to halve, so after $t$ years the amount has been halved $\\frac{t}{h}$ times. A non-whole number of half-lives gives a square root.")
     .step(
         "Solve the equation.",
         format!("A\\left(t\\right)={m}e^{{-kt}}"),
     )
+    .why("$A'=-kA$ says the relative rate $\\frac{A'}{A}$ is constant, which is what exponentials do.")
     .step(
         format!("The half-life gives $e^{{-{half}k}}=\\frac{{1}}{{2}}$."),
         format!("A\\left(t\\right)={m}\\left(\\frac{{1}}{{2}}\\right)^{{\\frac{{t}}{{{half}}}}}"),
     )
+    .why(format!("$e^{{-kt}}=\\left(e^{{-{half}k}}\\right)^{{t/{half}}}=\\left(\\frac{{1}}{{2}}\\right)^{{t/{half}}}$."))
     .step(
         format!(
             "Put in $t={t}$: the power is ${}$.",
@@ -400,6 +432,10 @@ fn half_life(r: &mut Rng) -> Done {
             Q::new(n as i128, 2).latex(),
             ans.latex()
         ),
+    )
+    .verify(
+        format!("Sense check: after {t} years, {} half-lives have passed, so the amount is between ${m}\\cdot 2^{{-{}}}$ and ${m}\\cdot 2^{{-{}}}$.", Q::new(n as i128, 2).latex().replace("$",""), (n + 1) / 2, n / 2),
+        format!("A\\left({t}\\right)\\approx {}", super::kit::dec(ans.value())),
     );
     let k = format!("\\frac{{\\ln\\left(2\\right)}}{{{half}}}");
     let defs = vec![format!("A\\left(t\\right)={m}e^{{-{k}t}}")];
@@ -491,10 +527,12 @@ fn distinct(r: &mut Rng) -> Done {
             q(r1).times("x"),
             q(r2).times("x")
         ))
+        .idea("Linear equations with constant coefficients have exponential solutions: putting $y=e^{rx}$ in turns every derivative into a factor of $r$, so the differential equation becomes the quadratic $r^{2}+br+c=0$. Two different roots give two independent solutions, and the two conditions fix how much of each.")
         .step(
             "The characteristic equation and its roots.",
             format!("r^{{2}}{}=0\\Rightarrow r={r1},\\ {r2}", poly_tail(b, c)),
         )
+        .why(format!("$y'=re^{{rx}}$ and $y''=r^{{2}}e^{{rx}}$; dividing out $e^{{rx}}\\neq 0$ leaves the quadratic. It factors as $(r-{})(r-{})$.", Q::int(r1).paren(), Q::int(r2).paren()))
         .step(
             "The conditions give two equations for the constants.",
             format!(
@@ -504,6 +542,7 @@ fn distinct(r: &mut Rng) -> Done {
             )
             .replace("1c_1", "c_1"),
         )
+        .why("At $x=0$ every exponential is $1$, so $y(0)=c_1+c_2$, and $y'(0)$ weights each constant by its root.")
         .step(
             format!("Solve: $c_1={}$, $c_2={}$.", c1.latex(), c2.latex()),
             format!("y={sol}"),
@@ -511,6 +550,10 @@ fn distinct(r: &mut Rng) -> Done {
         .step(
             "Put in $x=1$.",
             format!("y\\left(1\\right)={}", ans.latex()),
+        )
+        .verify(
+            "Each exponential solves the equation on its own because its exponent is a root, so any combination does too.",
+            format!("y\\left(0\\right)={}+{}={y0}", c1.latex(), c2.paren()),
         );
     let defs = vec![format!("Y\\left(x\\right)={sol}")];
     residuals(&mut p, &defs, &residual2(b, c, "0"));
@@ -562,6 +605,7 @@ fn repeated(r: &mut Rng) -> Done {
             "With a double root $r={rr}$, $y=\\left(c_1+c_2x\\right)e^{{{}}}$.",
             q(rr).times("x")
         ))
+        .idea("When the characteristic equation has a double root $r$, the exponential $e^{rx}$ gives only one solution. The second one is $xe^{rx}$: the double root makes both the quadratic and its derivative vanish at $r$, which is exactly what $xe^{rx}$ needs. This is the critically damped case.")
         .step(
             "The characteristic equation.",
             format!(
@@ -570,6 +614,12 @@ fn repeated(r: &mut Rng) -> Done {
                 shift("r", q(-rr))
             ),
         )
+        .why(format!("The equation is a perfect square, so $r={rr}$ is a double root."))
+        .step(
+            "Write the general solution with $xe^{rx}$ as the second solution.",
+            format!("y=\\left(c_1+c_2x\\right)e^{{{}}}", q(rr).times("x")),
+        )
+        .why("Check $xe^{rx}$: its derivatives are $(1+rx)e^{rx}$ and $(2r+r^{2}x)e^{rx}$, and putting them in leaves $(r^{2}+br+c)x+(2r+b)$, both $0$ for a double root.")
         .step(
             format!(
                 "$y(0)={y0}$ gives $c_1={y0}$; $y'(0)=c_2+{}c_1={d0}$ gives $c_2={}$.",
@@ -581,6 +631,10 @@ fn repeated(r: &mut Rng) -> Done {
         .step(
             "Put in $x=1$.",
             format!("y\\left(1\\right)={}", ans.latex()),
+        )
+        .verify(
+            "At $x=1$ the bracket is $c_1+c_2$, times $e^{r}$.",
+            format!("y\\left(1\\right)=\\left({}{}\\right)e^{{{rr}}}", c1.latex(), signed(c2.latex())),
         );
     let defs = vec![format!("Y\\left(x\\right)={sol}")];
     residuals(&mut p, &defs, &residual2(b, c, "0"));
@@ -629,17 +683,24 @@ fn complex_roots(r: &mut Rng) -> Done {
         .hint(format!(
             "Then $y=e^{{\\alpha x}}\\left(c_1\\cos\\beta x+c_2\\sin\\beta x\\right)$ with $\\alpha={al}$, $\\beta={be}$."
         ))
+        .idea("When the characteristic equation has complex roots $\\alpha\\pm\\beta i$, the solutions $e^{(\\alpha\\pm\\beta i)x}$ are complex, but by Euler's formula their real and imaginary parts, $e^{\\alpha x}\\cos\\beta x$ and $e^{\\alpha x}\\sin\\beta x$, are real solutions. The motion oscillates with angular frequency $\\beta$ inside an envelope $e^{\\alpha x}$.")
         .step(
             "Roots of the characteristic equation.",
             format!("r^{{2}}{}=0\\Rightarrow r={}", poly_tail(b, c), if al == 0 { format!("\\pm {}i", if be == 1 { String::new() } else { be.to_string() }) } else { format!("{al}\\pm {}i", if be == 1 { String::new() } else { be.to_string() }) }),
         )
+        .why(format!("Quadratic formula: the discriminant is ${}^{{2}}-4\\cdot{c}={}<0$, so the roots are $\\alpha\\pm\\beta i$ with $\\alpha=-\\frac{{b}}{{2}}={al}$.", q(b).paren(), b * b - 4 * c))
         .step(
             format!("$y(0)={y0}$ gives $c_1={y0}$; $y'(0)={al}c_1+{be}c_2={d0}$ gives $c_2={}$.", c2.latex()),
             format!("y={sol}"),
         )
+        .why("At $x=0$, $\\cos 0=1$ and $\\sin 0=0$, so only $c_1$ survives in $y(0)$. Differentiating with the product rule gives $y'(0)=\\alpha c_1+\\beta c_2$.")
         .step(
             format!("At $x={at}$, $\\cos({be}x)=0$ and $\\sin({be}x)=1$."),
             format!("y\\left({at}\\right)={}", ans.latex()),
+        )
+        .verify(
+            format!("At $x={at}$ the angle is ${be}x=\\frac{{\\pi}}{{2}}$, so only the sine term counts, times $e^{{\\alpha x}}$."),
+            format!("y\\left({at}\\right)={}e^{{{al}\\cdot{at}}}", c2.latex()),
         );
     let defs = vec![format!("Y\\left(x\\right)={sol}")];
     residuals(&mut p, &defs, &residual2(b, c, "0"));
@@ -691,16 +752,23 @@ fn undetermined(r: &mut Rng) -> Done {
         .text(format!("with $y(0)={y0}$ and $y'(0)={d0}$, and find $y(1)$."))
         .hint(format!("Try a particular solution $y_p=A{ekx}$."))
         .hint(format!("Putting it in gives $A\\left({den}\\right)={amp}$. Then add the homogeneous solution, with roots ${r1}$ and ${r2}$."))
+        .idea("The general solution is one particular solution plus every solution of the homogeneous equation. An exponential right side $e^{kx}$ suggests a guess $y_p=Ae^{kx}$, since derivatives of $e^{kx}$ are multiples of itself. That works as long as $k$ isn't a root of the characteristic equation.")
         .step(
             format!("Try $y_p=A{ekx}$: $A\\left({}^{{2}}{}{}\\right)={amp}$.", q(k).paren(), signed(format!("{}\\cdot{}", b, q(k).paren())), signed(c.to_string())),
             format!("y_p={}", term(a_p, k)),
         )
+        .why(format!("Putting $Ae^{{kx}}$ in multiplies it by $k^{{2}}+bk+c={den}$, which is not $0$ because ${k}$ isn't a root; so $A=\\frac{{{amp}}}{{{den}}}$."))
         .step(
             format!("The homogeneous equation has roots ${r1}$ and ${r2}$."),
             format!("y=c_1{}+c_2{}+{}", exp_x(r1), exp_x(r2), term(a_p, k)),
         )
+        .why("Add the homogeneous solutions so there are two constants for the two conditions. Fit the constants to the conditions only after adding $y_p$.")
         .step(format!("The conditions give $c_1={}$, $c_2={}$.", c1.latex(), c2.latex()), format!("y={sol}"))
-        .step("Put in $x=1$.", format!("y\\left(1\\right)={}", ans.latex()));
+        .step("Put in $x=1$.", format!("y\\left(1\\right)={}", ans.latex()))
+        .verify(
+            "The particular part alone already balances the right side; the homogeneous part contributes $0$ to it.",
+            format!("y_p''{}={rhs}", signed(format!("{}y_p'", b)).replace("1y", "y") + &signed(format!("{}y_p", c))),
+        );
     let defs = vec![format!("Y\\left(x\\right)={sol}")];
     residuals(
         &mut p,
@@ -745,9 +813,16 @@ fn logistic(r: &mut Rng) -> Done {
         .text(format!("What is the population at $t={t}$?"))
         .hint("Separate with partial fractions: $\\frac{1}{P(1-P/K)}=\\frac{1}{P}+\\frac{1/K}{1-P/K}$.")
         .hint("The solution is $P=\\frac{K}{1+Ae^{-rt}}$; find $A$ from $P(0)$.")
+        .idea("Logistic growth is exponential at first, slows as $P$ nears the carrying capacity $K$, and levels off at $K$. The equation is separable; partial fractions split $\\frac{1}{P(1-P/K)}$ into $\\frac{1}{P}+\\frac{1/K}{1-P/K}$, and solving for $P$ gives an S-shaped curve.")
         .step("The logistic solution.", format!("P\\left(t\\right)=\\frac{{{cap}}}{{1+Ae^{{-{}}}}}", rate.times("t")))
+        .why("Integrating gives $\\ln\\frac{P}{K-P}=rt+c$; exponentiate and solve for $P$.")
         .step(format!("$P(0)={p0}$ gives $A=\\frac{{{cap}-{p0}}}{{{p0}}}={}$.", m.latex()), format!("P\\left(t\\right)=\\frac{{{cap}}}{{1+{}}}", m.times(&format!("e^{{-{}}}", rate.times("t")))))
-        .step(format!("Put in $t={t}$."), format!("P\\left({t}\\right)={answer}"));
+        .why("At $t=0$ the exponential is $1$, so $P(0)=\\frac{K}{1+A}$, and $A=\\frac{K-P_0}{P_0}$.")
+        .step(format!("Put in $t={t}$."), format!("P\\left({t}\\right)={answer}"))
+        .verify(
+            format!("Sense check: the answer lies between the start {p0} and the capacity {cap}."),
+            format!("P\\left({t}\\right)\\approx {}", super::kit::dec(value)),
+        );
     let defs = vec![format!(
         "P\\left(t\\right)=\\frac{{{cap}}}{{1+{}e^{{-{}t}}}}",
         m.paren(),
@@ -823,6 +898,7 @@ fn euler(r: &mut Rng) -> Done {
             .replace("+0m", "")
             .replace("+0=", "="),
         )
+        .idea("In $x^{2}y''+axy'+by=0$ each derivative comes with a matching power of $x$, so the equation doesn't change when $x$ is rescaled. That suggests power solutions $y=x^{m}$: each term becomes a multiple of $x^{m}$, and the ODE turns into a quadratic for $m$, the indicial equation. It is the same as the substitution $x=e^{s}$, which makes the equation constant-coefficient.")
         .step(
             "Put $y=x^{m}$ in: the indicial equation and its roots.",
             format!(
@@ -830,10 +906,12 @@ fn euler(r: &mut Rng) -> Done {
                 poly_tail(a - 1, b).replace('r', "m")
             ),
         )
+        .why("$xy'=mx^{m}$ and $x^{2}y''=m(m-1)x^{m}$, so dividing by $x^{m}$ leaves $m(m-1)+am+b=0$.")
         .step(
             "So $y=c_1x^{m_1}+c_2x^{m_2}$; the conditions at $x=1$ give the constants.",
             format!("c_1+c_2={y1},\\ {r1}c_1+{r2}c_2={d1}").replace("+-", "-"),
         )
+        .why("At $x=1$ every power is $1$, and $\\frac{d}{dx}x^{m}=mx^{m-1}$ is $m$ there. That's why the conditions are given at $x=1$ rather than at $0$.")
         .step(
             format!("$c_1={}$, $c_2={}$.", c1.latex(), c2.latex()),
             format!("y={sol}"),
@@ -841,6 +919,10 @@ fn euler(r: &mut Rng) -> Done {
         .step(
             "Put in $x=2$.",
             format!("y\\left(2\\right)={}", ans.latex()),
+        )
+        .verify(
+            "Each power solves the equation because its exponent is a root of the indicial equation.",
+            format!("y\\left(2\\right)={}\\cdot 2^{{{r1}}}{}\\cdot 2^{{{r2}}}={}", c1.paren(), signed(c2.paren()), ans.latex()),
         );
     let defs = vec![format!("Y\\left(x\\right)={sol}")];
     for x in ["0.6", "1.3", "2.2"] {
@@ -904,14 +986,17 @@ fn variation(r: &mut Rng) -> Done {
             "Use variation of parameters, or put $y=".to_string()
                 + &format!("{ex}u$: then $u''=\\frac{{{c}}}{{x^{{2}}}}$."),
         )
+        .idea("The left side has a double root $r=-a$, so $e^{-ax}$ and $xe^{-ax}$ solve the homogeneous equation. Writing $y=e^{-ax}u$ (an ansatz in the spirit of variation of parameters) cancels every $u$ and $u'$ term, because of the double root. What's left is $u''=$ something you can integrate twice.")
         .step(
             format!("Let $y={ex}u$. The equation becomes"),
             format!("u''=\\frac{{{c}}}{{x^{{2}}}}"),
         )
+        .why("$y'=e^{-ax}(u'-au)$ and $y''=e^{-ax}(u''-2au'+a^{2}u)$. Adding $2ay'+a^{2}y$ cancels everything except $e^{-ax}u''$, and the $e^{-ax}$ cancels with the right side.")
         .step(
             "Integrate twice.",
             format!("u={}+c_1x+c_2", q(-c).times("\\ln\\left(x\\right)")),
         )
+        .why(format!("$\\int\\frac{{{c}}}{{x^{{2}}}}dx=-\\frac{{{c}}}{{x}}+c_1$, then $\\int -\\frac{{{c}}}{{x}}dx=-{c}\\ln x$."))
         .step(
             format!(
                 "$y(1)=0$ and $y'(1)=0$ give $u(1)=0$, $u'(1)=0$: $c_1={c}$, $c_2={}$.",
@@ -922,6 +1007,10 @@ fn variation(r: &mut Rng) -> Done {
         .step(
             "Put in $x=e$, where $\\ln e=1$.",
             format!("y\\left(e\\right)={answer}"),
+        )
+        .verify(
+            "Check the conditions: at $x=1$, $x-1-\\ln x=0$, and its derivative $1-\\frac{1}{x}$ is $0$ too.",
+            format!("u\\left(1\\right)={c}\\left(1-1-0\\right)=0"),
         );
     let defs = vec![format!("Y\\left(x\\right)={sol}")];
     for x in ["1.4", "2", "2.6"] {
@@ -1047,12 +1136,14 @@ fn system(r: &mut Rng) -> Done {
         .text(format!("with $x(0)={x0}$, $y(0)={y0}$, and find ${ask}$."))
         .hint("Find the eigenvalues and eigenvectors of the matrix of coefficients.")
         .hint(format!("The eigenvalues are ${l1}$ and ${l2}$, with eigenvectors $({p11},{p21})$ and $({p12},{p22})$."))
+        .idea("For $\\vec{x}'=A\\vec{x}$, an eigenvector of $A$ doesn't change direction: along it the system is just $v'=\\lambda v$, which grows like $e^{\\lambda t}$. So write the starting point as a mix of eigenvectors; each part then grows by its own exponential, and adding them back gives the solution.")
         .step(
             "Eigenvalues of the coefficient matrix.",
             format!(
                 "\\det\\begin{{pmatrix}}{a11}-\\lambda&{a12}\\\\{a21}&{a22}-\\lambda\\end{{pmatrix}}=0\\Rightarrow\\lambda={l1},\\ {l2}"
             ),
         )
+        .why(format!("Trace ${}$ and determinant ${}$ give $\\lambda^{{2}}-{}\\lambda+{}=0$. The eigenvalues add to the trace and multiply to the determinant.", a11 + a22, a11 * a22 - a12 * a21, Q::int(a11 + a22).paren(), Q::int(a11 * a22 - a12 * a21).paren()))
         .step(
             "Write the start as a mix of the eigenvectors.",
             format!(
@@ -1061,8 +1152,14 @@ fn system(r: &mut Rng) -> Done {
                 signed(w2.to_string())
             ),
         )
+        .why("Solve the 2 by 2 linear system for the two weights. The eigenvectors are independent, so the weights are unique.")
         .step("Each eigenvector part grows by its own exponential.", format!("x={xs},\\ y={ys}"))
-        .step("Put in $t=1$.", format!("{ask}={}", ans.latex()));
+        .why("Each weight times its eigenvector times $e^{\\lambda t}$, added up; read off the $x$ and $y$ components.")
+        .step("Put in $t=1$.", format!("{ask}={}", ans.latex()))
+        .verify(
+            "At $t=0$ every exponential is $1$, so the solution starts where it should.",
+            format!("x\\left(0\\right)={x0},\\ y\\left(0\\right)={y0}"),
+        );
     let defs = vec![
         format!("X\\left(t\\right)={xs}"),
         format!("Y\\left(t\\right)={ys}"),
@@ -1136,10 +1233,17 @@ fn bernoulli(r: &mut Rng) -> Done {
             .text(format!("for $x\\geq 1$ with $y(1)={}$, and find $y(e)$.", y0.latex()))
             .hint("This is a Bernoulli equation: let $v=\\frac{1}{y}$.")
             .hint(format!("Then $v'-\\frac{{v}}{{x}}={}$, a linear equation with integrating factor $\\frac{{1}}{{x}}$.", -k))
+            .idea("A Bernoulli equation $y'+Py=Qy^{n}$ is not linear because of the $y^{n}$, but the substitution $v=y^{1-n}$ makes it linear. Here $n=2$, so $v=\\frac{1}{y}$. Then the linear equation is solved with an integrating factor, and the answer flipped back.")
             .step("Let $v=\\frac{1}{y}$, so $v'=-\\frac{y'}{y^{2}}$. Divide the equation by $-y^{2}$.", format!("v'-\\frac{{v}}{{x}}={}", -k))
+            .why("Dividing by $-y^{2}$: $-\\frac{y'}{y^{2}}=v'$, $-\\frac{y}{xy^{2}}=-\\frac{v}{x}$, and $-\\frac{ky^{2}}{y^{2}}=-k$.")
             .step("Multiply by $\\frac{1}{x}$ and integrate.", format!("\\left(\\frac{{v}}{{x}}\\right)'={}\\Rightarrow v=x\\left(C{}\\right)", Q::int(-k).times("\\frac{1}{x}"), signed(q(-k).times("\\ln\\left(x\\right)"))))
+            .why("The integrating factor for $v'-\\frac{v}{x}$ is $e^{-\\int\\frac{dx}{x}}=\\frac{1}{x}$, and $\\left(\\frac{v}{x}\\right)'=\\frac{v'}{x}-\\frac{v}{x^{2}}$.")
             .step(format!("$y(1)={}$ gives $C={}$.", y0.latex(), start.latex()), format!("y={sol}"))
-            .step("Put in $x=e$, where $\\ln e=1$.", format!("y\\left(e\\right)={}", ans.latex()));
+            .step("Put in $x=e$, where $\\ln e=1$.", format!("y\\left(e\\right)={}", ans.latex()))
+            .verify(
+            "At $x=1$, $\\ln 1=0$, so $y(1)=\\frac{1}{C}$, as required.",
+            format!("y\\left(1\\right)=\\frac{{1}}{{{}}}={}", start.latex(), y0.latex()),
+        );
         let defs = vec![format!("Y\\left(x\\right)={sol}")];
         for x in ["1.2", "1.8", "2.5"] {
             p.checks(

@@ -2675,6 +2675,48 @@ mod tests {
     }
 
     #[test]
+    fn paused_simulations_follow_the_box_when_it_pans_or_zooms() {
+        // A PDE surface (and a PDE curve) is drawn in the box's own
+        // coordinates, so a new range needs a new mesh even while the
+        // simulation stands still; otherwise the old picture rides along
+        // with the camera.
+        for (latex, surface) in [("u_{t}=u_{xx}+u_{yy}", true), ("u_{t}=u_{xx}", false)] {
+            let mut engine = Engine {
+                mode: Mode::ThreeD,
+                ..Engine::default()
+            };
+            engine.update(&json!([
+                {"id": 1, "latex": latex, "sim": {"playing": false, "speed": 1}},
+                {"id": 2, "latex": "u\\left(x,0\\right)=e^{-x^{2}}"},
+            ]));
+            assert_eq!(engine.sims.len(), 1, "{latex} is simulated");
+            assert!(!engine.animating(), "it waits for Play");
+            let mut view = View3::new(400.0, 300.0);
+            let mut text = TextAtlas::empty();
+            let keys = |engine: &mut Engine, view: &View3, text: &mut TextAtlas| {
+                engine.with_frame_3d(view, 1.0, text, &[], |f, _, _| {
+                    if surface {
+                        f.surfaces_key
+                    } else {
+                        f.marks_key
+                    }
+                })
+            };
+            let first = keys(&mut engine, &view, &mut text);
+            assert_eq!(keys(&mut engine, &view, &mut text), first, "nothing moved");
+            view.zoom(2.0);
+            let zoomed = keys(&mut engine, &view, &mut text);
+            assert_ne!(zoomed, first, "{latex}: zooming redraws the simulation");
+            view.pan_px(30.0, 10.0);
+            assert_ne!(
+                keys(&mut engine, &view, &mut text),
+                zoomed,
+                "{latex}: panning too"
+            );
+        }
+    }
+
+    #[test]
     fn solids_have_a_fill_slider_that_reaches_solid() {
         let mut engine = Engine {
             mode: Mode::ThreeD,

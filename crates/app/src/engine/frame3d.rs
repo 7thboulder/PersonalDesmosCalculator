@@ -116,6 +116,14 @@ impl Engine {
         for g in &self.sims {
             let Ok(sim) = g.sim.lock() else { continue };
             sims_key = mix(mix(sims_key, sim.generation), sim.key);
+            // The mesh is made in the box's own coordinates and colors, so
+            // a paused simulation still needs a new one when the box pans
+            // or zooms, or its color changes; otherwise the old picture
+            // rides along with the camera.
+            let color = shown_color(g.color)
+                .iter()
+                .fold(0, |k, c| mix(k, c.to_bits() as u64));
+            sims_key = mix(mix(sims_key, range), color);
             if sim.spec.polar {
                 // A disk (or ring) lifted to z = u(r, θ).
                 let [r0, r1] = sim.spec.domain[0];
