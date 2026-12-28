@@ -1368,13 +1368,14 @@ mod tests {
         ]);
         let j1 = |x: f64| {
             // J1 by its series, plenty for x < 4.
-            (0..30).fold(0.0, |sum, k| {
-                let k = k as f64;
-                let term = (-1f64).powf(k) * (x / 2.0).powf(2.0 * k + 1.0)
-                    / ((1..=k as u64).product::<u64>() as f64
-                        * (1..=k as u64 + 1).product::<u64>() as f64);
-                sum + term
-            })
+            // Each term from the last: times -(x/2)² / (k (k+1)).
+            let mut term = x / 2.0;
+            let mut sum = term;
+            for k in 1..30 {
+                term *= -(x / 2.0).powi(2) / (k * (k + 1)) as f64;
+                sum += term;
+            }
+            sum
         };
         s.run_for(0.05);
         let decay = (-J1_ZERO * J1_ZERO * 0.05).exp();
