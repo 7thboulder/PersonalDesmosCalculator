@@ -2041,6 +2041,7 @@ impl Running {
                     self.run_script(&script);
                 }
             }
+            Some("practiceGraph") => self.practice_graph(&value),
             Some(t) if t.starts_with("practice") => {
                 // Making a problem or marking an answer runs the engine.
                 let msg = value.clone();
@@ -2462,6 +2463,46 @@ impl Running {
             settings: Default::default(),
         });
         self.run_script("window.engine.load([])");
+    }
+
+    /// A practice problem's graph or live simulation, in a new graph (after
+    /// asking to save the one open): `{ rows: [latex], threeD, range? }`.
+    fn practice_graph(&mut self, value: &serde_json::Value) {
+        if self.block_edit.is_some() {
+            self.end_block_edit(false);
+        }
+        if self.keep_changes() {
+            return;
+        }
+        self.blank_graph();
+        self.apply_space(Space {
+            three_d: value["threeD"] == true,
+            geometry: false,
+            physics: false,
+            view: None,
+            settings: Default::default(),
+        });
+        if let Some([x0, x1, y0, y1]) = value["range"]
+            .as_array()
+            .map(|r| r.iter().filter_map(|v| v.as_f64()).collect::<Vec<_>>())
+            .and_then(|r| <[f64; 4]>::try_from(r).ok())
+        {
+            if value["threeD"] != true && x1 > x0 && y1 > y0 {
+                self.viewport.show_range((x0, x1), (y0, y1));
+            }
+        }
+        let rows: Vec<serde_json::Value> = value["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|l| l.as_str())
+            .map(|l| serde_json::json!({ "latex": l }))
+            .collect();
+        let rows = headless::block_rows(&serde_json::Value::Array(rows));
+        self.run_script(&format!("window.engine.load({rows})"));
+        self.set_view(false);
+        self.update_title();
+        self.window.request_redraw();
     }
 
     /// ☰ → Delete graph: the panel asks to be sure before anything goes.

@@ -1607,6 +1607,14 @@
   var built = false;
   var entries = []; // { el, text } for search
 
+  // The section list can be folded away to leave more room for formulas;
+  // the choice is remembered.
+  function setContents(open) {
+    panel.classList.toggle('toc-hidden', !open);
+    try { localStorage.setItem('refContents', open ? '1' : '0'); } catch (e) {}
+  }
+  try { if (localStorage.getItem('refContents') === '0') panel.classList.add('toc-hidden'); } catch (e) {}
+
   function esc(s) {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
@@ -1860,6 +1868,11 @@
       return;
     }
     if (e.target.closest('.ref-close')) { e.preventDefault(); show(false); return; }
+    if (e.target.closest('.ref-contents')) {
+      e.preventDefault();
+      setContents(panel.classList.contains('toc-hidden'));
+      return;
+    }
     var hit = e.target.closest('.ref-all') || e.target.closest('.ref-side');
     if (hit && hit.dataset.latex) {
       // Keep the focus (and cursor) in the math field being typed in.

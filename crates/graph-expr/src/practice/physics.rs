@@ -67,7 +67,7 @@ fn num(v: f64) -> String {
     crate::format::value_latex((v * 1e6).round() / 1e6)
 }
 
-fn f(v: f64) -> Field {
+pub(super) fn f(v: f64) -> Field {
     Field::new(&num(v))
 }
 
@@ -76,7 +76,7 @@ fn rad(deg: f64) -> f64 {
 }
 
 /// A number as the problem's text writes it.
-fn txt(v: f64) -> String {
+pub(super) fn txt(v: f64) -> String {
     let r = (v * 1e6).round() / 1e6;
     if r.fract() == 0.0 {
         format!("{}", r as i64)
@@ -85,7 +85,7 @@ fn txt(v: f64) -> String {
     }
 }
 
-fn body(id: &str, name: &str, at: P, mass: f64, on: Option<&str>) -> Body {
+pub(super) fn body(id: &str, name: &str, at: P, mass: f64, on: Option<&str>) -> Body {
     Body {
         id: id.into(),
         name: name.into(),
@@ -97,7 +97,7 @@ fn body(id: &str, name: &str, at: P, mass: f64, on: Option<&str>) -> Body {
     }
 }
 
-fn floor(id: &str, a: P, b: P) -> Surface {
+pub(super) fn floor(id: &str, a: P, b: P) -> Surface {
     Surface {
         id: id.into(),
         kind: SurfaceKind::Floor,
@@ -131,7 +131,7 @@ fn on_ramp(r: &Surface, t: f64, h: f64) -> P {
     ]
 }
 
-fn rope(id: &str, name: &str, nodes: Vec<Node>) -> Rope {
+pub(super) fn rope(id: &str, name: &str, nodes: Vec<Node>) -> Rope {
     Rope {
         id: id.into(),
         name: name.into(),
@@ -159,20 +159,11 @@ fn finish(b: &mut Build, scene: Scene, key: &str, formula: String, want: f64) ->
         value = -value;
     }
     for sec in &sol.sections {
-        b.step(
-            format!(
-                "{}: {}",
-                sec.title,
-                sec.steps.first().map(|s| s.note.as_str()).unwrap_or("")
-            ),
-            String::new(),
-        );
-        for st in sec.steps.iter().skip(1) {
+        b.heading(sec.title.clone());
+        for st in &sec.steps {
             b.step(st.note.clone(), st.latex.clone());
-        }
-        if let Some(st) = sec.steps.first() {
-            if !st.latex.is_empty() {
-                b.step(String::new(), st.latex.clone());
+            if let Some(why) = reason(&st.note).filter(|w| !b.steps.iter().any(|s| s.why == *w)) {
+                b.why(why);
             }
         }
     }
@@ -180,6 +171,38 @@ fn finish(b: &mut Build, scene: Scene, key: &str, formula: String, want: f64) ->
     b.check(&[formula.as_str()], want);
     b.scene = Some(scene);
     b.done_with(latex, value)
+}
+
+/// Why a step of Physics mode's own working is taken, from its wording.
+fn reason(note: &str) -> Option<&'static str> {
+    let has = |w: &str| note.contains(w);
+    Some(if has("Forces on the") {
+        "List every force before writing any equation. Each one must come from something you can name (the Earth, a surface, a rope, a spring); if nothing exerts it, it isn't there."
+    } else if has("tilt the axes along the slope") {
+        "With one axis along the slope, the acceleration lies along a single axis and only gravity has to be split into parts."
+    } else if has("Can friction hold it") {
+        "Check whether it moves at all before choosing friction: static friction only supplies what is needed, up to $\\mu_sN$. If more is needed, it slides and kinetic friction $\\mu_kN$ acts."
+    } else if has("Newton's second law along") {
+        "Add the force components along this axis, with signs, and set the sum equal to mass times acceleration along it. Where the body doesn't accelerate along the axis (at rest, or held against a surface), the sum is $0$."
+    } else if has("Split the launch velocity") {
+        "Gravity only acts vertically, so the horizontal motion is steady and the vertical motion is uniformly accelerated. Treat them separately; time links them."
+    } else if has("It lands when") {
+        "Constant acceleration: $\\Delta y=v_{0y}t+\\frac{1}{2}a_yt^{2}$. Landing is where the height has dropped by the launch height."
+    } else if has("Of the 2 solutions") {
+        "A quadratic gives two roots; the other one is negative, a moment before the motion started, so it doesn't describe this throw."
+    } else if has("Momentum is conserved") {
+        "During the brief collision no outside force acts along the track, so the total momentum can't change, whatever happens to the energy."
+    } else if has("make") && has("the subject") {
+        "Solve with letters first and put numbers in only at the end: that keeps each step readable and lets you check units and special cases."
+    } else if has("Put in the values") {
+        "Only now do the numbers go in."
+    } else if has("Torque") || has("torque") {
+        "For balance the turning effects about any point cancel. Choosing the pivot as that point removes the unknown force there from the equation."
+    } else if has("Coulomb") || has("coulomb") {
+        "Each pair of charges pushes or pulls along the line joining them, with strength $k\\frac{|q_1q_2|}{r^{2}}$. Forces from several charges add as vectors."
+    } else {
+        return None;
+    })
 }
 
 fn sin_l(deg: f64) -> String {
@@ -215,6 +238,11 @@ fn ramp_smooth(r: &mut Rng) -> Done {
     ));
     b.hint("Tilt the axes along the slope: only gravity has a part along it.");
     b.hint("Along the slope, $mg\\sin\\theta=ma$, so the mass cancels.");
+    b.idea("On a smooth ramp only two forces act: gravity and the normal force. The normal force is perpendicular to the ramp, so along the slope only gravity's part $mg\\sin\\theta$ pushes, and $a=g\\sin\\theta$. The mass cancels: a heavy and a light block slide down together, just as they fall together.");
+    b.verify(
+        "Limiting cases: a flat ramp ($\\theta=0$) gives $a=0$, and a vertical one ($\\theta=90^\\circ$) gives free fall, $a=g$.",
+        format!("a=9.8\\sin\\left({}^\\circ\\right)\\approx {}", txt(deg), num(G * rad(deg).sin())),
+    );
     finish(
         &mut b,
         scene,
@@ -268,6 +296,11 @@ fn push_floor(r: &mut Rng) -> Done {
         ));
         b.hint("Find the normal force first: the pull's upward part takes some of the weight.");
         b.hint("$N=mg-F\\sin\\phi$, then $F\\cos\\phi-\\mu_kN=ma$.");
+        b.idea("Friction depends on the normal force, and the normal force isn't simply $mg$ here: pulling upwards at an angle lifts part of the weight, so the floor presses less and friction is smaller. So find $N$ from the vertical balance first, then use the horizontal direction for the acceleration.");
+        b.verify(
+            "With a horizontal pull, $N=mg$ and the answer would be $\\frac{F-\\mu_kmg}{m}$; tilting the pull trades some forward push for less friction.",
+            format!("a\\approx {}\\ \\text{{m/s}}^2", num(a)),
+        );
         let formula = format!(
             "\\frac{{{F}{c}-{mu}\\left({m}\\cdot9.8-{F}{s}\\right)}}{{{m}}}",
             F = txt(force),
@@ -315,6 +348,11 @@ fn projectile(r: &mut Rng) -> Done {
     ));
     b.hint("Split the launch velocity: $v_0\\cos\\theta_0$ across, $v_0\\sin\\theta_0$ up. Only the up part changes.");
     b.hint("Find the time it lands from $y=h+v_{0y}t-\\frac12gt^2=0$, then $R=v_{0x}t$.");
+    b.idea("Without air resistance the horizontal and vertical motions are independent. Horizontally nothing pushes, so the speed $v_0\\cos\\theta_0$ is constant. Vertically gravity gives constant acceleration $-g$. The flight time comes from the vertical motion (when does it reach the ground?), and the range is the horizontal speed times that time.");
+    b.verify(
+        "From level ground the range simplifies to $\\frac{v_0^{2}\\sin 2\\theta_0}{g}$, largest at $45^\\circ$. From a cliff it lands further than that, since it falls for longer.",
+        format!("R\\approx {}\\ \\text{{m}}", num(range)),
+    );
     let formula = format!(
         "{v}{c}\\cdot\\frac{{{v}{s}+\\sqrt{{\\left({v}{s}\\right)^2+2\\cdot9.8\\cdot{h}}}}}{{9.8}}",
         v = txt(v0),
@@ -364,6 +402,11 @@ fn spring(r: &mut Rng) -> Done {
     ));
     b.hint("At rest, the spring's pull balances the weight.");
     b.hint("$kx=mg$.");
+    b.idea("At rest the forces balance. The spring pulls up with Hooke's law force $kx$, gravity pulls down with $mg$, so the stretch is $x=\\frac{mg}{k}$: a heavier mass or a softer spring stretches it more.");
+    b.verify(
+        "Units check: $\\frac{\\text{kg}\\cdot\\text{m/s}^{2}}{\\text{N/m}}=\\frac{\\text{N}}{\\text{N/m}}=\\text{m}$.",
+        format!("x=\\frac{{{}\\cdot 9.8}}{{{}}}\\approx {}\\ \\text{{m}}", txt(m), txt(k), num(m * G / k)),
+    );
     let key = spring_key(&scene);
     finish(
         &mut b,
@@ -401,6 +444,11 @@ fn inelastic(r: &mut Rng) -> Done {
     ));
     b.hint("Momentum before = momentum after; afterwards they move as one body.");
     b.hint("$m_Au_A+m_Bu_B=(m_A+m_B)v$, with velocities the other way negative.");
+    b.idea("In any collision momentum is conserved, because the carts only push on each other. Kinetic energy is not conserved when they stick: some becomes heat and sound. Sticking gives the second fact needed, a single shared final velocity.");
+    b.verify(
+        "The shared velocity is a mass-weighted average of the two starting velocities, so it lies between them.",
+        format!("v=\\frac{{{}\\cdot{}+{}\\cdot\\left({}\\right)}}{{{}}}\\approx {}", txt(ma), txt(ua), txt(mb), txt(ub), txt(ma + mb), num(v)),
+    );
     let formula = format!(
         "\\left|\\frac{{{}\\cdot{}+{}\\cdot\\left({}\\right)}}{{{}+{}}}\\right|",
         txt(ma),
@@ -464,6 +512,11 @@ fn ramp_friction(r: &mut Rng) -> Done {
     ));
     b.hint("It slides, so kinetic friction acts up the slope, $f_k=\\mu_kN$.");
     b.hint("$N=mg\\cos\\theta$ and $mg\\sin\\theta-\\mu_kmg\\cos\\theta=ma$.");
+    b.idea("Along the slope, gravity's part $mg\\sin\\theta$ pulls down and kinetic friction $\\mu_kN$ resists. The normal force balances gravity's other part, $N=mg\\cos\\theta$. Every force is proportional to $m$, so the mass cancels: $a=g(\\sin\\theta-\\mu_k\\cos\\theta)$.");
+    b.verify(
+        "First check it slides at all: it does when $\\tan\\theta>\\mu_s$. And friction must make the answer smaller than the smooth-ramp value $g\\sin\\theta$.",
+        format!("\\tan\\left({}^\\circ\\right)\\approx {}>{}", txt(deg), num(rad(deg).tan()), txt(mu + 0.1)),
+    );
     let formula = format!("9.8\\left({}-{}{}\\right)", sin_l(deg), txt(mu), cos_l(deg));
     finish(
         &mut b,
@@ -523,6 +576,11 @@ fn atwood(r: &mut Rng) -> Done {
     ));
     b.hint("Both masses have the same size of acceleration: one goes up as the other goes down.");
     b.hint("$T-m_Ag=m_Aa$ and $m_Bg-T=m_Ba$; add them to find $a$ first.");
+    b.idea("Two masses on one rope over a light pulley: the rope has one tension $T$ all along it, and the masses move together, one up and one down, with the same size of acceleration. Newton's law for each mass gives two equations in $T$ and $a$. Adding them cancels $T$ and gives $a$; then either equation gives $T$.");
+    b.verify(
+        "The tension lies between the two weights: less than the heavier one (which accelerates down) and more than the lighter one (which accelerates up).",
+        format!("{}\\cdot 9.8<T<{}\\cdot 9.8", txt(ma.min(mb)), txt(ma.max(mb))),
+    );
     let formula = format!(
         "\\frac{{2\\cdot{}\\cdot{}\\cdot9.8}}{{{}+{}}}",
         txt(ma),
@@ -590,6 +648,11 @@ fn table_hanging(r: &mut Rng) -> Done {
         ));
         b.hint("Draw a diagram for each body. The rope's tension pulls the block along and holds the mass up.");
         b.hint("$T-\\mu_km_Ag=m_Aa$ and $m_Bg-T=m_Ba$.");
+        b.idea("Treat each body on its own with its own diagram. The rope links them: the same tension $T$ pulls the block forward and holds the hanging mass up, and both move with the same acceleration. The hanging weight drives the whole system while friction on the block resists it, so $a=\\frac{m_Bg-\\mu_km_Ag}{m_A+m_B}$.");
+        b.verify(
+            "Think of the two masses as one system: the net driving force is the hanging weight minus friction, and it accelerates the total mass.",
+            format!("a=\\frac{{{}\\cdot 9.8-{}\\cdot{}\\cdot 9.8}}{{{}}}\\approx {}", txt(mb), txt(mu), txt(ma), txt(ma + mb), num(a)),
+        );
         let formula = format!(
             "\\frac{{9.8\\left({}-{}\\cdot{}\\right)}}{{{}+{}}}",
             txt(mb),
@@ -664,6 +727,15 @@ fn two_ropes(r: &mut Rng) -> Done {
     ));
     b.hint("At rest: the across parts of the tensions cancel, and the up parts hold the weight.");
     b.hint("$T_1\\cos\\alpha=T_2\\cos\\beta$ and $T_1\\sin\\alpha+T_2\\sin\\beta=mg$.");
+    b.idea("The sign is at rest, so the forces on it add to zero in every direction. Split each tension into horizontal and vertical parts: the horizontal parts must cancel each other, and the vertical parts together must hold up the weight. That's two equations for the two tensions.");
+    b.verify(
+        "The steeper rope carries more of the weight, so it should have the larger tension.",
+        format!(
+            "\\text{{rope 1 at }}{}^\\circ,\\ \\text{{rope 2 at }}{}^\\circ",
+            txt(al),
+            txt(be)
+        ),
+    );
     let formula = format!(
         "\\frac{{{m}\\cdot9.8{cb}}}{{\\sin\\left(\\frac{{{s}\\pi}}{{180}}\\right)}}",
         m = txt(m),
@@ -693,6 +765,11 @@ fn elastic(r: &mut Rng) -> Done {
     ));
     b.hint("Elastic: both momentum and kinetic energy are the same before and after.");
     b.hint("In one dimension that means the relative speed reverses: $v_B-v_A=u_A-u_B$.");
+    b.idea("In an elastic collision both momentum and kinetic energy are conserved. In one dimension, combining the two laws gives a simpler fact: the speed at which the carts approach equals the speed at which they separate. That relation is linear, so with momentum it gives two linear equations instead of a quadratic.");
+    b.verify(
+        "Equal masses swap velocities; a very heavy cart A would send B off at twice A's speed. This answer lies between those cases.",
+        format!("v_B=\\frac{{2m_Au_A}}{{m_A+m_B}}\\approx {}", num(2.0 * ma * ua / (ma + mb))),
+    );
     let formula = format!(
         "\\frac{{2\\cdot{}\\cdot{}}}{{{}+{}}}",
         txt(ma),
@@ -740,6 +817,11 @@ fn energy_ramp(r: &mut Rng) -> Done {
     ));
     b.hint("Gravity does work $mgd\\sin\\theta$; friction takes away $\\mu_kmg\\cos\\theta\\,d$.");
     b.hint("The net work is the kinetic energy at the end, $\\frac12mv^2$.");
+    b.idea("Energy avoids forces and time altogether: the work done by all forces equals the change in kinetic energy. Gravity does positive work $mgd\\sin\\theta$ (the drop in height times $mg$), friction does negative work $\\mu_kmg\\cos\\theta\\,d$, and the normal force does none because it is perpendicular to the motion.");
+    b.verify(
+        "Same answer from the acceleration: $v^{2}=2ad$ with $a=g(\\sin\\theta-\\mu_k\\cos\\theta)$. The mass cancels either way.",
+        format!("v\\approx {}\\ \\text{{m/s}}", num(v)),
+    );
     let formula = format!(
         "\\sqrt{{2\\cdot9.8\\cdot{}\\left({}-{}{}\\right)}}",
         txt(d),
@@ -812,6 +894,11 @@ fn seesaw(r: &mut Rng) -> Done {
         ));
         b.hint("Take torques about the pivot: its own force then has no torque.");
         b.hint("$m_Agd_A=m_Bgd_B$.");
+        b.idea("A seesaw balances when the turning effects (torques) about the pivot cancel. Each child's torque is weight times distance from the pivot, so a lighter child must sit further out: $m_Ad_A=m_Bd_B$. Taking torques about the pivot leaves the pivot's own force out, because it acts at distance $0$.");
+        b.verify(
+            "The heavier child sits closer to the pivot.",
+            format!("{}\\cdot{}={}\\cdot d_B", txt(ma), txt(da), txt(mb)),
+        );
         let sol = physics::solve(&scene);
         let key = sol
             .answers
@@ -830,8 +917,14 @@ fn seesaw(r: &mut Rng) -> Done {
             None => (num(f64::NAN), f64::NAN),
         };
         for sec in &sol.sections {
+            b2.heading(sec.title.clone());
             for st in &sec.steps {
                 b2.step(st.note.clone(), st.latex.clone());
+                if let Some(why) =
+                    reason(&st.note).filter(|w| !b2.steps.iter().any(|s| s.why == *w))
+                {
+                    b2.why(why);
+                }
             }
         }
         b2.step(
@@ -878,6 +971,11 @@ fn banked(r: &mut Rng) -> Done {
     ));
     b.hint("Use horizontal and vertical axes: the acceleration $v^2/r$ points horizontally to the centre.");
     b.hint("$N\\cos\\theta=mg$ and $N\\sin\\theta=mv^2/r$; divide them.");
+    b.idea("A car going round a bend accelerates towards the centre ($\\frac{v^{2}}{r}$) even at steady speed. On a bank with no friction the normal force supplies it: tilted by the bank angle, its vertical part holds up the weight and its horizontal part points to the centre. Dividing the two equations gives $\\tan\\theta=\\frac{v^{2}}{rg}$, and the mass cancels.");
+    b.verify(
+        "A flat road ($\\theta=0$) would need friction for any speed; a steeper bank or a wider bend allows a higher speed.",
+        format!("v=\\sqrt{{9.8\\cdot{}\\tan {}^\\circ}}\\approx {}", txt(radius), txt(deg), num((G * radius * rad(deg).tan()).sqrt())),
+    );
     let formula = format!("\\sqrt{{9.8\\cdot{}{}}}", txt(radius), tan_l(deg));
     let key = speed_key(&scene);
     finish(
@@ -930,6 +1028,11 @@ fn ladder(r: &mut Rng) -> Done {
     ));
     b.hint("Take torques about the foot of the ladder: the floor's forces then drop out.");
     b.hint("$N_{wall}L\\sin\\theta=mg\\frac{L}{2}\\cos\\theta$.");
+    b.idea("The ladder is in equilibrium: forces balance and torques balance. A smooth wall can only push horizontally. Taking torques about the foot removes both floor forces (normal and friction) at once, leaving the weight acting at the middle and the wall's push at the top.");
+    b.verify(
+        "A steeper ladder needs less push from the wall: the weight's lever arm $\\frac{L}{2}\\cos\\theta$ shrinks while the wall's grows.",
+        format!("N_{{wall}}=\\frac{{mg}}{{2\\tan\\theta}}\\approx {}\\ \\text{{N}}", num(m * G / (2.0 * rad(deg).tan()))),
+    );
     let formula = format!("\\frac{{{}\\cdot9.8}}{{2{}}}", txt(m), tan_l(deg));
     finish(
         &mut b,
@@ -990,6 +1093,11 @@ fn coulomb(r: &mut Rng) -> Done {
     ));
     b.hint("Find each force with Coulomb's law, $F=k_e|q_1q_2|/r^2$, and its direction: like charges push apart.");
     b.hint("Here both forces on $q_C$ point the same way (towards B), so they add.");
+    b.idea("Electric forces add as vectors. Find the force from each charge on its own with Coulomb's law, decide its direction (like charges repel, opposite charges attract), then add. Here A pushes C away towards B, and B pulls C towards itself, so both forces point the same way and their sizes add.");
+    b.verify(
+        "Size check: $k_e\\cdot(10^{-6})^{2}\\approx 0.009$, so microcoulomb charges a metre or so apart push with hundredths or tenths of a newton. The net is the sum of the two.",
+        format!("F\\approx {}\\ \\text{{N}}", num(net)),
+    );
     let formula = format!(
         "8.99\\cdot10^{{9}}\\cdot{qc}\\cdot10^{{-6}}\\left(\\frac{{{qa}\\cdot10^{{-6}}}}{{{da}^2}}+\\frac{{{nb}\\cdot10^{{-6}}}}{{{db}^2}}\\right)",
         qc = txt(qc),
