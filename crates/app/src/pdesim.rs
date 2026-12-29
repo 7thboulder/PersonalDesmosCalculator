@@ -2657,6 +2657,16 @@ mod speed {
                 ],
             ),
             (
+                "plate",
+                &[
+                    "u_{tt}=-D\\left(u_{xxxx}+2u_{xxyy}+u_{yyyy}\\right)-bu_t+F\\sin \\left(\\omega t\\right)e^{-\\frac{x^2+y^2}{0.01}}",
+                    "D=1",
+                    "b=0.1",
+                    "F=10",
+                    "\\omega=5",
+                ],
+            ),
+            (
                 "kdv",
                 &[
                     "u_{t}+6uu_{x}+u_{xxx}=0",
