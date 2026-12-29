@@ -17,6 +17,7 @@ mod interact;
 mod interact3;
 mod pdegpu;
 mod pdesim;
+mod pdespectral;
 mod physics;
 mod practice;
 mod python;

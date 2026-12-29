@@ -47,6 +47,10 @@ const PAD: usize = 2;
 const MAX_DT: f64 = 0.01;
 /// How much finer a GPU simulation's grid is along each axis.
 const GPU_FINER: usize = 2;
+/// Points along each axis of a simulation stepped by waves (one more
+/// between two ends).
+const SPECTRAL_1D: usize = 1024;
+const SPECTRAL_2D: usize = 400;
 /// Most time a simulation spends stepping per frame, in seconds.
 const FRAME_BUDGET: f64 = 0.012;
 /// Values past this mean the solution has blown up.
@@ -123,6 +127,8 @@ pub struct Sim {
     solve_error: Mutex<Option<String>>,
     /// The GPU's pipeline, for a simulation stepped there.
     gpu: Option<crate::pdegpu::GpuSim>,
+    /// The waves, for a simulation stepped exactly by them.
+    spectral: Option<crate::pdespectral::Spectral>,
     /// Saved states to go back to when the time slider moves back: time,
     /// u and u_t, oldest first, about one per `every` of time.
     checkpoints: Vec<(f64, Vec<f64>, Vec<f64>)>,
@@ -183,6 +189,11 @@ fn axis(lo: f64, hi: f64, n: usize, periodic: bool) -> (Vec<f64>, f64) {
 
 impl Sim {
     pub fn new(spec: PdeSim) -> Sim {
+        // A linear equation with constant coefficients and edges that map
+        // onto waves is stepped exactly, wave by wave, on a fine grid.
+        if let Some(sim) = Sim::spectral(&spec) {
+            return sim;
+        }
         // On a GPU, a plane stepped explicitly gets twice the points
         // along each axis; one that turns out stiff there (so it wouldn't
         // be stepped explicitly) goes back to the CPU's grid.
@@ -204,6 +215,60 @@ impl Sim {
             }
         }
         Sim::build(spec, 1)
+    }
+
+    /// The simulation stepped exactly by waves, if it can be.
+    fn spectral(spec: &PdeSim) -> Option<Sim> {
+        let end = spec.t0 + DEFAULT_SPAN;
+        if !crate::pdespectral::edges_suit(spec, spec.t0, end) {
+            return None;
+        }
+        let round = |k: usize| matches!(spec.sides[k], Side::Periodic);
+        let (nx, ny) = if spec.dims == 2 {
+            let n = |k| SPECTRAL_2D + usize::from(!round(k));
+            (n(0), n(2))
+        } else {
+            (SPECTRAL_1D + usize::from(!round(0)), 1)
+        };
+        let [xd, yd] = spec.domain;
+        let points: Vec<(f64, f64)> = (0..24)
+            .map(|n| {
+                let f = n as f64 / 23.0;
+                (
+                    xd[0] + (xd[1] - xd[0]) * f,
+                    if spec.dims == 2 {
+                        yd[0] + (yd[1] - yd[0]) * (f * 0.618_034 + 0.31).fract()
+                    } else {
+                        0.0
+                    },
+                )
+            })
+            .collect();
+        let lin = crate::pdespectral::linear(spec, &points, spec.t0, end)?;
+        let mut sim = Sim::build_sized(spec.clone(), nx, ny);
+        let (dx, dy) = (sim.dx, sim.dy);
+        sim.spectral = Some(crate::pdespectral::Spectral::new(
+            spec, &lin, nx, ny, dx, dy,
+        )?);
+        Some(sim)
+    }
+
+    /// The equation's forcing over the grid at time `t`: what it comes to
+    /// with u and every derivative 0.
+    fn forcing(&self, t: f64) -> Vec<f64> {
+        let nx = self.nx;
+        self.each_block(|idx0, count| {
+            let mut xs = [0.0; LANES];
+            let mut vals = [[0.0; LANES]; VALUES];
+            for l in 0..LANES {
+                let idx = idx0 + l.min(count - 1);
+                xs[l] = self.xs[idx % nx];
+                vals[0][l] = self.ys[idx / nx];
+                vals[1][l] = t;
+            }
+            let f = self.spec.equation.eval_lanes(&xs, &vals);
+            std::array::from_fn(|l| if f[l].is_finite() { f[l] } else { 0.0 })
+        })
     }
 
     /// Whether steps now would be explicit Runge–Kutta ones, at the
@@ -233,6 +298,11 @@ impl Sim {
             (2, false) => ((POINTS_2D - 1) * finer + 1, POINTS_Y * finer + 1),
             _ => (POINTS_1D, 1),
         };
+        Sim::build_sized(spec, nx, ny)
+    }
+
+    /// A simulation on a grid of `nx` by `ny` points.
+    fn build_sized(spec: PdeSim, nx: usize, ny: usize) -> Sim {
         let [xd, yd] = spec.domain;
         let (xs, dx) = if matches!(spec.sides[0], Side::Center) {
             // Rings half a step off the center, the last on the edge.
@@ -290,6 +360,7 @@ impl Sim {
             last_top: Mutex::new(Vec::new()),
             solvers: Mutex::new(None),
             gpu: None,
+            spectral: None,
             solve_error: Mutex::new(None),
             spec,
             nx,
@@ -322,7 +393,9 @@ impl Sim {
         sim.checkpoints.push((sim.t, sim.u.clone(), sim.v.clone()));
         sim.scale = sim.u.iter().fold(0.0f64, |m, v| m.max(v.abs()));
         if sim.scale == 0.0 {
-            sim.scale = 1.0;
+            // Starting from rest, the colors follow the biggest u so far,
+            // so a small forced motion still shows.
+            sim.scale = 1e-12;
         }
         sim
     }
@@ -347,8 +420,11 @@ impl Sim {
     pub fn set_end(&mut self, end: f64) {
         let t0 = self.spec.t0;
         self.end = if end > t0 { end } else { t0 + DEFAULT_SPAN };
+        // Fewer saved states for finer grids, so they take about as much
+        // memory as the usual grid's.
+        let usual = (POINTS_2D * (POINTS_Y + 1)) as f64;
         let n = if self.spec.dims == 2 {
-            CHECKPOINTS_2D
+            (CHECKPOINTS_2D * (usual / (self.nx * self.ny) as f64).min(1.0)).max(10.0)
         } else {
             CHECKPOINTS_1D
         };
@@ -579,6 +655,47 @@ impl Sim {
 
     /// One step of at most `most` in time.
     fn step(&mut self, most: f64) {
+        if let Some(mut waves) = self.spectral.take() {
+            // Exact steps, as many as reach `most` (or a batch of them).
+            let wanted = (most / crate::pdespectral::MAX_STEP).ceil().max(1.0) as usize;
+            let (count, h) = if wanted <= crate::pdespectral::MAX_BATCH {
+                (wanted, most / wanted as f64)
+            } else {
+                (crate::pdespectral::MAX_BATCH, crate::pdespectral::MAX_STEP)
+            };
+            let grid = |t: f64| self.forcing(t);
+            let at = |idx: usize, t: f64| {
+                let mut vals = PdeSim::values(self.ys[idx / self.nx], t);
+                vals[2..].fill(0.0);
+                let f = self.spec.equation.eval_n(self.xs[idx % self.nx], &vals);
+                if f.is_finite() {
+                    f
+                } else {
+                    0.0
+                }
+            };
+            let forcing = crate::pdespectral::Forcing {
+                grid: &grid,
+                at: &at,
+            };
+            if (waves.t - self.t).abs() > 1e-12 || waves.t.is_nan() {
+                waves.load(&self.u, &self.v, self.t, &forcing);
+            }
+            waves.advance(h, count, &forcing);
+            let t = waves.t;
+            let u = waves.u_grid();
+            // u_t is worked out only when a saved state wants it.
+            let last = self.checkpoints.last().map_or(f64::NEG_INFINITY, |c| c.0);
+            let v = (self.every > 0.0 && t >= last + self.every - 1e-12).then(|| waves.v_grid());
+            self.spectral = Some(waves);
+            self.u = u;
+            if let Some(v) = v {
+                self.v = v;
+            }
+            self.t = t;
+            self.after_step();
+            return;
+        }
         if self.plan.is_none() || self.since_plan >= 20 {
             self.plan = Some(self.plan_step());
             self.since_plan = 0;
@@ -2279,6 +2396,48 @@ mod tests {
     }
 
     #[test]
+    fn plate_mode_rings_at_its_frequency() {
+        // sin x sin y on a plate held at 0 round [0, π]² rings as cos 2t
+        // under u_tt = −∇⁴u, stepped exactly by waves.
+        let mut s = sim_of(&[
+            "u_{tt}=-\\left(u_{xxxx}+2u_{xxyy}+u_{yyyy}\\right)",
+            "u\\left(x,y,0\\right)=\\sin\\left(x\\right)\\sin\\left(y\\right)",
+            "u\\left(0,y,t\\right)=0",
+            "u\\left(\\pi,y,t\\right)=0",
+            "u\\left(x,0,t\\right)=0",
+            "u\\left(x,\\pi,t\\right)=0",
+        ]);
+        assert!(s.spectral.is_some());
+        s.run_for(1.3);
+        let half = std::f64::consts::FRAC_PI_2;
+        let exact = (2.0f64 * 1.3).cos();
+        let mid = s.sample(half, half);
+        assert!((mid - exact).abs() < 1e-6, "{mid} vs {exact}");
+    }
+
+    #[test]
+    fn forced_damped_motion_matches_its_formula() {
+        // A uniform push F sin ωt on u_tt = 0.01u_xx − b u_t + F sin ωt,
+        // from rest: u'' + b u' = F sin ωt everywhere.
+        let mut s = sim_of(&[
+            "u_{tt}=0.01u_{xx}-0.5u_{t}+\\sin\\left(3t\\right)",
+            "u\\left(x,0\\right)=0",
+        ]);
+        assert!(s.spectral.is_some());
+        let (b, w, f) = (0.5f64, 3.0f64, 1.0f64);
+        let a = -f / (w * w + b * b);
+        let bb = b * a / w;
+        let c2 = a * w / b;
+        let c1 = -bb - c2;
+        for t in [0.7, 2.0] {
+            s.run_for(t - s.t);
+            let exact = c1 + c2 * (-b * t).exp() + a * (w * t).sin() + bb * (w * t).cos();
+            let got = s.sample(0.3, 0.0);
+            assert!((got - exact).abs() < 2e-4, "t = {t}: {got} vs {exact}");
+        }
+    }
+
+    #[test]
     fn wave_moves_at_its_speed() {
         // d'Alembert: a bump splits in two halves moving at c = 2.
         let mut s = sim_of(&[
@@ -2776,7 +2935,13 @@ mod speed {
                 "{name} ({}x{}{}): {:.0} ms per simulated second, max |u| {:.3}, error {:?}",
                 s.nx,
                 s.ny,
-                if s.gpu.is_some() { " on the GPU" } else { "" },
+                if s.gpu.is_some() {
+                    " on the GPU"
+                } else if s.spectral.is_some() {
+                    " by waves"
+                } else {
+                    ""
+                },
                 start.elapsed().as_secs_f64() * 1000.0,
                 s.u.iter().fold(0.0f64, |m, v| m.max(v.abs())),
                 s.error

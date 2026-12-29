@@ -16,6 +16,8 @@ graph-render.workspace = true
 graph-expr.workspace = true
 wgpu.workspace = true
 pollster.workspace = true
+# Fast transforms of any length, for exact spectral steps.
+rustfft = "6"
 png = "0.18"
 serde_json = "1"
 # Reference orbits with more digits than f64, for extreme fractal zoom.
