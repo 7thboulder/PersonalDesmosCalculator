@@ -31,6 +31,8 @@ use std::time::Instant;
 /// Grid points along a line, and along each side in the plane.
 pub const POINTS_1D: usize = 321;
 pub const POINTS_2D: usize = 121;
+/// Points along y in the plane (one more when y has two ends).
+pub const POINTS_Y: usize = 128;
 /// Rings of a polar simulation in r and θ, from the center out: about
 /// as fine along a radius as the plane's grid is.
 pub const POLAR_RINGS: usize = 81;
@@ -53,6 +55,16 @@ const MAX_STAGES: usize = 250;
 
 /// The most iterations solving for the top time derivative may take.
 const MAX_SOLVE: usize = 500;
+/// In place of how many times to differentiate the edges' values in
+/// time: treat them as 0, for an operator acting on a change of u.
+const ZERO_EDGES: usize = usize::MAX;
+/// How stiff a first-order equation must be, per longest step, before its
+/// steps go implicit-explicit: along the real axis (diffusion) and the
+/// imaginary one (dispersion).
+const IMEX_REAL: f64 = 30.0;
+const IMEX_IMAG: f64 = 2.0;
+/// ARS(2,2,2)'s γ = 1 - 1/√2 and δ = 1 - 1/(2γ).
+const ARS_GAMMA: f64 = 1.0 - std::f64::consts::FRAC_1_SQRT_2;
 
 /// The derivatives of one field the equation reads: where each goes in
 /// the values, and how many times it is taken in x and in y.
@@ -164,7 +176,10 @@ impl Sim {
     pub fn new(spec: PdeSim) -> Sim {
         let (nx, ny) = match (spec.dims, spec.polar) {
             (2, true) => (POLAR_RINGS, POLAR_ANGLES),
-            (2, false) => (POINTS_2D, POINTS_2D),
+            // Along y a length the preconditioner's transform takes:
+            // a power of two round a period, one more between two ends.
+            (2, false) if matches!(spec.sides[2], Side::Periodic) => (POINTS_2D, POINTS_Y),
+            (2, false) => (POINTS_2D, POINTS_Y + 1),
             _ => (POINTS_1D, 1),
         };
         let [xd, yd] = spec.domain;
@@ -521,6 +536,15 @@ impl Sim {
         // Classical Runge–Kutta is stable to about 2.8 along both axes.
         let rk4 = 2.0 / total.max(1e-9);
         let mut dt = most.min(MAX_DT);
+        if self.spec.order == 1
+            && (plan.real * MAX_DT > IMEX_REAL || plan.imag * MAX_DT > IMEX_IMAG)
+        {
+            // Stiff: the stiff parts implicitly, at full steps.
+            self.imex(dt);
+            self.t += dt;
+            self.after_step();
+            return;
+        }
         if self.spec.order == 1 && plan.imag > 0.0 {
             dt = dt.min(1.0 / plan.imag);
         }
@@ -544,6 +568,12 @@ impl Sim {
                 self.t += dt;
             }
         }
+        self.after_step();
+    }
+
+    /// Holds the edges after a step and checks it: a failed solve or a
+    /// blow-up stops it; otherwise the color scale and saved states.
+    fn after_step(&mut self) {
         self.hold_edges();
         if let Some(m) = self.solve_error.lock().map_or(None, |mut e| e.take()) {
             self.error = Some(m);
@@ -1004,7 +1034,9 @@ impl Sim {
                 }
             })
             .collect();
-        let precondition = self.line_preconditioner(&parts, kk);
+        let terms: Vec<(u8, u8)> = self.want_w.iter().map(|w| (w.1, w.2)).collect();
+        let coef: Vec<[f64; graph_expr::compile::MAX_EXTRA]> = parts.iter().map(|p| p.1).collect();
+        let precondition = self.line_preconditioner(&terms, &coef);
         let start = {
             let last = self.last_top.lock().unwrap_or_else(|e| e.into_inner());
             if last.len() == n {
@@ -1030,131 +1062,393 @@ impl Sim {
         }
     }
 
-    /// An approximate inverse of the top derivative's equation, for the
-    /// solver: on a line, or in polar form, solves along each x line
-    /// exactly (the y parts kept only at the point itself); in the plane,
-    /// (A + X) A⁻¹ (A + Y) inverted line by line, where A is the part of
-    /// the equation reading the top derivative itself, X the parts reading
-    /// it differentiated only in x and Y only in y.
+    /// One implicit-explicit step of `dt` (ARS(2,2,2)), for a stiff
+    /// first-order equation. At the step's start the equation is taken
+    /// apart as M w + R u + n(u) = 0, where w is the top time derivative,
+    /// M and R are the linear parts reading w and u (each derivative with
+    /// its coefficient at each point, frozen for the step) and n is the
+    /// rest. M and R go implicitly, n explicitly; G(u) = R u + n(u) is the
+    /// equation with w = 0. With Δ the change of u, each stage solves
+    /// (M + γ dt R) Δ = right side.
+    fn imex(&mut self, dt: f64) {
+        match self.imex_change(dt) {
+            Some(d) if d.iter().all(|v| v.is_finite()) => {
+                for (u, d) in self.u.iter_mut().zip(&d) {
+                    *u += d;
+                }
+            }
+            _ => {
+                self.solve_error
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get_or_insert_with(|| {
+                        format!(
+                            "The simulation couldn't take an implicit step near t = {}",
+                            short(self.t)
+                        )
+                    });
+            }
+        }
+    }
+
+    /// The change of u over one implicit-explicit step, as [`imex`](Self::imex) takes it.
+    fn imex_change(&self, dt: f64) -> Option<Vec<f64>> {
+        const E: usize = graph_expr::compile::MAX_EXTRA;
+        let t = self.t;
+        let (nx, ny) = (self.nx, self.ny);
+        let n = nx * ny;
+        let gamma = ARS_GAMMA;
+        let delta = 1.0 - 1.0 / (2.0 * gamma);
+        let tops: Vec<usize> = self.want_w.iter().map(|w| w.0).collect();
+        // The operator's terms: every derivative of w or of u read.
+        let mut terms: Vec<(u8, u8)> = self
+            .want_w
+            .iter()
+            .chain(&self.want_u)
+            .map(|w| (w.1, w.2))
+            .collect();
+        terms.sort();
+        terms.dedup();
+        let place = |a: u8, b: u8| terms.iter().position(|t| *t == (a, b)).expect("a term");
+        let m_at: Vec<usize> = self.want_w.iter().map(|w| place(w.1, w.2)).collect();
+        let r_at: Vec<usize> = self.want_u.iter().map(|w| place(w.1, w.2)).collect();
+        let held = self.held();
+        // G, and each point's M and R coefficients, at the step's start.
+        let ud = self.grids(&self.u, t, 0, &self.want_u);
+        let none = Grids::default();
+        let frozen: Vec<(f64, [f64; E], [f64; E])> = self.each_point(|_, i, j| {
+            let (mut m, mut r) = ([0.0; E], [0.0; E]);
+            if held(i, j) {
+                return (0.0, m, r);
+            }
+            let x = self.xs[i];
+            let mut vals = self.fill(&ud, &none, i, j, t);
+            for &k in &tops {
+                vals[k] = 0.0;
+            }
+            let g = self.spec.equation.eval_n(x, &vals);
+            for (q, &k) in tops.iter().enumerate() {
+                vals[k] = 1.0;
+                m[m_at[q]] += self.spec.equation.eval_n(x, &vals) - g;
+                vals[k] = 0.0;
+            }
+            for (q, &(k, _, _)) in self.want_u.iter().enumerate() {
+                let base = vals[k];
+                let d = 1e-4 * (1.0 + base.abs());
+                vals[k] = base + d;
+                let up = self.spec.equation.eval_n(x, &vals);
+                vals[k] = base - d;
+                let down = self.spec.equation.eval_n(x, &vals);
+                vals[k] = base;
+                let c = (up - down) / (2.0 * d);
+                if c.is_finite() {
+                    r[r_at[q]] += c;
+                }
+            }
+            (g, m, r)
+        });
+        let wanted: Wanted = terms.iter().map(|&(a, b)| (0, a, b)).collect();
+        let coef: Vec<[f64; E]> = frozen
+            .iter()
+            .map(|(_, m, r)| {
+                let mut c = [0.0; E];
+                for k in 0..terms.len() {
+                    c[k] = m[k] + gamma * dt * r[k];
+                }
+                c
+            })
+            .collect();
+        // Σ c_k D_k on a change of u (edges' values 0); held points stay.
+        let operator = |c: &[[f64; E]], d: &[f64], keep: bool| -> Vec<f64> {
+            let g = self.grids(d, t, ZERO_EDGES, &wanted);
+            self.each_point(|idx, i, j| {
+                if held(i, j) {
+                    return if keep { d[idx] } else { 0.0 };
+                }
+                terms
+                    .iter()
+                    .enumerate()
+                    .map(|(k, &(a, b))| c[idx][k] * g.at(a, b, i, j))
+                    .sum()
+            })
+        };
+        let apply = |d: &[f64]| operator(&coef, d, true);
+        let precondition = self.line_preconditioner(&terms, &coef);
+        let solve = |rhs: &[f64], start: Vec<f64>| -> Option<Vec<f64>> {
+            bicgstab(&apply, rhs, &precondition, start).ok()
+        };
+        let start = {
+            let last = self.last_top.lock().unwrap_or_else(|e| e.into_inner());
+            if last.len() == n {
+                last.iter().map(|w| w * gamma * dt).collect()
+            } else {
+                vec![0.0; n]
+            }
+        };
+        let rhs1: Vec<f64> = frozen.iter().map(|f| -gamma * dt * f.0).collect();
+        let d1 = solve(&rhs1, start)?;
+        let u1: Vec<f64> = self.u.iter().zip(&d1).map(|(u, d)| u + d).collect();
+        // G at the first stage.
+        let t1 = t + gamma * dt;
+        let ud1 = self.grids(&u1, t1, 0, &self.want_u);
+        let g1: Vec<f64> = self.each_point(|_, i, j| {
+            if held(i, j) {
+                return 0.0;
+            }
+            let mut vals = self.fill(&ud1, &none, i, j, t1);
+            for &k in &tops {
+                vals[k] = 0.0;
+            }
+            self.spec.equation.eval_n(self.xs[i], &vals)
+        });
+        let r_only: Vec<[f64; E]> = frozen.iter().map(|f| f.2).collect();
+        let rd1 = operator(&r_only, &d1, false);
+        let rhs2: Vec<f64> = (0..n)
+            .map(|idx| {
+                -dt * (delta * frozen[idx].0 + (1.0 - delta) * g1[idx])
+                    + dt * (gamma - delta) * rd1[idx]
+            })
+            .collect();
+        let d2 = solve(&rhs2, d1.clone())?;
+        *self.last_top.lock().unwrap_or_else(|e| e.into_inner()) =
+            d2.iter().map(|d| d / dt).collect();
+        Some(d2)
+    }
+
+    /// An approximate inverse of a linear operator Σ cₖ Dₖ (each `terms`
+    /// entry a derivative a times in x and b in y, `coef` its coefficient
+    /// at each point), for the solver. Along y it goes to waves: round a
+    /// period (or θ) by the Fourier transform, between two held ends by
+    /// the sine transform and between free ends by the cosine one, where
+    /// even y derivatives are exactly a number times each wave. Then for
+    /// each wave it solves exactly along x, with the coefficients averaged
+    /// over y and the ghost points folded in. When nothing varies with y
+    /// (θ in polar form, whose coefficients depend only on r) and y has
+    /// no odd derivatives, that is the operator's exact inverse.
     fn line_preconditioner(
         &self,
-        parts: &[(f64, [f64; graph_expr::compile::MAX_EXTRA])],
-        kk: usize,
+        terms: &[(u8, u8)],
+        coef: &[[f64; graph_expr::compile::MAX_EXTRA]],
     ) -> impl Fn(&[f64]) -> Vec<f64> + '_ {
         let (nx, ny) = (self.nx, self.ny);
         let n = nx * ny;
         let held = self.held();
-        let want = &self.want_w;
-        // The point's own weight under a y derivative b times.
+        let two = self.spec.dims == 2;
+        let sides = &self.spec.sides;
+        // How y goes to waves, and the transform's length.
+        #[derive(Clone, Copy, PartialEq)]
+        enum Kind {
+            Round,
+            Odd,
+            Even,
+        }
+        let kind = if !two || matches!(sides[2], Side::Periodic) {
+            Kind::Round
+        } else if matches!(sides[2], Side::Fixed(_)) && matches!(sides[3], Side::Fixed(_)) {
+            Kind::Odd
+        } else {
+            Kind::Even
+        };
+        let len = if !two {
+            1
+        } else if kind == Kind::Round {
+            ny
+        } else {
+            2 * (ny - 1)
+        };
+        let fft = (two && len.is_power_of_two()).then(|| Fft::new(len));
+        // Coefficients averaged over y, ring by ring.
+        let kk = terms.len();
+        let mut mean = vec![[0.0f64; graph_expr::compile::MAX_EXTRA]; nx];
+        for i in 0..nx {
+            let mut count = 0usize;
+            for j in 0..ny {
+                if held(i, j) {
+                    continue;
+                }
+                count += 1;
+                for k in 0..kk {
+                    mean[i][k] += coef[j * nx + i][k];
+                }
+            }
+            if count > 0 {
+                for k in 0..kk {
+                    mean[i][k] /= count as f64;
+                }
+            }
+        }
+        // A wave's number under an even y derivative b times.
         let [lo, hi] = self.spec.domain[1];
         let k1 = std::f64::consts::TAU / (hi - lo);
-        let own_y = |b: u8, i: usize| -> f64 {
+        let polar = self.fft.is_some();
+        let wave = |b: u8, f: usize, i: usize| -> f64 {
             if b == 0 {
                 return 1.0;
             }
-            if self.fft.is_none() {
-                return weights(b, self.dy)[2];
-            }
-            if b % 2 == 1 {
+            if b % 2 == 1 || !two {
                 return 0.0;
             }
-            let sign = if b % 4 == 2 { -1.0 } else { 1.0 };
-            2.0 / ny as f64
-                * (1..=self.modes[i])
-                    .map(|m| sign * (m as f64 * k1).powi(b as i32))
-                    .sum::<f64>()
-        };
-        let a0: Vec<f64> = (0..n)
-            .map(|idx| {
-                (0..kk)
-                    .filter(|&k| want[k].1 == 0 && want[k].2 == 0)
-                    .map(|k| parts[idx].1[k])
-                    .sum()
-            })
-            .collect();
-        let adi = self.spec.dims == 2
-            && self.fft.is_none()
-            && a0.iter().all(|a| a.abs() > 1e-12 && a.is_finite());
-        // Bands of each x line: offsets -2..=2.
-        let mut xb = vec![[0.0f64; 5]; n];
-        let mut yb = vec![[0.0f64; 5]; if adi { n } else { 0 }];
-        for idx in 0..n {
-            let (i, j) = (idx % nx, idx / nx);
-            if held(i, j) {
-                xb[idx][2] = 1.0;
-                if adi {
-                    yb[idx][2] = 1.0;
+            if polar {
+                let m = if f <= len / 2 { f } else { len - f };
+                if m > self.modes[i] {
+                    return 0.0;
                 }
-                continue;
+                return C::i_pow(b, m as f64 * k1).0;
             }
-            let c = &parts[idx].1;
-            for (k, &(_, a, b)) in want.iter().enumerate() {
-                if b == 0 {
-                    let wx = weights(a, self.dx);
-                    for m in 0..5 {
-                        xb[idx][m] += c[k] * wx[m];
-                    }
-                } else if a == 0 && adi {
-                    let wy = weights(b, self.dy);
-                    for m in 0..5 {
-                        yb[idx][m] += c[k] * wy[m];
-                    }
+            stencil(b, std::f64::consts::TAU * f as f64 / len as f64, self.dy).0
+        };
+        let held_x = |i: usize| {
+            (i == 0 && matches!(sides[0], Side::Fixed(_)))
+                || (i == nx - 1 && matches!(sides[1], Side::Fixed(_)))
+        };
+        // The bands along x for wave f.
+        let solver = |f: usize| -> Banded {
+            let opposite = if polar {
+                let m = if f <= len / 2 { f } else { len - f };
+                if m % 2 == 0 {
+                    1.0
                 } else {
-                    // Kept only at the point itself.
-                    xb[idx][2] += c[k] * weights(a, self.dx)[2] * own_y(b, i);
+                    -1.0
                 }
-            }
-            if adi {
-                yb[idx][2] += a0[idx];
-            }
-        }
-        let rows: Vec<Banded> = (0..ny)
-            .map(|j| Banded::new(&xb[j * nx..(j + 1) * nx]))
-            .collect();
-        let cols: Vec<Banded> = if adi {
-            (0..nx)
-                .map(|i| Banded::new(&(0..ny).map(|j| yb[j * nx + i]).collect::<Vec<_>>()))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        // Lines split over the cores for big grids.
-        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-        let parts = (n / PER_THREAD).clamp(1, threads);
-        let lines = move |data: &mut [f64], solvers: &[Banded], len: usize| {
-            let each = solvers.len().div_ceil(parts);
-            if parts <= 1 {
-                for (k, s) in solvers.iter().enumerate() {
-                    s.solve(&mut data[k * len..(k + 1) * len]);
+            } else {
+                1.0
+            };
+            let mut bands = vec![[0.0f64; 5]; nx];
+            for i in 0..nx {
+                if held_x(i) {
+                    bands[i][2] = 1.0;
+                    continue;
                 }
-                return;
-            }
-            std::thread::scope(|scope| {
-                for (chunk, group) in data.chunks_mut(each * len).zip(solvers.chunks(each)) {
-                    scope.spawn(move || {
-                        for (k, s) in group.iter().enumerate() {
-                            s.solve(&mut chunk[k * len..(k + 1) * len]);
+                let mut row = [0.0f64; 5];
+                for (k, &(a, b)) in terms.iter().enumerate() {
+                    let c = mean[i][k] * wave(b, f, i);
+                    if c == 0.0 {
+                        continue;
+                    }
+                    let w = weights(a, self.dx);
+                    for m in 0..5 {
+                        row[m] += c * w[m];
+                    }
+                }
+                // Ghost points folded onto the points they copy.
+                for m in 0..5 {
+                    let at = i as isize + m as isize - 2;
+                    if (0..nx as isize).contains(&at) || row[m] == 0.0 {
+                        if (0..nx as isize).contains(&at) {
+                            bands[i][m] += row[m];
                         }
-                    });
+                        continue;
+                    }
+                    let (copy, sign) = if at < 0 {
+                        let k = (-at) as usize;
+                        match sides[0] {
+                            Side::Fixed(_) => (k, -1.0),
+                            Side::Center => (k - 1, opposite),
+                            Side::Periodic => continue,
+                            _ => (k, 1.0),
+                        }
+                    } else {
+                        let k = at as usize - (nx - 1);
+                        match sides[1] {
+                            Side::Fixed(_) => (nx - 1 - k, -1.0),
+                            Side::Periodic => continue,
+                            _ => (nx - 1 - k, 1.0),
+                        }
+                    };
+                    let off = copy as isize - i as isize + 2;
+                    if (0..5).contains(&off) {
+                        bands[i][off as usize] += sign * row[m];
+                    }
                 }
-            });
+            }
+            Banded::new(&bands)
         };
+        let waves = if two { len } else { 1 };
+        let solvers: Vec<Banded> = (0..waves).map(solver).collect();
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
         move |r: &[f64]| -> Vec<f64> {
-            let mut out = r.to_vec();
-            lines(&mut out, &rows, nx);
-            if adi {
-                // Columns as rows, so each is in one piece.
-                let mut t = vec![0.0; n];
+            if !two || fft.is_none() {
+                let mut out = r.to_vec();
                 for j in 0..ny {
-                    for i in 0..nx {
-                        t[i * ny + j] = out[j * nx + i] * a0[j * nx + i];
+                    solvers[0].solve(&mut out[j * nx..(j + 1) * nx]);
+                }
+                for (idx, o) in out.iter_mut().enumerate() {
+                    if held(idx % nx, idx / nx) {
+                        *o = r[idx];
                     }
                 }
-                lines(&mut t, &cols, ny);
-                for j in 0..ny {
-                    for i in 0..nx {
-                        out[j * nx + i] = t[i * ny + j];
+                return out;
+            }
+            let fft = fft.as_ref().expect("a transform");
+            // Each x position's column, extended and transformed: waves
+            // by x position.
+            let extend = |i: usize| -> (Vec<f64>, Vec<f64>) {
+                let mut re = vec![0.0; len];
+                match kind {
+                    Kind::Round => {
+                        for j in 0..ny {
+                            re[j] = r[j * nx + i];
+                        }
                     }
+                    Kind::Even => {
+                        for j in 0..ny {
+                            re[j] = r[j * nx + i];
+                        }
+                        for j in 1..ny - 1 {
+                            re[len - j] = r[j * nx + i];
+                        }
+                    }
+                    Kind::Odd => {
+                        for j in 1..ny - 1 {
+                            re[j] = r[j * nx + i];
+                            re[len - j] = -r[j * nx + i];
+                        }
+                    }
+                }
+                let mut im = vec![0.0; len];
+                fft.run(&mut re, &mut im, false);
+                (re, im)
+            };
+            let parallel = |count: usize, work: &(dyn Fn(usize) -> (Vec<f64>, Vec<f64>) + Sync)| {
+                let each = count.div_ceil(threads.clamp(1, 16));
+                std::thread::scope(|scope| {
+                    let parts: Vec<_> = (0..count)
+                        .step_by(each)
+                        .map(|c0| {
+                            scope.spawn(move || {
+                                (c0..(c0 + each).min(count)).map(work).collect::<Vec<_>>()
+                            })
+                        })
+                        .collect();
+                    parts
+                        .into_iter()
+                        .flat_map(|p| p.join().expect("a line"))
+                        .collect::<Vec<_>>()
+                })
+            };
+            let columns = parallel(nx, &extend);
+            // Each wave's line along x, solved.
+            let solve_wave = |f: usize| -> (Vec<f64>, Vec<f64>) {
+                let mut re: Vec<f64> = (0..nx).map(|i| columns[i].0[f]).collect();
+                let mut im: Vec<f64> = (0..nx).map(|i| columns[i].1[f]).collect();
+                solvers[f].solve(&mut re);
+                solvers[f].solve(&mut im);
+                (re, im)
+            };
+            let lines = parallel(len, &solve_wave);
+            // Back to columns, then to points.
+            let back = |i: usize| -> (Vec<f64>, Vec<f64>) {
+                let mut re: Vec<f64> = (0..len).map(|f| lines[f].0[i]).collect();
+                let mut im: Vec<f64> = (0..len).map(|f| lines[f].1[i]).collect();
+                fft.run(&mut re, &mut im, true);
+                (re, im)
+            };
+            let out_cols = parallel(nx, &back);
+            let mut out = vec![0.0; n];
+            for j in 0..ny {
+                for i in 0..nx {
+                    let idx = j * nx + i;
+                    out[idx] = if held(i, j) { r[idx] } else { out_cols[i].0[j] };
                 }
             }
             out
@@ -1678,6 +1972,7 @@ fn ghosts(
         let (x, y, t) = at(which);
         let v = match side {
             Side::Fixed(p) | Side::Slope(p) => match dt {
+                ZERO_EDGES => 0.0,
                 0 => p.eval3(x, y, t),
                 1 => (p.eval3(x, y, t + 1e-4) - p.eval3(x, y, t - 1e-4)) / 2e-4,
                 _ => {
