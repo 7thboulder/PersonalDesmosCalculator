@@ -23,9 +23,10 @@
 //! preconditioner. How big a step can be comes from what each derivative
 //! does to the waves the grid can hold.
 
+use graph_expr::compile::LANES;
 use graph_expr::pdesim::{Field, Side, VALUES};
 use graph_expr::PdeSim;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// Grid points along a line, and along each side in the plane.
@@ -44,6 +45,8 @@ pub const POLAR_ANGLES: usize = 128;
 const PAD: usize = 2;
 /// The longest step, so smooth solutions stay accurate.
 const MAX_DT: f64 = 0.01;
+/// How much finer a GPU simulation's grid is along each axis.
+const GPU_FINER: usize = 2;
 /// Most time a simulation spends stepping per frame, in seconds.
 const FRAME_BUDGET: f64 = 0.012;
 /// Values past this mean the solution has blown up.
@@ -113,7 +116,13 @@ pub struct Sim {
     /// The top time derivative solved for last, to start the next solve
     /// from, and why the last solve failed, if it did.
     last_top: Mutex<Vec<f64>>,
+    /// The preconditioner's line solvers last built, and what they were
+    /// built from (terms and coefficients averaged over y, as bits), so a
+    /// step whose operator hasn't changed reuses them.
+    solvers: Mutex<Option<(Vec<u64>, Arc<Vec<Banded>>)>>,
     solve_error: Mutex<Option<String>>,
+    /// The GPU's pipeline, for a simulation stepped there.
+    gpu: Option<crate::pdegpu::GpuSim>,
     /// Saved states to go back to when the time slider moves back: time,
     /// u and u_t, oldest first, about one per `every` of time.
     checkpoints: Vec<(f64, Vec<f64>, Vec<f64>)>,
@@ -174,12 +183,54 @@ fn axis(lo: f64, hi: f64, n: usize, periodic: bool) -> (Vec<f64>, f64) {
 
 impl Sim {
     pub fn new(spec: PdeSim) -> Sim {
+        // On a GPU, a plane stepped explicitly gets twice the points
+        // along each axis; one that turns out stiff there (so it wouldn't
+        // be stepped explicitly) goes back to the CPU's grid.
+        if crate::pdegpu::suits(&spec) && crate::pdegpu::available() {
+            let mut fine = Sim::build(spec.clone(), GPU_FINER);
+            if fine.explicit() {
+                let grid = crate::pdegpu::Grid {
+                    nx: fine.nx,
+                    ny: fine.ny,
+                    x0: fine.xs[0],
+                    dx: fine.dx,
+                    y0: fine.ys[0],
+                    dy: fine.dy,
+                };
+                fine.gpu = crate::pdegpu::GpuSim::new(&fine.spec, &grid);
+                if fine.gpu.is_some() {
+                    return fine;
+                }
+            }
+        }
+        Sim::build(spec, 1)
+    }
+
+    /// Whether steps now would be explicit Runge–Kutta ones, at the
+    /// longest step.
+    fn explicit(&self) -> bool {
+        let plan = self.plan_step();
+        let rk4 = 2.0 / (plan.real + plan.imag).max(1e-9);
+        self.spec.order == 2
+            || (plan.real * MAX_DT <= IMEX_REAL
+                && plan.imag * MAX_DT <= IMEX_IMAG
+                && MAX_DT.min(if plan.imag > 0.0 {
+                    1.0 / plan.imag
+                } else {
+                    MAX_DT
+                }) <= rk4)
+    }
+
+    /// A simulation on a grid `finer` times as fine along each axis.
+    fn build(spec: PdeSim, finer: usize) -> Sim {
         let (nx, ny) = match (spec.dims, spec.polar) {
             (2, true) => (POLAR_RINGS, POLAR_ANGLES),
             // Along y a length the preconditioner's transform takes:
             // a power of two round a period, one more between two ends.
-            (2, false) if matches!(spec.sides[2], Side::Periodic) => (POINTS_2D, POINTS_Y),
-            (2, false) => (POINTS_2D, POINTS_Y + 1),
+            (2, false) if matches!(spec.sides[2], Side::Periodic) => {
+                ((POINTS_2D - 1) * finer + 1, POINTS_Y * finer)
+            }
+            (2, false) => ((POINTS_2D - 1) * finer + 1, POINTS_Y * finer + 1),
             _ => (POINTS_1D, 1),
         };
         let [xd, yd] = spec.domain;
@@ -237,6 +288,8 @@ impl Sim {
             want_v,
             want_w,
             last_top: Mutex::new(Vec::new()),
+            solvers: Mutex::new(None),
+            gpu: None,
             solve_error: Mutex::new(None),
             spec,
             nx,
@@ -547,6 +600,24 @@ impl Sim {
         }
         if self.spec.order == 1 && plan.imag > 0.0 {
             dt = dt.min(1.0 / plan.imag);
+        }
+        if let Some(gpu) = &self.gpu {
+            if self.spec.order == 2 || dt <= rk4 {
+                // A batch of steps on the GPU, as many as reach `most`.
+                let dt = dt.min(rk4);
+                let wanted = (most / dt).ceil().max(1.0) as usize;
+                let (count, dt) = if wanted <= crate::pdegpu::MAX_BATCH {
+                    (wanted, most / wanted as f64)
+                } else {
+                    (crate::pdegpu::MAX_BATCH, dt)
+                };
+                let (u, v) = gpu.steps(&self.u, &self.v, self.t, dt, count);
+                self.u = u;
+                self.v = v;
+                self.t += dt * count as f64;
+                self.after_step();
+                return;
+            }
         }
         if dt <= rk4 || self.spec.order == 2 {
             let dt = dt.min(rk4);
@@ -942,6 +1013,88 @@ impl Sim {
         out
     }
 
+    /// Like [`each_point`](Self::each_point), [`LANES`] points at a time:
+    /// `f` gets the first point's index and how many follow it (the
+    /// lanes past that are ignored).
+    fn each_block<T: Send + Clone + Default + Copy>(
+        &self,
+        f: impl Fn(usize, usize) -> [T; LANES] + Sync,
+    ) -> Vec<T> {
+        let (nx, ny) = (self.nx, self.ny);
+        let total = nx * ny;
+        let mut out = vec![T::default(); total];
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let parts = (total / PER_THREAD).clamp(1, threads);
+        let each = total.div_ceil(parts).div_ceil(LANES) * LANES;
+        std::thread::scope(|scope| {
+            for (k, chunk) in out.chunks_mut(each).enumerate() {
+                let f = &f;
+                let mut run = move || {
+                    for (b, block) in chunk.chunks_mut(LANES).enumerate() {
+                        let got = f(k * each + b * LANES, block.len());
+                        block.copy_from_slice(&got[..block.len()]);
+                    }
+                };
+                if parts <= 1 {
+                    run();
+                } else {
+                    scope.spawn(run);
+                }
+            }
+        });
+        out
+    }
+
+    /// The values the equation reads at `count` points from index `idx0`,
+    /// lane by lane (spare lanes repeat the last point), with x at each.
+    fn fill_lanes(
+        &self,
+        ud: &Grids,
+        vd: &Grids,
+        idx0: usize,
+        count: usize,
+        t: f64,
+    ) -> ([f64; LANES], [[f64; LANES]; VALUES]) {
+        let mut xs = [0.0; LANES];
+        let mut vals = [[0.0; LANES]; VALUES];
+        for l in 0..LANES {
+            let idx = idx0 + l.min(count - 1);
+            let (i, j) = (idx % self.nx, idx / self.nx);
+            xs[l] = self.xs[i];
+            vals[0][l] = self.ys[j];
+            vals[1][l] = t;
+            for &(slot, a, b) in &self.want_u {
+                vals[slot][l] = ud.at(a, b, i, j);
+            }
+            for &(slot, a, b) in &self.want_v {
+                vals[slot][l] = vd.at(a, b, i, j);
+            }
+        }
+        (xs, vals)
+    }
+
+    /// The equation as c₀ + Σ cₖ·(top derivative k) at a block of points:
+    /// c₀ (returned) and each cₖ into `out[k]`.
+    fn affine_lanes(
+        &self,
+        xs: &[f64; LANES],
+        vals: &mut [[f64; LANES]; VALUES],
+        tops: &[usize],
+        out: &mut [[f64; LANES]],
+    ) -> [f64; LANES] {
+        for &k in tops {
+            vals[k] = [0.0; LANES];
+        }
+        let f0 = self.spec.equation.eval_lanes(xs, vals);
+        for (q, &k) in tops.iter().enumerate() {
+            vals[k] = [1.0; LANES];
+            let f1 = self.spec.equation.eval_lanes(xs, vals);
+            out[q] = std::array::from_fn(|l| f1[l] - f0[l]);
+            vals[k] = [0.0; LANES];
+        }
+        f0
+    }
+
     /// The rates of change of u (and u_t) at time `t`.
     fn rates(&self, u: &[f64], v: &[f64], t: f64, du: &mut [f64], dv: &mut [f64]) {
         let second = self.spec.order == 2;
@@ -956,17 +1109,19 @@ impl Sim {
         let w: Vec<f64> = if self.spec.implicit() {
             self.solve_top(&ud, &vd, t)
         } else {
-            self.each_point(|_, i, j| {
-                if held(i, j) {
-                    return 0.0;
-                }
-                let mut vals = self.fill(&ud, &vd, i, j, t);
-                let w = self.spec.top(self.xs[i], &mut vals);
-                if w.is_finite() {
-                    w
-                } else {
-                    f64::NAN
-                }
+            self.each_block(|idx0, count| {
+                let (xs, mut vals) = self.fill_lanes(&ud, &vd, idx0, count, t);
+                let w = self.spec.top_lanes(&xs, &mut vals);
+                std::array::from_fn(|l| {
+                    let idx = idx0 + l;
+                    if l >= count || held(idx % nx, idx / nx) {
+                        0.0
+                    } else if w[l].is_finite() {
+                        w[l]
+                    } else {
+                        f64::NAN
+                    }
+                })
             })
         };
         for idx in 0..u.len() {
@@ -991,14 +1146,21 @@ impl Sim {
         let tops: Vec<usize> = self.want_w.iter().map(|w| w.0).collect();
         let kk = tops.len();
         let parts: Vec<(f64, [f64; graph_expr::compile::MAX_EXTRA])> =
-            self.each_point(|_, i, j| {
-                let mut c = [0.0; graph_expr::compile::MAX_EXTRA];
-                if held(i, j) {
-                    return (0.0, c);
-                }
-                let mut vals = self.fill(ud, vd, i, j, t);
-                let c0 = self.spec.affine(self.xs[i], &mut vals, &tops, &mut c[..kk]);
-                (c0, c)
+            self.each_block(|idx0, count| {
+                let (xs, mut vals) = self.fill_lanes(ud, vd, idx0, count, t);
+                let mut c = [[0.0; LANES]; graph_expr::compile::MAX_EXTRA];
+                let c0 = self.affine_lanes(&xs, &mut vals, &tops, &mut c[..kk]);
+                std::array::from_fn(|l| {
+                    let idx = idx0 + l;
+                    let mut one = [0.0; graph_expr::compile::MAX_EXTRA];
+                    if l >= count || held(idx % nx, idx / nx) {
+                        return (0.0, one);
+                    }
+                    for k in 0..kk {
+                        one[k] = c[k][l];
+                    }
+                    (c0[l], one)
+                })
             });
         let dt = self.spec.order;
         // The equation's left side for a field w, with the edges' own
@@ -1116,36 +1278,38 @@ impl Sim {
         // G, and each point's M and R coefficients, at the step's start.
         let ud = self.grids(&self.u, t, 0, &self.want_u);
         let none = Grids::default();
-        let frozen: Vec<(f64, [f64; E], [f64; E])> = self.each_point(|_, i, j| {
-            let (mut m, mut r) = ([0.0; E], [0.0; E]);
-            if held(i, j) {
-                return (0.0, m, r);
-            }
-            let x = self.xs[i];
-            let mut vals = self.fill(&ud, &none, i, j, t);
-            for &k in &tops {
-                vals[k] = 0.0;
-            }
-            let g = self.spec.equation.eval_n(x, &vals);
-            for (q, &k) in tops.iter().enumerate() {
-                vals[k] = 1.0;
-                m[m_at[q]] += self.spec.equation.eval_n(x, &vals) - g;
-                vals[k] = 0.0;
-            }
+        let nx = self.nx;
+        let frozen: Vec<(f64, [f64; E], [f64; E])> = self.each_block(|idx0, count| {
+            let (xs, mut vals) = self.fill_lanes(&ud, &none, idx0, count, t);
+            let mut mc = [[0.0; LANES]; E];
+            let g = self.affine_lanes(&xs, &mut vals, &tops, &mut mc[..tops.len()]);
+            let mut rc = [[0.0; LANES]; E];
             for (q, &(k, _, _)) in self.want_u.iter().enumerate() {
                 let base = vals[k];
-                let d = 1e-4 * (1.0 + base.abs());
-                vals[k] = base + d;
-                let up = self.spec.equation.eval_n(x, &vals);
-                vals[k] = base - d;
-                let down = self.spec.equation.eval_n(x, &vals);
+                let d: [f64; LANES] = std::array::from_fn(|l| 1e-4 * (1.0 + base[l].abs()));
+                vals[k] = std::array::from_fn(|l| base[l] + d[l]);
+                let up = self.spec.equation.eval_lanes(&xs, &vals);
+                vals[k] = std::array::from_fn(|l| base[l] - d[l]);
+                let down = self.spec.equation.eval_lanes(&xs, &vals);
                 vals[k] = base;
-                let c = (up - down) / (2.0 * d);
-                if c.is_finite() {
-                    r[r_at[q]] += c;
-                }
+                rc[q] = std::array::from_fn(|l| (up[l] - down[l]) / (2.0 * d[l]));
             }
-            (g, m, r)
+            std::array::from_fn(|l| {
+                let idx = idx0 + l;
+                let (mut m, mut r) = ([0.0; E], [0.0; E]);
+                if l >= count || held(idx % nx, idx / nx) {
+                    return (0.0, m, r);
+                }
+                for q in 0..tops.len() {
+                    m[m_at[q]] += mc[q][l];
+                }
+                for q in 0..self.want_u.len() {
+                    if rc[q][l].is_finite() {
+                        r[r_at[q]] += rc[q][l];
+                    }
+                }
+                (g[l], m, r)
+            })
         });
         let wanted: Wanted = terms.iter().map(|&(a, b)| (0, a, b)).collect();
         let coef: Vec<[f64; E]> = frozen
@@ -1191,15 +1355,20 @@ impl Sim {
         // G at the first stage.
         let t1 = t + gamma * dt;
         let ud1 = self.grids(&u1, t1, 0, &self.want_u);
-        let g1: Vec<f64> = self.each_point(|_, i, j| {
-            if held(i, j) {
-                return 0.0;
-            }
-            let mut vals = self.fill(&ud1, &none, i, j, t1);
+        let g1: Vec<f64> = self.each_block(|idx0, count| {
+            let (xs, mut vals) = self.fill_lanes(&ud1, &none, idx0, count, t1);
             for &k in &tops {
-                vals[k] = 0.0;
+                vals[k] = [0.0; LANES];
             }
-            self.spec.equation.eval_n(self.xs[i], &vals)
+            let g = self.spec.equation.eval_lanes(&xs, &vals);
+            std::array::from_fn(|l| {
+                let idx = idx0 + l;
+                if l >= count || held(idx % nx, idx / nx) {
+                    0.0
+                } else {
+                    g[l]
+                }
+            })
         });
         let r_only: Vec<[f64; E]> = frozen.iter().map(|f| f.2).collect();
         let rd1 = operator(&r_only, &d1, false);
@@ -1364,7 +1533,25 @@ impl Sim {
             Banded::new(&bands)
         };
         let waves = if two { len } else { 1 };
-        let solvers: Vec<Banded> = (0..waves).map(solver).collect();
+        let key: Vec<u64> = terms
+            .iter()
+            .map(|&(a, b)| (a as u64) << 8 | b as u64)
+            .chain(
+                mean.iter()
+                    .flat_map(|m| m[..kk].iter().map(|v| v.to_bits())),
+            )
+            .collect();
+        let solvers = {
+            let mut cache = self.solvers.lock().unwrap_or_else(|e| e.into_inner());
+            match &*cache {
+                Some((k, s)) if *k == key => s.clone(),
+                _ => {
+                    let built = Arc::new((0..waves).map(solver).collect::<Vec<Banded>>());
+                    *cache = Some((key, built.clone()));
+                    built
+                }
+            }
+        };
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
         move |r: &[f64]| -> Vec<f64> {
             if !two || fft.is_none() {
@@ -2053,6 +2240,45 @@ mod tests {
     }
 
     #[test]
+    fn kdv_soliton_keeps_its_shape_and_speed() {
+        // 2 sech²(x − 4t) solves u_t + 6uu_x + u_xxx = 0; the dispersion
+        // makes this stiff, so it goes by implicit-explicit steps.
+        let mut s = sim_of(&[
+            "u_{t}+6uu_{x}+u_{xxx}=0",
+            "u\\left(x,0\\right)=2\\operatorname{sech}^{2}\\left(x\\right)",
+            "u\\left(-10,t\\right)=u\\left(10,t\\right)",
+        ]);
+        s.run_for(1.0);
+        let (mut best, mut at) = (f64::MIN, 0.0);
+        for k in 0..=2000 {
+            let x = -10.0 + 20.0 * k as f64 / 2000.0;
+            let u = s.sample(x, 0.0);
+            if u > best {
+                (best, at) = (u, x);
+            }
+        }
+        assert!((best - 2.0).abs() < 0.05, "peak {best}");
+        assert!((at - 4.0).abs() < 0.05, "peak at {at}");
+    }
+
+    #[test]
+    fn unit_square_heat_decays_at_its_rate() {
+        // cos(πx/2) cos(πy/2) decays as e^{-π²t/2} with the edges at 0.
+        let mut s = sim_of(&[
+            "u_{t}=\\nabla^{2}u",
+            "u\\left(x,y,0\\right)=\\cos\\left(\\frac{\\pi x}{2}\\right)\\cos\\left(\\frac{\\pi y}{2}\\right)",
+            "u\\left(-1,y,t\\right)=0",
+            "u\\left(1,y,t\\right)=0",
+            "u\\left(x,-1,t\\right)=0",
+            "u\\left(x,1,t\\right)=0",
+        ]);
+        s.run_for(0.2);
+        let exact = (-std::f64::consts::PI.powi(2) / 2.0 * 0.2).exp();
+        let mid = s.sample(0.0, 0.0);
+        assert!((mid - exact).abs() < 2e-3, "{mid} vs {exact}");
+    }
+
+    #[test]
     fn wave_moves_at_its_speed() {
         // d'Alembert: a bump splits in two halves moving at c = 2.
         let mut s = sim_of(&[
@@ -2350,6 +2576,46 @@ mod tests {
         assert!((moved - 0.01).abs() < 1e-3, "{moved}");
     }
 
+    /// The GPU's steps agree with the CPU's on the same fine grid, edges
+    /// and all. Runs only with GRAPHCALC_SIM_GPU=1 and an adapter.
+    #[test]
+    fn gpu_steps_match_the_cpu() {
+        if !crate::pdegpu::available() {
+            eprintln!("no GPU here (set GRAPHCALC_SIM_GPU=1 to use one)");
+            return;
+        }
+        for latex in [
+            &[
+                "u_{tt}=u_{xx}+u_{yy}-0.1u_{t}",
+                "u(x,y,0)=e^{-4((x-1)^2+y^2)}",
+                "u(-5,y,t)=0.2\\sin(3t)",
+                "u_{y}(x,5,t)=0",
+            ][..],
+            &[
+                "u_{t}=-u_{x}-0.5u_{y}+0.02u_{xy}+0.05u_{xx}",
+                "u(x,y,0)=e^{-(x^2+y^2)}",
+            ][..],
+        ] {
+            let gpu = sim_of(latex);
+            assert!(gpu.gpu.is_some(), "{latex:?} goes to the GPU");
+            let mut cpu = Sim::build(gpu.spec.clone(), GPU_FINER);
+            let mut gpu = gpu;
+            assert_eq!((cpu.nx, cpu.ny), (gpu.nx, gpu.ny));
+            cpu.run_for(1.0);
+            gpu.run_for(1.0);
+            let scale = cpu.u.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            let most = cpu
+                .u
+                .iter()
+                .zip(&gpu.u)
+                .fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
+            assert!(
+                most < 2e-3 * scale.max(1e-3),
+                "{latex:?}: off by {most} of {scale}"
+            );
+        }
+    }
+
     #[test]
     fn blowing_up_stops_with_a_message() {
         let mut s = sim_of(&["u_{t}=u^{2}", "u\\left(x,0\\right)=1"]);
@@ -2497,7 +2763,10 @@ mod speed {
             let start = Instant::now();
             s.run_for(1.0);
             println!(
-                "{name}: {:.0} ms per simulated second, max |u| {:.3}, error {:?}",
+                "{name} ({}x{}{}): {:.0} ms per simulated second, max |u| {:.3}, error {:?}",
+                s.nx,
+                s.ny,
+                if s.gpu.is_some() { " on the GPU" } else { "" },
                 start.elapsed().as_secs_f64() * 1000.0,
                 s.u.iter().fold(0.0f64, |m, v| m.max(v.abs())),
                 s.error

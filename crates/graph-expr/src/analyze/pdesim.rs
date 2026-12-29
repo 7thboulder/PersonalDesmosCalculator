@@ -1121,6 +1121,21 @@ impl PdeSim {
         -f0 / (f1 - f0)
     }
 
+    /// [`top`](Self::top) at [`LANES`](crate::compile::LANES) points at
+    /// once: `values[k]` holds value k at each point.
+    pub fn top_lanes(
+        &self,
+        x: &[f64; crate::compile::LANES],
+        values: &mut [[f64; crate::compile::LANES]; VALUES],
+    ) -> [f64; crate::compile::LANES] {
+        const AT: usize = 2;
+        values[AT] = [0.0; crate::compile::LANES];
+        let f0 = self.equation.eval_lanes(x, values);
+        values[AT] = [1.0; crate::compile::LANES];
+        let f1 = self.equation.eval_lanes(x, values);
+        std::array::from_fn(|l| -f0[l] / (f1[l] - f0[l]))
+    }
+
     /// The equation as c₀ + Σ cₖ·(top derivative k): c₀ with each of the
     /// top derivatives at 0, then each cₖ, given the other values (the top
     /// places in `values` are overwritten). `out` holds one cₖ per entry
