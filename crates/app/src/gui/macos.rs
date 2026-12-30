@@ -404,3 +404,19 @@ pub mod dialogs {
         }
     }
 }
+
+/// Puts a picture (PNG) on the clipboard.
+pub fn copy_image(_width: u32, _height: u32, _rgba: &[u8], png: &[u8]) -> Result<(), String> {
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypePNG};
+    use objc2_foundation::NSData;
+    let data = NSData::with_bytes(png);
+    let board = NSPasteboard::generalPasteboard();
+    board.clearContents();
+    // SAFETY: a system constant, read on the main thread.
+    let ok = unsafe { board.setData_forType(Some(&data), NSPasteboardTypePNG) };
+    if ok {
+        Ok(())
+    } else {
+        Err("the clipboard refused the picture".into())
+    }
+}

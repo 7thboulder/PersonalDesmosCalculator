@@ -10,6 +10,8 @@ mod files;
 mod giac;
 #[cfg_attr(not(gui), allow(dead_code))]
 mod graphs;
+#[cfg_attr(not(gui), allow(dead_code))]
+mod history;
 #[cfg(gui)]
 mod gui;
 mod headless;
@@ -23,6 +25,8 @@ mod practice;
 mod python;
 mod record;
 mod screenshots;
+#[cfg_attr(not(gui), allow(dead_code))]
+mod search;
 mod solve;
 mod ui;
 mod update;
