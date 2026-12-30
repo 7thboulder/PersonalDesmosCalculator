@@ -76,6 +76,17 @@ pub fn set_random_seed(seed: u64) {
     GRAPH_SEED.store(seed, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// The seed for a draw with a typed seed, as random(5, 1). The graph's
+/// seed is mixed in, as in Desmos, so re-randomizing changes these too,
+/// while draws with the same typed seed still match each other. Before
+/// any re-randomize (seed 0) they are what they always were.
+pub(super) fn typed_seed(s: f64) -> u64 {
+    match GRAPH_SEED.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => stats::seed_of(&[s.to_bits()]),
+        graph => stats::seed_of(&[s.to_bits(), graph]),
+    }
+}
+
 /// The most values `random` and `D.random` give at once.
 const MAX_DRAWS: f64 = 1_000_000.0;
 /// The most bars a discrete distribution draws.
@@ -294,7 +305,7 @@ impl Env {
             }
         }
         let seed = match numbers.get(1) {
-            Some(s) => stats::seed_of(&[s.to_bits()]),
+            Some(s) => typed_seed(*s),
             None => self.next_seed(),
         };
         let mut rng = stats::Rng::new(seed);
@@ -374,7 +385,7 @@ impl Env {
             return Val::nan();
         }
         let seed = match args.get(1).map(consts) {
-            Some(Some(s)) if s.len() == 1 => stats::seed_of(&[s[0].to_bits()]),
+            Some(Some(s)) if s.len() == 1 => typed_seed(s[0]),
             Some(_) => {
                 problems.error("A shuffle's seed must be a number");
                 return Val::nan();
