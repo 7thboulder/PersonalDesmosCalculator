@@ -12,6 +12,8 @@ use crate::analyze::Value;
 use crate::ast::{Condition, Expr, Statement};
 use std::collections::{HashMap, HashSet};
 
+pub mod visuals;
+
 /// The functions that take or make matrices, by the name typed.
 const FUNCTIONS: &[&str] = &[
     "det",
@@ -31,10 +33,17 @@ pub fn is_function(name: &str) -> bool {
     FUNCTIONS.contains(&name)
 }
 
+/// Whether the layer works out calls to `name`: the matrix functions and
+/// `proj`, which also takes points and draws its projection.
+fn layer_function(name: &str) -> bool {
+    is_function(name) || name == "proj"
+}
+
 /// Whether a row's LaTeX might use a matrix function or write a matrix
 /// out, a quick test that spares graphs without matrices the layer.
 pub(crate) fn may_mention(latex: &str) -> bool {
     FUNCTIONS.iter().any(|f| latex.contains(f))
+        || latex.contains("proj")
         || latex.contains("\\left[\\left[")
         || latex.contains("\\begin{")
 }
@@ -580,6 +589,14 @@ pub enum Ink {
     Eigen,
     /// The row's own colour.
     Row,
+    /// An eigenvector carried along by the transformation.
+    EigenArrow,
+    /// Row `.0` of an augmented matrix, drawn as a line.
+    Equation(u8),
+    /// What a vector is projected onto, and the drop to it.
+    Subspace,
+    /// A projection.
+    Projection,
     /// Optics: object and image arrows.
     Arrow,
     /// Optics: a lens or a second medium, and its outline.
@@ -599,6 +616,8 @@ pub struct Stroke {
     pub ink: Ink,
     pub dashed: bool,
     pub filled: bool,
+    /// Text drawn at the stroke's last point, such as λ = 2.
+    pub label: Option<String>,
 }
 
 /// How far the grid reaches from the origin, in grid squares.
@@ -623,6 +642,7 @@ fn arrow(tip: [f64; 2], ink: Ink, out: &mut Vec<Stroke>) {
         ink,
         dashed: false,
         filled: false,
+        label: None,
     });
     out.push(Stroke {
         points: vec![
@@ -633,11 +653,12 @@ fn arrow(tip: [f64; 2], ink: Ink, out: &mut Vec<Stroke>) {
         ink,
         dashed: false,
         filled: true,
+        label: None,
     });
 }
 
 /// The dashed line through the origin along `v`.
-fn span(v: [f64; 2], out: &mut Vec<Stroke>) {
+fn span(v: [f64; 2], ink: Ink, out: &mut Vec<Stroke>) {
     let len = v[0].hypot(v[1]);
     if len == 0.0 || !len.is_finite() {
         return;
@@ -653,9 +674,10 @@ fn span(v: [f64; 2], out: &mut Vec<Stroke>) {
         .collect();
     out.push(Stroke {
         points,
-        ink: Ink::Eigen,
+        ink,
         dashed: true,
         filled: false,
+        label: None,
     });
 }
 
@@ -686,6 +708,7 @@ pub fn transformation(m: &Matrix, t: f64) -> Vec<Stroke> {
                 ink: Ink::Grid,
                 dashed: false,
                 filled: false,
+                label: None,
             });
         }
     }
@@ -697,15 +720,49 @@ pub fn transformation(m: &Matrix, t: f64) -> Vec<Stroke> {
         ink: Ink::Area,
         dashed: false,
         filled: true,
+        label: None,
     });
-    if let Ok((_, vectors)) = m.eigenvectors() {
+    // Each eigenvector, as a unit arrow at the start, stays on its line
+    // as the plane moves and ends up λ times as long.
+    let mut eigen_tips = Vec::new();
+    if let Ok((lambdas, vectors)) = m.eigenvectors() {
         for c in 0..vectors.cols {
-            span([vectors.get(0, c), vectors.get(1, c)], &mut out);
+            let v = [vectors.get(0, c), vectors.get(1, c)];
+            span(v, Ink::Eigen, &mut out);
+            let len = v[0].hypot(v[1]);
+            if len > 0.0 {
+                let tip = apply(&mt, [v[0] / len, v[1] / len]);
+                eigen_tips.push((tip, lambdas[c]));
+            }
         }
+    }
+    for (tip, _) in &eigen_tips {
+        arrow(*tip, Ink::EigenArrow, &mut out);
     }
     arrow(apply(&mt, [1.0, 0.0]), Ink::IHat, &mut out);
     arrow(apply(&mt, [0.0, 1.0]), Ink::JHat, &mut out);
+    for (tip, lambda) in eigen_tips {
+        out.push(Stroke {
+            points: vec![tip],
+            ink: Ink::EigenArrow,
+            dashed: false,
+            filled: false,
+            label: Some(format!("λ = {}", plain_number(lambda))),
+        });
+    }
     out
+}
+
+/// A number as plain text for a label on the graph: at most four
+/// decimals, without trailing zeros.
+fn plain_number(v: f64) -> String {
+    let s = format!("{:.4}", v);
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" {
+        "0".into()
+    } else {
+        s.replace('-', "−")
+    }
 }
 
 /// The picture of `eigenvectors(A)` for a 2×2 matrix: each eigenvector as
@@ -717,7 +774,7 @@ pub fn eigen_picture(vectors: &Matrix) -> Vec<Stroke> {
     }
     for c in 0..vectors.cols {
         let v = [vectors.get(0, c), vectors.get(1, c)];
-        span(v, &mut out);
+        span(v, Ink::Eigen, &mut out);
         arrow(v, Ink::Row, &mut out);
     }
     out
@@ -772,14 +829,23 @@ enum Part {
     Expr(Expr),
 }
 
+/// What made a matrix value, which sets what it draws.
+pub(crate) enum Source {
+    Plain,
+    /// `eigenvectors(A)`: drawn as arrows.
+    Eigen,
+    /// `rref(A)`, with A, whose reduction can be shown step by step.
+    Rref(Matrix),
+}
+
 /// What became of a row that mentions a matrix.
 pub(crate) enum Outcome {
     /// It reads as ordinary math now.
     Rewritten(Statement),
-    /// Its value is a matrix; `eigen` when it is `eigenvectors(...)`.
+    /// Its value is a matrix, made as `source` says.
     Matrix {
         matrix: Matrix,
-        eigen: bool,
+        source: Source,
     },
     Failed(Failure),
 }
@@ -873,7 +939,7 @@ impl Layer {
     pub fn mentions(&self, e: &Expr) -> bool {
         let mut found = false;
         e.visit_names(&mut |n, applied| {
-            found |= self.names.contains(n) || (applied && is_function(n));
+            found |= self.names.contains(n) || (applied && layer_function(n));
         });
         if !found {
             e.walk(&mut |e| found |= is_literal(e));
@@ -1005,7 +1071,7 @@ impl Layer {
                 Expr::Var(name) if self.vars.contains_key(name) => {
                     return Some(match self.var(name, s) {
                         Ok(Some(matrix)) => Outcome::Matrix {
-                            eigen: matches!(&self.vars[name], Expr::Apply(f, _) if f == "eigenvectors"),
+                            source: self.source(&self.vars[name].clone(), s),
                             matrix,
                         },
                         Ok(None) => Outcome::Rewritten(Statement::Relation(
@@ -1051,7 +1117,7 @@ impl Layer {
             Statement::Expr(e) => {
                 return Ok(match self.part(e, &[], s)? {
                     Part::Matrix(matrix) => Outcome::Matrix {
-                        eigen: matches!(e, Expr::Apply(f, _) if f == "eigenvectors"),
+                        source: self.source(e, s),
                         matrix,
                     },
                     Part::Expr(e) => Outcome::Rewritten(Statement::Expr(e)),
@@ -1136,7 +1202,7 @@ impl Layer {
                     None => Part::Expr(e.clone()),
                 }
             }
-            Expr::Apply(f, args) if is_function(f) => self.call(f, args, bound, s)?,
+            Expr::Apply(f, args) if layer_function(f) => self.call(f, args, bound, s)?,
             Expr::Apply(n, args) if self.funcs.contains_key(n) && !bound.contains(n) => {
                 self.func(n, s)?;
                 let mut out = Vec::with_capacity(args.len());
@@ -1307,6 +1373,15 @@ impl Layer {
         bound: &[String],
         s: &mut dyn Scalars,
     ) -> Result<Part, Failure> {
+        if f == "proj" {
+            let p = self.projection(args, bound, s)?.p;
+            let n = |i: usize| Box::new(Expr::Num(p[i]));
+            return Ok(match p.len() {
+                2 => Part::Expr(Expr::Point(n(0), n(1))),
+                3 => Part::Expr(Expr::Point3(n(0), n(1), n(2))),
+                len => Part::Matrix(Matrix::new(len, 1, p)),
+            });
+        }
         let [arg] = args else {
             return Err(format!("Function '{f}' takes 1 argument").into());
         };
@@ -1339,6 +1414,83 @@ impl Layer {
             }
             _ => unreachable!("every matrix function is handled"),
         })
+    }
+
+    /// What made the matrix `e` is.
+    fn source(&mut self, e: &Expr, s: &mut dyn Scalars) -> Source {
+        match e {
+            Expr::Apply(f, _) if f == "eigenvectors" => Source::Eigen,
+            Expr::Apply(f, args) if f == "rref" && args.len() == 1 => {
+                match self.part(&args[0], &[], s) {
+                    Ok(Part::Matrix(m)) => Source::Rref(m),
+                    _ => Source::Plain,
+                }
+            }
+            _ => Source::Plain,
+        }
+    }
+
+    /// A vector: a point, or a matrix with one column or one row.
+    fn vector(
+        &mut self,
+        e: &Expr,
+        bound: &[String],
+        s: &mut dyn Scalars,
+    ) -> Result<Vec<f64>, Failure> {
+        match self.part(e, bound, s)? {
+            Part::Matrix(m) if m.cols == 1 || m.rows == 1 => Ok(m.data),
+            Part::Matrix(m) => Err(format!(
+                "A {} matrix isn't a vector; proj takes a point or a matrix with one column",
+                m.size()
+            )
+            .into()),
+            Part::Expr(e) => match s.value(&e)? {
+                Value::Point(x, y) => Ok(vec![x, y]),
+                Value::Point3(p) => Ok(p.to_vec()),
+                _ => Err("proj takes vectors, like proj((3, 4), (1, 0))".into()),
+            },
+        }
+    }
+
+    /// `proj(u, v)`: u projected onto the vector v, or onto the columns
+    /// of the matrix v.
+    fn projection(
+        &mut self,
+        args: &[Expr],
+        bound: &[String],
+        s: &mut dyn Scalars,
+    ) -> Result<visuals::Projection, Failure> {
+        let [u, v] = args else {
+            return Err("proj takes a vector and what to project it onto, like proj(u, v)".into());
+        };
+        let u = self.vector(u, bound, s)?;
+        let (onto, single) = match self.part(v, bound, s)? {
+            Part::Matrix(m) if m.cols > 1 && m.rows > 1 => (m, false),
+            Part::Matrix(m) => (Matrix::new(m.data.len(), 1, m.data), true),
+            Part::Expr(_) => {
+                let v = self.vector(v, bound, s)?;
+                (Matrix::new(v.len(), 1, v), true)
+            }
+        };
+        Ok(visuals::project(&u, &onto, single)?)
+    }
+
+    /// For a row that is `proj(u, v)` or `p = proj(u, v)`: the
+    /// projection, to draw.
+    pub fn projection_of(
+        &mut self,
+        st: &Statement,
+        s: &mut dyn Scalars,
+    ) -> Option<visuals::Projection> {
+        let call = match st {
+            Statement::Expr(e) => e,
+            Statement::Relation(Expr::Var(_), crate::ast::Relation::Eq, e) => e,
+            _ => return None,
+        };
+        match call {
+            Expr::Apply(f, args) if f == "proj" => self.projection(args, &[], s).ok(),
+            _ => None,
+        }
     }
 
     /// `e` with the matrix parts of its children worked out, for anything

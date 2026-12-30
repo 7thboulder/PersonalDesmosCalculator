@@ -87,6 +87,7 @@ impl Draw<'_> {
             ink,
             dashed,
             filled: false,
+            label: None,
         });
     }
     fn fill(&mut self, points: Vec<[f64; 2]>, ink: Ink) {
@@ -95,6 +96,7 @@ impl Draw<'_> {
             ink,
             dashed: false,
             filled: true,
+            label: None,
         });
     }
     /// An arrow from `base` to `tip`, with a head `head` long.
@@ -665,6 +667,7 @@ impl Env {
             ink: Ink::Tint([20, 20, 20, 255]),
             dashed: false,
             filled: true,
+            label: None,
         });
         for (k, v) in values.into_iter().enumerate() {
             let t = if v.is_finite() {
@@ -683,6 +686,7 @@ impl Env {
                 ink: Ink::Tint([rgb[0], rgb[1], rgb[2], (t.powf(0.7) * 255.0).round() as u8]),
                 dashed: false,
                 filled: true,
+                label: None,
             });
         }
         row.verdict = Some(format!(

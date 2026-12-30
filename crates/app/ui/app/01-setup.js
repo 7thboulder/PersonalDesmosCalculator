@@ -164,7 +164,7 @@
       'sinh cosh tanh sech csch coth arcsinh arccosh arctanh ' +
       'ln log exp min max round sign sgn mod mean median total length ' +
       'gcd lcm nCr nPr for with of and or rgb hsv cdf pdf signum polygon join sort unique distance midpoint real imag conj arg Re Im Arg Log Res ' +
-      'det inv transpose rref trace rank eigenvalues eigenvectors identity ' +
+      'det inv transpose rref trace rank eigenvalues eigenvectors identity proj ' +
       'mandelbrot julia cobweb bifurcation lyapunov orbit lim lens lenses mirror refract fringes ' +
       // Geometry, as desmos.com/geometry names its functions.
       'segment line ray vector circle arc angle directedangle parallel perpendicular ' +

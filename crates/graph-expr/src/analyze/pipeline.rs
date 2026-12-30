@@ -284,6 +284,8 @@ pub(super) fn analyze_rows_in(
     // Matrices are worked out first, and every row that mentions one is
     // rewritten without it, or finished here when its value is a matrix.
     let mut finished: HashMap<u64, RowAnalysis> = HashMap::new();
+    // `proj(u, v)` rows, whose pictures are added once they are drawn.
+    let mut projections: HashMap<u64, matrix::visuals::Projection> = HashMap::new();
     {
         let mut ok_grids = Vec::new();
         for (row, grid) in rows.iter().zip(&grids) {
@@ -321,7 +323,7 @@ pub(super) fn analyze_rows_in(
             for (i, row) in rows.iter().enumerate() {
                 if let Some(Ok(g)) = &grids[i] {
                     let out = match layer.grid(&g.name, &mut env) {
-                        Ok(m) => matrix_row(row, Some(&g.name), m, false, mode),
+                        Ok(m) => matrix_row(row, Some(&g.name), m, matrix::Source::Plain, mode),
                         Err(f) => failed_row(row.id, f),
                     };
                     finished.insert(row.id, out);
@@ -336,15 +338,18 @@ pub(super) fn analyze_rows_in(
                 match layer.row(statement, &mut env) {
                     None => {}
                     Some(matrix::Outcome::Rewritten(st)) => {
+                        if let Some(p) = layer.projection_of(statement, &mut env) {
+                            projections.insert(row.id, p);
+                        }
                         parsed[i] = Some(Ok(st));
                         defs[i] = define(&parsed[i]);
                     }
-                    Some(matrix::Outcome::Matrix { matrix, eigen }) => {
+                    Some(matrix::Outcome::Matrix { matrix, source }) => {
                         let name = match &defs[i] {
                             Some(Ok(Def::Var(n, _))) => Some(n.as_str()),
                             _ => None,
                         };
-                        finished.insert(row.id, matrix_row(row, name, matrix, eigen, mode));
+                        finished.insert(row.id, matrix_row(row, name, matrix, source, mode));
                     }
                     Some(matrix::Outcome::Failed(f)) => {
                         finished.insert(row.id, failed_row(row.id, f));
@@ -551,6 +556,9 @@ pub(super) fn analyze_rows_in(
                 Mode::ThreeD => into_3d(&mut out),
                 Mode::Flat => flat(&mut out),
             }
+            if let (Some(p), None) = (projections.remove(&out.id), &out.error) {
+                draw_projection(&mut out, &p, mode);
+            }
             out
         })
         .collect::<Vec<_>>();
@@ -700,7 +708,7 @@ pub(super) fn matrix_row(
     input: &RowInput,
     name: Option<&str>,
     m: Matrix,
-    eigen: bool,
+    source: matrix::Source,
     mode: Mode,
 ) -> RowAnalysis {
     let kind = match name {
@@ -708,6 +716,39 @@ pub(super) fn matrix_row(
         None => RowKind::Value,
     };
     let mut row = RowAnalysis::new(input.id, kind);
+    let eigen = matches!(source, matrix::Source::Eigen);
+    if let matrix::Source::Rref(a) = &source {
+        // Row reduction one step at a time: the transformation slider
+        // picks the step, and the rows of an augmented matrix are drawn
+        // as lines (or planes) that keep meeting at the same place.
+        let steps = matrix::visuals::row_reduce_steps(a);
+        row.steps = steps.iter().map(|s| s.op.clone()).collect();
+        let Some(t) = input.transform else {
+            row.step = steps.len() - 1;
+            row.matrix = Some(m);
+            return row;
+        };
+        let last = steps.len() - 1;
+        row.step = ((t.clamp(0.0, 1.0) * last as f64).round() as usize).min(last);
+        let shown = steps[row.step].matrix.clone();
+        if shown.data.iter().all(|v| v.is_finite()) {
+            match mode {
+                Mode::Flat => row.picture = matrix::visuals::equation_lines(&shown),
+                Mode::ThreeD => {
+                    for low in matrix::visuals::equation_planes(&shown) {
+                        if let Ok(program) = Program::compile(&low) {
+                            row.implicits3.push(Implicit3 {
+                                program,
+                                shade: None,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        row.matrix = Some(shown);
+        return row;
+    }
     let flat = m.rows == 2 && m.cols == 2 && !eigen;
     match input.transform {
         Some(_) if !flat => {}
@@ -722,8 +763,19 @@ pub(super) fn matrix_row(
     if eigen && mode == Mode::Flat {
         row.picture = matrix::eigen_picture(&m);
     }
+    if eigen && mode == Mode::ThreeD {
+        row.paths3 = matrix::visuals::eigen_space(&m);
+    }
     row.matrix = Some(m);
     row
+}
+
+/// Adds the picture of `proj(u, v)` to its row, drawn as a point.
+fn draw_projection(row: &mut RowAnalysis, p: &matrix::visuals::Projection, mode: Mode) {
+    match mode {
+        Mode::Flat => row.picture = p.strokes(),
+        Mode::ThreeD => row.paths3.extend(p.space()),
+    }
 }
 
 pub(super) fn failed_row(id: u64, f: matrix::Failure) -> RowAnalysis {

@@ -25,6 +25,7 @@ mod fields;
 mod fractals;
 mod frame3d;
 mod plot;
+use plot::EQUATION_COLORS;
 mod rows_json;
 use fields::*;
 use rows_json::*;
@@ -1433,8 +1434,15 @@ impl Engine {
                     color,
                 });
             }
-            for surface in &result.implicits3 {
+            for (i, surface) in result.implicits3.iter().enumerate() {
                 let program = surface.program.clone();
+                // rref(A) step by step draws each row's plane in its own
+                // colour, see-through, as the lines are in 2D.
+                let color = if result.steps.is_empty() {
+                    color
+                } else {
+                    parse_color(EQUATION_COLORS[i % EQUATION_COLORS.len()], 0.55)
+                };
                 self.surfaces.push(match surface.shade {
                     None => GraphSurface {
                         row: result.id,

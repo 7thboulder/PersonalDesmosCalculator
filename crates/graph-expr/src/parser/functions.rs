@@ -89,7 +89,11 @@ impl Parser {
         }
         // proj, comp and grad while Solve reads vectors: proj(a, b) or
         // proj_b a, the projection of a onto b.
-        if crate::lexer::vector_ops() && matches!(name, "proj" | "comp" | "grad") {
+        // In the calculator, proj also draws the projection (see
+        // `matrix::visuals`).
+        if (crate::lexer::vector_ops() && matches!(name, "proj" | "comp" | "grad"))
+            || name == "proj"
+        {
             if name != "grad" && self.eat(&Tok::Underscore) {
                 let onto = if self.eat(&Tok::LBrace) {
                     let e = self.expr()?;

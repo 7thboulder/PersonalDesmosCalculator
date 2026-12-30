@@ -501,6 +501,10 @@ pub struct RowAnalysis {
     /// Lines and shapes a matrix draws: its transformation view, or its
     /// eigenvectors.
     pub picture: Vec<Stroke>,
+    /// For `rref(A)`: each row operation of the reduction, as LaTeX (the
+    /// first, before any, is empty), and the one whose matrix is shown.
+    pub steps: Vec<String>,
+    pub step: usize,
     /// The unit the value is shown in, as LaTeX, when it has one.
     pub unit: Option<String>,
     /// For a differential equation: one per list element.
@@ -622,6 +626,8 @@ impl RowAnalysis {
             lyapunov: None,
             matrix: None,
             picture: Vec::new(),
+            steps: Vec::new(),
+            step: 0,
             unit: None,
             odes: Vec::new(),
             ode: None,

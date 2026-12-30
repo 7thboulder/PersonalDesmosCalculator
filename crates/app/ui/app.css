@@ -1466,6 +1466,10 @@ button.icon:disabled { color: #bbb; cursor: default; }
 .row.transforming .tf-controls { display: flex; }
 .row .tf-t { flex: 1; min-width: 0; accent-color: #2f72dc; }
 .row .tf-label { min-width: 52px; color: #777; }
+/* rref(A) step by step: the row operation goes on its own line. */
+.row .tf-controls { flex-wrap: wrap; }
+.row .tf-op { color: #333; }
+.row .tf-op:not(:empty) { flex-basis: 100%; padding-left: 2px; }
 .row .tf-play {
   position: relative;
   flex: none;

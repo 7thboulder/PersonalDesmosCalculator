@@ -910,11 +910,11 @@
   var TRANSFORM_HTML =
     '<div class="transform-box">' +
     '<button class="tf-toggle" title="Show what this matrix does to the plane">' +
-    '<span class="tf-check"></span>Show transformation</button>' +
+    '<span class="tf-check"></span><span class="tf-name">Show transformation</span></button>' +
     '<span class="tf-controls"><button class="tf-play" title="Play the transformation">' +
     '<span class="tri"></span><span class="bars"></span></button>' +
     '<input class="tf-t" type="range" min="0" max="1" step="any">' +
-    '<span class="tf-label"></span></span></div>';
+    '<span class="tf-label"></span><span class="tf-op"></span></span></div>';
 
   function transformOf(row) {
     return row.transform && row.transform.on ? row.transform.t : undefined;
@@ -924,6 +924,8 @@
     var box = row.el.querySelector('.transform-box');
     row.tfRange = box.querySelector('.tf-t');
     row.tfLabel = box.querySelector('.tf-label');
+    row.tfOp = box.querySelector('.tf-op');
+    row.tfName = box.querySelector('.tf-name');
     box.addEventListener('mousedown', function (e) {
       if (e.target.closest('button')) e.preventDefault();
     });
@@ -953,7 +955,23 @@
     row.el.classList.toggle('transforming', !!tf.on);
     row.el.classList.toggle('tf-playing', !!tf.playing);
     row.tfRange.value = String(tf.t);
-    row.tfLabel.textContent = 't = ' + tf.t.toFixed(2);
+    var steps = row.stepOps;
+    if (!steps) {
+      row.tfLabel.textContent = 't = ' + tf.t.toFixed(2);
+      if (row.tfOpKey) { row.tfOp.textContent = ''; row.tfOpKey = ''; }
+      return;
+    }
+    // rref(A) step by step: the slider picks a row operation, worked out
+    // as the engine does, so the label matches the matrix shown.
+    var last = steps.length - 1;
+    var k = tf.on ? Math.min(last, Math.round(tf.t * last)) : last;
+    row.tfLabel.textContent = k === 0 ? 'Start' : 'Step ' + k + '/' + last;
+    var op = k === 0 ? '' : steps[k];
+    if (op !== row.tfOpKey) {
+      row.tfOpKey = op;
+      row.tfOp.textContent = op;
+      if (op) MQ.StaticMath(row.tfOp);
+    }
   }
 
   function playTransform(row) {
@@ -963,7 +981,9 @@
     var last = null;
     function frame(now) {
       if (!tf.playing || row.transform !== tf || !document.body.contains(row.el)) return;
-      if (last != null) tf.t = Math.min(1, tf.t + (now - last) / 1000 / TRANSFORM_SECONDS);
+      // Row reduction plays at about a second a step.
+      var seconds = row.stepOps ? Math.max(TRANSFORM_SECONDS, row.stepOps.length - 1) : TRANSFORM_SECONDS;
+      if (last != null) tf.t = Math.min(1, tf.t + (now - last) / 1000 / seconds);
       last = now;
       if (tf.t >= 1) tf.playing = false;
       paintTransform(row);
@@ -974,7 +994,16 @@
   }
 
   function showTransform(row, r) {
-    var can = !!(r.matrix && r.matrix.transforms) && !r.error;
+    var steps = r.matrix && r.matrix.steps ? r.matrix.steps.ops : null;
+    var can = !!(r.matrix && (r.matrix.transforms || steps)) && !r.error;
+    var key = steps ? JSON.stringify(steps) : '';
+    if (key !== (row.stepKey || '')) {
+      row.stepKey = key;
+      row.stepOps = steps;
+      row.tfName.textContent = steps ? 'Show steps' : 'Show transformation';
+      row.tfRange.step = steps ? String(1 / (steps.length - 1)) : 'any';
+      if (row.tfRange) paintTransform(row);
+    }
     row.el.classList.toggle('can-transform', can);
     if (!can && row.transform && row.transform.on) {
       row.transform = { on: false, t: 1 };
