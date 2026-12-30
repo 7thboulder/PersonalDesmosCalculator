@@ -46,9 +46,7 @@ pub fn normalize(s: &str) -> String {
 /// (index of the row or line, "latex" or "text", the string).
 fn strings(file: &Value) -> Vec<(usize, &'static str, String)> {
     let mut out = Vec::new();
-    let items = file["rows"]
-        .as_array()
-        .or_else(|| file["lines"].as_array());
+    let items = file["rows"].as_array().or_else(|| file["lines"].as_array());
     if let Some(t) = file["title"].as_str() {
         out.push((usize::MAX, "text", t.to_owned()));
     }
@@ -95,10 +93,7 @@ pub fn search_text(source: &Source, text: &str, query: &str, hits: &mut Vec<Valu
     let Ok(file) = serde_json::from_str::<Value>(text) else {
         return;
     };
-    let words: Vec<String> = query
-        .split_whitespace()
-        .map(|w| w.to_lowercase())
-        .collect();
+    let words: Vec<String> = query.split_whitespace().map(|w| w.to_lowercase()).collect();
     let name_hit = words.iter().all(|w| source.name.to_lowercase().contains(w));
     let mut found = false;
     for (at, what, s) in strings(&file) {

@@ -2,9 +2,9 @@
 //! graph as image, and the window coming back where it was.
 
 use super::*;
-use std::path::Path;
 use crate::history::{self, Kind};
 use crate::search;
+use std::path::Path;
 
 impl Running {
     /// Messages from ui/qol.js. Returns false for anything else.
@@ -88,7 +88,10 @@ impl Running {
             return;
         };
         let Some(text) = value["id"].as_u64().and_then(|id| history::read(&dir, id)) else {
-            self.reply_qol("toast", serde_json::json!("That version is no longer there."));
+            self.reply_qol(
+                "toast",
+                serde_json::json!("That version is no longer there."),
+            );
             return;
         };
         let now = history::now_ms();
@@ -106,9 +109,10 @@ impl Running {
                         self.run_script(&format!("window.engine.load({rows})"));
                         self.window.request_redraw();
                     }
-                    Err(e) => {
-                        self.reply_qol("toast", serde_json::json!(format!("Could not restore: {e}")))
-                    }
+                    Err(e) => self.reply_qol(
+                        "toast",
+                        serde_json::json!(format!("Could not restore: {e}")),
+                    ),
                 }
             }
             Kind::Doc => {
@@ -121,13 +125,17 @@ impl Running {
                         self.write_doc(path.clone(), &doc);
                         self.doc_open(Some(path));
                     }
-                    Err(e) => {
-                        self.reply_qol("toast", serde_json::json!(format!("Could not restore: {e}")))
-                    }
+                    Err(e) => self.reply_qol(
+                        "toast",
+                        serde_json::json!(format!("Could not restore: {e}")),
+                    ),
                 }
             }
         }
-        self.reply_qol("restored", serde_json::json!({ "kind": value["kind"], "time": value["id"] }));
+        self.reply_qol(
+            "restored",
+            serde_json::json!({ "kind": value["kind"], "time": value["id"] }),
+        );
     }
 
     // ---- Search everything -------------------------------------------------
@@ -189,8 +197,8 @@ impl Running {
         };
         let (w, h) = (area.width.max(16), area.height.max(16));
         let rgba = record::still(&self.gpu, &graph, w, h);
-        let done = record::png_bytes(w, h, &rgba)
-            .and_then(|png| platform::copy_image(w, h, &rgba, &png));
+        let done =
+            record::png_bytes(w, h, &rgba).and_then(|png| platform::copy_image(w, h, &rgba, &png));
         let message = match done {
             Ok(()) => format!("Copied the graph as a picture ({w}\u{d7}{h})."),
             Err(e) => format!("Could not copy the graph: {e}"),
@@ -205,7 +213,9 @@ impl Running {
         if self.smoke_test {
             return;
         }
-        let Some(path) = window_place_path() else { return };
+        let Some(path) = window_place_path() else {
+            return;
+        };
         let maximized = self.window.is_maximized();
         let size = self.window.inner_size();
         let pos = self.window.outer_position().ok();
@@ -251,7 +261,8 @@ pub(super) fn place_window(
                 // Kept only when it is plausibly on a screen; `on_screen`
                 // checks again once the window exists.
                 if (-10_000..20_000).contains(&x) && (-10_000..20_000).contains(&y) {
-                    attributes = attributes.with_position(PhysicalPosition::new(x as i32, y as i32));
+                    attributes =
+                        attributes.with_position(PhysicalPosition::new(x as i32, y as i32));
                 }
             }
         }
@@ -265,7 +276,9 @@ pub(super) fn place_window(
 /// Moves the window back onto a screen if the one it was last on is gone
 /// (a laptop unplugged from its monitor).
 pub(super) fn keep_on_screen(window: &Window) {
-    let Ok(pos) = window.outer_position() else { return };
+    let Ok(pos) = window.outer_position() else {
+        return;
+    };
     let size = window.outer_size();
     let visible = window.available_monitors().any(|m| {
         let (mp, ms) = (m.position(), m.size());
@@ -273,7 +286,10 @@ pub(super) fn keep_on_screen(window: &Window) {
         cx >= mp.x && cy >= mp.y && cx < mp.x + ms.width as i32 && cy < mp.y + ms.height as i32
     });
     if !visible {
-        if let Some(m) = window.primary_monitor().or_else(|| window.available_monitors().next()) {
+        if let Some(m) = window
+            .primary_monitor()
+            .or_else(|| window.available_monitors().next())
+        {
             let (mp, ms) = (m.position(), m.size());
             let x = mp.x + (ms.width as i32 - size.width as i32).max(0) / 2;
             let y = mp.y + (ms.height as i32 - size.height as i32).max(0) / 2;

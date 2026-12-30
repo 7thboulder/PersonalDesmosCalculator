@@ -10,11 +10,11 @@ mod files;
 mod giac;
 #[cfg_attr(not(gui), allow(dead_code))]
 mod graphs;
-#[cfg_attr(not(gui), allow(dead_code))]
-mod history;
 #[cfg(gui)]
 mod gui;
 mod headless;
+#[cfg_attr(not(gui), allow(dead_code))]
+mod history;
 mod interact;
 mod interact3;
 mod pdegpu;

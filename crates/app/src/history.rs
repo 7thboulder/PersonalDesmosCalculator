@@ -241,7 +241,14 @@ mod tests {
     fn only_the_newest_versions_are_kept() {
         let dir = temp("keep");
         for i in 0..(KEEP as u64 + 5) {
-            snapshot(&dir, "d", &format!(r#"{{"lines":[],"n":{i}}}"#), true, 1_000 + i).unwrap();
+            snapshot(
+                &dir,
+                "d",
+                &format!(r#"{{"lines":[],"n":{i}}}"#),
+                true,
+                1_000 + i,
+            )
+            .unwrap();
         }
         assert_eq!(list(&dir, Kind::Doc).len(), KEEP);
         let _ = std::fs::remove_dir_all(&dir);
