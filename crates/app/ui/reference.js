@@ -1448,6 +1448,28 @@
       { m: [P('p.x' + cos('a') + '-p.y' + sin('a') + ',\\ p.x' + sin('a') + '+p.y' + cos('a') + ',\\ p.z')], n: 'Turn by a about the z axis between steps: twisted fractals' }] }
   ];
 
+  // Probability simulations: lists drawn from a seed, so a slider on the
+  // steps or samples grows the same walk, chain or pile of means.
+  var PROBABILITY = [
+    { h: 'Random walks', type: '+ → probability sim for ready-made animations; press ▶ on the n slider', domain: 'Steps of ±1, each a coin flip. After n steps the walk is typically about √n from the start (its spread is exactly √n), and where many walks end is close to a normal curve: the central limit theorem for coin flips', k: 'random walk brownian motion coin flip drunkard diffusion lattice', items: [
+      { m: [c('randomwalk', 'n')], n: 'The points (k, Sₖ) of a walk of n steps from 0' },
+      { m: [c('randomwalk', 'n', '1')], n: 'With a seed, the same walk every time: more steps only add on' },
+      { m: [c('planewalk', 'n', '1')], n: 'A walk on the grid of the plane: the points it visits' },
+      { m: [c('walkends', 'n', '1000')], n: 'Where 1000 walks of n steps end (the walks with seeds 1 to 1000)' },
+      { m: ['y^{2}=4x'], n: 'The curves ±2√n: about 95% of the time a walk is inside' }] },
+    { h: 'Markov chains', type: 'markov(P, s, n): P the transition probabilities row by row', domain: 'A chain jumps from state i to state j with probability Pᵢⱼ, whatever came before. P is typed as one list, row after row (k² numbers for k states); each row is scaled to add up to 1. The share of time in each state settles to the stationary distribution π, with πP = π', k: 'markov chain transition matrix stationary distribution steady state ergodic', items: [
+      { m: ['P=' + B('0.7,0.2,0.1,0.3,0.4,0.3,0.2,0.3,0.5')], n: 'Three states' },
+      { m: [c('markov', 'P', '1', 'n')], n: 'The states visited in n steps from state 1' },
+      { m: [c('markov', 'P', '1', 'n', 's')], n: 'With a seed s, the same chain every time' },
+      { m: [c('stationary', 'P')], n: 'The long-run share of time in each state' },
+      { m: ['X' + B('X=j')], n: 'The visits to state j (length of it counts them)' }] },
+    { h: 'Central limit theorem', type: 'samplemeans(D, n, N)', domain: 'Means of samples of size n from almost any distribution pile up in a normal curve with the same mean and standard deviation σ/√n as n grows, however skewed the distribution started', k: 'central limit theorem clt sample mean sampling distribution normal approximation', items: [
+      { m: [c('samplemeans', c('expdist', '1'), 'n', '2000')], n: '2000 means of n exponential values' },
+      { m: [c('samplemeans', B('1...6'), 'n', 'N')], n: 'From a list, with replacement: the average of n dice' },
+      { m: [c('samplemeans', 'D', 'n', 'N', 's')], n: 'With a seed s' },
+      { m: [op('normaldist') + P('\\mu,' + F('\\sigma', '\\sqrt{n}')) + '.' + c('pdf', 'x')], n: 'The normal curve the means approach (set the histogram to Density)' }] }
+  ];
+
   var CHAOS = [
     { h: 'What chaos looks like', type: '+ → chaos for every example below, ready to drag', domain: 'A system is chaotic when it never settles or repeats, yet stays in a bounded region, and starts a hair apart end up far apart. The tools: a cobweb or orbit shows one path; a bifurcation diagram shows where paths settle as a parameter changes; a Lyapunov exponent measures how fast neighbours separate; a Poincaré section slices a flow so its structure shows', k: 'chaos chaotic sensitive dependence attractor what is', items: [
       { m: ['\\lambda', '>', '0'], n: 'Chaotic: nearby paths separate like e^{λn}' },
@@ -1617,6 +1639,7 @@
     { title: 'Python scripts', groups: PYTHON },
     { title: 'Statistics', groups: STATISTICS },
     { title: 'Statistics tools', groups: TOOLS },
+    { title: 'Probability simulations', groups: PROBABILITY },
     { title: 'Proof symbols', groups: proofGroups }
   ];
 

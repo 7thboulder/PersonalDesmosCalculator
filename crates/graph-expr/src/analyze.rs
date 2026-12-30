@@ -29,6 +29,7 @@ mod lower;
 mod optics;
 pub mod pdesim;
 mod pipeline;
+mod probability;
 mod row_kinds;
 mod rows;
 mod shapes;

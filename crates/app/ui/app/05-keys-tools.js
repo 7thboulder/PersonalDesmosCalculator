@@ -823,9 +823,11 @@
     } else if (b.dataset.add === 'matrix') {
       matrixFocus(addMatrix(at), 0, 0);
       sendRows();
-    } else if (b.dataset.add === 'calculus' || b.dataset.add === 'fractal' || b.dataset.add === 'chaos' || b.dataset.add === 'optics') {
+    } else if (b.dataset.add === 'calculus' || b.dataset.add === 'fractal' || b.dataset.add === 'chaos' ||
+        b.dataset.add === 'optics' || b.dataset.add === 'probability') {
       var tools = b.dataset.add === 'fractal' ? fractalTools :
-        b.dataset.add === 'chaos' ? chaosTools : b.dataset.add === 'optics' ? opticsTools : calcTools;
+        b.dataset.add === 'chaos' ? chaosTools : b.dataset.add === 'optics' ? opticsTools :
+        b.dataset.add === 'probability' ? probTools : calcTools;
       tools.classList.add('open');
       placeSubmenu(tools, box);
     } else {
@@ -851,6 +853,7 @@
     fractalTools.classList.remove('open');
     chaosTools.classList.remove('open');
     opticsTools.classList.remove('open');
+    probTools.classList.remove('open');
   });
 
   // ---- Calculus tools ---------------------------------------------------------
@@ -861,6 +864,69 @@
   var calcTools = document.getElementById('calc-tools');
   var fractalTools = document.getElementById('fractal-tools');
   var chaosTools = document.getElementById('chaos-tools');
+  var probTools = document.getElementById('prob-tools');
+  // Probability simulations: each grows as its slider plays (press ▶ on
+  // the slider), with the same draws every time, so the walk, chain or
+  // pile of means only adds to what is there. `props` sets row options by
+  // index; `view` is the 2D range to show.
+  var SIM_PATH = { connect: true, dots: false };
+  var PROB_TOOLS = {
+    walk: {
+      rows: ['{n}=0', '\\operatorname{randomwalk}\\left({n},1\\right)',
+        '\\operatorname{randomwalk}\\left({n},2\\right)', '\\operatorname{randomwalk}\\left({n},3\\right)',
+        'y^{2}=4x'],
+      sliders: { n: [0, 400, 1] },
+      props: { 1: SIM_PATH, 2: SIM_PATH, 3: SIM_PATH, 4: { style: 'dashed' } },
+      view: [-20, 420, -50, 50]
+    },
+    walkEnds: {
+      rows: ['{n}=10', '{w}=\\operatorname{walkends}\\left({n},5000\\right)',
+        '\\operatorname{histogram}\\left({w},2\\right)',
+        'y=\\operatorname{normaldist}\\left(0,\\sqrt{{n}}\\right).\\operatorname{pdf}\\left(x\\right)'],
+      sliders: { n: [1, 200, 1] },
+      props: { 2: { stats: { height: 'density' } } },
+      view: [-45, 45, -0.015, 0.15]
+    },
+    walk2: {
+      rows: ['{n}=0', '\\operatorname{planewalk}\\left({n},1\\right)',
+        '\\operatorname{planewalk}\\left({n},1\\right)\\left[{n}+1\\right]',
+        'x^{2}+y^{2}={n}'],
+      sliders: { n: [0, 5000, 1] },
+      props: { 1: SIM_PATH, 3: { style: 'dashed' } },
+      view: [-90, 90, -90, 90]
+    },
+    markov: {
+      rows: ['{p}=\\left[0.7,0.2,0.1,0.3,0.4,0.3,0.2,0.3,0.5\\right]', '{n}=0',
+        '{k}=\\operatorname{markov}\\left({p},1,{n},1\\right)',
+        '\\left(\\left[0...{n}\\right],{k}\\right)',
+        '\\left({n},{k}\\left[{n}+1\\right]\\right)',
+        '{s}=\\left[\\frac{\\operatorname{length}\\left({k}\\left[{k}=j\\right]\\right)}{{n}+1}\\operatorname{for}j=\\left[1...3\\right]\\right]',
+        '\\operatorname{polygon}\\left(\\left(0,\\left[1,2,3\\right]-0.3\\right),\\left(-200{s},\\left[1,2,3\\right]-0.3\\right),\\left(-200{s},\\left[1,2,3\\right]+0.3\\right),\\left(0,\\left[1,2,3\\right]+0.3\\right)\\right)',
+        '{t}=\\operatorname{stationary}\\left({p}\\right)',
+        '\\operatorname{segment}\\left(\\left(-200{t},\\left[1,2,3\\right]-0.42\\right),\\left(-200{t},\\left[1,2,3\\right]+0.42\\right)\\right)'],
+      sliders: { n: [0, 500, 1] },
+      props: { 3: SIM_PATH, 4: { pointSize: 14 }, 8: { style: 'dashed' } },
+      view: [-210, 520, 0, 4]
+    },
+    clt: {
+      rows: ['{q}=\\operatorname{expdist}\\left(1\\right)', '{n}=1', '{c}=3000',
+        '{m}=\\operatorname{samplemeans}\\left({q},{n},{c}\\right)',
+        '\\operatorname{histogram}\\left({m},0.05\\right)',
+        'y=\\operatorname{normaldist}\\left(\\operatorname{mean}\\left({q}\\right),\\frac{\\operatorname{stdev}\\left({q}\\right)}{\\sqrt{{n}}}\\right).\\operatorname{pdf}\\left(x\\right)'],
+      sliders: { n: [1, 40, 1], c: [1, 10000, 1] },
+      props: { 4: { stats: { height: 'density' } } },
+      view: [-0.3, 4, -0.15, 2.6]
+    },
+    cltDice: {
+      rows: ['{n}=1', '{c}=1',
+        '{m}=\\operatorname{samplemeans}\\left(\\left[1...6\\right],{n},{c}\\right)',
+        '\\operatorname{histogram}\\left({m},\\frac{1}{{n}}\\right)',
+        'y=\\operatorname{normaldist}\\left(3.5,\\frac{1.7078}{\\sqrt{{n}}}\\right).\\operatorname{pdf}\\left(x\\right)'],
+      sliders: { n: [1, 30, 1], c: [1, 5000, 1] },
+      props: { 3: { stats: { height: 'density', align: 'center' } } },
+      view: [0.5, 6.5, -0.1, 1.6]
+    }
+  };
   // Chaos: maps whose orbits wander, and differential equations whose
   // solutions do, with the plots that show it. `last` sets the last row's
   // initial points, axes and Poincaré section.
@@ -1084,7 +1150,14 @@
     e: ['\\varepsilon', '\\varepsilon_{1}', '\\varepsilon_{2}'],
     b: ['b', 'd', 'b_{1}', 'b_{2}'],
     d: ['d', 'k', 'd_{1}', 'd_{2}'],
-    p: ['P', 'Q', 'P_{1}', 'P_{2}', 'P_{3}']
+    p: ['P', 'Q', 'P_{1}', 'P_{2}', 'P_{3}'],
+    w: ['E', 'E_{1}', 'E_{2}', 'E_{3}'],
+    k: ['X', 'X_{1}', 'X_{2}', 'X_{3}'],
+    s: ['S', 'S_{1}', 'S_{2}', 'S_{3}'],
+    t: ['T', 'T_{1}', 'T_{2}', 'T_{3}'],
+    q: ['D', 'D_{1}', 'D_{2}', 'D_{3}'],
+    c: ['N', 'N_{1}', 'N_{2}', 'N_{3}'],
+    m: ['M', 'M_{1}', 'M_{2}', 'M_{3}']
   };
   function usedNames() {
     var used = {};
@@ -1098,6 +1171,13 @@
   calcTools.addEventListener('mousedown', function (e) { e.stopPropagation(); });
   fractalTools.addEventListener('mousedown', function (e) { e.stopPropagation(); });
   chaosTools.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+  probTools.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+  probTools.addEventListener('click', function (e) {
+    var b = e.target.closest('button');
+    if (!b) return;
+    probTools.classList.remove('open');
+    if (PROB_TOOLS[b.dataset.tool]) insertTool(PROB_TOOLS[b.dataset.tool]);
+  });
   chaosTools.addEventListener('click', function (e) {
     var b = e.target.closest('button');
     if (!b) return;
@@ -1153,6 +1233,11 @@
       // Sliders named outright, as λ = 550: by the name before the =.
       var named = spec.named && spec.named[template.split('=')[0]];
       if (named) row.slider = { min: named[0], max: named[1], step: named[2] };
+      if (spec.props && spec.props[i]) {
+        Object.assign(row, JSON.parse(JSON.stringify(spec.props[i])));
+        paintRow(row);
+        if (row.stats && typeof paintStats === 'function') paintStats(row);
+      }
       last = row;
     });
     if (spec.tool && last) last.toolOptions = JSON.parse(JSON.stringify(spec.tool));
@@ -1173,6 +1258,7 @@
       send({ type: 'bounds3', bounds: bounds });
     }
     if (spec.bounds) send({ type: 'bounds3', bounds: spec.bounds });
+    if (spec.view) send({ type: 'view2', range: spec.view });
     if (last) last.field.focus();
   }
   list.addEventListener('mousedown', function (e) {

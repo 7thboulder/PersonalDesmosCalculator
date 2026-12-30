@@ -234,6 +234,11 @@
       out.push({ id: 'calc-' + b.dataset.tool, title: label(b), detail: 'Calculus tool', group: 'Command',
         keywords: 'add calculus tool', view: 'graph', run: function () { b.click(); } });
     });
+    $$('#prob-tools [data-tool]').forEach(function (b) {
+      out.push({ id: 'prob-' + b.dataset.tool, title: label(b), detail: 'Probability simulation', group: 'Command',
+        keywords: 'add probability simulation random walk markov chain central limit theorem clt animate',
+        view: 'graph', run: function () { b.click(); } });
+    });
     $$('#chaos-tools [data-tool]').forEach(function (b) {
       out.push({ id: 'chaos-' + b.dataset.tool, title: label(b), detail: 'Chaos tool', group: 'Command',
         keywords: 'add chaos dynamics attractor map', view: 'graph', run: function () { b.click(); } });
