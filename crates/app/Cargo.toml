@@ -15,6 +15,9 @@ graph-core.workspace = true
 graph-render.workspace = true
 graph-expr.workspace = true
 wgpu.workspace = true
+pollster.workspace = true
+# Fast transforms of any length, for exact spectral steps.
+rustfft = "6"
 png = "0.18"
 serde_json = "1"
 # Reference orbits with more digits than f64, for extreme fractal zoom.
@@ -51,3 +54,7 @@ objc2-foundation = { version = "0.3", features = ["NSArray", "NSString", "NSURL"
 objc2-app-kit = { version = "0.3", features = ["NSAlert", "NSApplication", "NSButton", "NSControl", "NSMenu", "NSMenuItem", "NSPanel", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSOpenPanel", "NSView", "NSWindow", "NSWorkspace", "NSEvent", "NSGraphics", "objc2-uniform-type-identifiers"] }
 objc2-web-kit = { version = "0.3", features = ["WKWebView", "objc2-app-kit"] }
 objc2-uniform-type-identifiers = { version = "0.3", features = ["UTType"] }
+
+[dev-dependencies]
+# Checks the simulation's generated WGSL without a GPU.
+naga = { version = "30", features = ["wgsl-in"] }
