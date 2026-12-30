@@ -179,7 +179,7 @@
     ['NUMBER THEORY', named('gcd lcm mod').concat([['floor', 'c:\\floor'], ['ceil', 'c:\\ceil']], named('round'), [['abs', 'c:|']], named('sign nCr nPr'), [['n!', 't:!']])],
     ['GEOMETRY', named('polygon distance midpoint segment line ray vector circle arc angle intersection parallel perpendicular glider area reflect rotate translate dilate')],
     ['COMPLEX', named('real imag conj arg')],
-    ['MATRICES', named('det inv transpose rref trace rank eigenvalues eigenvectors identity')],
+    ['MATRICES', named('det inv transpose rref trace rank eigenvalues eigenvectors identity proj')],
     ['FRACTALS AND CHAOS', named('mandelbrot julia cobweb bifurcation lyapunov orbit')],
     ['CALCULUS TOOLS', named('taylor riemann secant newton revolve')]
   ];
@@ -489,10 +489,11 @@
       ['A^{-1},\\ \\operatorname{inv}\\left(A\\right)', 'Inverse'],
       ['A^T,\\ \\operatorname{transpose}\\left(A\\right)', 'Transpose'],
       ['AB,\\ 2A,\\ A+B,\\ A^3', 'Products, sums and whole-number powers'],
-      ['\\operatorname{rref}\\left(A\\right)', 'Reduced row echelon form; also rank'],
+      ['\\operatorname{rref}\\left(A\\right)', 'Reduced row echelon form; tick Show steps to step through each row operation (an augmented matrix draws its rows as lines, or planes in 3D)'],
       ['\\operatorname{trace}\\left(A\\right)', 'Sum of the diagonal'],
       ['\\operatorname{eigenvalues}\\left(A\\right)', 'Eigenvalues, complex ones too'],
-      ['\\operatorname{eigenvectors}\\left(A\\right)', 'Eigenvectors as columns, drawn as arrows'],
+      ['\\operatorname{eigenvectors}\\left(A\\right)', 'Eigenvectors as columns, drawn as arrows (lines in 3D); Show transformation on a 2\u00d72 matrix shows them stretch by \u03bb'],
+      ['\\operatorname{proj}\\left(u,v\\right),\\ \\operatorname{proj}\\left(u,A\\right)', 'Projection of u onto v, or onto the columns of A, drawn with the drop and right angle'],
       ['A\\left(1,2\\right),\\ A\\left(\\cos t,\\sin t\\right)', 'A point or curve moved by A'],
       ['A\\left[2,1\\right]', 'Entry in row 2, column 1'],
       ['\\operatorname{identity}\\left(3\\right)', 'Identity matrix'],

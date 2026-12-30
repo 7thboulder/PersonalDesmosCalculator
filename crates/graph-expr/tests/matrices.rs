@@ -214,3 +214,60 @@ fn matrix_mistakes_say_why() {
     assert!(message(vec![a(), row("y=A")]).contains("compared"));
     let _ = Matrix::identity(1);
 }
+
+#[test]
+fn projections_are_points_with_pictures() {
+    let rows = run(vec![row(
+        "\\operatorname{proj}\\left(\\left(3,4\\right),\\left(1,1\\right)\\right)",
+    )]);
+    assert_eq!(rows[0].error, None);
+    assert_eq!(rows[0].points, vec![[3.5, 3.5]]);
+    assert!(rows[0].picture.iter().any(|s| s.ink == Ink::Projection));
+    // Named, onto a column vector, and used by another row.
+    let rows = run(vec![
+        grid("V", &[&["1"], &["0"]]),
+        row("p=\\operatorname{proj}\\left(\\left(3,4\\right),V\\right)"),
+        row("p.x"),
+    ]);
+    assert_eq!(rows[1].error, None, "{:?}", rows[1]);
+    assert!(!rows[1].picture.is_empty());
+    assert_eq!(rows[2].value, Some(Value::Number(3.0)));
+}
+
+#[test]
+fn rref_steps_follow_the_slider() {
+    let mut input = vec![
+        grid("A", &[&["1", "1", "3"], &["1", "-1", "1"]]),
+        row("\\operatorname{rref}\\left(A\\right)"),
+    ];
+    let rows = run(input.clone());
+    assert_eq!(rows[1].steps.len(), 4, "{:?}", rows[1].steps);
+    assert_eq!(rows[1].step, 3);
+    assert!(rows[1].picture.is_empty());
+    input[1].transform = Some(0.0);
+    let rows = run(input.clone());
+    assert_eq!(
+        matrix(&rows[1]),
+        vec![vec![1.0, 1.0, 3.0], vec![1.0, -1.0, 1.0]]
+    );
+    assert!(rows[1].picture.iter().any(|s| s.ink == Ink::Equation(1)));
+    input[1].transform = Some(1.0);
+    let rows = run(input);
+    assert_eq!(
+        matrix(&rows[1]),
+        vec![vec![1.0, 0.0, 2.0], vec![0.0, 1.0, 1.0]]
+    );
+}
+
+#[test]
+fn eigenvectors_ride_the_transformation() {
+    let mut input = vec![grid("A", &[&["2", "1"], &["1", "2"]])];
+    input[0].transform = Some(1.0);
+    let rows = run(input);
+    let labels: Vec<&str> = rows[0]
+        .picture
+        .iter()
+        .filter_map(|s| s.label.as_deref())
+        .collect();
+    assert_eq!(labels, ["λ = 3", "λ = 1"]);
+}

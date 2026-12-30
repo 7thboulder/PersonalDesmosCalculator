@@ -308,7 +308,11 @@ pub(super) fn row_json(r: &RowAnalysis, defined: &HashMap<&str, u64>, degrees: b
             "cells": (0..m.rows)
                 .map(|i| (0..m.cols).map(|j| matrix_entry_latex(m.get(i, j))).collect::<Vec<_>>())
                 .collect::<Vec<_>>(),
-            "transforms": m.rows == 2 && m.cols == 2 && !r.picture.iter().any(|s| s.ink == Ink::Row),
+            "transforms": m.rows == 2 && m.cols == 2 && r.steps.is_empty()
+                && !r.picture.iter().any(|s| s.ink == Ink::Row),
+            // rref(A): its row operations, shown one at a time on the
+            // same slider, and the step shown.
+            "steps": (r.steps.len() > 1).then(|| json!({"ops": r.steps, "at": r.step})),
         })),
         // A distribution, statistics plot, test or summary shows its
         // settings and results under it.
