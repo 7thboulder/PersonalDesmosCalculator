@@ -199,6 +199,9 @@ impl Running {
                     self.remember_docs();
                 }
             }
+            Some(t) if t.starts_with("qol.") => {
+                self.qol_message(&value);
+            }
             Some("view") => {
                 let doc_view = value["view"] == "doc";
                 if doc_view && self.block_edit.is_some() {

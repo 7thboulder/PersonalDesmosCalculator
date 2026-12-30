@@ -413,3 +413,77 @@ pub fn capture_window(window: &winit::window::Window) -> Option<(u32, u32, Vec<u
         Some((w as u32, h as u32, pixels))
     }
 }
+
+/// Puts a picture on the clipboard: as PNG (kept by browsers, chat apps
+/// and OneNote) and as a DIB (for Word, Paint and older programs).
+pub fn copy_image(width: u32, height: u32, rgba: &[u8], png: &[u8]) -> Result<(), String> {
+    use windows_sys::Win32::Foundation::GlobalFree;
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    };
+    use windows_sys::Win32::System::Memory::{
+        GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+    };
+    const CF_DIB: u32 = 8;
+    // A bottom-up 32-bit DIB: header, then BGRA rows from the bottom.
+    let mut dib = Vec::with_capacity(40 + rgba.len());
+    for v in [40u32, width, height] {
+        dib.extend_from_slice(&v.to_le_bytes());
+    }
+    dib.extend_from_slice(&1u16.to_le_bytes());
+    dib.extend_from_slice(&32u16.to_le_bytes());
+    dib.extend_from_slice(&0u32.to_le_bytes()); // BI_RGB
+    dib.extend_from_slice(&(rgba.len() as u32).to_le_bytes());
+    dib.extend_from_slice(&[0u8; 16]);
+    for row in rgba.chunks_exact(width as usize * 4).rev() {
+        for p in row.chunks_exact(4) {
+            dib.extend_from_slice(&[p[2], p[1], p[0], 255]);
+        }
+    }
+    let name: Vec<u16> = "PNG".encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: each block is allocated, filled within its size and handed to
+    // the clipboard, which owns it from then on; a block the clipboard
+    // refused is freed here.
+    unsafe {
+        let put = |format: u32, bytes: &[u8]| -> bool {
+            let block = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
+            if block.is_null() {
+                return false;
+            }
+            let at = GlobalLock(block) as *mut u8;
+            if at.is_null() {
+                GlobalFree(block);
+                return false;
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), at, bytes.len());
+            GlobalUnlock(block);
+            if SetClipboardData(format, block).is_null() {
+                GlobalFree(block);
+                return false;
+            }
+            true
+        };
+        let mut opened = false;
+        for _ in 0..10 {
+            if OpenClipboard(std::ptr::null_mut()) != 0 {
+                opened = true;
+                break;
+            }
+            // Another program has the clipboard open for a moment.
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if !opened {
+            return Err("another program is using the clipboard".into());
+        }
+        EmptyClipboard();
+        let png_format = RegisterClipboardFormatW(name.as_ptr());
+        let a = png_format != 0 && put(png_format, png);
+        let b = put(CF_DIB, &dib);
+        CloseClipboard();
+        if a || b {
+            Ok(())
+        } else {
+            Err("the clipboard refused the picture".into())
+        }
+    }
+}

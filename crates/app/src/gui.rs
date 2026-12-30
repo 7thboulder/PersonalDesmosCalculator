@@ -36,6 +36,7 @@ mod graph_files;
 #[cfg(target_os = "macos")]
 mod macos;
 mod messages;
+mod qol;
 mod tabs;
 mod view;
 #[cfg(windows)]
@@ -374,6 +375,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Ipc(message) => {
                 state.on_panel_message(&message);
                 if state.restart {
+                    state.save_window_place();
                     state.autosave();
                     event_loop.exit();
                 }
@@ -392,6 +394,7 @@ impl ApplicationHandler<UserEvent> for App {
         state.flush_rows();
         match event {
             WindowEvent::CloseRequested => {
+                state.save_window_place();
                 state.autosave();
                 event_loop.exit();
             }
@@ -410,6 +413,9 @@ impl ApplicationHandler<UserEvent> for App {
                 match c.to_lowercase().as_str() {
                     // The graph has the keyboard, so the panel never saw it.
                     "d" if alt => state.run_script("window.doc && window.doc.show(true)"),
+                    // Copy graph as image, and version history.
+                    "c" if alt => state.run_script("window.qol && window.qol.copyImage()"),
+                    "v" if alt => state.run_script("window.qol && window.qol.openHistory()"),
                     _ if alt => {}
                     "s" if shift => state.file_command("saveAs"),
                     // Clip to box on or off, as in the panel.
@@ -425,6 +431,8 @@ impl ApplicationHandler<UserEvent> for App {
                         .tab_message(&serde_json::json!({ "action": "number", "n": n.parse::<u64>().unwrap_or(1) })),
                     // The command palette, in the panel.
                     "p" if shift => state.open_palette(),
+                    // Search everything.
+                    "f" if shift => state.run_script("window.qol && window.qol.openSearch()"),
                     "k" if !shift => state.open_palette(),
                     _ => {}
                 }
@@ -553,6 +561,10 @@ impl Running {
             .with_title("Graphing Calculator (prototype)")
             .with_inner_size(LogicalSize::new(1280.0, 800.0))
             .with_min_inner_size(LogicalSize::new(640.0, 400.0));
+        // Back where it was last closed (not for the smoke test).
+        if options.smoke_test.is_none() {
+            attributes = qol::place_window(attributes);
+        }
         #[cfg(windows)]
         if !options.opaque_window {
             // Same setup as wry's wgpu example, so the panel composites over
@@ -568,6 +580,7 @@ impl Running {
                 .create_window(attributes)
                 .map_err(|e| e.to_string())?,
         );
+        qol::keep_on_screen(&window);
         #[cfg(target_os = "macos")]
         macos::install_menu();
 

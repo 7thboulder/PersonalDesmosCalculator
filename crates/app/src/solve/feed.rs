@@ -204,10 +204,17 @@ pub(super) fn unsolved_unknown(source: &str, others: &[String]) -> Option<String
             let defined = std::iter::once(&source.to_owned())
                 .chain(others.iter())
                 .any(|d| {
-                    let d = compact(d);
-                    d.contains('=')
-                        && (d.starts_with(&format!("{u}("))
-                            || d.starts_with(&format!("{u}\\left(")))
+                    // u(x) = … with a letter inside: a value row u(0) = 1
+                    // or a piece u(t) = 1{−1 ≤ t ≤ 0} doesn't define u.
+                    let d = compact(d).replace("\\left(", "(").replace("\\right)", ")");
+                    let Some((left, right)) = d.split_once('=') else {
+                        return false;
+                    };
+                    let arg = left
+                        .strip_prefix(&format!("{u}("))
+                        .and_then(|a| a.strip_suffix(')'));
+                    arg.is_some_and(|a| a.len() == 1 && a.chars().all(|c| c.is_ascii_alphabetic()))
+                        && !right.contains("\\{")
                 });
             if defined {
                 continue;
@@ -219,6 +226,11 @@ pub(super) fn unsolved_unknown(source: &str, others: &[String]) -> Option<String
                 }
             });
             if calls {
+                if let Some(at) = shifted_call(&o, u) {
+                    return Some(format!(
+                        "The differential equation on another row takes {u} at ${at}$ as well as at its own point (a delay or functional equation), and Solve can't solve those yet"
+                    ));
+                }
                 return Some(format!(
                     "{u} here is the solution of the differential equation on another row, which Solve couldn't solve exactly, and it can't work this out numerically from that row's starting point"
                 ));
@@ -356,4 +368,71 @@ pub(super) fn polished(mut report: symbolic::Report, others: &[String]) -> symbo
         report = r;
     }
     report
+}
+
+/// In a compact differential equation row, a call of `u` at something other
+/// than a lone letter, as y(t−1) or y(1/x): that argument.
+fn shifted_call(row: &str, u: char) -> Option<String> {
+    let r = row.replace("\\left(", "(").replace("\\right)", ")");
+    let mut from = 0;
+    while let Some(k) = r[from..].find(u).map(|k| k + from) {
+        from = k + u.len_utf8();
+        let lone = !r[..k].ends_with(|c: char| c.is_ascii_alphabetic() || c == '\\');
+        let Some(rest) = r[from..].strip_prefix('(') else {
+            continue;
+        };
+        if !lone {
+            continue;
+        }
+        // The bracket's contents, nested brackets included.
+        let mut depth = 1;
+        let mut end = None;
+        for (i, c) in rest.char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(i);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let arg = &rest[..end?];
+        if !(arg.len() == 1 && arg.chars().all(|c| c.is_ascii_alphabetic())) {
+            return Some(arg.to_owned());
+        }
+    }
+    None
+}
+
+/// x′ = …, y′ = … still on other rows (a system Solve didn't solve), and
+/// this row uses x or y: they are the system's solution x(t), y(t), not
+/// constants, so the row can't be worked out.
+pub(super) fn unsolved_system(source: &str, others: &[String]) -> Option<String> {
+    use graph_expr::ast::{Expr, Relation, Statement};
+    let primed = |w: &str| {
+        others.iter().any(|o| {
+            matches!(graph_expr::parse(o), Ok(Statement::Relation(Expr::Var(v), Relation::Eq, _)) if v == w)
+        })
+    };
+    if !(primed("x'") && primed("y'")) {
+        return None;
+    }
+    let plain: String = source
+        .replace("\\left(", "(")
+        .replace("\\right)", ")")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let uses = plain.char_indices().any(|(k, c)| {
+        (c == 'x' || c == 'y')
+            && !plain[..k].ends_with(|p: char| p.is_ascii_alphabetic() || p == '\\')
+            && !plain[k + 1..].starts_with(|p: char| p.is_ascii_alphabetic())
+    });
+    uses.then(|| {
+        "x and y here are the solution x(t), y(t) of the system on the other rows, which Solve couldn't solve exactly, so this can't be worked out (they aren't constants)".to_owned()
+    })
 }

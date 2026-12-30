@@ -39,6 +39,8 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
         }
     };
     let latex = latex.as_str();
+    // f(x) = ∫₀ˣ 1/f(t) dt on another row: f′ = 1/f with f(0) = 0.
+    let (rows, integral_steps) = integral_equation_rows(&rows, id);
     // f(x) = ax³ + bx² + cx + d with conditions on f on other rows: the
     // coefficients first.
     let (rows, latex, mut fitted) = coefficient_rows(&rows, id, latex, degrees);
@@ -53,6 +55,7 @@ pub fn reply_in(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: b
     let (rows, mut worked) = constant_rows(&rows, id, latex, degrees);
     worked.splice(0..0, fitted.drain(..));
     worked.splice(0..0, unnested);
+    worked.splice(0..0, integral_steps);
     let mut reply = reply_core(&rows, id, latex, op, degrees);
     if !worked.is_empty() && reply["error"].is_null() {
         if let Some(steps) = reply["steps"].as_array_mut() {
@@ -360,7 +363,11 @@ fn reply_core(rows: &Value, id: u64, latex: &str, op: Option<&str>, degrees: boo
             }
         }
     }
-    if let Some(e) = unsolved_unknown(&source, &others) {
+    if let Some(e) = unsolved_unknown(&source, &others).or_else(|| {
+        (!system)
+            .then(|| unsolved_system(&source, &others))
+            .flatten()
+    }) {
         return json!({
             "id": id, "op": "", "choices": [], "steps": [],
             "result": null, "answer": null, "error": e,

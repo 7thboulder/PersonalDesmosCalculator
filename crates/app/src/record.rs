@@ -847,6 +847,47 @@ fn render_frames(
     writer.finish()
 }
 
+/// One picture of the graph as it is now, `width` x `height` pixels (RGBA),
+/// for Copy graph as image.
+pub fn still(gpu: &Gpu, g: &Graph, width: u32, height: u32) -> Vec<u8> {
+    let (width, height) = (width.clamp(16, 8192), height.clamp(16, 8192));
+    let mut engine = Engine::default();
+    engine.grid = g.grid.clone();
+    engine.mode = g.mode;
+    engine.geometry = g.geometry;
+    engine.update(&g.rows);
+    let mut text = TextAtlas::system();
+    let mut target = Offscreen::new(gpu, width, height);
+    let scale = g.scale.clamp(0.5, 4.0);
+    if g.mode == Mode::ThreeD {
+        let mut view3 = g.view3;
+        view3.resize(width as f64, height as f64);
+        view3.set_clip(engine.grid.clip_box);
+        return engine.with_frame_3d(&view3, scale, &mut text, &[], |frame, overlay, text| {
+            target.draw_3d(gpu, frame, overlay, text)
+        });
+    }
+    let (mut vp, deep) = fit_2d(g, width, height);
+    if let Some(a) = &deep {
+        engine.anchor = Some(a.clone());
+        vp.center = [0.0, 0.0];
+    }
+    draw_2d(&mut engine, &vp, scale, &mut text, &mut target, gpu)
+}
+
+/// RGBA pixels as PNG bytes.
+pub fn png_bytes(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, width, height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+        writer.write_image_data(rgba).map_err(|e| e.to_string())?;
+    }
+    Ok(out)
+}
+
 /// The graph's 2D view at the export's size: the same middle, showing at
 /// least what the window showed. With an extreme zoom, also the view's
 /// middle with all its digits (the viewport then holds its world centre
