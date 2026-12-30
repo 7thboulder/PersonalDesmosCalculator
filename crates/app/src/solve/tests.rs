@@ -1757,3 +1757,75 @@ fn principal_logs_degrees_dots_and_pole_bounds() {
         );
     expect(&r, "1", &["use its limit from inside the interval"]);
 }
+
+/// This week's daily problems (2026-12-28, 12-29) that Solve got wrong.
+#[test]
+fn week_of_2026_12_28() {
+    let ask = |rows: &[&str], op: Option<&str>| {
+        let list: Vec<Value> = rows
+            .iter()
+            .enumerate()
+            .map(|(k, l)| json!({"id": k + 1, "latex": l}))
+            .collect();
+        let id = rows.len() as u64;
+        reply(&Value::Array(list), id, rows[rows.len() - 1], op)
+    };
+    // g = f⁻¹ with f given by an equation: g′(1) = 1/f′(2) = 28/9.
+    let r = ask(
+        &[
+            "18f\\left(x\\right)^{3}+2f\\left(x\\right)=x^{3}+6x",
+            "g\\left(x\\right)=f^{-1}\\left(x\\right)",
+            "g'\\left(1\\right)",
+        ],
+        None,
+    );
+    assert_eq!(r["answer"], "\\frac{28}{9}", "{r}");
+    // y(t − 1) and y(1/x) in the equation: not read as products.
+    let r = ask(
+        &[
+            "y'\\left(t\\right)=y\\left(t-1\\right)",
+            "y\\left(0\\right)=1",
+            "y\\left(2\\right)",
+        ],
+        None,
+    );
+    assert!(r["error"].as_str().unwrap().contains("delay"), "{r}");
+    let r = ask(
+        &[
+            "y''\\left(x\\right)=\\frac{2}{x^{2}}y\\left(\\frac{1}{x}\\right)",
+            "y\\left(1\\right)=1",
+            "y\\left(4\\right)",
+        ],
+        None,
+    );
+    assert!(r["error"].as_str().unwrap().contains("delay"), "{r}");
+    // x and y of an unsolved system aren't constants.
+    let r = ask(
+        &[
+            "x'=y-x^{3}",
+            "y'=-x-y^{3}",
+            "x\\left(0\\right)=1",
+            "y\\left(0\\right)=0",
+            "\\lim_{t\\to\\infty}t\\left(x^{2}+y^{2}\\right)",
+        ],
+        None,
+    );
+    assert!(r["error"].as_str().unwrap().contains("system"), "{r}");
+    // f(x, y) on x > 0, y > 0: the maximum there, not its mirror image.
+    let f = "f\\left(x,y\\right)=\\frac{xy}{1+xy}e^{-\\frac{x^{2}+3y^{2}}{4}}\\left\\{x>0\\right\\}\\left\\{y>0\\right\\}";
+    let r = ask(&[f], Some("max"));
+    let res = r["result"].as_str().unwrap();
+    assert!(res.contains("0.2246") && res.contains("(1.0894"), "{r}");
+    let r = ask(&[f], Some("critical"));
+    let res = r["result"].as_str().unwrap();
+    assert!(!res.contains("test fails") && !res.contains("-1.08"), "{r}");
+    // f(x) = ∫₀ˣ 1/f(t) dt: f′ = 1/f with f(0) = 0, so f(3) = √6.
+    let r = ask(
+        &[
+            "f\\left(x\\right)=\\int_{0}^{x}\\frac{1}{f\\left(t\\right)}dt",
+            "f\\left(3\\right)",
+        ],
+        None,
+    );
+    assert_eq!(r["answer"], "\\sqrt{6}", "{r}");
+}

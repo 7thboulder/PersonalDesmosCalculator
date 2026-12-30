@@ -848,6 +848,9 @@ impl Env {
             if chaos::draws_row(*f) {
                 return self.chaos_row(id, *f, args);
             }
+            if let ShapeFn::Optics(o) = f {
+                return self.optics_row(id, *o, args);
+            }
             if let ShapeFn::StatRow(r) = f {
                 return self.stat_row(input, *r, args);
             }

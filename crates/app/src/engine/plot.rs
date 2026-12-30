@@ -31,8 +31,15 @@ impl Engine {
             ),
             Ink::Subspace => ("#6d6d6d", 1.5, 0.0),
             Ink::Projection => ("#fa7e19", 3.0, 1.0),
+            Ink::Arrow => ("#222222", 3.0, 1.0),
+            Ink::Glass => ("#7fb6e6", 0.0, 0.3),
+            Ink::GlassEdge => ("#4a7fae", 1.5, 0.0),
+            Ink::Silver => ("#555555", 4.0, 0.0),
+            Ink::Tint(_) => ("", 0.0, 1.0),
         };
-        let mut color = if ink.is_empty() {
+        let mut color = if let Ink::Tint(c) = stroke.ink {
+            c.map(|v| v as f32 / 255.0)
+        } else if ink.is_empty() {
             color
         } else {
             parse_color(ink, 1.0)

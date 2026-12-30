@@ -76,6 +76,18 @@ fn prepare(src: &str) -> String {
     s
 }
 
+/// Whether a row is f(x, y) = … (two or more letters) with restrictions at
+/// its end.
+pub fn restricted_several(row: &str) -> bool {
+    let (body, region) = split_restrictions(&prepare(row));
+    !region.is_empty()
+        && matches!(
+            vparse(&body),
+            Ok(Statement::Relation(Expr::Apply(_, ps), Relation::Eq, _))
+                if ps.len() >= 2 && ps.iter().all(|p| matches!(p, Expr::Var(_)))
+        )
+}
+
 /// A row's restriction at its end, `{0 ≤ t ≤ 2π}` (or several), split off.
 fn split_restrictions(row: &str) -> (String, Vec<String>) {
     let mut body = row.trim().to_owned();
@@ -646,6 +658,28 @@ pub fn run(source: &str, others: &[String], defs: &Defs, op: Option<&str>) -> Op
             return Some(r);
         }
     }
+    // f(x, y) = …{x > 0}{y > 0}: critical points and extremes only in
+    // that region.
+    let extreme_op = matches!(op, Some("critical" | "max" | "min"));
+    let (body, region) = split_restrictions(source);
+    // With no op chosen, only f(x, y) = …{…} rows: other rows with
+    // restrictions are curves and pieces.
+    let several = || {
+        matches!(
+            vparse(&body),
+            Ok(Statement::Relation(Expr::Apply(_, ps), Relation::Eq, _)) if ps.len() >= 2
+        )
+    };
+    let region = if extreme_op || (op.is_none() && !region.is_empty() && several()) {
+        region
+    } else {
+        Vec::new()
+    };
+    let source = if region.is_empty() {
+        source
+    } else {
+        body.as_str()
+    };
     let statement = vparse(source).ok()?;
     let mut ctx = Ctx::new(others, defs);
     // F(x, y, z) = … or v⃗ = … defines a vector; work on its right side.
@@ -680,12 +714,13 @@ pub fn run(source: &str, others: &[String], defs: &Defs, op: Option<&str>) -> Op
     };
     let scalar_op = matches!(
         op,
-        Some("laplacian" | "hessian" | "critical" | "lagrange" | "dirderiv")
+        Some("laplacian" | "hessian" | "critical" | "lagrange" | "dirderiv" | "max" | "min")
     );
-    if !ctx.vector && !scalar_op {
+    if !ctx.vector && !scalar_op && region.is_empty() {
         return None;
     }
     match value {
+        V::Vc(_) if matches!(op, Some("max" | "min")) => None,
         V::Vc(c) => {
             let c = if ctx.three {
                 pad(&c)
@@ -725,7 +760,7 @@ pub fn run(source: &str, others: &[String], defs: &Defs, op: Option<&str>) -> Op
             Some(report(done, op, choices, st))
         }
         V::S(s)
-            if op == Some("critical")
+            if matches!(op, Some("critical" | "max" | "min"))
                 && !ctx.vector
                 && s.names().iter().filter(|n| !is_constant_name(n)).count() == 1 =>
         {
@@ -745,7 +780,10 @@ pub fn run(source: &str, others: &[String], defs: &Defs, op: Option<&str>) -> Op
                 }
                 vars
             });
-            Some(scalar_ops(source, s, &vars, op, others, defs))
+            if matches!(op, Some("max" | "min")) && !(2..=3).contains(&vars.len()) {
+                return None;
+            }
+            Some(scalar_ops(source, s, &vars, op, others, defs, &region))
         }
     }
 }

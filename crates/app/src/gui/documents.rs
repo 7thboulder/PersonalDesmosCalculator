@@ -105,9 +105,10 @@ impl Running {
     }
 
     pub(super) fn write_doc(&mut self, path: PathBuf, doc: &serde_json::Value) {
-        let written = docs::to_file(doc).and_then(|text| docs::write(&path, &text));
+        let written = docs::to_file(doc).and_then(|text| docs::write(&path, &text).map(|_| text));
         match written {
-            Ok(()) => {
+            Ok(text) => {
+                self.history_keep(crate::history::Kind::Doc, Some(path.as_path()), text, false);
                 let fresh = self.docs.path.as_ref() != Some(&path);
                 self.docs.path = Some(path.clone());
                 self.remember_docs();
