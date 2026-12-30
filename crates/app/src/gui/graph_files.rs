@@ -442,6 +442,7 @@ impl Running {
             Ok(()) => {
                 self.remember_graph(&path);
                 self.doc.saved_to(path);
+                self.history_keep_graph(true);
                 self.autosave();
             }
             Err(e) => show_error(&format!("Could not save {}.\n\n{e}", path.display())),
@@ -573,6 +574,8 @@ impl Running {
             return None;
         }
         let path = files::autosave_path()?;
+        // Each pause in editing also keeps a version for version history.
+        self.history_keep_graph(false);
         let contents = match &self.block_edit {
             Some(b) => files::autosave_contents(&b.doc, &b.rows, &b.viewport, &b.space),
             None => {

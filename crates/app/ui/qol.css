@@ -1,0 +1,144 @@
+/* Quality-of-life features (qol.js): the box for version history, search
+   and Solve history, the row menu, fix chips and pinned favorites. */
+#qol-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 72;
+  background: rgba(0, 0, 0, 0.18);
+}
+#qol-overlay.open { display: block; }
+#qol-overlay .qol-box {
+  position: absolute;
+  top: 44px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 560px;
+  max-width: calc(100% - 16px);
+  max-height: calc(100% - 64px);
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+  font: 13px "Segoe UI", Arial, sans-serif;
+}
+#qol-overlay .qol-head {
+  display: flex;
+  align-items: center;
+  padding: 10px 12px 8px 14px;
+  border-bottom: 1px solid #e2e2e2;
+  font-size: 14px;
+}
+#qol-overlay .qol-head b { flex: 1; font-weight: 600; }
+#qol-overlay .qol-close, #qol-overlay .qol-x {
+  border: 0; background: none; color: #888; cursor: pointer; font-size: 13px; padding: 2px 6px;
+}
+#qol-overlay .qol-close:hover, #qol-overlay .qol-x:hover { color: #222; }
+#qol-overlay .qol-body { overflow-y: auto; padding: 6px 0; min-height: 40px; }
+#qol-overlay .qol-foot { padding: 7px 14px; font-size: 11.5px; color: #888; border-top: 1px solid #eee; }
+#qol-overlay .qol-foot:empty { display: none; }
+#qol-overlay .qol-input {
+  display: block;
+  box-sizing: border-box;
+  width: calc(100% - 20px);
+  margin: 4px 10px 6px;
+  border: 1px solid #ccc;
+  border-radius: 5px;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 14px;
+  outline: none;
+}
+#qol-overlay .qol-input:focus { border-color: #2f72dc; }
+#qol-overlay .qol-item, #qol-overlay .qol-hit {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+  border: 0;
+  border-bottom: 1px solid #f0f0f0;
+  background: none;
+  padding: 7px 14px;
+  font: inherit;
+}
+#qol-overlay .qol-hit { cursor: pointer; }
+#qol-overlay .qol-hit:hover, #qol-overlay .qol-item:hover { background: #f4f7fd; }
+#qol-overlay .qol-line { display: flex; align-items: center; gap: 6px; }
+#qol-overlay .qol-line .grow { flex: 1; }
+#qol-overlay .qol-when { color: #444; }
+#qol-overlay .qol-tag {
+  font-size: 10.5px; padding: 1px 6px; border-radius: 8px; background: #eef1f5; color: #667;
+}
+#qol-overlay .qol-tag.saved { background: #e3f3e6; color: #2b7a3d; }
+#qol-overlay .qol-kind {
+  font-size: 10.5px; padding: 1px 6px; border-radius: 3px; background: #e7effc; color: #2f5fb0;
+}
+#qol-overlay .qol-kind.doc { background: #f3ecfa; color: #7240a8; }
+#qol-overlay .qol-at { color: #999; font-size: 11.5px; }
+#qol-overlay .qol-sub {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px;
+  margin-top: 4px; color: #666; overflow: hidden; max-height: 3.4em;
+}
+#qol-overlay .qol-math { font-size: 13px; color: #222; }
+#qol-overlay .qol-hit .qol-math { display: block; margin-top: 3px; overflow: hidden; white-space: nowrap; }
+#qol-overlay .qol-text { color: #555; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#qol-overlay .qol-empty, #qol-overlay .qol-wait { padding: 14px; color: #888; }
+#qol-overlay .qol-btn {
+  border: 1px solid #c9d3e3; background: #fff; color: #2f5fb0; border-radius: 4px;
+  padding: 2px 9px; font: inherit; font-size: 12px; cursor: pointer;
+}
+#qol-overlay .qol-btn:hover { background: #eef3fc; }
+#qol-overlay .qol-btn.quiet { margin: 8px 14px; color: #888; border-color: #ddd; }
+
+/* The row menu (right-click a row). */
+#qol-row-menu {
+  display: none;
+  position: fixed;
+  z-index: 71;
+  min-width: 210px;
+  background: #fff;
+  border-radius: 6px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.22);
+  padding: 4px 0;
+  font: 13px "Segoe UI", Arial, sans-serif;
+}
+#qol-row-menu.open { display: block; }
+#qol-row-menu button {
+  display: flex; width: 100%; border: 0; background: none; text-align: left;
+  padding: 6px 14px; font: inherit; cursor: pointer; gap: 12px;
+}
+#qol-row-menu button:hover { background: #eef3fc; }
+#qol-row-menu .key { margin-left: auto; color: #999; font-size: 11.5px; }
+#qol-row-menu .qol-menu-head { padding: 4px 14px 2px; font-size: 11px; font-weight: 600; color: #888; }
+#qol-row-menu .qol-menu-sep { border-top: 1px solid #eee; margin: 4px 0; }
+
+/* A fix for a row's error. */
+.row .qol-fix {
+  display: inline-block;
+  margin: 1px 0 5px 8px;
+  border: 1px solid #f0c36d;
+  background: #fff8e6;
+  color: #7a5200;
+  border-radius: 10px;
+  padding: 1px 9px;
+  font: 12px "Segoe UI", Arial, sans-serif;
+  cursor: pointer;
+}
+.row .qol-fix:hover { background: #ffefc4; }
+.row.qol-flash { animation: qol-flash 1.6s ease-out; }
+@keyframes qol-flash { 0% { background: #fff1b8; } 100% { background: transparent; } }
+
+/* Pinned favorites at the top of the + menu. */
+#add-menu .qol-pin-head { padding: 4px 12px 2px; font-size: 11px; font-weight: 600; color: #888; }
+#add-menu .qol-pinned {
+  display: flex; align-items: center; gap: 8px; padding: 5px 12px; cursor: pointer;
+  border-bottom: 1px solid #f3f3f3; max-width: 320px; overflow: hidden; white-space: nowrap;
+}
+#add-menu .qol-pinned:hover { background: #eef3fc; }
+#add-menu .qol-pinned .glyph { color: #e0a800; }
+#add-menu .qol-pinned .qol-math { overflow: hidden; flex: 1; }
+#add-menu .qol-unpin { color: #bbb; font-size: 11px; visibility: hidden; }
+#add-menu .qol-pinned:hover .qol-unpin { visibility: visible; }
+#add-menu .qol-unpin:hover { color: #333; }

@@ -40,6 +40,8 @@ const PHYSICS_HELP: &str = include_str!("../ui/physics_help.html");
 const PALETTE_SCRIPT: &str = include_str!("../ui/palette.js");
 const PALETTE_STYLE: &str = include_str!("../ui/palette.css");
 const RECORD_SCRIPT: &str = include_str!("../ui/record.js");
+const QOL_SCRIPT: &str = include_str!("../ui/qol.js");
+const QOL_STYLE: &str = include_str!("../ui/qol.css");
 const MAC_SCRIPT: &str = include_str!("../ui/mac.js");
 const JQUERY: &str = include_str!("../ui/vendor/jquery.min.js");
 const MATHQUILL_JS: &str = include_str!("../ui/vendor/mathquill/mathquill.js");
@@ -87,6 +89,8 @@ pub fn panel_html_for(mac: bool) -> String {
         .replace("{{PHYSICS_HELP}}", PHYSICS_HELP)
         .replace("{{CHANGELOG_SCRIPT}}", CHANGELOG_SCRIPT)
         .replace("{{RECORD_SCRIPT}}", RECORD_SCRIPT)
+        .replace("{{QOL_SCRIPT}}", QOL_SCRIPT)
+        .replace("{{QOL_STYLE}}", QOL_STYLE)
         .replace("{{SCRIPT}}", SCRIPT)
         // Last, so nothing the changelog quotes is taken for a placeholder.
         .replace("{{CHANGELOG_JSON}}", &changelog_json())

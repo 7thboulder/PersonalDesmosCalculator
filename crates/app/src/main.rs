@@ -13,6 +13,8 @@ mod graphs;
 #[cfg(gui)]
 mod gui;
 mod headless;
+#[cfg_attr(not(gui), allow(dead_code))]
+mod history;
 mod interact;
 mod interact3;
 mod pdegpu;
@@ -23,6 +25,8 @@ mod practice;
 mod python;
 mod record;
 mod screenshots;
+#[cfg_attr(not(gui), allow(dead_code))]
+mod search;
 mod solve;
 mod ui;
 mod update;
