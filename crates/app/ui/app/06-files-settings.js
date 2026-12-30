@@ -591,8 +591,178 @@
   document.addEventListener('mousedown', function () { setMenuOpen(false); });
   showSettings(graphSettings);
 
+  // ---- Graph tabs ------------------------------------------------------------
+  // The engine keeps each tab's graph and says which tabs there are; the
+  // panel keeps each tab's undo history while it isn't showing.
+  var tabBar = document.getElementById('graph-tabs');
+  var tabList = tabBar.querySelector('.tab-list');
+  var tabHistories = {};
+  var tabState = { tabs: [], active: null };
+  var tabDragged = null;
+
+  function tabSend(action, extra) {
+    send(Object.assign({ type: 'tab', action: action }, extra || {}));
+  }
+
+  function drawTabs() {
+    tabList.textContent = '';
+    tabState.tabs.forEach(function (t, i) {
+      var el = document.createElement('div');
+      el.className = 'graph-tab' + (t.id === tabState.active ? ' on' : '') + (t.dirty ? ' dirty' : '');
+      el.title = t.name + (t.dirty ? ' (not saved)' : '') + (i < 9 ? '  Ctrl+' + (i + 1) : '');
+      el.draggable = true;
+      var name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = t.name;
+      var close = document.createElement('button');
+      close.className = 'close';
+      close.title = 'Close tab (Ctrl+W)';
+      close.innerHTML = '&times;';
+      close.addEventListener('click', function (e) {
+        e.stopPropagation();
+        tabSend('close', { id: t.id });
+      });
+      el.appendChild(name);
+      el.appendChild(close);
+      el.addEventListener('mousedown', function (e) {
+        if (e.button === 0 && t.id !== tabState.active && !e.target.closest('.close')) tabSend('switch', { id: t.id });
+      });
+      // Middle-click closes, as in a browser.
+      el.addEventListener('auxclick', function (e) {
+        if (e.button === 1) { e.preventDefault(); tabSend('close', { id: t.id }); }
+      });
+      el.addEventListener('dragstart', function (e) {
+        tabDragged = t.id;
+        e.dataTransfer.effectAllowed = 'move';
+        try { e.dataTransfer.setData('text/plain', t.name); } catch (err) { /* optional */ }
+      });
+      el.addEventListener('dragover', function (e) {
+        if (tabDragged == null) return;
+        e.preventDefault();
+        var r = el.getBoundingClientRect();
+        el.classList.toggle('drop-before', e.clientX < r.left + r.width / 2);
+        el.classList.toggle('drop-after', e.clientX >= r.left + r.width / 2);
+      });
+      el.addEventListener('dragleave', function () { el.classList.remove('drop-before', 'drop-after'); });
+      el.addEventListener('drop', function (e) {
+        e.preventDefault();
+        var after = el.classList.contains('drop-after');
+        el.classList.remove('drop-before', 'drop-after');
+        if (tabDragged == null || tabDragged === t.id) return;
+        var from = -1;
+        tabState.tabs.forEach(function (x, j) { if (x.id === tabDragged) from = j; });
+        var to = i + (after ? 1 : 0);
+        if (from < to) to -= 1;
+        tabSend('move', { id: tabDragged, to: to });
+      });
+      el.addEventListener('dragend', function () { tabDragged = null; });
+      tabList.appendChild(el);
+    });
+    var on = tabList.querySelector('.graph-tab.on');
+    if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  // Menus that open from the top bar sit just below it, however tall the
+  // bars above it and its own wrapping make it.
+  var topbarEl = document.getElementById('topbar');
+  function placeMenus() {
+    var bottom = topbarEl.getBoundingClientRect().bottom;
+    if (bottom > 0) document.documentElement.style.setProperty('--nav-h', Math.max(0, bottom - 44) + 'px');
+  }
+  if (window.ResizeObserver) new ResizeObserver(placeMenus).observe(topbarEl);
+  window.addEventListener('resize', placeMenus);
+  placeMenus();
+
+  tabBar.querySelector('.tab-new').addEventListener('click', function () { tabSend('new'); });
+  // Double-click on the empty part of the bar opens a tab too.
+  tabList.addEventListener('dblclick', function (e) {
+    if (e.target === tabList) tabSend('new');
+  });
+  // The wheel scrolls a long bar sideways.
+  tabList.addEventListener('wheel', function (e) {
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      tabList.scrollLeft += e.deltaY;
+      e.preventDefault();
+    }
+  }, { passive: false });
+
+  // Ctrl+T, Ctrl+W, Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+1..9, as in a browser.
+  document.addEventListener('keydown', function (e) {
+    if (document.body.classList.contains('doc-view')) return;
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    var k = e.key.toLowerCase();
+    var msg = null;
+    if (e.key === 'Tab' && e.ctrlKey) msg = [e.shiftKey ? 'previous' : 'next'];
+    else if (e.shiftKey) return;
+    else if (k === 't') msg = ['new'];
+    else if (k === 'w') msg = ['close'];
+    else if (/^[1-9]$/.test(e.key)) msg = ['number', { n: Number(e.key) }];
+    if (!msg) return;
+    e.preventDefault();
+    e.stopPropagation();
+    tabSend(msg[0], msg[1]);
+  }, true);
+
+  if (window.palette) {
+    window.palette.register([
+      { id: 'tab-new', title: 'New graph tab', keys: 'Ctrl+T', keywords: 'tab graph open another blank',
+        view: 'any', run: function () { tabSend('new'); } },
+      { id: 'tab-close', title: 'Close graph tab', keys: 'Ctrl+W', keywords: 'tab graph close',
+        view: 'graph', run: function () { tabSend('close'); } },
+      { id: 'tab-next', title: 'Next graph tab', keys: 'Ctrl+Tab', keywords: 'tab graph switch',
+        view: 'graph', when: function () { return tabState.tabs.length > 1; }, run: function () { tabSend('next'); } }
+    ]);
+    // Each open tab, to jump to from anywhere.
+    window.palette.source(function () {
+      return tabState.tabs.map(function (t, i) {
+        return {
+          id: 'tab-go-' + t.id, title: 'Graph tab: ' + t.name, group: 'Command',
+          detail: t.id === tabState.active ? 'showing' : (t.dirty ? 'not saved' : ''),
+          keys: i < 9 ? 'Ctrl+' + (i + 1) : '', keywords: 'tab graph switch go',
+          view: 'any', run: function () { tabSend('switch', { id: t.id }); }
+        };
+      });
+    });
+  }
+
+  // The view buttons above the tabs: every part of the app from the graph.
+  document.querySelectorAll('#graph-views button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var v = b.dataset.view;
+      if (v === 'daily') { if (window.daily) window.daily.open(); }
+      else if (v === 'practice') { if (window.practice) window.practice.open(); }
+      else if (v === 'doc') { if (window.doc) window.doc.show(true); }
+    });
+  });
+
   // Called by Rust through evaluate_script.
   window.engine = {
+    // The graph tabs: [{ id, name, dirty }] and which one shows.
+    tabs: function (info) {
+      tabState = { tabs: info.tabs || [], active: info.active };
+      tabBar.classList.toggle('single', tabState.tabs.length < 2);
+      drawTabs();
+    },
+    // The tab showing is about to be put aside: keep its undo history.
+    parkHistory: function (id) {
+      tabHistories[id] = { history: history, at: historyAt };
+      forgetHistory();
+    },
+    // A tab's graph is back: its rows, and the history it left with.
+    loadTab: function (saved, id) {
+      forgetHistory();
+      loadRows(saved);
+      var h = tabHistories[id];
+      delete tabHistories[id];
+      if (h && h.history.length) {
+        history = h.history;
+        historyAt = h.at;
+        lastChange = 0;
+        showUndoState();
+      }
+    },
+    dropHistory: function (id) { delete tabHistories[id]; },
+
     // The wrench menu's settings, from a graph opened or a graph block.
     settings: showSettings,
     // What the wrench menu's axis fields came to, after every update.
@@ -777,9 +947,6 @@
     functionReference: FUNCTION_REFERENCE, openHelp: openHelp
   };
   document.getElementById('block-done').addEventListener('click', function () {
-    if (window.doc) window.doc.show(true);
-  });
-  document.getElementById('to-doc').addEventListener('click', function () {
     if (window.doc) window.doc.show(true);
   });
 

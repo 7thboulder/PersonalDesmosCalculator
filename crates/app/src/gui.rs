@@ -36,6 +36,7 @@ mod graph_files;
 #[cfg(target_os = "macos")]
 mod macos;
 mod messages;
+mod tabs;
 mod view;
 #[cfg(windows)]
 mod windows;
@@ -253,6 +254,8 @@ struct Running {
     /// A document's graph block open in the graph view, with the graph it
     /// took the place of.
     block_edit: Option<BlockEdit>,
+    /// The graphs open in tabs besides the one showing.
+    tabs: tabs::Tabs,
     /// The daily problems archive, as `daily.json` holds it.
     daily: serde_json::Value,
     /// The practice record, as `practice.json` holds it.
@@ -415,11 +418,33 @@ impl ApplicationHandler<UserEvent> for App {
                     }
                     "s" => state.file_command("save"),
                     "o" => state.file_command("open"),
+                    // Graph tabs, as in a browser.
+                    "t" if !shift => state.new_tab(),
+                    "w" if !shift => state.tab_message(&serde_json::json!({ "action": "close" })),
+                    n if n.len() == 1 && ("1"..="9").contains(&n) => state
+                        .tab_message(&serde_json::json!({ "action": "number", "n": n.parse::<u64>().unwrap_or(1) })),
                     // The command palette, in the panel.
                     "p" if shift => state.open_palette(),
                     "k" if !shift => state.open_palette(),
                     _ => {}
                 }
+            }
+            // Ctrl+Tab and Ctrl+Shift+Tab go through the graph tabs.
+            WindowEvent::KeyboardInput {
+                event:
+                    KeyEvent {
+                        logical_key: Key::Named(NamedKey::Tab),
+                        state: ElementState::Pressed,
+                        ..
+                    },
+                ..
+            } if state.modifiers.control_key() => {
+                let action = if state.modifiers.shift_key() {
+                    "previous"
+                } else {
+                    "next"
+                };
+                state.tab_message(&serde_json::json!({ "action": action }));
             }
             // The graph has the keyboard after a click on it.
             WindowEvent::KeyboardInput {
@@ -621,6 +646,7 @@ impl Running {
             reference_open: false,
             docs,
             block_edit: None,
+            tabs: tabs::Tabs::default(),
             daily: daily::read(),
             practice: crate::practice::read(),
             daily_fetch: None,
