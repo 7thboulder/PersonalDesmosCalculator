@@ -526,6 +526,10 @@ impl Env {
                 problems.error(format!("'{}' draws on a row of its own", tools::name(f)));
                 Val::nan()
             }
+            ShapeFn::Optics(o) => {
+                problems.error(format!("'{}' draws on a row of its own", o.name()));
+                Val::nan()
+            }
             ShapeFn::Spline | ShapeFn::CurveFit => {
                 problems.error(format!("'{}' draws on a row of its own", curvefit::name(f)));
                 Val::nan()

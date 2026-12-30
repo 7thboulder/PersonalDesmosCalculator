@@ -687,6 +687,26 @@
       row.settingSeeds = false;
       sendRows();
     },
+    // For ui/qol.js: adds a row under the active one (or at the end) and
+    // returns its id.
+    addRow: function (latex) {
+      var at = activeIndex();
+      var row = addRowAfter(at >= 0 ? rows[at] : null, latex);
+      return row && row.id;
+    },
+    // For ui/qol.js: shows working kept from an earlier Solve under row
+    // `id`, without solving again.
+    showSolved: function (id, r) {
+      var row = rows.filter(function (x) { return x.id === id; })[0];
+      if (!row || row.kind) return;
+      row.solveLatex = row.field.latex();
+      row.solveOp = r.op || null;
+      row.el.classList.add('has-steps');
+      var copy = {};
+      for (var k in r) copy[k] = r[k];
+      copy.id = id;
+      showSteps(row, copy);
+    },
     // Used by the smoke test: adds a slider and plays it.
     demo: function () {
       var at = rows.length;

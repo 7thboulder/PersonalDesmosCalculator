@@ -180,6 +180,10 @@ fn work(
             (t0, derivs)
         }
         Some(_) => return Err(format!("${gl}$ needs to be a function of one letter")),
+        None if relation_row(g, others).is_some() => {
+            let (row, v) = relation_row(g, others).unwrap_or_default();
+            implicit_point(g, &row, &v, k, a, defs, st)?
+        }
         None => {
             let values: Vec<(u32, Sym, Sym)> = others
                 .iter()
@@ -303,4 +307,108 @@ fn check(g: &Sym, v: &str, a: f64, t0: f64, k: u32, value: f64) -> Option<bool> 
         return None;
     }
     Some((num - value).abs() <= 1e-3 * (1.0 + value.abs()))
+}
+
+/// A row relating g(x) and x, as 18g(x)³ + 2g(x) = x³ + 6x, that isn't a
+/// definition of g: (row, x).
+fn relation_row(g: &str, others: &[String]) -> Option<(String, String)> {
+    others.iter().find_map(|o| {
+        let p = plain(o);
+        let (left, _) = p.split_once('=')?;
+        let at = p.find(&format!("{g}("))?;
+        // g( must start a name, not end one (as in arg( ).
+        if p[..at].ends_with(|c: char| c.is_ascii_alphabetic() || c == '\\') {
+            return None;
+        }
+        let v = p[at + g.len() + 1..].split(')').next()?;
+        if !one_letter(v) || v == g {
+            return None;
+        }
+        let call = format!("{g}({v})");
+        // g(x) = … alone on the left is a definition.
+        if left == call || inverse_row(o).is_some() {
+            return None;
+        }
+        // Every g in the row is g(x).
+        let bare = p.replace(&call, "");
+        if bare.contains(g) {
+            return None;
+        }
+        Some((o.clone(), v.to_owned()))
+    })
+}
+
+/// g known through a relation F(x, g(x)) = 0: t₀ with F(t₀, a) = 0 and
+/// g′(t₀) = −F_x/F_w by implicit differentiation.
+fn implicit_point(
+    g: &str,
+    row: &str,
+    v: &str,
+    k: u32,
+    a: &Sym,
+    defs: &Defs,
+    st: &mut Steps,
+) -> Result<(Sym, Vec<Sym>), String> {
+    let gl = name(g);
+    let al = latex(a);
+    if k > 1 {
+        return Err(format!(
+            "Solve works out the inverse's value and first derivative when ${gl}$ is given by an equation"
+        ));
+    }
+    let w = "w";
+    let replaced = row
+        .replace(&format!("{g}\\left({v}\\right)"), w)
+        .replace(&format!("{g}({v})"), w);
+    let Ok(Statement::Relation(l, Relation::Eq, r)) = crate::parse(&replaced) else {
+        return Err(format!("Solve couldn't read the equation for ${gl}$"));
+    };
+    let f = nice(&expand(&sub(to_sym(&l, defs)?, to_sym(&r, defs)?)));
+    let vl = name(v);
+    st.push(
+        format!("${gl}$ is given by the equation ${row}$; at ${gl}\\left(t\\right)={al}$ it says"),
+        format!("{}=0", latex(&f.subs_var(w, a))),
+    );
+    let at_a = nice(&expand(&f.subs_var(w, a)));
+    let roots = match solve::solve(at_a, n(0), v, st, 0) {
+        Outcome::Roots(r) => r,
+        _ => return Err(format!("Solve couldn't find where ${gl}$ equals ${al}$")),
+    };
+    let real: Vec<Sym> = roots
+        .into_iter()
+        .filter(|r| !r.has("i") && r.value().is_finite())
+        .collect();
+    let t0 = match real.as_slice() {
+        [one] => one.clone(),
+        [] => return Err(format!("${gl}$ never equals ${al}$")),
+        _ => {
+            return Err(format!(
+                "${gl}$ equals ${al}$ at more than one point, so it has no single inverse there"
+            ))
+        }
+    };
+    st.push(
+        format!("So ${gl}\\left({}\\right)={al}$", latex(&t0)),
+        format!("t_{{0}}={}", latex(&t0)),
+    );
+    let mut derivs = Vec::new();
+    if k == 1 {
+        let fx = nice(&expand(&partial_derivative(&f, &[v.to_owned()], st)?));
+        let fw = nice(&expand(&partial_derivative(&f, &[w.to_owned()], st)?));
+        st.push(
+            format!("Differentiate the equation implicitly in ${vl}$, with $w={gl}\\left({vl}\\right)$: ${gl}'={}$", "-\\frac{F_{x}}{F_{w}}"),
+            format!("{gl}'=-\\frac{{{}}}{{{}}}", latex(&fx), latex(&fw)),
+        );
+        let at = |e: &Sym| nice(&e.subs_var(v, &t0).subs_var(w, a));
+        let d = nice(&expand(&neg(div(at(&fx), at(&fw)))));
+        if !d.value().is_finite() {
+            return Err(format!("${gl}$ has no derivative at ${}$", latex(&t0)));
+        }
+        st.push(
+            format!("At ${vl}={}$, ${gl}={al}$", latex(&t0)),
+            format!("{gl}'\\left({}\\right)={}", latex(&t0), latex(&d)),
+        );
+        derivs.push(d);
+    }
+    Ok((t0, derivs))
 }

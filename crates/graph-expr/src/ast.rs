@@ -145,6 +145,8 @@ pub enum ShapeFn {
     /// Geometry, as in desmos.com/geometry: `segment(A, B)`, `circle(C, r)`,
     /// `intersection(l, m)` and the rest.
     Geo(crate::geometry::GeoFn),
+    /// Ray optics, each a whole row: `lens`, `mirror`, `lenses`, `refract`.
+    Optics(crate::analyze::OpticsFn),
 }
 
 /// What can be read off a test or an interval after a '.'.
@@ -311,6 +313,9 @@ impl ShapeFn {
             // Desmos's name is repeat(values, counts).
             "freq" | "repeat" => ShapeFn::Freq,
             other => {
+                if let Some(o) = crate::analyze::OpticsFn::from_name(other) {
+                    return Some(ShapeFn::Optics(o));
+                }
                 if let Some(g) = crate::geometry::GeoFn::from_name(other) {
                     return Some(ShapeFn::Geo(g));
                 }

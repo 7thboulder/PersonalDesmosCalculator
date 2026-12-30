@@ -823,9 +823,9 @@
       matrixFocus(addMatrix(at), 0, 0);
       sendRows();
     } else if (b.dataset.add === 'calculus' || b.dataset.add === 'fractal' || b.dataset.add === 'chaos' ||
-        b.dataset.add === 'probability') {
+        b.dataset.add === 'optics' || b.dataset.add === 'probability') {
       var tools = b.dataset.add === 'fractal' ? fractalTools :
-        b.dataset.add === 'chaos' ? chaosTools :
+        b.dataset.add === 'chaos' ? chaosTools : b.dataset.add === 'optics' ? opticsTools :
         b.dataset.add === 'probability' ? probTools : calcTools;
       tools.classList.add('open');
       placeSubmenu(tools, box);
@@ -851,6 +851,7 @@
     calcTools.classList.remove('open');
     fractalTools.classList.remove('open');
     chaosTools.classList.remove('open');
+    opticsTools.classList.remove('open');
     probTools.classList.remove('open');
   });
 
@@ -1065,6 +1066,78 @@
       sliders: { n: [1, 30, 1] }
     }
   };
+  // Optics: rays through lenses and mirrors (the x axis is the optical
+  // axis; drag the object's tip P), and interference patterns. In the
+  // slit patterns x is in mm on a screen L m away, λ in nm and d, a in mm.
+  var opticsTools = document.getElementById('optics-tools');
+  var SLIT = '\\frac{1000\\pi {d}x}{\\lambda L}';
+  var OPTICS_TOOLS = {
+    convex: {
+      rows: ['{f}=3', '{p}=\\left(-7,3\\right)', '\\operatorname{lens}\\left({f},{p}\\right)'],
+      sliders: { f: [-8, 8, null] }
+    },
+    concave: {
+      rows: ['{f}=-3', '{p}=\\left(-6,3\\right)', '\\operatorname{lens}\\left({f},{p}\\right)'],
+      sliders: { f: [-8, 8, null] }
+    },
+    concaveMirror: {
+      rows: ['{f}=3', '{p}=\\left(-8,3\\right)', '\\operatorname{mirror}\\left({f},{p}\\right)'],
+      sliders: { f: [-8, 8, null] }
+    },
+    convexMirror: {
+      rows: ['{f}=-3', '{p}=\\left(-7,3\\right)', '\\operatorname{mirror}\\left({f},{p}\\right)'],
+      sliders: { f: [-8, 8, null] }
+    },
+    system: {
+      rows: ['{p}=\\left(-10,1\\right)', 'X=\\left[-7,3\\right]', 'F=\\left[2,2.5\\right]',
+        '\\operatorname{lenses}\\left(X,F,{p},7\\right)']
+    },
+    snell: {
+      rows: ['n_{1}=1', 'n_{2}=1.5', '\\theta_{1}=0.6',
+        '\\operatorname{refract}\\left(n_{1},n_{2},\\theta_{1}\\right)'],
+      named: { 'n_{1}': [1, 3, null], 'n_{2}': [1, 3, null], '\\theta_{1}': [0, 1.55, null] }
+    },
+    tir: {
+      rows: ['n_{1}=1.5', 'n_{2}=1',
+        '\\operatorname{refract}\\left(n_{1},n_{2},\\left[0.2,0.4,0.6,0.8,1,1.2\\right]\\right)'],
+      named: { 'n_{1}': [1, 3, null], 'n_{2}': [1, 3, null] }
+    },
+    doubleSlit: {
+      rows: ['\\lambda=550', '{d}=0.25', '{a}=0.05', 'L=1',
+        'I\\left(x\\right)=4\\cos^{2}\\left(' + SLIT + '\\right)\\operatorname{sinc}^{2}\\left(' + SLIT.replace('{d}', '{a}') + '\\right)',
+        '\\operatorname{fringes}\\left(I,\\lambda\\right)'],
+      sliders: { d: [0.05, 1, null], a: [0.01, 0.2, null] },
+      named: { '\\lambda': [380, 750, 1], 'L': [0.2, 3, null] }
+    },
+    singleSlit: {
+      rows: ['\\lambda=550', '{a}=0.1', 'L=1',
+        'I\\left(x\\right)=4\\operatorname{sinc}^{2}\\left(' + SLIT.replace('{d}', '{a}') + '\\right)',
+        '\\operatorname{fringes}\\left(I,\\lambda\\right)'],
+      sliders: { a: [0.01, 0.5, null] },
+      named: { '\\lambda': [380, 750, 1], 'L': [0.2, 3, null] }
+    },
+    grating: {
+      rows: ['\\lambda=650', 'N=5', '{d}=0.25', 'L=1',
+        'I\\left(x\\right)=4\\left(\\frac{\\sin\\left(N' + SLIT + '\\right)}{N\\sin\\left(' + SLIT + '\\right)}\\right)^{2}',
+        '\\operatorname{fringes}\\left(I,\\lambda\\right)'],
+      sliders: { d: [0.05, 1, null] },
+      named: { '\\lambda': [380, 750, 1], 'N': [1, 20, 1], 'L': [0.2, 3, null] }
+    },
+    ripple: {
+      rows: ['\\lambda=1', '{d}=3', 't=0',
+        '\\cos\\left(\\frac{2\\pi}{\\lambda}\\sqrt{\\left(x-\\frac{{d}}{2}\\right)^{2}+y^{2}}-t\\right)+\\cos\\left(\\frac{2\\pi}{\\lambda}\\sqrt{\\left(x+\\frac{{d}}{2}\\right)^{2}+y^{2}}-t\\right)',
+        '\\left(\\left[-\\frac{{d}}{2},\\frac{{d}}{2}\\right],0\\right)'],
+      sliders: { d: [0, 10, null] },
+      named: { '\\lambda': [0.2, 4, null], 't': [0, 6.283, null] }
+    }
+  };
+  opticsTools.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+  opticsTools.addEventListener('click', function (e) {
+    var b = e.target.closest('button');
+    if (!b) return;
+    opticsTools.classList.remove('open');
+    if (OPTICS_TOOLS[b.dataset.tool]) insertTool(OPTICS_TOOLS[b.dataset.tool]);
+  });
   // The first of these each placeholder can use without clashing.
   var CANDIDATES = {
     f: ['f', 'g', 'h', 'p', 'q', 'f_{1}', 'f_{2}', 'f_{3}'],
@@ -1156,6 +1229,9 @@
         var s = spec.sliders[slider[1]];
         row.slider = { min: s[0], max: s[1], step: s[2] };
       }
+      // Sliders named outright, as λ = 550: by the name before the =.
+      var named = spec.named && spec.named[template.split('=')[0]];
+      if (named) row.slider = { min: named[0], max: named[1], step: named[2] };
       if (spec.props && spec.props[i]) {
         Object.assign(row, JSON.parse(JSON.stringify(spec.props[i])));
         paintRow(row);
