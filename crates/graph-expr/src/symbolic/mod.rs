@@ -485,6 +485,13 @@ fn run_inner(source: &str, others: &[String], op: Option<&str>, initial: &Initia
         };
     }
     sets::set_domains(domains);
+    // f(x, y) = …{x > 0}{y > 0}: a function of several letters on a region,
+    // for its critical points and extremes.
+    if vecalc::restricted_several(source) {
+        if let Some(r) = vecalc::run(source, others, &defs, op) {
+            return r;
+        }
+    }
     // {x<0: -x, x}, typed here or in a function another row defines: each
     // piece on its own, put back together by where it holds.
     if let Some(r) = piecewise::run(source, others, &defs, op, initial) {

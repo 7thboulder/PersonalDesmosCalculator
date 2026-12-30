@@ -527,3 +527,111 @@ pub(super) fn regression_rows(
     }
     none()
 }
+
+/// Replace every lone letter `from` (not part of a command or longer name)
+/// with `to`.
+fn swap_letter(s: &str, from: char, to: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::new();
+    for (k, &c) in chars.iter().enumerate() {
+        let before = k.checked_sub(1).map(|j| chars[j]);
+        let after = chars.get(k + 1);
+        if c == from
+            && !before.is_some_and(|b| b.is_ascii_alphabetic() || b == '\\')
+            && !after.is_some_and(|a| a.is_ascii_alphabetic())
+        {
+            out.push_str(to);
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// `f(x) = ∫ₐˣ g(t, f(t)) dt` on another row: an integral equation, which
+/// the fundamental theorem of calculus turns into f′(x) = g(x, f(x)) with
+/// f(a) = 0 (the integral from a to a). Those rows replace it, so f is
+/// solved as a differential equation instead of calling itself forever.
+pub(super) fn integral_equation_rows(rows: &Value, id: u64) -> (Value, Vec<symbolic::Step>) {
+    let Some(all) = rows.as_array() else {
+        return (rows.clone(), Vec::new());
+    };
+    let mut out = Vec::new();
+    let mut steps = Vec::new();
+    let mut next = all
+        .iter()
+        .filter_map(|r| r["id"].as_u64())
+        .max()
+        .unwrap_or(0)
+        + 1000;
+    for r in all {
+        let rewritten = (r["id"].as_u64() != Some(id))
+            .then(|| r["latex"].as_str().and_then(integral_equation))
+            .flatten();
+        match rewritten {
+            Some((ode, start)) => {
+                let typed = r["latex"].as_str().unwrap_or_default();
+                steps.push(symbolic::Step {
+                    note: format!(
+                        "Differentiate both sides of ${typed}$ (fundamental theorem of calculus); at the lower limit the integral is 0"
+                    ),
+                    latex: format!("{ode},\\quad {start}"),
+                });
+                let mut row = r.clone();
+                row["latex"] = Value::String(ode);
+                out.push(row);
+                out.push(json!({"id": next, "latex": start}));
+                next += 1;
+            }
+            None => out.push(r.clone()),
+        }
+    }
+    (Value::Array(out), steps)
+}
+
+/// (f′(x) = g(x, f(x)), f(a) = 0) for `f(x) = \int_{a}^{x} g(t, f(t)) dt`.
+fn integral_equation(latex: &str) -> Option<(String, String)> {
+    let s: String = latex.chars().filter(|c| !c.is_whitespace()).collect();
+    let (left, right) = s.split_once('=')?;
+    let inner = left.strip_suffix("\\right)")?;
+    let (f, x) = inner.split_once("\\left(")?;
+    let one = |v: &str| v.len() == 1 && v.chars().all(|c| c.is_ascii_alphabetic());
+    if !one(f) || !one(x) {
+        return None;
+    }
+    let rest = right.strip_prefix("\\int_{")?;
+    // The lower limit, up to its closing brace.
+    let mut depth = 1;
+    let mut close = None;
+    for (k, c) in rest.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(k);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let close = close?;
+    let a = &rest[..close];
+    let rest = rest[close + 1..].strip_prefix(&format!("^{{{x}}}"))?;
+    let (body, t) = rest.rsplit_once('d')?;
+    if !one(t) || t == x || body.is_empty() {
+        return None;
+    }
+    let call = format!("{f}\\left({t}\\right)");
+    if !body.contains(&call) {
+        return None;
+    }
+    let tc = t.chars().next()?;
+    let body = body.replace(&call, "\u{0}");
+    let body = swap_letter(&body, tc, x).replace('\u{0}', &format!("{f}\\left({x}\\right)"));
+    Some((
+        format!("{f}'\\left({x}\\right)={body}"),
+        format!("{f}\\left({a}\\right)=0"),
+    ))
+}
