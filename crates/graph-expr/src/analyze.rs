@@ -26,6 +26,7 @@ mod fast;
 mod fractal;
 mod fractal3;
 mod lower;
+mod nbody;
 pub mod pdesim;
 mod pipeline;
 mod row_kinds;
@@ -559,6 +560,8 @@ pub struct RowAnalysis {
     /// A partial differential equation in time to simulate live, with the
     /// start and edges other rows give it.
     pub pde: Option<pdesim::PdeSim>,
+    /// Bodies moving under gravity, played like a simulation.
+    pub orbit: Option<crate::nbody::NBody>,
 }
 
 /// How a point written with plain numbers moves when dragged.
@@ -642,6 +645,7 @@ impl RowAnalysis {
             tool: None,
             facets3: Vec::new(),
             pde: None,
+            orbit: None,
         }
     }
 
@@ -698,6 +702,7 @@ impl RowAnalysis {
             && self.heat.is_empty()
             && self.slices.is_empty()
             && self.pde.is_none()
+            && self.orbit.is_none()
             && self.columns.iter().all(|c| c.points.is_empty()))
     }
 }

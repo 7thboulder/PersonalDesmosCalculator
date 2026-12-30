@@ -121,6 +121,17 @@ impl Running {
                     self.window.request_redraw();
                 }
             }
+            // A tool's view of the plane: [xmin, xmax, ymin, ymax].
+            Some("bounds2") => {
+                let r: Vec<f64> = value["range"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(serde_json::Value::as_f64).collect())
+                    .unwrap_or_default();
+                if let (&[x0, x1, y0, y1], false) = (&r[..], self.three_d()) {
+                    self.viewport.show_range((x0, x1), (y0, y1));
+                    self.window.request_redraw();
+                }
+            }
             // The wrench menu.
             Some("settings") => {
                 let settings = files::settings_from(&value["settings"]);

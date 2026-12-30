@@ -19,6 +19,7 @@ pub mod lexer;
 pub mod limit;
 pub mod logic;
 pub mod matrix;
+pub mod nbody;
 pub mod parser;
 pub mod physics;
 pub mod practice;

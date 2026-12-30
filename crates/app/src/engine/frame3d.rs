@@ -159,6 +159,35 @@ impl Engine {
                 );
             }
         }
+        // Gravity rows: trails and bodies, in the plane z = 0 unless
+        // their points are in space.
+        for g in &self.orbits {
+            let Ok(sim) = g.sim.lock() else { continue };
+            let t = sim.shown_t();
+            for b in 0..sim.spec.len() {
+                let color = g.colors[b];
+                let trail = sim.track.trail(b, g.trail.map_or(0.0, |l| t - l), t);
+                let step = (trail.len() / 20_000).max(1);
+                let mut thin: Vec<[f64; 3]> = trail.iter().step_by(step).copied().collect();
+                if let Some(last) = trail.last() {
+                    thin.push(*last);
+                }
+                three::path_3d(
+                    view,
+                    &thin,
+                    g.width * 0.6 * scale,
+                    &|_| color,
+                    &mut sim_lines,
+                );
+                three::points_3d(
+                    view,
+                    &[sim.track.at(b, t)],
+                    g.sizes[b] * scale,
+                    color,
+                    &mut sim_lines,
+                );
+            }
+        }
         let mut meshes: Vec<&Mesh> = self.meshes.iter().map(|(_, m, _)| m).collect();
         meshes.extend(sim_meshes.iter());
         let selected = self.selected;

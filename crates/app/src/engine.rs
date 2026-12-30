@@ -197,6 +197,21 @@ pub struct GraphSim {
     pub opacity: f32,
 }
 
+/// A `gravity(m, P, V)` row's bodies being played back.
+pub struct GraphOrbit {
+    pub row: u64,
+    pub sim: std::sync::Mutex<crate::orbits::OrbitSim>,
+    pub playing: bool,
+    pub speed: f64,
+    /// Each body's color and dot size.
+    pub colors: Vec<[f32; 4]>,
+    pub sizes: Vec<f32>,
+    pub width: f32,
+    pub style: LineStyle,
+    /// How far back the trails reach, in time; None for the whole run.
+    pub trail: Option<f64>,
+}
+
 /// One polygon ready to draw.
 /// A segment, line, circle, angle mark or other geometric object, drawn
 /// for the current view (lines reach its edges).
@@ -992,6 +1007,8 @@ pub struct Engine {
     /// Live simulations of PDE rows, kept across updates so a slider
     /// moved mid-run carries on from where it got to.
     pub sims: Vec<GraphSim>,
+    /// `gravity(m, P, V)` rows, kept across updates like `sims`.
+    pub orbits: Vec<GraphOrbit>,
 }
 
 impl Engine {
@@ -1208,6 +1225,50 @@ impl Engine {
                     });
                 }
             }
+        }
+        let mut old_orbits: Vec<GraphOrbit> = std::mem::take(&mut self.orbits);
+        for (row, result) in rows.iter().zip(&results) {
+            let Some(spec) = &result.orbit else { continue };
+            if row["hidden"].as_bool().unwrap_or(false)
+                || row["folderHidden"].as_bool().unwrap_or(false)
+            {
+                continue;
+            }
+            let settings = &row["sim"];
+            let end = settings["end"]
+                .as_f64()
+                .filter(|e| *e > 0.0)
+                .unwrap_or(graph_expr::nbody::DEFAULT_SPAN);
+            let sim = match old_orbits.iter().position(|g| g.row == result.id) {
+                Some(i) => {
+                    let mut sim = old_orbits
+                        .swap_remove(i)
+                        .sim
+                        .into_inner()
+                        .unwrap_or_else(|e| e.into_inner());
+                    sim.update(spec, end);
+                    sim
+                }
+                None => crate::orbits::OrbitSim::new(spec.clone(), end),
+            };
+            let opacity = row["opacity"].as_f64().unwrap_or(1.0);
+            self.orbits.push(GraphOrbit {
+                row: result.id,
+                sim: std::sync::Mutex::new(sim),
+                playing: settings["playing"].as_bool().unwrap_or(false),
+                speed: settings["speed"].as_f64().unwrap_or(1.0).clamp(0.0, 1000.0),
+                colors: crate::orbits::body_colors(
+                    row["color"].as_str().unwrap_or("#c74440"),
+                    spec.len(),
+                )
+                .iter()
+                .map(|c| parse_color(c, opacity))
+                .collect(),
+                sizes: crate::orbits::body_sizes(&spec.masses),
+                trail: settings["trail"].as_f64().filter(|l| *l > 0.0),
+                width: style_width(row),
+                style: style_line(row),
+            });
         }
         for (row, result) in rows.iter().zip(&results) {
             if row["hidden"].as_bool().unwrap_or(false)
@@ -1702,6 +1763,16 @@ impl Engine {
                     if let Some(check) = check {
                         json["kind"] = json!("step");
                         json["check"] = check;
+                    }
+                    // A gravity row's energies over its run, for its plot.
+                    if let Some(g) = self.orbits.iter().find(|g| g.row == r.id) {
+                        if let Ok(sim) = g.sim.lock() {
+                            json["orbit"]["energy"] = json!(sim.energy());
+                            json["orbit"]["colors"] = json!(crate::orbits::body_colors(
+                                row["color"].as_str().unwrap_or("#c74440"),
+                                sim.spec.len()
+                            ));
+                        }
                     }
                     // The color a row takes from a color name, for its circle.
                     if row["colorLatex"].as_str().is_some_and(|l| !l.is_empty()) {
@@ -2672,6 +2743,39 @@ mod tests {
         view.zoom(2.0);
         let zoomed = engine.with_frame_3d(&view, 1.0, &mut text, &[], |f, _, _| f.surfaces_key);
         assert_ne!(zoomed, key);
+    }
+
+    #[test]
+    fn gravity_rows_play_back_with_energies_for_the_panel() {
+        let mut engine = Engine::default();
+        let rows = json!([
+            {"id": 1, "latex": "a=0.5"},
+            {"id": 2, "latex": "\\operatorname{gravity}\\left(\\left[1,1\\right],\\left[\\left(-1,0\\right),\\left(1,0\\right)\\right],\\left[\\left(0,-a\\right),\\left(0,a\\right)\\right]\\right)",
+             "sim": {"playing": false, "speed": 1, "end": 20}},
+        ]);
+        let reply = engine.update(&rows);
+        assert_eq!(engine.orbits.len(), 1, "{reply}");
+        assert_eq!(reply[1]["pde"]["orbit"], true);
+        assert_eq!(reply[1]["orbit"]["bodies"], 2);
+        let energy = reply[1]["orbit"]["energy"].as_array().unwrap();
+        assert!(energy.len() > 100);
+        // Circular: separation 2, so v = 1/2 keeps the kinetic energy put.
+        let k0 = energy[0][1].as_f64().unwrap();
+        let k1 = energy[energy.len() - 1][1].as_f64().unwrap();
+        assert!(
+            (k0 - 0.25).abs() < 1e-12 && (k1 - k0).abs() < 1e-6,
+            "{k0} {k1}"
+        );
+        engine.seek_sim(2, 5.0);
+        let status = engine.sim_status();
+        assert_eq!(status[0]["value"], 5.0);
+        // A slider change keeps the time shown and recomputes the run.
+        let mut rows = rows;
+        rows[0]["latex"] = json!("a=0.4");
+        engine.update(&rows);
+        assert_eq!(engine.sim_status()[0]["value"], 5.0);
+        let sim = engine.orbits[0].sim.lock().unwrap();
+        assert!((sim.spec.vel[1][1] - 0.4).abs() < 1e-12);
     }
 
     #[test]

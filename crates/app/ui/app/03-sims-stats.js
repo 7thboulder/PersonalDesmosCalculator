@@ -58,6 +58,102 @@
     }
   }
 
+  // ---- Gravity rows (gravity(m, P, V)) -----------------------------------
+
+  // A gravity row's energy plot under its play bar: kinetic, potential and
+  // total energy over the whole run, with a line at the time shown.
+  function showOrbit(row, orbit) {
+    row.el.classList.toggle('has-orbit', !!orbit);
+    row.orbit = orbit || null;
+    if (!orbit) return;
+    var input = row.el.querySelector('.orbit-trail input');
+    if (!input.bound) {
+      input.bound = true;
+      input.addEventListener('change', function () {
+        var v = parseFloat(input.value);
+        if (isFinite(v) && v > 0) row.sim.trail = v; else { delete row.sim.trail; input.value = ''; }
+        sendRows();
+      });
+      input.addEventListener('keydown', function (e) { if (e.key === 'Enter') input.blur(); });
+    }
+    if (document.activeElement !== input) input.value = row.sim && row.sim.trail ? formatNumber(row.sim.trail, 4) : '';
+    paintOrbit(row);
+  }
+
+  var ENERGY_COLORS = { k: '#c74440', u: '#2d70b3', e: '#222' };
+
+  function paintOrbit(row) {
+    var o = row.orbit;
+    var box = row.el.querySelector('.orbit-energy');
+    var canvas = box.querySelector('canvas');
+    var data = (o && o.energy) || [];
+    var w = Math.max(120, canvas.clientWidth || 300), h = 84;
+    var dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(w * dpr)) canvas.width = Math.round(w * dpr);
+    if (canvas.height !== Math.round(h * dpr)) { canvas.height = Math.round(h * dpr); canvas.style.height = h + 'px'; }
+    var c = canvas.getContext('2d');
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.clearRect(0, 0, w, h);
+    c.save();
+    c.beginPath(); c.rect(0, 0, w, h); c.clip();
+    if (data.length < 2) return;
+    // Close passes spike the energies; the scale leaves out the top and
+    // bottom 2% so the rest stays readable.
+    var ks = [], us = [], lo = Infinity, hi = -Infinity;
+    data.forEach(function (d) {
+      if (isFinite(d[1])) ks.push(d[1]);
+      if (isFinite(d[2])) us.push(d[2]);
+      var e = d[1] + d[2];
+      if (isFinite(e)) { lo = Math.min(lo, e); hi = Math.max(hi, e); }
+    });
+    var pick = function (list, q) { list.sort(function (a, b) { return a - b; }); return list[Math.floor(q * (list.length - 1))]; };
+    if (ks.length) { hi = Math.max(hi, pick(ks, 0.98)); lo = Math.min(lo, pick(ks, 0.02)); }
+    if (us.length) { lo = Math.min(lo, pick(us, 0.02)); hi = Math.max(hi, pick(us, 0.98)); }
+    if (!(hi > lo)) { hi = lo + 1; lo -= 1; }
+    var pad = (hi - lo) * 0.08;
+    lo -= pad; hi += pad;
+    var t1 = data[data.length - 1][0] || 1;
+    var X = function (t) { return 4 + (w - 8) * t / t1; };
+    var Y = function (v) { return h - 4 - (h - 8) * (v - lo) / (hi - lo); };
+    c.strokeStyle = '#ddd'; c.lineWidth = 1;
+    c.strokeRect(0.5, 0.5, w - 1, h - 1);
+    if (lo < 0 && hi > 0) { c.beginPath(); c.moveTo(0, Y(0)); c.lineTo(w, Y(0)); c.stroke(); }
+    [['k', function (d) { return d[1]; }], ['u', function (d) { return d[2]; }], ['e', function (d) { return d[1] + d[2]; }]]
+      .forEach(function (s) {
+        c.strokeStyle = ENERGY_COLORS[s[0]]; c.lineWidth = s[0] === 'e' ? 2 : 1.5;
+        c.beginPath();
+        data.forEach(function (d, i) { var x = X(d[0]), y = Y(s[1](d)); if (i) c.lineTo(x, y); else c.moveTo(x, y); });
+        c.stroke();
+      });
+    var t = row.simValue || 0;
+    if (t <= t1) {
+      c.strokeStyle = 'rgba(0,0,0,0.45)'; c.lineWidth = 1;
+      c.beginPath(); c.moveTo(X(t), 0); c.lineTo(X(t), h); c.stroke();
+    }
+    c.restore();
+    var e0 = data[0][1] + data[0][2];
+    var drift = Math.max.apply(null, data.map(function (d) { return Math.abs(d[1] + d[2] - e0); }));
+    var now = row.orbitNow;
+    var legend = box.querySelector('.orbit-legend');
+    var item = function (key, name, v) {
+      return '<span><i style="background:' + ENERGY_COLORS[key] + '"></i>' + name +
+        (v == null ? '' : ' ' + formatNumber(v, 4)) + '</span>';
+    };
+    legend.innerHTML = item('k', 'kinetic', now && now[0]) + item('u', 'potential', now && now[1]) +
+      item('e', 'total', now ? now[0] + now[1] : e0) +
+      '<span class="orbit-drift" title="How far the total energy wanders over the run, as a share of where it starts (0 for exact physics)">drift ' +
+      shortDrift(e0 ? drift / Math.abs(e0) : drift) + '</span>';
+  }
+
+  function shortDrift(v) {
+    if (!(v > 0)) return '0';
+    if (v >= 1e-3) return formatNumber(v * 100, 2) + '%';
+    var parts = v.toExponential(1).split('e');
+    var sup = { '-': '\u207B', '0': '\u2070', '1': '\u00B9', '2': '\u00B2', '3': '\u00B3', '4': '\u2074',
+      '5': '\u2075', '6': '\u2076', '7': '\u2077', '8': '\u2078', '9': '\u2079' };
+    return parts[0] + ' \u00D7 10' + parts[1].replace('+', '').split('').map(function (c) { return sup[c] || ''; }).join('');
+  }
+
   function paintSim(row) {
     var bar = row.el.querySelector('.sim-bar');
     var play = bar.querySelector('.sim-play');
@@ -76,6 +172,7 @@
   function seekSim(row, t) {
     row.simValue = t;
     showSimTime(row, t);
+    if (row.orbit) paintOrbit(row);
     if (row.seekPending) return;
     row.seekPending = true;
     requestAnimationFrame(function () {
@@ -123,6 +220,7 @@
         showSimTime(row, st.value, st.slowed);
       }
       row.simError = st.error || null;
+      if (st.energy && row.orbit) { row.orbitNow = st.energy; paintOrbit(row); }
       var note = bar.querySelector('.sim-note');
       if (st.error) {
         note.textContent = st.error + '. Drag the time back or press \u27F2 to start again.';
@@ -250,6 +348,9 @@
       '<span class="sim-break"></span><input class="sim-range" type="range" step="any" title="Drag to any time">' +
       '<span class="sim-end-box">to <input class="sim-end" size="4" title="Where the time slider ends"></span>' +
       '<span class="sim-note"></span></div>' +
+      '<div class="orbit-energy"><canvas title="Energy over the run: kinetic, potential and their total"></canvas>' +
+      '<div class="orbit-legend"></div><div class="orbit-trail">trail <input size="4" placeholder="all" ' +
+      'title="How far back each trail reaches, in time; empty for the whole run"></div></div>' +
       '<div class="phase" title="Choose what each axis shows, as angle against angular velocity for a pendulum">' +
       'horizontal <select class="ax-h"></select> vertical <select class="ax-v"></select></div>' +
       '<div class="section" title="A Poincar\u00e9 section: a dot where each solution is every period of a forced equation, or each time it crosses a surface such as z = 27">' +

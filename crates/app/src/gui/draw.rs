@@ -161,7 +161,10 @@ impl Running {
     /// Tells the panel where each simulation has got to, ten times a
     /// second at most, and whenever that changes once it stops.
     pub(super) fn show_sims(&mut self) {
-        if self.engine.sims.is_empty() && self.sim_shown.0.is_empty() {
+        if self.engine.sims.is_empty()
+            && self.engine.orbits.is_empty()
+            && self.sim_shown.0.is_empty()
+        {
             return;
         }
         let status = self.engine.sim_status().to_string();

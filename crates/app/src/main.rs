@@ -15,6 +15,7 @@ mod gui;
 mod headless;
 mod interact;
 mod interact3;
+mod orbits;
 mod pdesim;
 mod physics;
 mod practice;

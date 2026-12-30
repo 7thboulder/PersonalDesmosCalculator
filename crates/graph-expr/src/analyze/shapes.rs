@@ -497,6 +497,10 @@ impl Env {
                 problems.error(format!("'{}' draws on a row of its own", chaos::name(f)));
                 Val::nan()
             }
+            ShapeFn::Gravity => {
+                problems.error("'gravity' draws on a row of its own");
+                Val::nan()
+            }
             ShapeFn::Dist(kind) => self.distribution(kind, args, problems),
             ShapeFn::Method(m) => self.method(m, args, problems),
             ShapeFn::Random => self.random(args, problems),

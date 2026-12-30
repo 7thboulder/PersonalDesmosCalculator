@@ -265,14 +265,16 @@ pub(super) fn row_json(r: &RowAnalysis, defined: &HashMap<&str, u64>, degrees: b
             .chain(r.points.iter().take(1).map(|_| "point"))
             .collect::<Vec<_>>(),
         // A PDE simulated live: the panel shows its play bar.
-        "pde": r.pde.as_ref().map(|p| json!({
+        "pde": if r.orbit.is_some() { Some(json!({ "t0": 0.0, "orbit": true })) } else { r.pde.as_ref().map(|p| json!({
             "dims": p.dims,
             "polar": p.polar,
             "order": p.order,
             "unknown": p.unknown,
             "noStart": p.no_start,
             "t0": p.t0,
-        })),
+        })) },
+        // A gravity row plays like a PDE simulation, from t = 0.
+        "orbit": r.orbit.as_ref().map(|o| json!({ "bodies": o.len(), "g": o.g })),
         // A complex plot's style menu offers Colors or Grid.
         "complex": !r.complex.is_empty(),
         // An escape-time fractal's style menu offers a gradient; one typed

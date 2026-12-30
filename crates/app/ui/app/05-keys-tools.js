@@ -180,7 +180,7 @@
     ['GEOMETRY', named('polygon distance midpoint segment line ray vector circle arc angle intersection parallel perpendicular glider area reflect rotate translate dilate')],
     ['COMPLEX', named('real imag conj arg')],
     ['MATRICES', named('det inv transpose rref trace rank eigenvalues eigenvectors identity')],
-    ['FRACTALS AND CHAOS', named('mandelbrot julia cobweb bifurcation lyapunov orbit')],
+    ['FRACTALS AND CHAOS', named('mandelbrot julia cobweb bifurcation lyapunov orbit gravity')],
     ['CALCULUS TOOLS', named('taylor riemann secant newton revolve')]
   ];
 
@@ -822,9 +822,10 @@
     } else if (b.dataset.add === 'matrix') {
       matrixFocus(addMatrix(at), 0, 0);
       sendRows();
-    } else if (b.dataset.add === 'calculus' || b.dataset.add === 'fractal' || b.dataset.add === 'chaos') {
+    } else if (b.dataset.add === 'calculus' || b.dataset.add === 'fractal' || b.dataset.add === 'chaos' ||
+        b.dataset.add === 'orbits') {
       var tools = b.dataset.add === 'fractal' ? fractalTools :
-        b.dataset.add === 'chaos' ? chaosTools : calcTools;
+        b.dataset.add === 'chaos' ? chaosTools : b.dataset.add === 'orbits' ? orbitTools : calcTools;
       tools.classList.add('open');
       placeSubmenu(tools, box);
     } else {
@@ -849,6 +850,7 @@
     calcTools.classList.remove('open');
     fractalTools.classList.remove('open');
     chaosTools.classList.remove('open');
+    orbitTools.classList.remove('open');
   });
 
   // ---- Calculus tools ---------------------------------------------------------
@@ -859,6 +861,53 @@
   var calcTools = document.getElementById('calc-tools');
   var fractalTools = document.getElementById('fractal-tools');
   var chaosTools = document.getElementById('chaos-tools');
+  var orbitTools = document.getElementById('orbit-tools');
+  // Gravity: gravity(masses, starting points, velocities, G) rows, played
+  // like simulations. Planets use AU, years and solar masses (G = 4π²).
+  var GRAV = function (m, p, v, g) {
+    var list = function (items) { return '\\left[' + items.join(',') + '\\right]'; };
+    var pt = function (c) { return '\\left(' + c.join(',') + '\\right)'; };
+    return '\\operatorname{gravity}\\left(' + list(m) + ',' + list(p.map(pt)) + ',' + list(v.map(pt)) +
+      (g ? ',' + g : '') + '\\right)';
+  };
+  var ORBIT_TOOLS = {
+    kepler: {
+      rows: ['{a}=0.8', GRAV(['1', '0.000003'], [['0', '0'], ['1', '0']], [['0', '0'], ['0', '2\\pi {a}']], '4\\pi^{2}')],
+      sliders: { a: [0.2, 1.4, null] },
+      bounds2: [-2.4, 2.4, -2.4, 2.4], last: { sim: { playing: false, speed: 1, end: 5 } }
+    },
+    inner: {
+      rows: [GRAV(['1', '0.000000166', '0.00000245', '0.000003', '0.00000032'],
+        [['0', '0'], ['0.387', '0'], ['0.723', '0'], ['1', '0'], ['1.524', '0']],
+        [['0', '0'], ['0', '10.1'], ['0', '7.389'], ['0', '6.283'], ['0', '5.09']], '4\\pi^{2}')],
+      bounds2: [-2, 2, -2, 2], last: { sim: { playing: false, speed: 0.25, end: 4 } }
+    },
+    binary: {
+      rows: ['{a}=0.4', GRAV(['1', '1'], [['-1', '0'], ['1', '0']], [['0', '-{a}'], ['0', '{a}']])],
+      sliders: { a: [0, 0.8, null] },
+      bounds2: [-2.5, 2.5, -2.5, 2.5], last: { sim: { playing: false, speed: 1, end: 30 } }
+    },
+    eight: {
+      rows: [GRAV(['1', '1', '1'], [['-0.97000436', '0.24308753'], ['0.97000436', '-0.24308753'], ['0', '0']],
+        [['0.466203685', '0.43236573'], ['0.466203685', '0.43236573'], ['-0.93240737', '-0.86473146']])],
+      bounds2: [-1.6, 1.6, -1.6, 1.6], last: { sim: { playing: false, speed: 1, end: 6.326 } }
+    },
+    lagrange: {
+      rows: [GRAV(['1', '1', '1'], [['1', '0'], ['-\\frac{1}{2}', '\\frac{\\sqrt{3}}{2}'], ['-\\frac{1}{2}', '-\\frac{\\sqrt{3}}{2}']],
+        [['0', '0.7598'], ['-0.658', '-0.3799'], ['0.658', '-0.3799']])],
+      bounds2: [-3, 3, -3, 3], last: { sim: { playing: false, speed: 1, end: 40 } }
+    },
+    pythagorean: {
+      rows: [GRAV(['3', '4', '5'], [['1', '3'], ['-2', '-1'], ['1', '-1']], [['0', '0'], ['0', '0'], ['0', '0']])],
+      bounds2: [-5, 5, -5, 5], last: { sim: { playing: false, speed: 2, end: 70, trail: 10 } }
+    },
+    space3: {
+      threeD: true, bounds: { xmin: '-2', xmax: '2', ymin: '-2', ymax: '2', zmin: '-2', zmax: '2' },
+      rows: [GRAV(['1', '1', '1'], [['1', '0', '0'], ['-1', '0', '0.2'], ['0', '1', '-0.2']],
+        [['0', '0.4', '0.1'], ['0', '-0.4', '0'], ['0', '0', '-0.1']])],
+      last: { sim: { playing: false, speed: 1, end: 30 } }
+    }
+  };
   // Chaos: maps whose orbits wander, and differential equations whose
   // solutions do, with the plots that show it. `last` sets the last row's
   // initial points, axes and Poincaré section.
@@ -1024,6 +1073,13 @@
   calcTools.addEventListener('mousedown', function (e) { e.stopPropagation(); });
   fractalTools.addEventListener('mousedown', function (e) { e.stopPropagation(); });
   chaosTools.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+  orbitTools.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+  orbitTools.addEventListener('click', function (e) {
+    var b = e.target.closest('button');
+    if (!b) return;
+    orbitTools.classList.remove('open');
+    if (ORBIT_TOOLS[b.dataset.tool]) insertTool(ORBIT_TOOLS[b.dataset.tool]);
+  });
   chaosTools.addEventListener('click', function (e) {
     var b = e.target.closest('button');
     if (!b) return;
@@ -1086,6 +1142,7 @@
       if (more.derivs) last.derivs = more.derivs;
       if (more.section) last.section = more.section;
       if (more.domain) last.domain = more.domain;
+      if (more.sim) last.sim = more.sim;
     }
     loading = false;
     renumber();
@@ -1096,6 +1153,7 @@
       send({ type: 'bounds3', bounds: bounds });
     }
     if (spec.bounds) send({ type: 'bounds3', bounds: spec.bounds });
+    if (spec.bounds2) send({ type: 'bounds2', range: spec.bounds2 });
     if (last) last.field.focus();
   }
   list.addEventListener('mousedown', function (e) {
