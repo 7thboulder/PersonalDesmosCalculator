@@ -3,6 +3,12 @@
 
 use super::*;
 
+/// The colours of an augmented matrix's rows, drawn as lines or planes
+/// while row reduction is shown step by step: Desmos's own.
+pub(super) const EQUATION_COLORS: [&str; 6] = [
+    "#c74440", "#2d70b3", "#388c46", "#6042a6", "#fa7e19", "#000000",
+];
+
 impl Engine {
     /// One stroke of a matrix's picture. The transformation view has its
     /// own colours, as in 3Blue1Brown's videos: a blue grid, green and red
@@ -16,6 +22,15 @@ impl Engine {
             Ink::Area => ("#fa7e19", 0.0, 0.3),
             Ink::Eigen => ("#6042a6", 2.0, 0.0),
             Ink::Row => ("", DEFAULT_CURVE_WIDTH, 1.0),
+            Ink::EigenArrow => ("#6042a6", 3.0, 1.0),
+            // Each row of an augmented matrix in Desmos's own colours.
+            Ink::Equation(i) => (
+                EQUATION_COLORS[i as usize % EQUATION_COLORS.len()],
+                DEFAULT_CURVE_WIDTH,
+                0.0,
+            ),
+            Ink::Subspace => ("#6d6d6d", 1.5, 0.0),
+            Ink::Projection => ("#fa7e19", 3.0, 1.0),
             Ink::Arrow => ("#222222", 3.0, 1.0),
             Ink::Glass => ("#7fb6e6", 0.0, 0.3),
             Ink::GlassEdge => ("#4a7fae", 1.5, 0.0),
@@ -31,6 +46,21 @@ impl Engine {
         };
         if stroke.ink == Ink::Grid {
             color[3] = 0.45;
+        }
+        // A label alone, such as λ = 2 at an eigenvector's tip.
+        if let Some(text) = &stroke.label {
+            if let Some(at) = stroke.points.last() {
+                self.names.push(graph_core::scene::Mark {
+                    at: *at,
+                    color,
+                    kind: graph_core::scene::MarkKind::Label {
+                        size: 1,
+                        place: graph_core::scene::LabelPlace::Default,
+                    },
+                    label: Some(text.clone()),
+                });
+            }
+            return;
         }
         if stroke.filled {
             self.polygons.push(GraphPolygon {
