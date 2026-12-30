@@ -580,6 +580,15 @@ pub enum Ink {
     Eigen,
     /// The row's own colour.
     Row,
+    /// Optics: object and image arrows.
+    Arrow,
+    /// Optics: a lens or a second medium, and its outline.
+    Glass,
+    GlassEdge,
+    /// Optics: a mirror's surface.
+    Silver,
+    /// A fill in a colour of its own, red, green, blue and opacity.
+    Tint([u8; 4]),
 }
 
 /// A line through the given points, or a filled shape with them as

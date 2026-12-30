@@ -238,6 +238,10 @@
       out.push({ id: 'chaos-' + b.dataset.tool, title: label(b), detail: 'Chaos tool', group: 'Command',
         keywords: 'add chaos dynamics attractor map', view: 'graph', run: function () { b.click(); } });
     });
+    $$('#optics-tools [data-tool]').forEach(function (b) {
+      out.push({ id: 'optics-' + b.dataset.tool, title: label(b), detail: 'Optics', group: 'Command',
+        keywords: 'add optics light ray lens mirror wave interference physics', view: 'graph', run: function () { b.click(); } });
+    });
         $$('#fractal-tools [data-tool]').forEach(function (b) {
       out.push({ id: 'fractal-' + b.dataset.tool, title: label(b), detail: 'Fractal', group: 'Command',
         keywords: 'add fractal', view: 'graph', run: function () { b.click(); } });
