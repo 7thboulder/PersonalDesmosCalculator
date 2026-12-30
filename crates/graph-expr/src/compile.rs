@@ -658,6 +658,9 @@ pub enum Op {
     },
 }
 
+/// How many points [`Program::eval_lanes`] evaluates at once.
+pub const LANES: usize = 8;
+
 /// Deepest evaluation stack a program may need.
 const MAX_STACK: usize = 128;
 /// The stack most programs fit in.
@@ -816,6 +819,93 @@ impl Program {
             locals[MAX_LOCALS + i] = *v;
         }
         self.run(x, at(0), at(1), &mut locals)
+    }
+
+    /// Evaluates the program at [`LANES`] points at once, as
+    /// [`eval_n`](Self::eval_n) does at one: `values[k]` holds value k at
+    /// each point. Each step of the program runs over all the points
+    /// before the next, so the arithmetic is done side by side (and the
+    /// program is read once, not once per point).
+    pub fn eval_lanes(&self, x: &[f64; LANES], values: &[[f64; LANES]]) -> [f64; LANES] {
+        let simple = self.depth <= SMALL_STACK
+            && self
+                .ops
+                .iter()
+                .all(|op| !matches!(op, Op::Integral { .. } | Op::Recur { .. }));
+        if !simple {
+            let mut out = [0.0; LANES];
+            let mut one = vec![0.0; values.len()];
+            for (l, o) in out.iter_mut().enumerate() {
+                for (k, v) in values.iter().enumerate() {
+                    one[k] = v[l];
+                }
+                *o = self.eval_n(x[l], &one);
+            }
+            return out;
+        }
+        let nan = [f64::NAN; LANES];
+        let mut stack = [[0.0f64; LANES]; SMALL_STACK];
+        let mut top = 0usize;
+        for op in &self.ops {
+            match *op {
+                Op::Const(v) => {
+                    stack[top] = [v; LANES];
+                    top += 1;
+                }
+                Op::Arg(a) => {
+                    stack[top] = match a {
+                        Arg::X => *x,
+                        Arg::Y => values.first().copied().unwrap_or(nan),
+                        Arg::Z => values.get(1).copied().unwrap_or(nan),
+                        Arg::Local(_) => nan,
+                        Arg::Extra(i) if (i as usize) < MAX_EXTRA => {
+                            values.get(2 + i as usize).copied().unwrap_or(nan)
+                        }
+                        Arg::Extra(_) => nan,
+                    };
+                    top += 1;
+                }
+                Op::Neg => {
+                    for v in &mut stack[top - 1] {
+                        *v = -*v;
+                    }
+                }
+                Op::Bin(op) => {
+                    top -= 1;
+                    let b = stack[top];
+                    let a = &mut stack[top - 1];
+                    match op {
+                        BinOp::Add => (0..LANES).for_each(|l| a[l] += b[l]),
+                        BinOp::Sub => (0..LANES).for_each(|l| a[l] -= b[l]),
+                        BinOp::Mul => (0..LANES).for_each(|l| a[l] *= b[l]),
+                        BinOp::Div => (0..LANES).for_each(|l| a[l] /= b[l]),
+                        _ => (0..LANES).for_each(|l| a[l] = op.apply(a[l], b[l])),
+                    }
+                }
+                Op::Call(f, n) => {
+                    let n = n as usize;
+                    let mut out = [0.0; LANES];
+                    let mut args = [0.0f64; MAX_STACK];
+                    for (l, o) in out.iter_mut().enumerate() {
+                        for q in 0..n {
+                            args[q] = stack[top - n + q][l];
+                        }
+                        *o = f.eval(&args[..n]);
+                    }
+                    top -= n - 1;
+                    stack[top - 1] = out;
+                }
+                Op::Select => {
+                    top -= 2;
+                    for l in 0..LANES {
+                        stack[top - 1][l] =
+                            select(stack[top - 1][l], stack[top][l], stack[top + 1][l]);
+                    }
+                }
+                Op::Integral { .. } | Op::Recur { .. } => unreachable!("run one at a time"),
+            }
+        }
+        stack[0]
     }
 
     /// True when the program reads the further value `Arg::Extra(k)`.

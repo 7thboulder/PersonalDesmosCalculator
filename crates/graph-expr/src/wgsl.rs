@@ -39,6 +39,24 @@ pub fn body(program: &Program) -> Option<Shader> {
     })
 }
 
+/// Several programs of x, y, z and the extra values `e0`, `e1`, … as
+/// WGSL function bodies (each ending in `return`), their numbers shared in
+/// one list read from `u.k` as in [`body`]. A simulation's equation and
+/// its edge values go to the GPU this way.
+pub fn bodies(programs: &[&Program]) -> Option<(Vec<String>, Vec<f32>)> {
+    let mut emitter = Emitter {
+        extra: true,
+        ..Default::default()
+    };
+    let mut out = Vec::new();
+    for p in programs {
+        let result = emitter.emit(p)?;
+        emitter.lines.push_str(&format!("    return {result};\n"));
+        out.push(std::mem::take(&mut emitter.lines));
+    }
+    Some((out, emitter.constants))
+}
+
 /// A complex function as WGSL: the body of
 /// `fn complex_value(x: f32, y: f32) -> vec2<f32>`, returning the real and
 /// imaginary parts, with its numbers read from `u.k` as in [`body`].
