@@ -294,7 +294,7 @@
     showZAxis: true, zAxisNumbers: true, showBox: true, clipToBox: true, translucentSurfaces: false,
     xStep: '', yStep: '', xCenter: '', normal: Object.assign({}, NORMAL_DEFAULTS),
     complexLetters: null, allComplex: false, roundScriptData: false, extremeZoom: false,
-    fractalQuality: 2
+    fractalQuality: 2, randomSeed: 0
   };
   var settingsMenu = document.getElementById('settings-menu');
   var normalBox = settingsMenu.querySelector('.normal');
@@ -389,6 +389,8 @@
     // Written only when on, so a graph without it has it off.
     graphSettings.roundScriptData = !!s.roundScriptData;
     graphSettings.extremeZoom = !!s.extremeZoom;
+    // The ⚄ button's seed: kept, or re-randomizing sends the old one.
+    graphSettings.randomSeed = typeof s.randomSeed === 'number' && s.randomSeed > 0 ? s.randomSeed : 0;
     graphSettings.fractalQuality = s.fractalQuality >= 1 && s.fractalQuality <= 4
       ? Math.round(s.fractalQuality) : 2;
     var g = graphSettings;

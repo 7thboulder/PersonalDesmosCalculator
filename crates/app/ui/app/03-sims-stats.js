@@ -628,7 +628,7 @@
   // draws change together, from a new seed for the graph.
   function showReroll(row) {
     var latex = row.field.latex();
-    row.el.classList.toggle('random', /operatorname\{(random|shuffle|randomwalk|planewalk|markov|samplemeans)\}/.test(latex));
+    row.el.classList.toggle('random', /operatorname\{(random|shuffle|randomwalk|planewalk|walkends|markov|samplemeans)\}/.test(latex));
   }
   function reroll() {
     changeSettings({ randomSeed: 1 + Math.floor(Math.random() * 2147483646) });

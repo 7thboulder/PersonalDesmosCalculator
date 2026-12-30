@@ -318,9 +318,13 @@ pub fn settings_from(v: &Value) -> GridSettings {
         // Desmos writes its seed as hex text; any text picks a seed.
         random_seed: match &v["randomSeed"] {
             Value::Number(n) => n.as_u64().unwrap_or(0),
-            Value::String(s) => s.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
-                (h ^ b as u64).wrapping_mul(0x100_0000_01b3)
-            }),
+            // Kept under 2^53 so the panel's JavaScript numbers hold it
+            // exactly.
+            Value::String(s) => {
+                s.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+                    (h ^ b as u64).wrapping_mul(0x100_0000_01b3)
+                }) & ((1 << 53) - 1)
+            }
             _ => 0,
         },
         complex_letters: v["complexLetters"].as_str().map(str::to_owned),

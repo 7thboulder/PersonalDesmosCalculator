@@ -4,7 +4,7 @@
 //! same walk, chain or pile of means as it plays: the first n steps never
 //! change when n goes up.
 
-use super::statistics::{dist_of, fold_const};
+use super::statistics::{dist_of, fold_const, typed_seed};
 use super::*;
 use crate::stats::{self, Dist};
 
@@ -171,7 +171,7 @@ impl Env {
         match typed {
             None => Some(self.next_seed()),
             Some(v) => match whole(v) {
-                Some(s) => Some(stats::seed_of(&[s.to_bits()])),
+                Some(s) => Some(typed_seed(s)),
                 None => {
                     problems.error(format!("The seed must be a number: try {usage}"));
                     None
@@ -257,7 +257,7 @@ impl Env {
         Val::list(
             (1..=count)
                 .map(|j| {
-                    let mut rng = stats::Rng::new(stats::seed_of(&[(j as f64).to_bits()]));
+                    let mut rng = stats::Rng::new(typed_seed(j as f64));
                     let end: f64 = (0..n)
                         .map(|_| if rng.next() < 0.5 { 1.0 } else { -1.0 })
                         .sum();
