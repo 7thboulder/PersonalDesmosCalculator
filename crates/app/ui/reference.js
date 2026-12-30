@@ -1448,6 +1448,19 @@
       { m: [P('p.x' + cos('a') + '-p.y' + sin('a') + ',\\ p.x' + sin('a') + '+p.y' + cos('a') + ',\\ p.z')], n: 'Turn by a about the z axis between steps: twisted fractals' }] }
   ];
 
+  var ORBITS = [
+    { h: 'Gravity simulations', type: 'gravity(m, P, V), or gravity(m, P, V, G); + → orbits for ready-made ones', domain: 'Bodies of masses m start at the points P moving with velocities V, and pull on each other by Newton’s law F = Gm₁m₂/r² (G = 1 unless given). The row plays like a PDE simulation: Play, drag the time slider anywhere, change the end. Each body leaves a trail (set how long under the row); a slider in the row recomputes the same moment. Points in 3D, (x, y, z), move in space and draw in a 3D graph', k: 'gravity orbit orbits planet kepler n-body three body nbody newton simulation trail', items: [
+      { m: [op('gravity') + P('\\left[1,1\\right],\\left[\\left(-1,0\\right),\\left(1,0\\right)\\right],\\left[\\left(0,-0.4\\right),\\left(0,0.4\\right)\\right]')], n: 'Two equal stars on ellipses about their centre' },
+      { m: ['m', '=', '1'], n: 'One number gives every body the same mass' },
+      { m: ['G', '=', '4\\pi^{2}'], n: 'In AU, years and solar masses: Earth is at (1, 0) moving (0, 2π)' }] },
+    { h: 'Energy and what to watch', type: 'the plot under a gravity row', domain: 'Kinetic energy ½Σmv² (red), potential −ΣGmᵢmⱼ/r (blue) and their total (black) over the whole run, with a line at the time shown. The total should stay flat: drift says how far it wanders, a check on the numerics. A close pass spikes both but not the total. A total below 0 means the bodies are bound; above 0, some can escape. If two bodies hit, the run stops there and says when', k: 'energy kinetic potential total conserved drift bound escape collision virial', items: [
+      { m: ['E', '=', 'K+U'], n: 'Conserved for gravity alone' },
+      { m: ['v_{circ}', '=', '\\sqrt{\\frac{GM}{r}}'], n: 'Speed for a circular orbit at r around mass M' },
+      { m: ['v_{esc}', '=', '\\sqrt{\\frac{2GM}{r}}'], n: 'Escape speed: E = 0' },
+      { m: ['T^{2}', '=', '\\frac{4\\pi^{2}a^{3}}{GM}'], n: 'Kepler’s third law' }] },
+    { h: 'Three-body orbits', type: '+ → orbits → Three bodies', domain: 'Three bodies have no general formula; most starts end with one thrown out. Special starts repeat: the figure eight (equal masses chasing each other along one curve, period ≈ 6.326) and Lagrange’s spinning triangle (which breaks up after a while, as it is unstable). The Pythagorean problem (masses 3, 4, 5 at rest at the corners of a 3-4-5 triangle) is the classic chaotic one: close passes until one body leaves at about t = 60', k: 'three body figure eight lagrange triangle pythagorean burrau chaotic ejection', items: [
+      { m: [op('gravity') + P('\\left[3,4,5\\right],\\left[\\left(1,3\\right),\\left(-2,-1\\right),\\left(1,-1\\right)\\right],\\left[\\left(0,0\\right),\\left(0,0\\right),\\left(0,0\\right)\\right]')], n: 'Pythagorean three-body problem: run it to 70' }] }
+  ];
   var CHAOS = [
     { h: 'What chaos looks like', type: '+ → chaos for every example below, ready to drag', domain: 'A system is chaotic when it never settles or repeats, yet stays in a bounded region, and starts a hair apart end up far apart. The tools: a cobweb or orbit shows one path; a bifurcation diagram shows where paths settle as a parameter changes; a Lyapunov exponent measures how fast neighbours separate; a Poincaré section slices a flow so its structure shows', k: 'chaos chaotic sensitive dependence attractor what is', items: [
       { m: ['\\lambda', '>', '0'], n: 'Chaotic: nearby paths separate like e^{λn}' },
@@ -1603,6 +1616,7 @@
     { title: 'Fractals (3D)', groups: FRACTALS_3D },
     { title: 'Fractal building blocks', groups: FRACTAL_PARTS },
     { title: 'Chaos', groups: CHAOS },
+    { title: 'Gravity & orbits', groups: ORBITS },
     { title: 'Vectors & multivariable', groups: VECTORS },
     { title: 'Vector fields', groups: FIELDS },
     { title: 'Calculus tools', groups: TOOLS_CALC },

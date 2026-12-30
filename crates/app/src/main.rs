@@ -17,6 +17,7 @@ mod headless;
 mod history;
 mod interact;
 mod interact3;
+mod orbits;
 mod pdegpu;
 mod pdesim;
 mod pdespectral;

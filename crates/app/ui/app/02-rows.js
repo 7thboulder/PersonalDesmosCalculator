@@ -680,6 +680,7 @@
     }
 
     showSim(row, r.pde);
+    showOrbit(row, r.orbit);
 
     showCheck(row, r.check);
 

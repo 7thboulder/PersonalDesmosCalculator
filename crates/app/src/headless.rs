@@ -270,6 +270,14 @@ pub fn render_pixels(
                 sim.run_for(t);
             }
         }
+        for g in &engine.orbits {
+            if let Ok(mut sim) = g.sim.lock() {
+                // A time past the usual end works the run out that far.
+                let (spec, end) = (sim.spec.clone(), sim.end.max(t));
+                sim.update(&spec, end);
+                sim.seek(t);
+            }
+        }
     }
     if let (Some(_), Some(normal)) = (flag("--fit"), engine.axes.normal) {
         let (center, units) = crate::axes::fit(normal, vp.y_scale, width as f64, height as f64);

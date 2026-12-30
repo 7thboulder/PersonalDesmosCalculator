@@ -140,6 +140,22 @@ impl Engine {
                 sim_grids.push((xs, ys, values, scale, opacity, sim.spec.polar));
             }
         }
+        // Gravity rows: each body's trail so far, then the body itself.
+        let mut orbit_lines: Vec<(Vec<[f64; 2]>, [f32; 4], f32, LineStyle)> = Vec::new();
+        let mut orbit_dots: Vec<([[f64; 2]; 1], [f32; 4], f32)> = Vec::new();
+        for g in &self.orbits {
+            let Ok(sim) = g.sim.lock() else { continue };
+            let t = sim.shown_t();
+            for b in 0..sim.spec.len() {
+                let color = g.colors[b];
+                let trail = sim.track.trail(b, g.trail.map_or(0.0, |l| t - l), t);
+                let flat =
+                    crate::orbits::thin(trail.iter().map(|p| [p[0], p[1]]), vp.units_per_px * 0.75);
+                orbit_lines.push((flat, color, g.width * 0.6, g.style));
+                let p = sim.track.at(b, t);
+                orbit_dots.push(([[p[0], p[1]]], color, g.sizes[b]));
+            }
+        }
         let maps: Vec<graph_core::ColorMap> = sim_grids
             .iter()
             .map(
@@ -291,6 +307,26 @@ impl Engine {
             style: PointStyle::Filled,
             dots: false,
             line: Some((g.width, g.style)),
+        }));
+        points.extend(
+            orbit_lines
+                .iter()
+                .map(|(line, color, width, style)| Points {
+                    points: line,
+                    color: *color,
+                    size: 0.0,
+                    style: PointStyle::Filled,
+                    dots: false,
+                    line: Some((*width, *style)),
+                }),
+        );
+        points.extend(orbit_dots.iter().map(|(at, color, size)| Points {
+            points: at,
+            color: *color,
+            size: *size,
+            style: PointStyle::Filled,
+            dots: true,
+            line: None,
         }));
         points.extend(geo_lines.iter().map(|(line, g)| Points {
             points: line,
@@ -536,6 +572,10 @@ impl Engine {
         self.sims
             .iter()
             .any(|g| g.sim.lock().is_ok_and(|s| s.busy(g.playing)))
+            || self
+                .orbits
+                .iter()
+                .any(|g| g.sim.lock().is_ok_and(|s| s.busy(g.playing)))
             || (self.mode == Mode::Flat
                 && self
                     .odes
@@ -551,11 +591,21 @@ impl Engine {
                 sim.advance(now, g.playing, g.speed);
             }
         }
+        for g in &self.orbits {
+            if let Ok(mut sim) = g.sim.lock() {
+                sim.advance(now, g.playing, g.speed);
+            }
+        }
     }
 
     /// Moves row `id`'s simulation to time `t`, as its time slider does.
     pub fn seek_sim(&mut self, id: u64, t: f64) {
         for g in &mut self.sims {
+            if g.row == id && t.is_finite() {
+                g.sim.get_mut().unwrap_or_else(|e| e.into_inner()).seek(t);
+            }
+        }
+        for g in &mut self.orbits {
             if g.row == id && t.is_finite() {
                 g.sim.get_mut().unwrap_or_else(|e| e.into_inner()).seek(t);
             }
@@ -579,6 +629,20 @@ impl Engine {
                         "error": sim.error,
                     }))
                 })
+                .chain(self.orbits.iter().filter_map(|g| {
+                    let sim = g.sim.lock().ok()?;
+                    let t = sim.shown_t();
+                    let (k, u) = sim.track.energy_at(t);
+                    Some(json!({
+                        "id": g.row,
+                        "t": crate::pdesim::short(t),
+                        "value": t,
+                        "ended": sim.ended(),
+                        "slowed": false,
+                        "error": sim.error(),
+                        "energy": [k, u],
+                    }))
+                }))
                 .collect(),
         )
     }

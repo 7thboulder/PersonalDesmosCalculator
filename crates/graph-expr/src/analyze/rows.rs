@@ -845,6 +845,9 @@ impl Env {
             if curvefit::draws_row(*f) {
                 return self.curve_fit_row(input, *f, args);
             }
+            if nbody::draws_row(*f) {
+                return self.gravity_row(id, args);
+            }
             if chaos::draws_row(*f) {
                 return self.chaos_row(id, *f, args);
             }

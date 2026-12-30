@@ -238,6 +238,10 @@
       out.push({ id: 'chaos-' + b.dataset.tool, title: label(b), detail: 'Chaos tool', group: 'Command',
         keywords: 'add chaos dynamics attractor map', view: 'graph', run: function () { b.click(); } });
     });
+    $$('#orbit-tools [data-tool]').forEach(function (b) {
+      out.push({ id: 'orbit-' + b.dataset.tool, title: label(b), detail: 'Orbit simulation', group: 'Command',
+        keywords: 'add orbit orbits gravity planet three body nbody simulation', view: 'graph', run: function () { b.click(); } });
+    });
     $$('#optics-tools [data-tool]').forEach(function (b) {
       out.push({ id: 'optics-' + b.dataset.tool, title: label(b), detail: 'Optics', group: 'Command',
         keywords: 'add optics light ray lens mirror wave interference physics', view: 'graph', run: function () { b.click(); } });
