@@ -10,6 +10,7 @@
 <style>{{PALETTE_STYLE}}</style>
 <style>{{PRACTICE_STYLE}}</style>
 <style>{{PHYSICS_STYLE}}</style>
+<style>{{QOL_STYLE}}</style>
 </head>
 <body>
 <div id="panel">
@@ -441,6 +442,7 @@
   <button data-add="fractal"><span class="glyph">&#x2744;</span> fractal &#x25B8;</button>
   <button data-add="chaos"><span class="glyph">&#x221E;</span> chaos &#x25B8;</button>
   <button data-add="orbits"><span class="glyph">&#x2609;</span> orbits &#x25B8;</button>
+  <button data-add="optics"><span class="glyph">&#x25D1;</span> optics &#x25B8;</button>
 </div>
 <div id="orbit-tools" class="tool-menu" title="">
   <div class="tool-menu-head">Planets</div>
@@ -452,6 +454,21 @@
   <button data-tool="lagrange">Lagrange triangle (unstable)</button>
   <button data-tool="pythagorean">Pythagorean problem (3, 4, 5)</button>
   <button data-tool="space3">Three bodies in space (3D)</button>
+</div>
+<div id="optics-tools" class="tool-menu" title="">
+  <div class="tool-menu-head">Rays</div>
+  <button data-tool="convex">Converging lens (drag the object)</button>
+  <button data-tool="concave">Diverging lens</button>
+  <button data-tool="concaveMirror">Concave mirror</button>
+  <button data-tool="convexMirror">Convex mirror</button>
+  <button data-tool="system">Two lenses (microscope, telescope)</button>
+  <button data-tool="snell">Refraction (Snell's law)</button>
+  <button data-tool="tir">Total internal reflection</button>
+  <div class="tool-menu-head">Interference</div>
+  <button data-tool="doubleSlit">Double slit</button>
+  <button data-tool="singleSlit">Single slit diffraction</button>
+  <button data-tool="grating">Diffraction grating</button>
+  <button data-tool="ripple">Two sources (ripple tank, press play on t)</button>
 </div>
 <div id="chaos-tools" class="tool-menu" title="">
   <div class="tool-menu-head">Maps</div>
@@ -738,5 +755,6 @@
 <script>{{PYTHON_SCRIPT}}</script>
 <script>{{PHYSICS_SCRIPT}}</script>
 <script>{{RECORD_SCRIPT}}</script>
+<script>{{QOL_SCRIPT}}</script>
 </body>
 </html>

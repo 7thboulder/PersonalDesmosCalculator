@@ -436,7 +436,7 @@ impl Env {
 
     /// f as an expression in x: `f(x)` for a function defined on its own
     /// row, or the expression itself.
-    fn tool_body(&self, e: &Expr, usage: &str) -> Result<Expr, String> {
+    pub(super) fn tool_body(&self, e: &Expr, usage: &str) -> Result<Expr, String> {
         if let Expr::Var(name) = e {
             if let Some(def) = self.funcs.get(name) {
                 if def.params.len() != 1 {
@@ -453,7 +453,7 @@ impl Env {
 
     /// An expression in x compiled, reading x as `Arg::X`, with its
     /// lowered form. `None` when it reads an undefined name.
-    fn in_x(
+    pub(super) fn in_x(
         &mut self,
         body: &Expr,
         problems: &mut Problems,

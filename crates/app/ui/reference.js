@@ -1495,6 +1495,27 @@
       { m: ['z', '=', '27'], n: 'Lorenz: where z = 27 is crossed, with x and y on the axes' }] }
   ];
 
+  // Optics: the ray and wave rows, and the formulas behind them.
+  var OPTICS = [
+    { h: 'Lenses and mirrors', type: '+ → optics for ready-made examples; drag the object’s tip P', domain: 'The x axis is the optical axis. lens(f, P) puts a thin lens at x = 0 (lens(f, P, c) at x = c); f < 0 diverges. mirror(f, P) is concave for f > 0, convex for f < 0. The object is an arrow from the axis up to P. Three principal rays are drawn: parallel then through the focus, through the centre, and through the focus then parallel. Dashed lines and a dashed arrow mean a virtual image; the row shows d_o, d_i and m', k: 'optics lens mirror ray diagram focal length image thin lens concave convex converging diverging magnification', items: [
+      { m: [F('1', 'd_o') + '+' + F('1', 'd_i'), '=', F('1', 'f')], n: 'The thin lens (and mirror) equation' },
+      { m: ['m', '=', '-' + F('d_i', 'd_o')], n: 'Magnification: negative means inverted' },
+      { m: ['f', '=', F('R', '2')], n: 'A mirror’s focal length is half its radius' },
+      { m: [op('lens') + P('3,' + P('-7,3'))], n: 'Converging lens, object 7 to the left' },
+      { m: [op('mirror') + P('-3,P')], n: 'Convex mirror' }] },
+    { h: 'Lens systems', type: 'lenses(X, F, P, n): lenses at x positions X with focal lengths F', domain: 'n rays (5 unless you say) leave the tip of the object and bend at each lens. Each lens images the image of the one before; the row shows where the final image is and the total magnification', k: 'lens system microscope telescope two lenses compound', items: [
+      { m: [op('lenses') + P(B('-7,3') + ',' + B('2,2.5') + ',P,7')], n: 'A simple microscope' },
+      { m: ['m', '=', 'm_1m_2'], n: 'Magnifications multiply' }] },
+    { h: 'Refraction', type: 'refract(n₁, n₂, θ): light in n₁ above meets n₂ below', domain: 'θ is from the normal (a list draws several rays). The refracted ray bends by Snell’s law; the reflected ray is dashed, or solid when all the light is reflected. The row shows θ₂ and the critical angle', k: 'refraction snell law total internal reflection critical angle index', items: [
+      { m: ['n_1' + sin('\\theta_1'), '=', 'n_2' + sin('\\theta_2')], n: 'Snell’s law' },
+      { m: [sin('\\theta_c'), '=', F('n_2', 'n_1')], n: 'Critical angle, when n₁ > n₂' }] },
+    { h: 'Interference', type: 'fringes(I, λ): the pattern of I(x) on a screen, in the colour of λ nm', domain: 'Define the intensity I(x) on its own row (x in mm on a screen L m away, slit sizes in mm, λ in nm), then fringes(I, λ) draws what the screen shows under the axis. fringes(I, λ, x₀, x₁) sets how wide the screen is. For two sources in a ripple tank, a row in x and y colours the plane: play t to move the waves', k: 'interference diffraction double slit young grating single slit fringes wavelength ripple tank waves', items: [
+      { m: ['I', '=', '\\cos^2' + P(F('\\pi dx', '\\lambda L'))], n: 'Two slits d apart' },
+      { m: ['I', '=', op('sinc') + '^2' + P(F('\\pi ax', '\\lambda L'))], n: 'One slit a wide' },
+      { m: ['I', '=', P(F(sin('N\\phi'), 'N' + sin('\\phi')))+ '^2'], n: 'A grating of N slits, φ = πdx/(λL)' },
+      { m: ['y_m', '=', F('m\\lambda L', 'd')], n: 'Bright fringes' }] }
+  ];
+
   // Physics: the formulas Physics mode uses, by topic.
   var PHYSICS_MODE = [
     { h: 'Physics mode', type: 'Press Phys beside 2D, 3D and Geo', domain: 'Draw the problem (blocks, ramps, ropes, pulleys, springs, beams, charges) with the toolbar, type the numbers in the problem row (? for what to find, empty for a letter) and press Solve. The ? help box has a Physics tab with the whole guide', k: 'physics mode free body diagram fbd toolbar scene solve', items: [
@@ -1600,6 +1621,7 @@
     { title: 'Vector fields', groups: FIELDS },
     { title: 'Calculus tools', groups: TOOLS_CALC },
     { title: 'Geometry', groups: GEOMETRY },
+    { title: 'Optics', groups: OPTICS },
     { title: 'Physics mode', groups: PHYSICS_MODE },
     { title: 'Physics: forces', groups: PHYSICS_FORCES },
     { title: 'Physics: torque', groups: PHYSICS_TORQUE },

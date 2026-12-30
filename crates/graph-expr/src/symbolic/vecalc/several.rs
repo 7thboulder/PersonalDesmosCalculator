@@ -11,6 +11,7 @@ pub(super) fn scalar_ops(
     op: Option<&str>,
     others: &[String],
     defs: &Defs,
+    region: &[String],
 ) -> Report {
     let mut choices = vec![choice("vcalc", "Work it out")];
     choices.extend(scalar_choices(vars));
@@ -60,7 +61,9 @@ pub(super) fn scalar_ops(
                 None => Ok((format!("H={}", matrix_latex(&h)), None)),
             }
         }
-        "critical" => critical(&f, vars, &mut st),
+        "critical" => critical_in(&f, vars, region, defs, None, &mut st),
+        "max" => critical_in(&f, vars, region, defs, Some(true), &mut st),
+        "min" => critical_in(&f, vars, region, defs, Some(false), &mut st),
         "lagrange" => {
             // A constraint on another row: g(x, y) = c.
             let constraint = others.iter().find_map(|o| {
@@ -103,6 +106,68 @@ pub(super) fn hessian(f: &Sym, vars: &[String]) -> Vec<Vec<Sym>> {
 
 /// Points where ∇f = 0, each classified by the second derivative test.
 pub(super) fn critical(f: &Sym, vars: &[String], st: &mut Steps) -> Done {
+    critical_in(f, vars, &[], &Defs::default(), None, st)
+}
+
+/// Whether a point meets every restriction (x > 0, 0 < y < 1); one Solve
+/// can't read counts as met.
+fn meets(region: &[(Sym, Relation, Sym)], vars: &[String], p: &[f64]) -> bool {
+    region.iter().all(|(l, rel, r)| {
+        let at = |s: &Sym| s.eval(&|n| vars.iter().position(|v| v == n).map(|i| p[i]));
+        let (a, b) = (at(l), at(r));
+        if !a.is_finite() || !b.is_finite() {
+            return true;
+        }
+        match rel {
+            Relation::Lt => a < b,
+            Relation::Le => a <= b + 1e-12,
+            Relation::Gt => a > b,
+            Relation::Ge => a >= b - 1e-12,
+            _ => true,
+        }
+    })
+}
+
+/// `x>0` as (x, >, 0); a chain 0<x<1 as its two parts.
+fn read_region(region: &[String], defs: &Defs) -> Vec<(Sym, Relation, Sym)> {
+    let mut out = Vec::new();
+    for r in region {
+        for part in r.split(',') {
+            // a<x<b: both comparisons.
+            let ops: Vec<(usize, &str)> = ["\\le", "\\ge", "<", ">"]
+                .iter()
+                .flat_map(|o| part.match_indices(o).collect::<Vec<_>>())
+                .collect();
+            let pieces: Vec<String> = if ops.len() == 2 {
+                let mut ops = ops;
+                ops.sort();
+                let ((i1, o1), (i2, _)) = (ops[0], ops[1]);
+                vec![part[..i2].to_owned(), part[i1 + o1.len()..].to_owned()]
+            } else {
+                vec![part.to_owned()]
+            };
+            for piece in pieces {
+                if let Ok(Statement::Relation(l, rel, r)) = crate::parse(&piece) {
+                    if let (Ok(l), Ok(r)) = (to_sym(&l, defs), to_sym(&r, defs)) {
+                        out.push((l, rel, r));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Critical points of f, only those in `region`; with `want` the largest
+/// (true) or smallest (false) local extreme among them.
+pub(super) fn critical_in(
+    f: &Sym,
+    vars: &[String],
+    region: &[String],
+    defs: &Defs,
+    want: Option<bool>,
+    st: &mut Steps,
+) -> Done {
     if let [v] = vars {
         return crate::symbolic::extrema::extrema(
             f,
@@ -123,18 +188,56 @@ pub(super) fn critical(f: &Sym, vars: &[String], st: &mut Steps) -> Done {
             .collect::<Vec<_>>()
             .join(",\\ "),
     );
-    let points = roots_of(&grad, vars, &[]);
+    let mut points = roots_of(&grad, vars, &[]);
+    let bounds = read_region(region, defs);
+    if !bounds.is_empty() {
+        let before = points.len();
+        points.retain(|p| {
+            let x: Vec<f64> = p.iter().map(|s| s.value()).collect();
+            meets(&bounds, vars, &x)
+        });
+        if points.len() < before {
+            st.push(
+                format!("Keep only the points with ${}$", region.join(",\\ ")),
+                "",
+            );
+        }
+    }
     if points.is_empty() {
         return Ok(("\\text{no critical points found}".into(), None));
     }
     let h = hessian(f, vars);
+    // Far out, where f is flat to rounding (as e^{−30}), the gradient is
+    // zero to rounding everywhere: those aren't critical points.
+    let flat = |p: &Vec<Sym>| -> bool {
+        let at = |s: &Sym| s.eval(&|n| vars.iter().position(|v| v == n).map(|i| p[i].value()));
+        let entries: Vec<f64> = h.iter().flatten().map(at).collect();
+        let rough = p.iter().any(|s| !matches!(s, Sym::Num(q) if q.d <= 1000));
+        entries.iter().all(|e| e.abs() < 1e-7) && rough
+    };
+    let before = points.len();
+    points.retain(|p| !flat(p));
+    if points.len() < before {
+        st.push(
+            "Far out f is flat to rounding, so the points Newton's method stopped at there aren't critical points; leave them out",
+            "",
+        );
+    }
+    if points.is_empty() {
+        return Ok(("\\text{no critical points found}".into(), None));
+    }
     st.push("The Hessian matrix", format!("H={}", matrix_latex(&h)));
     let mut lines = Vec::new();
+    let mut best: Option<(f64, String, Sym)> = None;
     for p in &points {
         let at = |s: &Sym| -> Sym {
             let mut s = s.clone();
             for (v, x) in vars.iter().zip(p) {
                 s = s.subs_var(v, x);
+            }
+            // At a point known only as decimals, a decimal.
+            if p.iter().any(|x| !x.is_constant() || latex(x).contains('.')) {
+                return exact(s.value());
             }
             tidy_sym(&s)
         };
@@ -147,6 +250,48 @@ pub(super) fn critical(f: &Sym, vars: &[String], st: &mut Steps) -> Done {
             format!("\\text{{{kind}}},\\ f={}", latex(&fp)),
         );
         lines.push(format!("{shown}\\ \\text{{{kind}}}"));
+        if let Some(up) = want {
+            let wanted = if up { "local maximum" } else { "local minimum" };
+            let v = fp.value();
+            if kind == wanted
+                && v.is_finite()
+                && best
+                    .as_ref()
+                    .is_none_or(|(b, _, _)| if up { v > *b } else { v < *b })
+            {
+                best = Some((v, shown.clone(), fp.clone()));
+            }
+        }
+    }
+    if let Some(up) = want {
+        let word = if up { "maximum" } else { "minimum" };
+        let Some((_, at, value)) = best else {
+            return Err(format!("f has no local {word} here"));
+        };
+        st.push(
+            format!(
+                "The {word}: the {} local {word}",
+                if up { "largest" } else { "smallest" }
+            ),
+            format!(
+                "f\\left({}\\right)={}",
+                at.trim_start_matches("\\left(")
+                    .trim_end_matches("\\right)"),
+                latex(&value)
+            ),
+        );
+        return Ok((
+            format!(
+                "f_{{\\text{{{}}}}}{}\\ \\text{{at}}\\ {at}",
+                if up { "max" } else { "min" },
+                if latex(&value).contains('.') {
+                    format!("\\approx {}", latex(&value))
+                } else {
+                    format!("={}", super::super::with_approx(&value))
+                }
+            ),
+            Some(latex(&value)),
+        ));
     }
     Ok((lines.join(",\\ "), None))
 }
@@ -244,7 +389,7 @@ pub(in crate::symbolic) fn roots_of(
         {
             found.push(x);
         }
-        if found.len() > 12 {
+        if found.len() > 40 {
             break;
         }
     }
