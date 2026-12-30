@@ -28,6 +28,7 @@ mod fractal3;
 mod lower;
 pub mod pdesim;
 mod pipeline;
+mod probability;
 mod row_kinds;
 mod rows;
 mod shapes;

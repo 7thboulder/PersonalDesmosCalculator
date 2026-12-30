@@ -114,6 +114,16 @@ impl Running {
             Some("fitNormal") => self.fit_normal(),
             // Desmos's Zoom Fit (Shift+Alt+Z): every point and polygon in view.
             Some("zoomFit") => self.zoom_fit(),
+            // A tool's own 2D range: [xmin, xmax, ymin, ymax].
+            Some("view2") => {
+                let r: Vec<f64> = value["range"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(|v| v.as_f64()).collect())
+                    .unwrap_or_default();
+                if let [x0, x1, y0, y1] = r[..] {
+                    self.show_range([x0, x1, y0, y1]);
+                }
+            }
             // Desmos's Zoom Square: one unit as tall as it is wide.
             Some("zoomSquare") => {
                 if !self.three_d() {

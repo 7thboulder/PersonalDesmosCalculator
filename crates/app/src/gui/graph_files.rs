@@ -100,6 +100,20 @@ impl Running {
         vp
     }
 
+    /// Shows exactly this stretch of a 2D graph (on linear axes).
+    pub(super) fn show_range(&mut self, [x0, x1, y0, y1]: [f64; 4]) {
+        if self.three_d() || self.viewport.any_log() || !(x1 > x0 && y1 > y0) {
+            return;
+        }
+        let area = self.graph_area();
+        let (w, h) = (area.width as f64, area.height as f64);
+        self.engine.anchor = None;
+        self.viewport.center = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];
+        self.viewport.units_per_px = (x1 - x0) / w;
+        self.viewport.y_scale = ((y1 - y0) / h) / self.viewport.units_per_px;
+        self.window.request_redraw();
+    }
+
     pub(super) fn zoom_fit(&mut self) {
         if self.three_d() || self.viewport.any_log() {
             return;

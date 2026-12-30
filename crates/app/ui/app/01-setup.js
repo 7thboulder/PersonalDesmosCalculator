@@ -173,6 +173,7 @@
       // Statistics, as in Desmos, and the tests and distributions beyond it.
       'stdev stddev stdevp stddevp var variance varp mad count cov covp corr spearman ' +
       'quantile quartile stats random shuffle freq histogram dotplot boxplot ' +
+      'randomwalk planewalk walkends markov stationary samplemeans ' +
       'ttest ittest tscore ztest proptest twoproptest chisqgof chisqtest ' +
       'tinterval ittinterval zinterval propinterval twopropinterval ' +
       'normaldist tdist binomialdist poissondist uniformdist chisqdist fdist expdist geodist ' +

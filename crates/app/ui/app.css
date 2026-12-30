@@ -1153,18 +1153,18 @@ button.icon:disabled { color: #bbb; cursor: default; }
 #style-menu.has-riemann .riemann-options, #style-menu.has-revolve .revolve-options { display: block; }
 #style-menu .riemann-options .styles button, #style-menu .revolve-options .styles button { width: auto; flex: 1; font: inherit; font-size: 12px; }
 #style-menu .revolve-options .revolve-at { width: 60px; }
-#calc-tools, #fractal-tools, #chaos-tools {
+#calc-tools, #fractal-tools, #chaos-tools, #prob-tools {
   display: none; position: fixed; z-index: 21; top: 40px; left: 200px; padding: 4px 0;
   border: 1px solid #ccc; border-radius: 6px; background: #fff; box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18);
   overflow-y: auto; box-sizing: border-box;
 }
-#calc-tools.open, #fractal-tools.open, #chaos-tools.open { display: block; }
-#calc-tools button, #fractal-tools button, #chaos-tools button {
+#calc-tools.open, #fractal-tools.open, #chaos-tools.open, #prob-tools.open { display: block; }
+#calc-tools button, #fractal-tools button, #chaos-tools button, #prob-tools button {
   display: block; width: 210px; padding: 7px 12px; border: 0; background: transparent;
   text-align: left; font-size: 14px; color: #333; cursor: pointer;
 }
-#calc-tools button:hover, #fractal-tools button:hover, #chaos-tools button:hover { background: #eef3fc; }
-#fractal-tools .tool-menu-head, #chaos-tools .tool-menu-head { font-size: 11px; color: #888; padding: 6px 12px 2px; border-top: 1px solid #eee; margin-top: 4px; }
+#calc-tools button:hover, #fractal-tools button:hover, #chaos-tools button:hover, #prob-tools button:hover { background: #eef3fc; }
+#fractal-tools .tool-menu-head, #chaos-tools .tool-menu-head, #prob-tools .tool-menu-head { font-size: 11px; color: #888; padding: 6px 12px 2px; border-top: 1px solid #eee; margin-top: 4px; }
 #style-menu .field-options { display: none; }
 #style-menu.has-field .field-options { display: block; }
 #style-menu .field-options .styles button { width: auto; flex: 1; font: inherit; font-size: 12px; }

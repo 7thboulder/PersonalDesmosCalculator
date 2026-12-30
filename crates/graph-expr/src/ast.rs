@@ -120,6 +120,13 @@ pub enum ShapeFn {
     Random,
     /// `shuffle(L)`, with an optional seed.
     Shuffle,
+    /// Probability simulations (analyze/probability.rs).
+    RandomWalk,
+    PlaneWalk,
+    WalkEnds,
+    Markov,
+    Stationary,
+    SampleMeans,
     /// `freq(L, F)`: each value of L repeated as F says.
     Freq,
     /// `A ∪ B`, `A ∩ B` and `A ∖ B` for lists: the result sorted, without
@@ -295,6 +302,12 @@ impl ShapeFn {
             "qpow" => ShapeFn::QPow,
             "random" => ShapeFn::Random,
             "shuffle" => ShapeFn::Shuffle,
+            "randomwalk" => ShapeFn::RandomWalk,
+            "planewalk" => ShapeFn::PlaneWalk,
+            "walkends" => ShapeFn::WalkEnds,
+            "markov" => ShapeFn::Markov,
+            "stationary" => ShapeFn::Stationary,
+            "samplemeans" => ShapeFn::SampleMeans,
             // Desmos's name is repeat(values, counts).
             "freq" | "repeat" => ShapeFn::Freq,
             other => {

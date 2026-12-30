@@ -83,7 +83,7 @@ const MAX_BARS: f64 = 5_000.0;
 /// How many points trace the top of a shaded stretch of density.
 const SHADE_POINTS: usize = 400;
 
-fn fold_const(l: &Low) -> Option<f64> {
+pub(super) fn fold_const(l: &Low) -> Option<f64> {
     match l.clone().fold() {
         Low::Const(v) => Some(v),
         _ => None,
@@ -107,7 +107,7 @@ fn consts(v: &Val) -> Option<Vec<f64>> {
 }
 
 /// The one distribution a value holds.
-fn dist_of(v: &Val) -> Option<(DistKind, Vec<Low>)> {
+pub(super) fn dist_of(v: &Val) -> Option<(DistKind, Vec<Low>)> {
     match v.items.as_slice() {
         [Item::Dist(kind, params)] if !v.list => Some((*kind, params.clone())),
         _ => None,
@@ -117,7 +117,7 @@ fn dist_of(v: &Val) -> Option<(DistKind, Vec<Low>)> {
 impl Env {
     /// The next seed for a random draw in the row or variable being
     /// worked out.
-    fn next_seed(&self) -> u64 {
+    pub(super) fn next_seed(&self) -> u64 {
         let n = self.draws.get();
         self.draws.set(n + 1);
         stats::seed_of(&[

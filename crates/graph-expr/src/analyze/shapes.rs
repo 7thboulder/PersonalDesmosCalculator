@@ -501,6 +501,12 @@ impl Env {
             ShapeFn::Method(m) => self.method(m, args, problems),
             ShapeFn::Random => self.random(args, problems),
             ShapeFn::Shuffle => self.shuffle(args, problems),
+            ShapeFn::RandomWalk => self.random_walk(false, args, problems),
+            ShapeFn::PlaneWalk => self.random_walk(true, args, problems),
+            ShapeFn::WalkEnds => self.walk_ends(args, problems),
+            ShapeFn::Markov => self.markov(args, problems),
+            ShapeFn::Stationary => self.stationary(args, problems),
+            ShapeFn::SampleMeans => self.sample_means(args, problems),
             ShapeFn::Freq => self.freq(args, problems),
             ShapeFn::StatRow(r) => {
                 problems.error(format!("'{}' draws on a row of its own", r.name()));
