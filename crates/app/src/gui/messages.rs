@@ -46,6 +46,7 @@ impl Running {
                 } else {
                     self.restore();
                 }
+                self.show_tabs();
                 self.update_title();
                 self.window.request_redraw();
             }
@@ -326,6 +327,7 @@ impl Running {
             Some("deleteGraph") => self.ask_delete_graph(),
             Some("deleteGraphConfirmed") => self.delete_graph(value["path"].as_str()),
             Some("graphList") => self.graph_list(),
+            Some("tab") => self.tab_message(&value),
             Some("openGraph") => self.open_graph(value["path"].as_str()),
             Some("docDelete") => self.doc_delete(value["path"].as_str()),
             Some("docNew") => {

@@ -27,12 +27,107 @@ html, body {
   border-bottom: 1px solid #ccc;
 }
 #topbar .spacer { flex: 1; }
+/* The app bar and the tab bar above the top bar: menus that open from
+   the top bar sit this much lower. */
+:root { --nav-h: 61px; }
+/* Every part of the app, one click from the graph. */
+#app-nav {
+  height: 33px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  padding: 5px 8px 4px;
+  background: #f2f2f2;
+  flex-shrink: 0;
+}
+#app-nav #graph-views button { padding: 3px 10px; }
+/* Graph tabs, as browser tabs. */
+#graph-tabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 0 6px;
+  background: #f2f2f2;
+  border-bottom: 1px solid #ccc;
+  flex-shrink: 0;
+  height: 28px;
+  box-sizing: border-box;
+}
+#graph-tabs .tab-list {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  min-width: 0;
+  flex: 0 1 auto;
+  height: 100%;
+}
+#graph-tabs .tab-list::-webkit-scrollbar { display: none; }
+#graph-tabs .graph-tab {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 24px;
+  max-width: 150px;
+  min-width: 56px;
+  padding: 0 2px 0 9px;
+  border: 1px solid #ccc;
+  border-bottom: 0;
+  border-radius: 6px 6px 0 0;
+  background: #e4e4e4;
+  color: #555;
+  font: 12px "Segoe UI", Arial, sans-serif;
+  cursor: default;
+  user-select: none;
+  flex-shrink: 0;
+  position: relative;
+  top: 1px;
+  box-sizing: border-box;
+}
+#graph-tabs .graph-tab:hover { background: #ececec; }
+#graph-tabs .graph-tab.on { background: #fff; color: #222; height: 25px; }
+#graph-tabs .graph-tab .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+#graph-tabs .graph-tab.dirty .name::after { content: " \2022"; color: #2f72b3; }
+#graph-tabs .graph-tab .close {
+  border: 0;
+  background: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 3px;
+  color: #888;
+  font-size: 14px;
+  line-height: 18px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+#graph-tabs .graph-tab .close:hover { background: #d4d4d4; color: #222; }
+#graph-tabs .graph-tab.drop-before { box-shadow: inset 2px 0 0 #2f72b3; }
+#graph-tabs .graph-tab.drop-after { box-shadow: inset -2px 0 0 #2f72b3; }
+/* One tab: no close button to hit by mistake. */
+#graph-tabs.single .graph-tab .close { visibility: hidden; }
+#graph-tabs .tab-new {
+  border: 0;
+  background: none;
+  width: 24px;
+  height: 22px;
+  margin-bottom: 2px;
+  border-radius: 4px;
+  color: #555;
+  font-size: 17px;
+  line-height: 20px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+#graph-tabs .tab-new:hover { background: #ddd; }
 /* At the default panel width (380) every top-bar control fits: the icons
    are a little narrower here, and when the panel is dragged narrower they
    shrink first, so the 2D/3D switch and Doc are never cut off. */
 #topbar { gap: 2px; }
 #topbar button.icon { width: 28px; min-width: 24px; padding: 0; flex-shrink: 1; }
-#topbar #mode, #topbar #to-doc { flex-shrink: 0; }
+#topbar #mode { flex-shrink: 0; }
 /* Narrower still, the bar takes a second line instead of cutting buttons
    off, so the wrench menu and help stay in reach. */
 #topbar {
@@ -777,7 +872,7 @@ button.icon:disabled { color: #bbb; cursor: default; }
   display: none;
   position: fixed;
   z-index: 20;
-  top: 40px;
+  top: calc(var(--nav-h) + 40px);
   left: 6px;
   padding: 4px 0;
   border: 1px solid #ccc;
@@ -808,7 +903,7 @@ button.icon:disabled { color: #bbb; cursor: default; }
   display: none;
   position: fixed;
   z-index: 20;
-  top: 44px;
+  top: calc(var(--nav-h) + 44px);
   left: 0;
   bottom: 0;
   width: 380px;
@@ -919,7 +1014,7 @@ button.icon:disabled { color: #bbb; cursor: default; }
   display: none;
   position: fixed;
   z-index: 20;
-  top: 40px;
+  top: calc(var(--nav-h) + 40px);
   right: 6px;
   width: 250px;
   max-height: calc(100vh - 52px);
@@ -1154,7 +1249,7 @@ button.icon:disabled { color: #bbb; cursor: default; }
 #style-menu .riemann-options .styles button, #style-menu .revolve-options .styles button { width: auto; flex: 1; font: inherit; font-size: 12px; }
 #style-menu .revolve-options .revolve-at { width: 60px; }
 #calc-tools, #fractal-tools, #chaos-tools, #optics-tools {
-  display: none; position: fixed; z-index: 21; top: 40px; left: 200px; padding: 4px 0;
+  display: none; position: fixed; z-index: 21; top: calc(var(--nav-h) + 40px); left: 200px; padding: 4px 0;
   border: 1px solid #ccc; border-radius: 6px; background: #fff; box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18);
   overflow-y: auto; box-sizing: border-box;
 }

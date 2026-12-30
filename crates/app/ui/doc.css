@@ -39,13 +39,13 @@ body.doc-view #doc {
 #doc-bar .spacer { flex: 1; }
 #doc-bar > * { flex-shrink: 0; }
 #doc-bar #doc-help { font: 600 16px "Segoe UI", Arial, sans-serif; color: #555; }
-#views {
+#views, #graph-views {
   display: flex;
   border: 1px solid #c4c4c4;
   border-radius: 4px;
   overflow: hidden;
 }
-#views button {
+#views button, #graph-views button {
   border: 0;
   padding: 4px 12px;
   background: #fff;
@@ -53,8 +53,9 @@ body.doc-view #doc {
   font: 600 12px "Segoe UI", Arial, sans-serif;
   cursor: pointer;
 }
-#views button + button { border-left: 1px solid #c4c4c4; }
-#views button.on { background: #2f72b3; color: #fff; }
+#views button + button, #graph-views button + button { border-left: 1px solid #c4c4c4; }
+#views button.on, #graph-views button.on { background: #2f72b3; color: #fff; }
+#views button:not(.on):hover, #graph-views button:not(.on):hover { background: #eef3fb; }
 .doc-status { font-size: 12px; color: #888; margin-left: 6px; }
 .doc-status.error { color: #c4372f; }
 

@@ -148,6 +148,7 @@ impl Running {
         } else {
             self.window.set_title(&self.doc.title());
         }
+        self.show_tabs();
     }
 
     /// Opens a document's graph block in the graph view: its rows and view
@@ -239,18 +240,11 @@ impl Running {
             self.end_block_edit(false);
         }
         match command {
-            "new" => {
-                if self.keep_changes() {
-                    return;
-                }
-                self.blank_graph();
-            }
+            // A new graph opens in a tab of its own.
+            "new" => self.new_tab(),
             "open" => {
-                if self.keep_changes() {
-                    return;
-                }
                 if let Some(path) = dialogs::open(&self.window) {
-                    self.open_path(path);
+                    self.open_in_tab(path);
                 }
             }
             "save" => match self.doc.path.clone() {
@@ -291,10 +285,12 @@ impl Running {
         if self.block_edit.is_some() {
             self.end_block_edit(false);
         }
-        if self.keep_changes() {
-            return;
+        // In a tab of its own, unless the graph showing is blank.
+        if self.graph_is_blank() {
+            self.blank_graph();
+        } else {
+            self.new_tab();
         }
-        self.blank_graph();
         self.apply_space(Space {
             three_d: value["threeD"] == true,
             geometry: false,
@@ -359,6 +355,7 @@ impl Running {
                 if let Some(store) = self.graph_store() {
                     graphs::forget(&store, &path);
                 }
+                self.forget_path_in_tabs(&path);
                 if open {
                     self.blank_graph();
                 }
@@ -412,12 +409,20 @@ impl Running {
             return;
         }
         self.end_block_edit(false);
-        if self.keep_changes() {
-            return;
-        }
-        self.open_path(path);
+        self.open_in_tab(path);
         self.update_title();
         self.window.request_redraw();
+    }
+
+    /// Opens a graph file: in the tab that already has it, else in a new
+    /// tab (or this one, when it is a blank graph).
+    pub(super) fn open_in_tab(&mut self, path: PathBuf) {
+        if let Some(id) = self.tab_with(&path) {
+            self.switch_tab(id);
+            return;
+        }
+        self.make_room();
+        self.open_path(path);
     }
 
     /// When the graph has unsaved changes, asks whether to save them first.
@@ -476,9 +481,6 @@ impl Running {
     pub(super) fn paste(&mut self, text: &str) {
         self.end_block_edit(false);
         if let Some(url) = files::desmos_link(text) {
-            if self.keep_changes() {
-                return;
-            }
             self.run_script("window.engine.fetching(true)");
             let proxy = self.proxy.clone();
             std::thread::spawn(move || {
@@ -486,9 +488,7 @@ impl Running {
                 let _ = proxy.send_event(UserEvent::Fetched { url, reply });
             });
         } else if files::desmos_state(text).is_some() {
-            if !self.keep_changes() {
-                self.open_desmos(text, false);
-            }
+            self.open_desmos(text, false);
         } else {
             show_error(
                 "That isn't a Desmos graph.\n\nPaste a desmos.com/calculator or desmos.com/3d link, or the text \
@@ -513,6 +513,8 @@ impl Running {
     pub(super) fn open_desmos(&mut self, text: &str, three_d: bool) {
         match files::open_any(text) {
             Ok((rows, view, _)) => {
+                // In a tab of its own, unless the graph showing is blank.
+                self.make_room();
                 // Like an opened Desmos file, it saves to a new graph file.
                 self.doc.loading(None);
                 if let Some(view) = view {
@@ -541,6 +543,7 @@ impl Running {
             return;
         };
         restored.resume(&mut self.doc);
+        self.restore_tabs(&text);
         if let Some(view) = restored.view {
             self.engine.anchor = None;
             view.apply(&mut self.viewport);
@@ -583,6 +586,7 @@ impl Running {
                 files::autosave_contents(&self.doc, &self.rows, &vp, &self.space())
             }
         };
+        let contents = self.tabs_autosave(&contents).unwrap_or(contents);
         self.autosave_seq += 1;
         Some((path, contents, self.autosave_seq))
     }

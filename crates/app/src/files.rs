@@ -117,6 +117,16 @@ impl Document {
         self.loading = true;
     }
 
+    /// The file's name, or "Untitled graph", as a graph tab shows it.
+    pub fn name(&self) -> String {
+        self.path
+            .as_deref()
+            .and_then(Path::file_stem)
+            .map_or("Untitled graph".into(), |s| {
+                s.to_string_lossy().into_owned()
+            })
+    }
+
     /// The window title: the file's name, starred when changed, as Windows
     /// editors do.
     pub fn title(&self) -> String {

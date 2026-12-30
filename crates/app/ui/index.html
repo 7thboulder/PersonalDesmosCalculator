@@ -14,10 +14,18 @@
 </head>
 <body>
 <div id="panel">
+  <div id="app-nav">
+    <div id="graph-views" class="views" title="Go to another part of the app">
+      <button data-view="graph" class="on" title="Graphing calculator (Ctrl+Alt+G)">Graph</button><button data-view="doc" title="Math document (Ctrl+Alt+D)">Document</button><button data-view="daily" title="Daily problems from dailyintegral.com">Daily</button><button data-view="practice" title="Practice problems like the daily ones, with a record of what you miss">Practice</button>
+    </div>
+  </div>
+  <div id="graph-tabs">
+    <div class="tab-list"></div>
+    <button class="tab-new" title="New graph tab (Ctrl+T)">+</button>
+  </div>
   <div id="topbar">
     <button id="menu" class="icon" title="Graph menu">&#x2630;</button>
     <button id="add" class="icon" title="Add item">+</button>
-    <button id="to-doc" title="Math document (Ctrl+Alt+D)">Doc</button>
     <div id="mode" title="Graph in 2D, 3D, geometry or physics">
       <button data-mode="2d" class="on">2D</button><button data-mode="3d">3D</button><button data-mode="geometry" title="Geometry: constructions with a toolbar, as desmos.com/geometry">Geo</button><button data-mode="physics" title="Physics: draw a problem (blocks, ramps, pulleys, beams, charges) and solve it with free body diagrams">Phys</button>
     </div>
@@ -46,7 +54,7 @@
 </div>
 <div id="file-menu">
   <div class="drawer-head"><span>My graphs</span><button class="close" title="Close (Esc)">&times;</button></div>
-  <button data-file="new" class="new-graph">+ New blank graph</button>
+  <button data-file="new" class="new-graph" title="A blank graph in a new tab (Ctrl+T)">+ New graph tab</button>
   <input id="graph-search" type="search" placeholder="Search graphs" spellcheck="false">
   <div id="graph-list"></div>
   <div class="drawer-actions">
@@ -603,6 +611,9 @@
       <tr><td>Ctrl+Alt+A</td><td>Curve analysis of the current expression: domain, range, intercepts, extrema, concavity, inflection points and asymptotes (or tangents of an implicit curve)</td></tr>
       <tr><td>Ctrl+Z / Ctrl+Y</td><td>Undo / redo</td></tr>
       <tr><td>Ctrl+S / Ctrl+Shift+S / Ctrl+O</td><td>Save / save as / open</td></tr>
+      <tr><td>Ctrl+T / Ctrl+W</td><td>New graph tab / close this tab (offers to save it first)</td></tr>
+      <tr><td>Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+1&hellip;9</td><td>Next / previous graph tab, or that tab (Ctrl+9 is the last)</td></tr>
+      <tr><td>Middle-click or drag a tab</td><td>Close it, or move it along the bar</td></tr>
       <tr><td>Enter, Up, Down</td><td>New expression, move between rows</td></tr>
       <tr><td>Backspace in an empty row</td><td>Delete it</td></tr>
       <tr><td>Esc</td><td>Leave the expression list</td></tr>
