@@ -417,11 +417,12 @@ pub fn capture_window(window: &winit::window::Window) -> Option<(u32, u32, Vec<u
 /// Puts a picture on the clipboard: as PNG (kept by browsers, chat apps
 /// and OneNote) and as a DIB (for Word, Paint and older programs).
 pub fn copy_image(width: u32, height: u32, rgba: &[u8], png: &[u8]) -> Result<(), String> {
+    use windows_sys::Win32::Foundation::GlobalFree;
     use windows_sys::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
     };
     use windows_sys::Win32::System::Memory::{
-        GlobalAlloc, GlobalFree, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+        GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
     };
     const CF_DIB: u32 = 8;
     // A bottom-up 32-bit DIB: header, then BGRA rows from the bottom.
