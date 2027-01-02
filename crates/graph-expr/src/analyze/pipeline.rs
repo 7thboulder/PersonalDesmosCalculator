@@ -678,6 +678,41 @@ pub(super) fn flat(row: &mut RowAnalysis) {
     }
 }
 
+/// One matrix entry, read. Entries are remembered by their text: a big
+/// matrix has hundreds, and every update of the graph reads them all
+/// again though at most one has changed.
+fn read_cell(c: &str) -> Result<Expr, String> {
+    use std::cell::RefCell;
+    thread_local! {
+        static READ: RefCell<HashMap<String, Result<Expr, String>>> = RefCell::new(HashMap::new());
+    }
+    // How `\times` and `\cdot` read is set around the parse, so it is
+    // part of what an entry is remembered by.
+    let key = format!(
+        "{}{}{c}",
+        crate::lexer::vector_ops() as u8,
+        crate::lexer::graph_times() as u8
+    );
+    if let Some(done) = READ.with(|r| r.borrow().get(&key).cloned()) {
+        return done;
+    }
+    let out = match parse(c) {
+        Ok(Statement::Expr(e)) => Ok(e),
+        Ok(_) => Err("Each entry of a matrix is a number".into()),
+        Err(e) => Err(e),
+    };
+    READ.with(|r| {
+        let mut r = r.borrow_mut();
+        // Typed entries pile up over a long session; start afresh now
+        // and then.
+        if r.len() > 20_000 {
+            r.clear();
+        }
+        r.insert(key, out.clone());
+    });
+    out
+}
+
 /// A matrix row's name and cells, read.
 pub(super) fn read_grid(name: &str, cells: &[Vec<String>]) -> Result<matrix::Grid, String> {
     let name = match parse(name) {
@@ -689,13 +724,7 @@ pub(super) fn read_grid(name: &str, cells: &[Vec<String>]) -> Result<matrix::Gri
         .iter()
         .map(|row| {
             row.iter()
-                .map(|c| {
-                    (!c.trim().is_empty()).then(|| match parse(c) {
-                        Ok(Statement::Expr(e)) => Ok(e),
-                        Ok(_) => Err("Each entry of a matrix is a number".into()),
-                        Err(e) => Err(e),
-                    })
-                })
+                .map(|c| (!c.trim().is_empty()).then(|| read_cell(c)))
                 .collect()
         })
         .collect();
@@ -721,7 +750,7 @@ pub(super) fn matrix_row(
         // Row reduction one step at a time: the transformation slider
         // picks the step, and the rows of an augmented matrix are drawn
         // as lines (or planes) that keep meeting at the same place.
-        let steps = matrix::visuals::row_reduce_steps(a);
+        let steps = matrix::visuals::row_reduce_steps_cached(a);
         row.steps = steps.iter().map(|s| s.op.clone()).collect();
         let Some(t) = input.transform else {
             row.step = steps.len() - 1;
