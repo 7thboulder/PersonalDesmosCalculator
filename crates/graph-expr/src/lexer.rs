@@ -290,7 +290,7 @@ pub fn with_graph_times<T>(f: impl FnOnce() -> T) -> T {
     out
 }
 
-fn graph_times() -> bool {
+pub(crate) fn graph_times() -> bool {
     GRAPH_TIMES.with(|v| v.get())
 }
 

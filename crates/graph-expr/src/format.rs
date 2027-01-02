@@ -38,9 +38,17 @@ pub fn value_latex(v: f64) -> String {
 /// 0.666666666667), otherwise as `value_latex` writes it.
 pub fn matrix_entry_latex(v: f64) -> String {
     if v.is_finite() && v.fract() != 0.0 && v.abs() < 1e9 {
+        // Adding and taking away 1.5·2^52 rounds a number under 2^51 to
+        // the nearest whole one in two additions; `round` is a slow
+        // library call on the CPUs the app is built for, and this loop
+        // ran it up to 1,000 times per entry. |n| is under 1e12 here. At
+        // an exact half both are half away, so the test comes out the
+        // same, and the whole number is then taken with `round`.
+        const MAGIC: f64 = 6_755_399_441_055_744.0;
         for d in 2..=1000u32 {
             let n = v * d as f64;
-            if (n - n.round()).abs() < 1e-11 * n.abs().max(1.0) {
+            let near = (n + MAGIC) - MAGIC;
+            if (n - near).abs() < 1e-11 * n.abs().max(1.0) {
                 let n = n.round() as i64;
                 let sign = if n < 0 { "-" } else { "" };
                 return format!("{sign}\\frac{{{}}}{{{d}}}", n.abs());
@@ -257,6 +265,43 @@ mod matrix_entry_tests {
         assert_eq!(f(-1.5), "-\\frac{3}{2}");
         assert_eq!(f(4.0), "4");
         assert_eq!(f(std::f64::consts::PI), "3.14159265359");
+    }
+
+    /// The fast whole-number test picks the same fraction as `round` did.
+    #[test]
+    fn same_fractions_as_rounding() {
+        let old = |v: f64| {
+            if v.is_finite() && v.fract() != 0.0 && v.abs() < 1e9 {
+                for d in 2..=1000u32 {
+                    let n = v * d as f64;
+                    if (n - n.round()).abs() < 1e-11 * n.abs().max(1.0) {
+                        let n = n.round() as i64;
+                        let sign = if n < 0 { "-" } else { "" };
+                        return format!("{sign}\\frac{{{}}}{{{d}}}", n.abs());
+                    }
+                }
+            }
+            super::value_latex(v)
+        };
+        let mut x: u64 = 0x2545_f491_4f6c_dd1d;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for i in 0..20_000u64 {
+            let r = next();
+            let v = match i % 3 {
+                0 => ((r % 20001) as f64 - 10000.0) / ((next() % 1200) as f64 + 1.0),
+                1 => ((r >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 1e3,
+                _ => ((r % 2001) as f64 - 1000.0) / ((next() % 999) as f64 + 2.0) + 1e-12,
+            };
+            assert_eq!(f_new(v), old(v), "{v:e}");
+        }
+        fn f_new(v: f64) -> String {
+            super::matrix_entry_latex(v)
+        }
     }
 }
 

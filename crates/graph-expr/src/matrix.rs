@@ -177,14 +177,19 @@ impl Matrix {
     /// rather than 1e-17, and -1 rather than -0.9999999999999993: each
     /// entry is kept to 13 significant figures.
     fn cleaned(mut self, scale: f64) -> Matrix {
-        for v in &mut self.data {
-            if v.abs() < 1e-12 * scale {
-                *v = 0.0;
-            } else {
-                *v = format!("{v:.12e}").parse().unwrap_or(*v);
-            }
-        }
+        self.clean(scale);
         self
+    }
+
+    /// As `cleaned`, in place.
+    pub(crate) fn clean(&mut self, scale: f64) {
+        clean_all(&mut self.data, scale);
+    }
+
+    /// As `clean`, for one row.
+    pub(crate) fn clean_row(&mut self, r: usize, scale: f64) {
+        let cols = self.cols;
+        clean_all(&mut self.data[r * cols..(r + 1) * cols], scale);
     }
 
     pub fn det(&self) -> Result<f64, String> {
@@ -396,6 +401,56 @@ impl Matrix {
         }
         Ok((lambdas, m))
     }
+}
+
+/// Rounds off what is left of cancelled entries, as `Matrix::cleaned`.
+fn clean_all(values: &mut [f64], scale: f64) {
+    for v in values {
+        if v.abs() < 1e-12 * scale {
+            *v = 0.0;
+        } else {
+            *v = significant(*v);
+        }
+    }
+}
+
+/// Powers of ten that are exact as `f64`s.
+const TENS: [f64; 23] = [
+    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16,
+    1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+];
+
+/// `v` kept to 13 significant figures: the same number as writing it out
+/// with `{:.12e}` and reading it back, but without the text, which made
+/// row reduction shown step by step slow. The digits are rounded as a
+/// whole number and put back with one exact power of ten, so the result
+/// is the nearest `f64` to that decimal, as parsing gives; the rare
+/// values that sit on a rounding tie, and very large or small ones, still
+/// go through the text.
+pub(crate) fn significant(v: f64) -> f64 {
+    if !v.is_finite() || v == 0.0 || (v.fract() == 0.0 && v.abs() < 1e12) {
+        return v;
+    }
+    let text = |v: f64| format!("{v:.12e}").parse().unwrap_or(v);
+    let k = 12 - v.abs().log10().floor() as i32;
+    let (scaled, back): (f64, fn(f64, f64) -> f64) = match k {
+        0..=22 => (v * TENS[k as usize], |n, t| n / t),
+        -22..=-1 => (v / TENS[(-k) as usize], |n, t| n * t),
+        _ => return text(v),
+    };
+    if !(scaled.abs() < 1e13) {
+        return text(v);
+    }
+    // The nearest whole number, by a cast: `round` is a slow library call
+    // on the CPUs the app is built for.
+    let whole = scaled as i64;
+    let part = scaled - whole as f64;
+    let n = whole as f64 + if part.abs() > 0.5 { part.signum() } else { 0.0 };
+    // A tie, or log10 one off near a power of ten: leave it to the text.
+    if (part.abs() - 0.5).abs() < 1e-3 || !(1e12..1e13).contains(&n.abs()) {
+        return text(v);
+    }
+    back(n, TENS[k.unsigned_abs() as usize])
 }
 
 /// A basis of the vectors `m` sends to zero, read off its reduced form
@@ -1751,6 +1806,33 @@ fn index(m: &Matrix, at: Value) -> Result<Expr, Failure> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn significant_matches_writing_the_number_out() {
+        let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for i in 0..200_000u64 {
+            let r = next();
+            let v = match i % 4 {
+                0 => f64::from_bits(r),
+                1 => ((r % 2000) as f64 - 1000.0) / ((next() % 97) as f64 + 1.0),
+                2 => {
+                    ((r >> 11) as f64 / (1u64 << 53) as f64 - 0.5)
+                        * 10f64.powi((next() % 60) as i32 - 30)
+                }
+                _ => ((r % 100) as f64) / ((next() % 13 + 1) as f64) - 3.0 / 7.0,
+            };
+            if v.is_finite() {
+                let text: f64 = format!("{v:.12e}").parse().unwrap();
+                assert_eq!(super::significant(v).to_bits(), text.to_bits(), "{v:e}");
+            }
+        }
+    }
+
     use super::*;
 
     fn m(rows: &[&[f64]]) -> Matrix {

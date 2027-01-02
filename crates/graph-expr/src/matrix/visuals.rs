@@ -39,8 +39,17 @@ pub fn row_reduce_steps(m: &Matrix) -> Vec<Step> {
         op: String::new(),
         matrix: a.clone(),
     }];
-    let mut push = |a: &mut Matrix, op: String| {
-        *a = a.clone().cleaned(scale);
+    // After the first step, only the row an operation changed needs
+    // rounding off again: the others were rounded already, and rounding
+    // twice changes nothing.
+    let mut first = true;
+    let mut push = |a: &mut Matrix, changed: Option<usize>, op: String| {
+        match changed {
+            _ if first => a.clean(scale),
+            Some(r) => a.clean_row(r, scale),
+            None => {}
+        }
+        first = false;
         out.push(Step {
             op,
             matrix: a.clone(),
@@ -63,6 +72,7 @@ pub fn row_reduce_steps(m: &Matrix) -> Vec<Step> {
             a.swap_rows(p, r);
             push(
                 &mut a,
+                None,
                 format!("R_{{{}}}\\leftrightarrow R_{{{}}}", r + 1, p + 1),
             );
         }
@@ -75,6 +85,7 @@ pub fn row_reduce_steps(m: &Matrix) -> Vec<Step> {
             a.set(r, c, 1.0);
             push(
                 &mut a,
+                Some(r),
                 format!(
                     "R_{{{n}}}\\to {}R_{{{n}}}",
                     coefficient(1.0 / pivot),
@@ -95,6 +106,7 @@ pub fn row_reduce_steps(m: &Matrix) -> Vec<Step> {
             let (sign, k) = if f > 0.0 { ("-", f) } else { ("+", -f) };
             push(
                 &mut a,
+                Some(i),
                 format!(
                     "R_{{{i}}}\\to R_{{{i}}}{sign}{}R_{{{r}}}",
                     coefficient(k),
@@ -106,6 +118,34 @@ pub fn row_reduce_steps(m: &Matrix) -> Vec<Step> {
         r += 1;
     }
     out
+}
+
+/// `row_reduce_steps`, remembered for the last few matrices: playing the
+/// steps or dragging their slider analyses the graph every frame with
+/// the same matrix, and a 20×20 one takes up to 400 steps.
+pub fn row_reduce_steps_cached(m: &Matrix) -> std::rc::Rc<Vec<Step>> {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    const KEPT: usize = 8;
+    thread_local! {
+        static DONE: RefCell<Vec<(Matrix, Rc<Vec<Step>>)>> = const { RefCell::new(Vec::new()) };
+    }
+    // Matrices with a NaN never compare equal, so they are never reused.
+    DONE.with(|done| {
+        let mut done = done.borrow_mut();
+        if let Some(i) = done.iter().position(|(a, _)| a == m) {
+            let hit = done.remove(i);
+            let steps = hit.1.clone();
+            done.push(hit);
+            return steps;
+        }
+        let steps = Rc::new(row_reduce_steps(m));
+        if done.len() == KEPT {
+            done.remove(0);
+        }
+        done.push((m.clone(), steps.clone()));
+        steps
+    })
 }
 
 /// How far drawn lines reach from where they pass nearest the origin.
@@ -246,7 +286,7 @@ pub fn project(u: &[f64], onto: &Matrix, single: bool) -> Result<Projection, Str
         if v.abs() < 1e-12 * scale {
             *v = 0.0;
         } else {
-            *v = format!("{v:.12e}").parse().unwrap_or(*v);
+            *v = super::significant(*v);
         }
     }
     Ok(Projection {

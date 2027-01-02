@@ -875,7 +875,32 @@
     if (missing.length > 1) m.missingButtons.appendChild(sliderButton(m, null, missing, 'all'));
   }
 
-  // A matrix value under an expression row, such as rref(A).
+  // A matrix value under an expression row, such as rref(A). When the size
+  // stays the same (dragging a slider, stepping through rref), only the
+  // cells whose value changed are written again. Plain numbers, most of a
+  // big result, are written as the markup MathQuill makes for them rather
+  // than typeset by it: a 20×20 result is 400 formulas, and typesetting
+  // them took over 100 ms on every update.
+  var PLAIN_NUMBER = /^-?[0-9]+(\.[0-9]+)?$/;
+
+  function matrixCell(td, latex) {
+    td.textContent = '';
+    var span = document.createElement('span');
+    if (PLAIN_NUMBER.test(latex)) {
+      span.className = 'mq-math-mode';
+      var html = '<span class="mq-selectable">$' + latex + '$</span><span class="mq-root-block">';
+      for (var k = 0; k < latex.length; k++) {
+        html += '<span>' + (latex[k] === '-' ? '\u2212' : latex[k]) + '</span>';
+      }
+      span.innerHTML = html + '</span>';
+      td.appendChild(span);
+    } else {
+      span.textContent = latex;
+      td.appendChild(span);
+      MQ.StaticMath(span);
+    }
+  }
+
   function showMatrixValue(row, mx) {
     var box = row.el.querySelector('.matrix-value');
     row.el.classList.toggle('has-matrix', !!mx);
@@ -883,23 +908,38 @@
     if (key === row.matrixKey) return;
     row.matrixKey = key;
     var bracket = box.querySelector('.mx-bracket');
+    if (!mx) { bracket.innerHTML = ''; row.matrixShown = null; return; }
+    var old = row.matrixShown;
+    var same = old && old.cells.length === mx.cells.length &&
+      old.cells.every(function (line, i) { return line.length === mx.cells[i].length; }) &&
+      bracket.contains(old.table);
+    if (same) {
+      mx.cells.forEach(function (line, i) {
+        line.forEach(function (latex, j) {
+          if (old.cells[i][j] === latex) return;
+          old.cells[i][j] = latex;
+          matrixCell(old.table.rows[i].cells[j], latex);
+        });
+      });
+      return;
+    }
     bracket.innerHTML = '';
-    if (!mx) return;
     var table = document.createElement('table');
     table.className = 'mx-grid';
     mx.cells.forEach(function (line) {
       var tr = document.createElement('tr');
       line.forEach(function (latex) {
         var td = document.createElement('td');
-        var span = document.createElement('span');
-        span.textContent = latex;
-        td.appendChild(span);
         tr.appendChild(td);
-        MQ.StaticMath(span);
+        matrixCell(td, latex);
       });
       table.appendChild(tr);
     });
     bracket.appendChild(table);
+    row.matrixShown = {
+      table: table,
+      cells: mx.cells.map(function (line) { return line.slice(); })
+    };
   }
 
   // ---- The transformation view ---------------------------------------------
